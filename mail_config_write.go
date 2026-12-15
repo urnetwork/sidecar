@@ -83,6 +83,9 @@ type MailDeleteAddressArgs struct {
 	Action    MailConfigActionArgs
 }
 
+// A group write's selected repo no longer has a standing group at the address.
+var ErrMailConfigGroupChanged = errors.New("mail config: the selected group changed")
+
 // What CreateBurnerRecord creates.
 type MailCreateBurnerArgs struct {
 	// The action's alias, which an approver sees: the local part the burner is made for.
@@ -401,8 +404,16 @@ func (self *mailConfigDeleteAddressEffect) Run(ctx context.Context, effectKey []
 // Deletes an address (§16's mail_alias_delete, `ur id rm`): an outward action whose effect is the record's
 // removal, by a device that may change it. ErrMailConfigAddressAbsent where no record a reader honors stands there.
 func (self *MailConfig) DeleteAddress(ctx context.Context, args *MailDeleteAddressArgs) error {
+	return self.deleteAddress(ctx, args, nil)
+}
+
+// Removes the version that passed the ownership and optional group checks.
+func (self *MailConfig) deleteAddress(ctx context.Context, args *MailDeleteAddressArgs, expectedGroupRepoId *Id) error {
 	if args == nil {
 		return fmt.Errorf("%w: no address", ErrMailConfigInvalid)
+	}
+	if expectedGroupRepoId != nil && *expectedGroupRepoId == (Id{}) {
+		return fmt.Errorf("%w: no expected group repo", ErrMailConfigInvalid)
 	}
 	zone, _, err := self.zone()
 	if err != nil {
@@ -415,6 +426,9 @@ func (self *MailConfig) DeleteAddress(ctx context.Context, args *MailDeleteAddre
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return err
+	}
+	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
+		return ErrMailConfigGroupChanged
 	}
 	if replay.record == nil || !replay.record.lifeHonored {
 		return ErrMailConfigAddressAbsent
@@ -436,6 +450,10 @@ func (self *MailConfig) DeleteAddress(ctx context.Context, args *MailDeleteAddre
 	_, authorizeErr := self.authorize(ctx, canonical, effect, &args.Action)
 	if _, err := self.refresh(ctx, name); err != nil && authorizeErr == nil {
 		return err
+	}
+	if expectedGroupRepoId != nil && (errors.Is(authorizeErr, ErrEvsPathMoved) ||
+		errors.Is(authorizeErr, ErrMailStoreConflict) || errors.Is(authorizeErr, ErrEvsPathAbsent)) {
+		return fmt.Errorf("%w: %w", ErrMailConfigGroupChanged, authorizeErr)
 	}
 	return authorizeErr
 }
@@ -561,11 +579,18 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 	}, nil
 }
 
+// Whether the version read is the standing, honored record of the selected group.
+func (self *mailConfigReplay) matchesGroup(repoId Id) bool {
+	record := self.record
+	return self.standing && self.headVersion != 0 && record != nil && record.lifeHonored &&
+		record.address.GetKind() == protocol.MailAddressKind_MAIL_ADDRESS_GROUP && record.mailboxRepoId == repoId
+}
+
 // Writes a later version of name's record on the version read: change answers the new record from the one that
 // stands, nil for nothing to write. A racing writer's version is read and the change made again, at most
 // WriteRetryCount times. A record whose file an unauthorized removal took is written again as a creation, which
-// the readers that held it take from a device that may change it.
-func (self *MailConfig) updateRecord(ctx context.Context, name *mailConfigName, change func(record *mailConfigRecord) (proto.Message, error)) error {
+// the readers that held it take from a device that may change it. A group-bound call requires a standing record.
+func (self *MailConfig) updateRecord(ctx context.Context, name *mailConfigName, expectedGroupRepoId *Id, change func(record *mailConfigRecord) (proto.Message, error)) error {
 	if err := self.store.Writable(ctx); err != nil {
 		return err
 	}
@@ -573,6 +598,9 @@ func (self *MailConfig) updateRecord(ctx context.Context, name *mailConfigName, 
 		replay, err := self.refresh(ctx, name)
 		if err != nil {
 			return err
+		}
+		if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
+			return ErrMailConfigGroupChanged
 		}
 		record := replay.record
 		if record == nil {
@@ -604,9 +632,20 @@ func (self *MailConfig) updateRecord(ctx context.Context, name *mailConfigName, 
 			_, err = self.refresh(ctx, name)
 			return err
 		}
-		if !errors.Is(err, ErrMailStoreConflict) || self.settings.WriteRetryCount <= attempt {
+		if !errors.Is(err, ErrMailStoreConflict) {
 			return err
 		}
+		if attempt < self.settings.WriteRetryCount {
+			continue
+		}
+		if expectedGroupRepoId != nil {
+			// Identify a replacement even when the writer has no retry left.
+			current, readErr := self.refresh(ctx, name)
+			if readErr == nil && !current.matchesGroup(*expectedGroupRepoId) {
+				return ErrMailConfigGroupChanged
+			}
+		}
+		return err
 	}
 }
 
@@ -623,7 +662,7 @@ func (self *MailConfig) SetBurnerState(ctx context.Context, label string, state 
 	default:
 		return fmt.Errorf("%w: no burner state", ErrMailConfigInvalid)
 	}
-	return self.updateRecord(ctx, name, func(record *mailConfigRecord) (proto.Message, error) {
+	return self.updateRecord(ctx, name, nil, func(record *mailConfigRecord) (proto.Message, error) {
 		switch {
 		case record.burner.GetState() == state:
 			return nil, nil
@@ -643,7 +682,7 @@ func (self *MailConfig) SetBurnerReplying(ctx context.Context, label string, rep
 	if !ok {
 		return fmt.Errorf("%w: no burner label", ErrMailConfigInvalid)
 	}
-	return self.updateRecord(ctx, name, func(record *mailConfigRecord) (proto.Message, error) {
+	return self.updateRecord(ctx, name, nil, func(record *mailConfigRecord) (proto.Message, error) {
 		if record.burner.GetReplying() == replying {
 			return nil, nil
 		}
@@ -656,14 +695,19 @@ func (self *MailConfig) SetBurnerReplying(ctx context.Context, label string, rep
 // Sets a group address's members to memberIds, in id order, within GroupMemberMaxCount: the mailcfg half of
 // `ur id group-add`, whose RepoGrant MailRepos files beside it. ErrMailConfigGroupFull past the bound.
 func (self *MailConfig) SetGroupMembers(ctx context.Context, localPart string, memberIds []Id) error {
-	return self.changeGroupMembers(ctx, localPart, func(current []Id) ([]Id, error) {
+	return self.changeGroupMembers(ctx, localPart, nil, func(current []Id) ([]Id, error) {
 		return memberIds, nil
 	})
 }
 
 // Adds one member to a group address, a member it already holds changing nothing.
 func (self *MailConfig) AddGroupMember(ctx context.Context, localPart string, memberId Id) error {
-	return self.changeGroupMembers(ctx, localPart, func(current []Id) ([]Id, error) {
+	return self.addGroupMember(ctx, localPart, nil, memberId)
+}
+
+// Adds a member on each version that matches the optional selected repo.
+func (self *MailConfig) addGroupMember(ctx context.Context, localPart string, expectedGroupRepoId *Id, memberId Id) error {
+	return self.changeGroupMembers(ctx, localPart, expectedGroupRepoId, func(current []Id) ([]Id, error) {
 		if slices.Contains(current, memberId) {
 			return current, nil
 		}
@@ -673,7 +717,12 @@ func (self *MailConfig) AddGroupMember(ctx context.Context, localPart string, me
 
 // Removes one member from a group address, a member it does not hold changing nothing.
 func (self *MailConfig) RemoveGroupMember(ctx context.Context, localPart string, memberId Id) error {
-	return self.changeGroupMembers(ctx, localPart, func(current []Id) ([]Id, error) {
+	return self.removeGroupMember(ctx, localPart, nil, memberId)
+}
+
+// Removes a member on each version that matches the optional selected repo.
+func (self *MailConfig) removeGroupMember(ctx context.Context, localPart string, expectedGroupRepoId *Id, memberId Id) error {
+	return self.changeGroupMembers(ctx, localPart, expectedGroupRepoId, func(current []Id) ([]Id, error) {
 		return slices.DeleteFunc(slices.Clone(current), func(held Id) bool { return held == memberId }), nil
 	})
 }
@@ -704,7 +753,7 @@ func (self *MailConfig) GroupMembers(ctx context.Context, localPart string) ([]I
 }
 
 // One change of a group address's member list, written on the version read.
-func (self *MailConfig) changeGroupMembers(ctx context.Context, localPart string, change func(current []Id) ([]Id, error)) error {
+func (self *MailConfig) changeGroupMembers(ctx context.Context, localPart string, expectedGroupRepoId *Id, change func(current []Id) ([]Id, error)) error {
 	zone, _, err := self.zone()
 	if err != nil {
 		return err
@@ -713,7 +762,7 @@ func (self *MailConfig) changeGroupMembers(ctx context.Context, localPart string
 	if !ok {
 		return fmt.Errorf("%w: no address of this zone", ErrMailConfigInvalid)
 	}
-	return self.updateRecord(ctx, name, func(record *mailConfigRecord) (proto.Message, error) {
+	return self.updateRecord(ctx, name, expectedGroupRepoId, func(record *mailConfigRecord) (proto.Message, error) {
 		if record.address.GetKind() != protocol.MailAddressKind_MAIL_ADDRESS_GROUP {
 			return nil, fmt.Errorf("%w: the group", ErrMailConfigAddressAbsent)
 		}

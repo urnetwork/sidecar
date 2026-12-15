@@ -156,7 +156,7 @@ func TestRecordProjectForTeamHoldsNoVaultField(t *testing.T) {
 	}{
 		{kind: RecordKindContext, body: &protocol.ContextBody{
 			Stage:            2,
-			Harness:          "claude-code",
+			Harness:          "claude",
 			Title:            secrets[0],
 			Branch:           secrets[2],
 			Project:          secrets[5],

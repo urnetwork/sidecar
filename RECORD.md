@@ -298,8 +298,10 @@ journal     one fsynced append holds the signed entry and its head {seq, leaf}, 
             the two move together and the head file is only a compaction of the journal; a crash before the append
             leaves nothing any reader saw, and the draft takes that seq again; a crash after it leaves an entry that
             goes out with those bytes; so a writer's crash burns no seq, reuses none and raises no alarm
-signed      the identity key signs Signed.body, purpose record-entry, type SIGNED_RECORD_HEADER (§6.9, §16.8);
-            agent ids stay sealed; from M6 an agent subkey signs inside the body, at RecordEntry.version 3 (below)
+signed      the identity key double-signs Signed.body, purpose record-entry, type SIGNED_RECORD_HEADER (§6.9, §16.8;
+            owner decision 821), so a header's Signed is about 3.4 KB more than its body;
+            agent ids stay sealed; from M6 an agent subkey, Ed25519, signs inside the body, at RecordEntry.version 3
+            (below), which the header's double signature covers
 labels      source by section 6.3; agent_source by §5.5; policy_version is the writer's AuthPin version; grant_id the
             grant the action ran under, else empty
 tainted     by what filed the entry, failing closed (§16.6's rejoin row; D-MCP-16), and ApprovalRequest.tainted,
@@ -339,9 +341,9 @@ agent key   RecordEntry.versions 2 and 3 (M6, agent subkeys, §5.5): the sealed 
             signature is over "urnetwork-sidecar-v1/record-agent" || 0x00 || log_id || entry_id || body; the two
             tags differ, so no version-3 signature verifies as a version-2 one over a 32-byte body; a reader that
             knows neither version keeps the entry, verifies its header and shows the body generically
-agent cert  agent_cert is the Signed AgentCert{sidecar_id, agent_id, public_key, not_after_ms} by the writer's identity
-            key, purpose agent-cert, SIGNED_AGENT_CERT, not_after_ms at most 30 days after signing (§5.5), carried
-            only inside the sealed body it vouches for; a reader checks the certificate under the identity key of
+agent cert  agent_cert is the AgentCert{sidecar_id, agent_id, public_key, not_after_ms}, with no signature of its own,
+            since the header's double signature covers it (owner decision 821), not_after_ms at most 30 days after
+            it was made (§5.5), carried only inside the sealed body it vouches for; a reader checks that it names
             the sidecar that signed the entry, that the entry's time is before not_after_ms, then the subkey's
             signature: a bad signature alarms, and an absent certificate reads agent_asserted (QD-159)
 ```
@@ -410,7 +412,7 @@ index       the ingester writes the run cards of its own stream, one a run (§16
 ```text
 verify      per entry, in stream order, on every reader:
   1 push    the statement carrying it verifies (§11.8's replay); a failure: ignore and alarm
-  2 header  VerifySigned(header, "record-entry", SIGNED_RECORD_HEADER, Ed25519, the writer's identity key);
+  2 header  VerifySigned(header, "record-entry", SIGNED_RECORD_HEADER, SignedKeyAlgDouble, the writer's identity key);
             signer_id equals writer_sidecar_id; log_id is this repo, or for a merged vault's history the source
             vault's (D-RECORD-16); any failure: ignore and alarm
   3 right   the writer could write or deposit here by §16.8's matrix, §16.11's path rules in D, judged where the entry
@@ -496,7 +498,7 @@ M2's review of this document exists to catch what format 1 cannot hold. This dra
 These checks hold, and `record_md_test.go` recomputes each figure:
 
 - A slot row of 64 bytes fits §11.6's slot object at 64 rows: 64 × 104 B is 6,656 B of its 8 KiB (section 5.2).
-- A read receipt of 64 object ids, each 16 or 32 bytes, stays under §11.12's 4 KiB with its header, nonce, keys and file overhead: under 3 KiB at worst, Padmé included.
+- A read receipt of 64 object ids, each 16 or 32 bytes, stays under the 8 KiB evs holds a receipt to (`evs_read_receipt_bytes`, 4 KiB in §11.12 before owner decision 821's double signatures) with its header, nonce, keys and file overhead: 6,400 B at worst, Padmé included.
 - Streams take creates only, so nothing here needs a rewrite: re-slotting touches no signed byte (§16.8).
 - A stream's three-level path stays inside §11.7's directory bound for about 15 billion entries, where 400 days at section 13.2's Team limit keeps about 114 million (section 5.2).
 - `BASE` keeps every push statement (§11.8's Refs table), so a checkpoint batch's stream versions stay checkable after expiry (section 10).
@@ -780,8 +782,8 @@ message InventoryAgent {
 }
 message AgentSignedBody {                   // the sealed plaintext of RecordEntry.versions 2 and 3 (M6; 5.3)
   bytes body = 1; bytes agent_id = 2; bytes key_id = 3; bytes signature = 4;
-  bytes agent_cert = 5;                     // the Signed AgentCert the subkey's signature checks under, by the
-                                            // writer's identity key; absent, the agent reads agent_asserted (QD-159)
+  bytes agent_cert = 5;                     // the AgentCert the subkey's signature checks under, covered by the
+                                            // header's signature; absent, the agent reads agent_asserted (QD-159)
 }
 message Opening {                           // an entry with what opens it
   bytes header = 1;                         // RecordEntry.header, the whole Signed, as stored
@@ -1139,7 +1141,8 @@ The tree needs no separate store. A `checkpoint` body lists its batch's leaves, 
 message LogSettingsBody {                   // log_settings
   string origin = 1;                        // ur.io/app/log/<log_id hex>: a name, never dialed
   bytes checkpointer_sidecar_id = 2;        // a device with rw on the log: an admin's device or indexer
-  bytes note_public_key = 3;                // its Ed25519 log key, 32 B
+  bytes note_public_key = 3;                // its log key's Ed25519 half, 32 B
+  bytes note_mldsa_public_key = 7;          // its ML-DSA-44 half, 1,312 B (owner decision 821)
   uint32 interval_seconds = 4;              // 3,600 by default; 300 to 86,400; 0 turns the log off
   repeated LogWitness witnesses = 5;        // <= 8, each called by section 10.2's witness step
   uint64 from_batch = 6;                    // the first batch this entry governs
@@ -1168,8 +1171,10 @@ message LogCosigned {
 
 ```text
 note        c2sp.org/tlog-checkpoint: origin, tree size in decimal, root in standard base64, no extension lines
-log key     an Ed25519 log signature (c2sp.org/signed-note, type 0x01), key name the origin, key id
-            SHA-256(origin || 0x0A || 0x01 || public key)[:4]; a key of its own, never the identity key, which signs
+log key     two signature lines on each note, both of which a verifier needs (owner decision 821): an Ed25519 log
+            signature (c2sp.org/signed-note, type 0x01), key name the origin, key id
+            SHA-256(origin || 0x0A || 0x01 || public key)[:4], and the log's own ML-DSA-44 cosignature
+            (c2sp.org/tlog-cosignature, type 0x06) by the key's second half, its id made the same way under 0x06; a key of its own, never the identity key, which signs
             only §6.9's Signed; drawn on the checkpointer, kept in the record component's state, testHookSecret at its
             creation, in no slot, export or packet
 who         for batch k the checkpointer the governing log_settings names: of the entries from a repo admin at its
@@ -1309,12 +1314,18 @@ erased      an erased entry goes as a header alone, showing it existed and is go
 no keys     a packet holds salts and bodies of what it opens, never an entry key, slot row or log key
 ```
 
-**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The log and witness keys come from the command line, never from the packet: a client pins them from the team and from the witness's operator, and pins a successor's key the same way, so `--log-key` repeats and a packet whose notes span a rotation verifies under both keys and fails under one. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The client pins each log key from the team and each witness key from its operator. All pins come from the command line. The packet supplies none. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+
+For each generation of the log key, give two consecutive `--log-key` values, Ed25519 (0x01) and ML-DSA-44 (0x06) in either order. Use the pair the team supplied for that generation. The caller pins which halves belong together by placing them side by side. A shared origin alone cannot establish that association.
+
+After a rotation, `--log-key` repeats for the successor's pair. A packet whose notes span a rotation verifies under both keys and fails under one. For example, in `--log-key old-ed --log-key old-ml --log-key new-ml --log-key new-ed`, the first two values pin the old log key and the last two pin its successor. Each note needs both signatures from a single pair.
+
+Each witness must have a name distinct from the log origin and a public key distinct from every pinned log half. Each witness name and each public key count only once per note.
 
 ```text
-1 note       each checkpoint parses; its signature by a --log-key key verifies, and a note under a key not given fails;
-             at least --quorum cosignatures by --witness keys verify, every --witness given by default; each
-             cosignature's time is reported
+1 note       each checkpoint parses and both log signatures verify under one pinned --log-key pair.
+             At least --quorum cosignatures by --witness keys verify, every --witness given by default.
+             Each cosignature's time is reported.
 2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 §2.1.3.2)
 3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 4 body       where opened, body_commitment recomputes, and body parses as its Opening's version says: the kind's
@@ -1651,6 +1662,10 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
+	ReadBodyByteCount        int           // 1 MiB a reader holds whole; past it a body stays in a Blob (D-RECORD-17)
+	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole
+	ReadAgentVersion2ByteCount int         // 8 MiB + 64 KiB a version-2 agent body is read whole (D-RECORD-17)
+	ReadAgentFieldByteCount  int           // 64 KiB an AgentSignedBody's small field
 	TimeSkewTimeout          time.Duration // 10 min past its push reads as skewed (section 5.3)
 	ChainGapTimeout          time.Duration // 1 h a depositing writer's gap stays open (section 5.5)
 	CardInterval             time.Duration // 5 min (§16.10's re-index)

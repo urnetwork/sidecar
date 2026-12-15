@@ -397,14 +397,22 @@ func (self *MemberHarnessConfig) alarm(vaultId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: vaultId, SidecarId: &writerId})
 }
 
+// Checks the person's confirmation before resolving the member's vault.
+func checkHarnessConfigConfirmation(args *MemberHarnessConfigUpdateArgs) error {
+	if args == nil || args.Origin != SidecarActConfirmed {
+		return fmt.Errorf("%w: the act's origin is no person's confirmation", ErrHarnessConfigRefused)
+	}
+	if args.HarnessAncestor {
+		return fmt.Errorf("%w: a harness process is among the caller's ancestors", ErrHarnessConfigRefused)
+	}
+	return nil
+}
+
 // Writes change into the file, on the person's act alone: see the file header. Answers the file as written, or as read
 // where the change made no edit.
 func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarnessConfigUpdateArgs, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-	if args == nil || args.Origin != SidecarActConfirmed {
-		return nil, fmt.Errorf("%w: the act's origin is no person's confirmation", ErrHarnessConfigRefused)
-	}
-	if args.HarnessAncestor {
-		return nil, fmt.Errorf("%w: a harness process is among the caller's ancestors", ErrHarnessConfigRefused)
+	if err := checkHarnessConfigConfirmation(args); err != nil {
+		return nil, err
 	}
 	if change == nil {
 		return nil, fmt.Errorf("%w: no change", ErrHarnessConfigEdit)
@@ -427,7 +435,17 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if defaults != nil {
 		return nil, ErrHarnessConfigNoVault
 	}
+	return self.updateAt(ctx, place, change, nil)
+}
+
+// Applies an already authorized edit at its selected vault and re-reads that vault on a path conflict.
+func (self *MemberHarnessConfig) updateAt(ctx context.Context, place *memberHarnessConfigPlace, change MemberHarnessConfigChange, guard *evsFileWriteGuard) (*MemberHarnessConfigRead, error) {
 	for range max(self.settings.ConfigWriteAttemptCount, 1) {
+		if guard != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		read, err := self.readAt(ctx, place)
 		if err != nil {
 			return nil, err
@@ -462,11 +480,14 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 			return read, nil
 		}
 		base := read.base
-		result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-			Path:          MemberHarnessConfigPath,
-			Content:       bytes.NewReader(data),
-			IfBaseVersion: &base,
-		}}})
+		result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{
+			Writes: []*EvsPathWrite{{
+				Path:          MemberHarnessConfigPath,
+				Content:       bytes.NewReader(data),
+				IfBaseVersion: &base,
+			}},
+			guard: guard,
+		})
 		var conflict *EvsPathConflictError
 		if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
 			// another write landed first: read the file again and apply the change again

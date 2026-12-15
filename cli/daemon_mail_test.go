@@ -4,7 +4,7 @@
 // id.group_rm is a Confirm method that ur id group-rm reaches only after a yes on the terminal. The inbox methods:
 // mail.list and mail.read taint the caller's runs, by the pid the system reports, before outside mail goes out, and
 // answer none to a caller whose process is not known or whose taint fails; mail.unread is a plain read; and mail.flags
-// is a Confirm method that names each message by its id and reaches the core with what changes.
+// requires confirmation and a caller outside the Harness, then names each message by its id and reaches the core.
 // The member's private inbox settings can only be read or changed over confirmed control.
 
 package main
@@ -23,6 +23,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A MailClient with the Burner calls, as a test sets it: what each answers, and the calls it took.
@@ -465,6 +466,12 @@ func (self *testUrMailInboxClient) SetMessageFlags(ctx context.Context, refs []s
 	return &sidecar.MailInboxFlagsResult{Taught: 1}, nil
 }
 
+// The authenticated caller and destination handed to the fixture's flag client.
+type testUrMailFlagCall struct {
+	network string
+	pid     int
+}
+
 // A daemon target whose network's mail has the inbox calls, and which records each taint it is asked.
 type testUrMailInboxTarget struct {
 	testUrDaemonTarget
@@ -472,9 +479,23 @@ type testUrMailInboxTarget struct {
 	taintErr error
 	taints   []string
 	pids     []int
+
+	flagCallerErr error
+	flagCalls     chan testUrMailFlagCall
 }
 
 func (self *testUrMailInboxTarget) mailClient(network string) (urMailClient, error) {
+	return self.client, nil
+}
+
+// Records the peer and network the confirmed flag route presents to its host's ancestry selector.
+func (self *testUrMailInboxTarget) mailFlagsClient(_ context.Context, network string, pid int) (urMailInboxClient, error) {
+	if self.flagCalls != nil {
+		self.flagCalls <- testUrMailFlagCall{network: network, pid: pid}
+	}
+	if self.flagCallerErr != nil {
+		return nil, self.flagCallerErr
+	}
 	return self.client, nil
 }
 
@@ -604,13 +625,13 @@ func TestUrMailInboxAnswersNoOutsideMailToAnUnknownCaller(t *testing.T) {
 // answers any control call.
 func TestUrMailFlagsTakeOnlyAConfirmedCall(t *testing.T) {
 	client := &testUrMailInboxClient{unread: &sidecar.MailInboxUnread{Inboxes: 3, Complete: true, Addresses: []*sidecar.MailInboxUnreadAddress{{Address: "bo@acme.root.example", Kind: "id", Unread: 3}}}}
-	target := &testUrMailInboxTarget{client: client}
+	target := &testUrMailInboxTarget{client: client, flagCalls: make(chan testUrMailFlagCall, 8)}
 	daemon := startTestControlDaemon(t, target, nil)
 	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
 	hook := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeHook)
 	ctx := context.Background()
 	first, second := testUrMailInboxMessage(1, sidecar.MailTrustUntrusted).Id, testUrMailInboxMessage(2, sidecar.MailTrustUntrusted).Id
-	params := map[string]any{"ids": []string{first, second}, "seen": true, "verdict": sidecar.MailInboxVerdictNotSpam}
+	params := map[string]any{"network": "acme", "ids": []string{first, second}, "seen": true, "verdict": sidecar.MailInboxVerdictNotSpam}
 	for name, session := range map[string]*sidecar.DaemonClient{"unconfirmed": control, "hook": hook} {
 		var refusal *sidecar.DaemonRpcError
 		if err := session.Call(ctx, urMethodMailFlags, params, name == "hook", &json.RawMessage{}); !errors.As(err, &refusal) ||
@@ -618,22 +639,26 @@ func TestUrMailFlagsTakeOnlyAConfirmedCall(t *testing.T) {
 			t.Errorf("%s mail.flags answered %v", name, err)
 		}
 	}
-	if len(client.flags) != 0 {
-		t.Fatalf("a refused mail.flags reached the core %d times", len(client.flags))
+	if len(client.flags) != 0 || len(target.flagCalls) != 0 {
+		t.Fatalf("a refused mail.flags reached the ancestry check %d times and core %d times", len(target.flagCalls), len(client.flags))
 	}
 	result := &sidecar.MailInboxFlagsResult{}
 	if err := control.Call(ctx, urMethodMailFlags, params, true, result); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.flags) != 1 || result.Taught != 1 {
-		t.Fatalf("the confirmed mail.flags reached %d, answered %+v", len(client.flags), result)
+	if len(client.flags) != 1 || result.Taught != 1 || len(target.flagCalls) != 1 {
+		t.Fatalf("the confirmed mail.flags checked the caller %d times, reached the core %d times, answered %+v",
+			len(target.flagCalls), len(client.flags), result)
+	}
+	if checked := <-target.flagCalls; checked.network != "acme" || checked.pid != os.Getpid() {
+		t.Fatalf("mail.flags checked the wrong caller or network: %+v", checked)
 	}
 	flags, refs := client.flags[0], client.flagRefs[0]
 	if flags.Seen == nil || !*flags.Seen || flags.Flagged != nil || flags.Trash != nil || flags.Verdict != sidecar.MailInboxVerdictNotSpam ||
 		len(refs) != 2 || refs[0].String() != first || refs[1].String() != second {
 		t.Errorf("the change %+v of %v", flags, refs)
 	}
-	if err := control.Call(ctx, urMethodMailFlags, map[string]any{"ids": []string{"202611"}, "seen": true}, true, &json.RawMessage{}); err == nil || len(client.flags) != 1 {
+	if err := control.Call(ctx, urMethodMailFlags, map[string]any{"ids": []string{"202611"}, "seen": true}, true, &json.RawMessage{}); err == nil || len(client.flags) != 1 || len(target.flagCalls) != 0 {
 		t.Errorf("an id out of shape: %v", err)
 	}
 	unread := &sidecar.MailInboxUnread{}
@@ -663,6 +688,96 @@ func TestUrMailFlagsTakeOnlyAConfirmedCall(t *testing.T) {
 	if err := dialTestUrMailDaemon(t, plainDaemon, sidecar.DaemonModeControl).Call(ctx, urMethodMailUnread, nil, false, &json.RawMessage{}); err == nil ||
 		!strings.Contains(err.Error(), errUrMailInboxUnsupported.Error()) {
 		t.Errorf("a mail with no inbox calls: %v", err)
+	}
+}
+
+// The confirmed handler asks the owning target before it writes and refuses a call whose peer is unknown.
+func TestUrMailFlagsRequirePersonAncestry(t *testing.T) {
+	client := &testUrMailInboxClient{}
+	target := &testUrMailInboxTarget{client: client, flagCallerErr: errUrMailFlagsPersonOnly, flagCalls: make(chan testUrMailFlagCall, 4)}
+	var flags *sidecar.DaemonMethod
+	for _, method := range urMailInboxMethods(target) {
+		if method.Name == urMethodMailFlags {
+			flags = method
+			break
+		}
+	}
+	if flags == nil || !flags.Confirm {
+		t.Fatal("the confirmed Mail flags method is missing")
+	}
+	ref := testUrMailInboxMessage(1, sidecar.MailTrustMember).Id
+	params, err := json.Marshal(map[string]any{"network": "acme", "ids": []string{ref}, "seen": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &sidecar.DaemonCall{Params: params, Confirmed: true,
+		Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}}
+	if reply, err := flags.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailFlagsPersonOnly) ||
+		len(target.flagCalls) != 0 || len(client.flags) != 0 {
+		t.Fatalf("an unidentifiable caller reached the flag target: %v, %v", reply, err)
+	}
+
+	call.Hello.PeerPid = int64(os.Getpid())
+	if reply, err := flags.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailFlagsPersonOnly) ||
+		len(target.flagCalls) != 1 || len(client.flags) != 0 {
+		t.Fatalf("a caller refused by ancestry reached the flag writer: %v, %v", reply, err)
+	}
+	if checked := <-target.flagCalls; checked.network != "acme" || checked.pid != os.Getpid() {
+		t.Fatalf("mail.flags checked the wrong refused caller or network: %+v", checked)
+	}
+}
+
+// A run on any hosted network prevents the same caller from flagging the selected network's mail.
+func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	// The established fixture enrolls both devices through its in-process API and platform. There is no live mailbox.
+	world := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(world.Close)
+	selected, err := world.AddSidecarIn("flag-destination", sidecar.Id{0x42}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := world.AddSidecarIn("other-run", sidecar.Id{0x43}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// AddSidecar supplies the real daemon registry here. There is no listening socket.
+	daemon := &sidecar.Daemon{}
+	for _, device := range []*sidecartest.TestSidecar{selected, other} {
+		if err := daemon.AddSidecar(device.NetworkId(), device.Sidecar()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := &urDaemonNetwork{daemon: daemon}
+	pid := os.Getpid()
+	process, err := sidecar.SystemProcessTable().Process(pid)
+	if err != nil || process == nil || !process.Identity.Known() {
+		t.Fatalf("the fixture process identity could not be read: %v", err)
+	}
+	want, err := selected.Sidecar().Mail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client, err := target.mailFlagsClient(ctx, selected.NetworkId().String(), pid); err != nil || client != want {
+		t.Fatalf("the known person did not reach the selected Sidecar's Mail component: %v", err)
+	}
+
+	otherRuns, err := other.Sidecar().Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := otherRuns.Create(ctx, &sidecar.RunFile{
+		RunId: sidecar.NewId(), Harness: "fixture", ProcessId: pid, ProcessStartMillis: process.Identity.StartMillis,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if selected.Sidecar().HarnessAncestor(ctx, pid) || !other.Sidecar().HarnessAncestor(ctx, pid) {
+		t.Fatal("the recorded fixture run does not belong solely to the other network")
+	}
+	if client, err := target.mailFlagsClient(ctx, selected.NetworkId().String(), pid); client != nil || !errors.Is(err, errUrMailFlagsPersonOnly) {
+		t.Fatalf("a run from another hosted network reached the selected Mail component: %v", err)
 	}
 }
 

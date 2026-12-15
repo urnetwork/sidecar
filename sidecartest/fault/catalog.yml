@@ -9,7 +9,7 @@
 #             fault.RegisterInvariant, so fault.FI(n) answers its check, and until it does fault.FI(n)
 #             fails closed. FI-31 to FI-35, owner decisions 816's and 817's, name the tasks question
 #             storage-plan-task-ids gives them (QD-1575).
-# rows        FS-1 to FS-149, each with §22.8's owning sections, checks (FI ids with their clause letter,
+# rows        FS-1 to FS-150, each with §22.8's owning sections, checks (FI ids with their clause letter,
 #             invariants, and named checks such as "hint SLO", WK1-WK4 and D-PROTO-8) and tiers, and its
 #             cases.
 # cases       the parts of a row a gate reports one by one, so a gate can report one part without
@@ -639,3 +639,11 @@ rows:
       - {name: app-host, gates: [M8-out]}
       - {name: send, gates: [M9-out], tiers: [T2, T3]}
   - {id: FS-149, sections: [9], checks: [I-4, I-13], tiers: [T2, T3], cases: [{gates: [M5-out]}]}
+  - id: FS-150
+    sections: [2, 6, 7, 9, 10, 13, 16]
+    checks: [I-2, I-4, I-8, I-16]
+    tiers: [T2, T3]
+    cases:
+      - {gates: [M2-out]}
+      - {name: hello, gates: [M1-out]}
+      - {name: tokens, gates: [M1-out]}

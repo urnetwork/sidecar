@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -193,6 +194,106 @@ func TestDaemonComputeDisclosureMethods(t *testing.T) {
 		if _, err := method.Handler(t.Context(), &DaemonCall{Params: json.RawMessage(act), Confirmed: true, Sidecar: &Sidecar{}}); !errors.Is(err, ErrDisclosureAckRefused) {
 			t.Errorf("a caller with no pid: %v", err)
 		}
+	}
+}
+
+// Both shown methods refuse ambiguous or unverified requests before touching the vault or changed mark.
+func TestDaemonShownDisclosureRequiresAnUnambiguousVerifiedText(t *testing.T) {
+	fixture := newTestShownDisclosureWorld(t)
+	if _, err := fixture.store.Offer(fixture.attest.policy(t, 3)); err != nil {
+		t.Fatal(err)
+	}
+	first := fixture.localView(t, "en")
+	if _, err := fixture.store.Offer(fixture.attest.policyWithLocalDisclosure(t, 4, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version = first.Version + 1
+		disclosure.Locales[0].Summary = "This test calls the stored item a receipt."
+	})); err != nil {
+		t.Fatal(err)
+	}
+	before := fixture.localView(t, "en")
+	if _, err := fixture.store.Offer(fixture.attest.policyWithLocalDisclosure(t, 5, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Version, disclosure.Revision = before.Version, before.Revision+1
+		disclosure.Locales[0].Summary = "The stored item is called a receipt in this test."
+	})); err != nil {
+		t.Fatal(err)
+	}
+	after := fixture.localView(t, "en")
+	if before.Version != after.Version || before.Revision == after.Revision || before.Summary == after.Summary || !after.Changed {
+		t.Fatalf("the signed views did not show the expected revision: %+v and %+v", before, after)
+	}
+	methods := map[string]*DaemonMethod{}
+	for _, method := range DaemonComputeDisclosureMethods(&DaemonComputeDisclosureBackends{
+		UnderHarness: func(context.Context, *DaemonCall) bool { return false },
+	}) {
+		methods[method.Name] = method
+	}
+	invoke := func(name string, params string) (any, error) {
+		return methods[name].Handler(t.Context(), &DaemonCall{
+			Sidecar: fixture.core, Confirmed: true, Params: json.RawMessage(params),
+		})
+	}
+	params := func(shown ComputeDisclosureShown) string {
+		t.Helper()
+		data, err := json.Marshal(&DaemonComputeDisclosureShownParams{
+			Id: shown.Id, Version: shown.Version, Locale: shown.Locale, Revision: &shown.Revision,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	current := testShownFromView(after)
+	valid := params(current)
+	unverifiedId := current
+	unverifiedId.Id = "inference:unverified-wire-marker"
+	unverifiedLocale := current
+	unverifiedLocale.Locale = "fr-XZ"
+	cases := []struct {
+		label string
+		raw   string
+	}{
+		{label: "duplicate id", raw: strings.Replace(valid, `"id":`, `"id":"inference:unverified-wire-marker","id":`, 1)},
+		{label: "duplicate locale", raw: strings.Replace(valid, `"locale":`, `"locale":"fr-XZ","locale":`, 1)},
+		{label: "duplicate revision", raw: strings.Replace(valid, `"revision":`, `"revision":0,"revision":`, 1)},
+		{label: "case alias", raw: strings.Replace(valid, `"locale":`, `"Locale":`, 1)},
+		{label: "alias and exact", raw: strings.Replace(valid, `"locale":`, `"Locale":"fr-XZ","locale":`, 1)},
+		{label: "missing id", raw: strings.Replace(valid, fmt.Sprintf(`"id":%q,`, current.Id), "", 1)},
+		{label: "missing version", raw: strings.Replace(valid, fmt.Sprintf(`"version":%d,`, current.Version), "", 1)},
+		{label: "missing locale", raw: strings.Replace(valid, fmt.Sprintf(`"locale":%q,`, current.Locale), "", 1)},
+		{label: "missing revision", raw: strings.Replace(valid, fmt.Sprintf(`,"revision":%d`, current.Revision), "", 1)},
+		{label: "null revision", raw: strings.Replace(valid, fmt.Sprintf(`"revision":%d`, current.Revision), `"revision":null`, 1)},
+		{label: "unverified id", raw: params(unverifiedId)},
+		{label: "unverified locale", raw: params(unverifiedLocale)},
+		{label: "stale signed text", raw: params(testShownFromView(before))},
+	}
+	for _, name := range []string{DaemonMethodComputeDisclosureOpenShown, DaemonMethodComputeDisclosureAckShown} {
+		for _, test := range cases {
+			answer, err := invoke(name, test.raw)
+			if err != nil {
+				t.Fatalf("%s, %s: %v", name, test.label, err)
+			}
+			reply, err := json.Marshal(answer)
+			if err != nil || string(reply) != `{"refusal":"disclosure_changed"}` {
+				t.Fatalf("%s, %s returned %s, %v", name, test.label, reply, err)
+			}
+		}
+		if fixture.world.config.vault.writeCount != 0 || !fixture.localView(t, "en").Changed {
+			t.Fatalf("%s wrote an acknowledgment or cleared the changed mark on refusal", name)
+		}
+	}
+	for _, name := range []string{DaemonMethodComputeDisclosureOpenShown, DaemonMethodComputeDisclosureAckShown} {
+		answer, err := invoke(name, valid)
+		reply, ok := answer.(*DaemonComputeDisclosureActReply)
+		if err != nil || !ok || reply.Id != current.Id || reply.Version != current.Version || reply.Refusal != "" {
+			t.Fatalf("%s on the current view: %+v, %v", name, answer, err)
+		}
+		if name == DaemonMethodComputeDisclosureOpenShown &&
+			(fixture.world.config.vault.writeCount != 0 || fixture.localView(t, "en").Changed) {
+			t.Fatal("opening did not clear the mark by itself")
+		}
+	}
+	if shown := fixture.localView(t, "en"); shown.Changed || shown.Acknowledged != current.Version || fixture.world.config.vault.writeCount != 1 {
+		t.Fatalf("the two accepted acts left %+v with %d vault writes", shown, fixture.world.config.vault.writeCount)
 	}
 }
 

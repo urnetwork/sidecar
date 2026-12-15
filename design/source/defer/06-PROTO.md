@@ -8,16 +8,6 @@ Stage: Later
 - **Held:** Nothing: no task or track waits on it.
 - **To bring back:** A design for which side keeps what, for how long, and how a resumed stream is authorized again, then additive wire fields.
 
-### proto-hybrid-only-tls-groups: Hybrid-only TLS groups
-Stage: Later
-- **Deferred:** Offering and accepting only hybrid key-exchange groups in TLS, named in §6.18's Later row. It has no D- item, task or FS row.
-- **Why:** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead:** TLS 1.2 and 1.3 with X25519MLKEM768 offered first (§13's versions row), so a peer that supports the hybrid group uses it and one that does not still connects.
-- **Lost:** A connection to a peer without the hybrid group has no post-quantum key exchange.
-- **Dark in code:** Nothing is built.
-- **Held:** Nothing: no task or track waits on it.
-- **To bring back:** A measurement of which peers lack the group, an owner decision on refusing them, and a settings field for the group list.
-
 ### proto-peer-p2p: Same-network P2P, turned on
 Stage: Built at M6, off until an owner call
 - **Deferred:** Ending relay-only for same-network sidecar pairs (owner decision 296; D-PROTO-10; §6.6, §6.18, §17.18; QD-045, QD-583).

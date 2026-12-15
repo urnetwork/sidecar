@@ -95,7 +95,7 @@ func (self *testInferRemoteCatalog) Entries(ctx context.Context) ([]*InferCatalo
 type testInferPassChecker struct{}
 
 // See inferChecker.
-func (self *testInferPassChecker) check(ctx context.Context, call *InferCall) error {
+func (self *testInferPassChecker) check(ctx context.Context, call *InferCall, _ bool) error {
 	return nil
 }
 

@@ -54,12 +54,8 @@ type ComputeClientSettings struct {
 	PromoCodeMinCharacterCount int
 	PromoCodeMaxCharacterCount int
 
-	// How many UTC days the client requests for the spend view, including today so far (Q-UI-13, Q-BAL-8).
-	// The default is 30. A legacy server may return its verified seven-day window instead.
+	// The spend view's recent window (§9.13, Q-BAL-8): today so far and the 6 UTC days before it, 7.
 	SpendDayCount int
-	// The spend route's 16 MiB response bound accounts for an extra 23 figures per row that fit the former 7-day
-	// response. Non-positive inherits the API's ordinary response bound.
-	SpendAnswerMaxByteCount int64
 	// A label is shown only within this many characters, else as unknown: 96, the bound §9.13 and §6.3 set for a
 	// label no signed source vouches for, which holds a signed one too, so no answer reaches a model unbounded.
 	LabelMaxCharacterCount int
@@ -99,14 +95,13 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		CheckoutUrlMaxByteCount:    2 * 1024,
 		PromoCodeMinCharacterCount: 8,
 		PromoCodeMaxCharacterCount: 32,
-		SpendDayCount:              protocol.DefaultComputeSpendSettings().DayCount,
-		SpendAnswerMaxByteCount:    16 * 1024 * 1024,
+		SpendDayCount:              7,
 		LabelMaxCharacterCount:     96,
 		AgentNameMaxByteCount:      48,
 		ChargesPageRowCount:        100,
 		CursorMaxByteCount:         256,
 		AnswerMaxRowCount:          10000,
-		TermsTextMaxByteCount:      64 * 1024,
+		TermsTextMaxByteCount:      protocol.DefaultComputeTermsClauseTextMaxByteCount(),
 		BudgetRaiseCapMultiple:     2,
 	}
 }

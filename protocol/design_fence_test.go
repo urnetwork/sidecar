@@ -12,13 +12,13 @@
 // and no file declares yet, a whole message or enum or an extension's field or value, is reported as unbuilt rather
 // than as a mismatch; a compute message a file declares is compared whole, as any.
 //
-// During the draft, what this finds of compute's wire is reported and never failed (S-GOV-8, the owner's answer of
+// During the draft, what this found of compute's wire was reported and never failed (S-GOV-8, the owner's answer of
 // 2026-12-02, QD-1677): a difference between a declaration and DESIGN-COMPUTE.md's fences or design_unfenced_test.go's
-// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences finds, each goes to t.Log beside a summary.
-// DESIGN.md's and RECORD.md's own fences fail as before, and wire_lock_test.go's freeze of released numbers is not
-// touched. compute-amendments-fold (QD-1483) is the one reconciliation of compute's code and fences; until it lands,
-// testComputeFencesReportOnly (design_fence_report_test.go) holds the mode, and testMarkComputeWire says whose wire a
-// declaration is.
+// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences found, each went to t.Log beside a summary.
+// compute-amendments-fold (QD-1483, QD-1834) was the one reconciliation of compute's code and fences, and since it
+// testComputeFencesReportOnly (design_fence_report_test.go) is off, so those fail as DESIGN.md's and RECORD.md's own
+// fences always have; wire_lock_test.go's freeze of released numbers is not touched, and testMarkComputeWire still
+// says whose wire a declaration is.
 
 package protocol
 
@@ -145,6 +145,8 @@ type testFenceMessage struct {
 	fields          []testFenceField
 	reservedNumbers []int32
 	reservedNames   []string
+	// An implementation track that has yet to declare this exact DESIGN.md message.
+	pendingTrack string
 	// only DESIGN-COMPUTE.md's fences write it, so it is unbuilt until a file declares it
 	compute bool
 	// compute's wire whole (testMarkComputeWire): DESIGN-COMPUTE.md's fences alone write it, or design_unfenced_test.go
@@ -453,6 +455,21 @@ func testReadFences(t *testing.T) *testFences {
 		if designEnums[name] != enum {
 			ownNames[name] = true
 		}
+	}
+	for _, rename := range testFenceRenames {
+		message := fences.messages[rename.message]
+		if message == nil {
+			t.Errorf("%s renames %s by %s, and no fence writes that message", rename.message, rename.from, rename.question)
+			continue
+		}
+		index := slices.IndexFunc(message.fields, func(field testFenceField) bool {
+			return field.name == rename.from && field.number == rename.number
+		})
+		if index < 0 {
+			t.Errorf("the design no longer writes %s.%s at %d: drop its line from testFenceRenames (%s)", rename.message, rename.from, rename.number, rename.question)
+			continue
+		}
+		message.fields[index].name = rename.to
 	}
 	for _, addition := range testFenceAdditions {
 		message := fences.messages[addition.message]
@@ -834,7 +851,7 @@ func testWireDifferences(fences *testFences, files *protoregistry.Files) []strin
 func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
-	differences = []string{}
+	fences, differences = testOwner821WireFences(fences)
 	computeDifferences = []string{}
 	unbuilt = []string{}
 	// compute says the finding is about compute's wire
@@ -1021,12 +1038,19 @@ func testWireReport(
 		return true
 	})
 	for _, name := range slices.Sorted(maps.Keys(fences.messages)) {
+		fence := fences.messages[name]
 		switch {
+		case fence.pendingTrack != "":
+			// A pending core name must stay absent in every file, including compute's report-only files.
+			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
+			if _, err := files.FindDescriptorByName(fullName); err == nil {
+				report(false, "%s is declared while its owner decision 821 entry is pending (%s)", fullName, fence.pendingTrack)
+			}
 		case declared[name]:
-		case fences.messages[name].compute:
+		case fence.compute:
 			unbuilt = append(unbuilt, "message "+name)
 		default:
-			report(fences.messages[name].computeWire, "message %s is written and no file declares it", name)
+			report(fence.computeWire, "message %s is written and no file declares it", name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(fences.enums)) {
@@ -1043,13 +1067,14 @@ func testWireReport(
 }
 
 // §4.9, and the rule that numbers stay as written. What DESIGN-COMPUTE.md writes and no file declares yet is listed,
-// never a mismatch, until its task lands (CARCH-M11-04). During the draft, what differs of compute's wire, from
-// DESIGN-COMPUTE.md's fences or design_unfenced_test.go's compute entries, and what reading those fences found, is
-// reported with t.Log and a summary rather than failed (S-GOV-8, QD-1677): compute-amendments-fold (QD-1483) is the one
-// reconciliation, and it turns testComputeFencesReportOnly off. DESIGN.md's and RECORD.md's own fences fail throughout.
+// never a mismatch, until its task lands (CARCH-M11-04). What differs of compute's wire, from DESIGN-COMPUTE.md's
+// fences or design_unfenced_test.go's compute entries, and what reading those fences finds, fails too since
+// compute-amendments-fold (QD-1483, QD-1834) turned testComputeFencesReportOnly off; during the draft it was reported
+// with t.Log and a summary (S-GOV-8, QD-1677). DESIGN.md's and RECORD.md's own fences fail throughout.
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
+	t.Log("owner decision 821: SessionProof, newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
 	testReportWireFindings(
 		t, differences, slices.Concat(fences.computeFindings, computeDifferences), unbuilt, testComputeFencesReportOnly,
 	)
@@ -1231,6 +1256,43 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			want: "DirectoryCard.seq is optional",
 			mutate: func(fileProtos testFileProtos) {
 				optional(testPlantedMessage(t, fileProtos, "protocol/directory.proto", "DirectoryCard"), "seq")
+			},
+		},
+		{
+			name: "renumbering the current field despite a planned owner decision 821 rename",
+			want: "SidecarRow.identity_key_sha256 is 115, and its fence writes 16",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/bridge/auth.proto", "SidecarRow")
+				testPlantedField(t, message, "identity_key_sha256").Number = proto.Int32(115)
+			},
+		},
+		{
+			name: "declaring a planned owner decision 821 field with its exception still listed",
+			want: "Hello.session_proof is declared and not written",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "Hello")
+				message.Field = append(message.Field, testNewField("session_proof", 8, bytesKind))
+			},
+		},
+		{
+			name: "declaring the pending owner decision 821 message in a compute file",
+			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/compute.proto"]
+				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("SessionProof")})
+			},
+		},
+		{
+			name: "declaring an enum with the pending owner decision 821 name in a compute file",
+			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/compute.proto"]
+				file.EnumType = append(file.EnumType, &descriptorpb.EnumDescriptorProto{
+					Name: proto.String("SessionProof"),
+					Value: []*descriptorpb.EnumValueDescriptorProto{
+						{Name: proto.String("SESSION_PROOF_TEST_UNSPECIFIED"), Number: proto.Int32(0)},
+					},
+				})
 			},
 		},
 		{

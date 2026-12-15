@@ -19,10 +19,10 @@ func TestTaintAncestorRunsTaintsHarnessRuns(t *testing.T) {
 	table.add(30, 20, 300, "bash")
 	table.add(40, 30, 400, "ur")
 	ctx := context.Background()
-	underClaude := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 200}
+	underClaude := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}
 	underCodex := &RunFile{RunId: NewId(), Harness: "codex", ProcessId: 21, ProcessStartMillis: 210}
 	// a run of an earlier process that held pid 20
-	reused := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 50}
+	reused := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 50}
 	for _, run := range []*RunFile{underClaude, underCodex, reused} {
 		if err := runs.Create(ctx, run); err != nil {
 			t.Fatal(err)
@@ -60,7 +60,7 @@ func TestRunStoreBinderReads(t *testing.T) {
 	if runs.TaintRecorded(unknown) || !runs.Tainted(unknown) {
 		t.Error("an unknown run's recorded taint, or its read taint")
 	}
-	run := &RunFile{RunId: NewId(), Harness: "claude-code", SessionIds: []string{"s1"}, ProcessId: 20, ProcessStartMillis: 200}
+	run := &RunFile{RunId: NewId(), Harness: "claude", SessionIds: []string{"s1"}, ProcessId: 20, ProcessStartMillis: 200}
 	if err := runs.Create(ctx, run); err != nil {
 		t.Fatal(err)
 	}

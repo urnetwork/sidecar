@@ -26,7 +26,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
 	"slices"
@@ -401,7 +400,7 @@ func (self *AdmissionNet) PresenceKeyRegister(device *AdmissionDevice, key *Fixt
 	return self.marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_KEY_REGISTER, body)),
+		Signature: SigningKeyOf(device.Key).Sign(purpose, bridge.SignedType_SIGNED_KEY_REGISTER, body),
 		Type:      uint32(bridge.SignedType_SIGNED_KEY_REGISTER),
 	})
 }

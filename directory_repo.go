@@ -73,6 +73,9 @@ var (
 // names it to every admitted sidecar outside the directory.
 const DirectoryRepoLabelWarning = "a config label may still name this repo to every admitted sidecar"
 
+// The display label for the general repo with the verified Team inbox marker (§20.4, QD-1352).
+const agentsTeamInboxLabel = "agents-team"
+
 // A repo's item as a repo admin writes it (§16.11's Repos block).
 type DirectoryRepoAnnounceArgs struct {
 	RepoId Id
@@ -91,6 +94,8 @@ type DirectoryRepoAnnounceArgs struct {
 	Private bool
 	// A person confirmed the act on /dev/tty or in an app's UI (§5.8): the entry's source is approver, else observed.
 	Confirmed bool
+	// An automatic placement or resume keeps the person's existing private Team inbox marker.
+	preserveTeamPrivacy bool
 }
 
 // What one repo item write appended.
@@ -262,10 +267,11 @@ func (self *DirectoryClient) AnnounceNewRepo(ctx context.Context, created *EvsRe
 		return nil, nil
 	}
 	args := &DirectoryRepoAnnounceArgs{
-		RepoId:      created.RepoId,
-		DisplayName: created.DisplayName,
-		Private:     created.Private,
-		Confirmed:   created.Confirmed,
+		RepoId:              created.RepoId,
+		DisplayName:         created.DisplayName,
+		Private:             created.Private,
+		Confirmed:           created.Confirmed,
+		preserveTeamPrivacy: true,
 	}
 	if created.GroupInbox {
 		// a group's members are mailcfg's: requests closed and no roles, which a RepoGrant would widen
@@ -299,6 +305,28 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 	if err := self.holdsRepoRight(auth, args.RepoId); err != nil {
 		return nil, err
 	}
+	if repo.TeamInbox && !args.Private {
+		// The extension's fold only sees entries and may miss a private marker carried by a repo file.
+		if directoryFoldFiles == nil {
+			return nil, ErrDirectoryReadOnly
+		}
+		viewAuth := self.auth()
+		if _, ok := viewAuth.Directory(); !ok {
+			return nil, ErrDirectoryNone
+		}
+		self.ViewSync()
+		key := DirectoryItemKey{Kind: DirectoryAnnouncementKindRepo, AnnouncementId: DirectoryRepoAnnouncementId(repo.RepoId)}
+		for _, held := range self.currentFold().View(viewAuth, self.clock.Now().UnixMilli()) {
+			item := held.Announcement
+			if held.Key != key || !teamInboxAnnouncementFor(repo, item) {
+				continue
+			}
+			if teamInboxAnnouncementMatches(repo, item) || (args.preserveTeamPrivacy && item.GetWhere().GetPrivate()) {
+				return &DirectoryRepoWrite{Item: item}, nil
+			}
+			break
+		}
+	}
 	item, err := self.repoItemFor(auth, repo, args)
 	if err != nil {
 		return nil, err
@@ -312,6 +340,19 @@ func (self *DirectoryClient) AnnounceRepo(ctx context.Context, args *DirectoryRe
 		write.Warnings = append(write.Warnings, DirectoryRepoLabelWarning)
 	}
 	return write, nil
+}
+
+// An accepted announcement can satisfy a resumed Team inbox provision if it names this live dedicated repo and
+// carries the fixed label and request policy.
+func teamInboxAnnouncementMatches(repo *DirectoryRepo, item *protocol.Announcement) bool {
+	return teamInboxAnnouncementFor(repo, item) && !item.GetWhere().GetPrivate() && item.GetWhat().GetTitle() == agentsTeamInboxLabel &&
+		item.GetWhat().GetRequests() == uint32(DirectoryRequestsClosed) && len(item.GetWhat().GetRoles()) == 0
+}
+
+// The signed repo row and announcement must identify the same dedicated inbox, including for a private marker.
+func teamInboxAnnouncementFor(repo *DirectoryRepo, item *protocol.Announcement) bool {
+	return repo.TeamInbox && repo.Live && item.GetKind() == uint32(DirectoryAnnouncementKindRepo) &&
+		recordIdOf(item.GetWhere().GetRepoId()) == repo.RepoId && protocol.RepoKind(item.GetWhat().GetRepoKind()) == repo.Kind
 }
 
 // Whether this device holds D-MCP-35's right on repoId now, as a reader would judge what it is about to write.
@@ -338,7 +379,9 @@ func (self *DirectoryClient) repoItemFor(auth DirectoryAuthView, repo *Directory
 	version, startedMillis := self.repoVersionAbove(auth, repo.RepoId, nowMillis)
 	ownerBound := aclRepoKindOwnerBound(repo.Kind)
 	requests := args.Requests
-	if requests == 0 {
+	if repo.TeamInbox {
+		requests = DirectoryRequestsClosed
+	} else if requests == 0 {
 		requests = DirectoryRequestsOpen
 		if ownerBound {
 			requests = DirectoryRequestsClosed
@@ -363,7 +406,9 @@ func (self *DirectoryClient) repoItemFor(auth DirectoryAuthView, repo *Directory
 		item.Where.Private = true
 	} else {
 		roles := args.Roles
-		if roles == nil {
+		if repo.TeamInbox {
+			roles = nil
+		} else if roles == nil {
 			roles = []protocol.RepoGrantRole{protocol.RepoGrantRole_REPO_GRANT_ROLE_READER}
 			if !ownerBound {
 				roles = append(roles, protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
@@ -372,9 +417,13 @@ func (self *DirectoryClient) repoItemFor(auth DirectoryAuthView, repo *Directory
 		for _, role := range roles {
 			item.What.Roles = append(item.What.Roles, uint32(role))
 		}
-		item.What.Title = args.DisplayName
-		item.What.Description = args.Description
-		item.What.Topics = slices.Clone(args.Topics)
+		if repo.TeamInbox {
+			item.What.Title = agentsTeamInboxLabel
+		} else {
+			item.What.Title = args.DisplayName
+			item.What.Description = args.Description
+			item.What.Topics = slices.Clone(args.Topics)
+		}
 		if _, err := DirectoryRedact(self.redactorNow(), item); err != nil {
 			return nil, err
 		}
@@ -497,6 +546,10 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 	}()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
 	for _, repo := range auth.Repos() {
+		// Only a fold that reads repo files can tell whether Team inbox upkeep would replace a private marker.
+		if repo.TeamInbox && directoryFoldFiles == nil {
+			continue
+		}
 		if !repo.Live || directoryRepoFileIgnored(repo.Kind) || self.holdsRepoRight(auth, repo.RepoId) != nil {
 			continue
 		}
@@ -505,6 +558,9 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		args := (*DirectoryRepoAnnounceArgs)(nil)
 		if winner := judge.repoWinner(versions); winner != nil {
 			switch {
+			case repo.TeamInbox && !winner.item.GetWhere().GetPrivate() && !teamInboxAnnouncementMatches(repo, winner.item):
+				// Repair a preexisting ordinary-repo announcement under the dedicated Team marker's defaults.
+				args = &DirectoryRepoAnnounceArgs{}
 			case winner.writerId != self.sidecarId && auth.Masked(winner.writerId):
 				// the standing version's signer was revoked, reaped or its member removed: the same item, re-signed
 				args = directoryRepoArgsOf(winner.item, true)

@@ -385,7 +385,9 @@ func newHarnessTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[
 	if args == nil {
 		args = &HarnessArgs{}
 	}
-	args.Router = router
+	if args.Router == nil {
+		args.Router = router
+	}
 	args.Journal = world.journal
 	args.Skill = world.skill
 	args.Runs = runs
@@ -516,8 +518,8 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 	events := log.until(t, HarnessEventAgentSettled)
 	want := []string{
 		"agent_start", "turn_start", "message_start", "message_end",
-		"message_start", "update:toolcall_start", "update:toolcall_delta", "update:toolcall_end", "usage", "message_end",
-		"tool_execution_start", "tool_execution_end", "message_start", "message_end", "turn_end",
+		"message_start", "update:toolcall_start", "update:toolcall_delta", "update:toolcall_end", "message_end",
+		"tool_execution_start", "tool_execution_end", "message_start", "message_end", "usage", "turn_end",
 		"turn_start", "message_start", "update:text_start", "update:text_delta", "usage", "update:text_end", "message_end",
 		"turn_end", "agent_end", "agent_settled",
 	}

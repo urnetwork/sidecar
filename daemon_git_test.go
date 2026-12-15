@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// §5.8's git mode: a hello naming any service but git-upload-pack or git-receive-pack is refused; <net> resolves by
-// label or alias among the hosted networks; the raw bytes go to the git service and never to a control method.
+// In §5.8's git mode, hello allows git-upload-pack or git-receive-pack. The daemon resolves <net> by label, alias or
+// canonical id, and passes the raw stream to the selected network's git service.
 
 // A git service that keeps what each session sent, until the client closes.
 type testGitService struct {
@@ -142,19 +142,103 @@ func readGitPktLine(t *testing.T, client *DaemonClient) string {
 	return string(line.Payload)
 }
 
-// A <net> that is not a hosted network's label or alias, a legacy name included, and a daemon with no git service
-// each answer git's ERR line, naming nothing the caller sent, and reach no service.
+// A canonical id for an unlabeled network reaches its service. A compact hex alias still selects its own network,
+// and a canonical id that is also another hosted network's alias is ambiguous.
+func TestGitSessionResolvesHostedNetworkSelectors(t *testing.T) {
+	labeledNetworkId := testConfigId("labeled git network")
+	unlabeledNetworkId := testConfigId("unlabeled git network")
+	conflictingNetworkId := testConfigId("conflicting git network")
+	unhostedNetworkId := testConfigId("unhosted git network")
+	compactAlias := strings.ReplaceAll(unlabeledNetworkId.String(), "-", "")
+	conflictingAlias := conflictingNetworkId.String()
+	labelTable, _ := testNetworkLabelTable(t, NetworkLabelRow{
+		Root:            testLabelRoot,
+		NetworkId:       labeledNetworkId,
+		Label:           "k7q2m9",
+		Alias:           compactAlias,
+		RetiringAliases: []string{labeledNetworkId.String(), conflictingAlias, unhostedNetworkId.String()},
+	})
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Labels = labelTable
+		settings.LabelRoot = testLabelRoot
+	})
+	for _, networkId := range []Id{labeledNetworkId, unlabeledNetworkId, conflictingNetworkId} {
+		if err := started.daemon.AddSidecar(networkId, &Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions := make(chan *DaemonGitSession, 1)
+	serve := func(ctx context.Context, session *DaemonGitSession) error {
+		sessions <- session
+		return nil
+	}
+	if err := started.daemon.RegisterMode(DaemonModeGit, NewDaemonGitMode(started.daemon, serve)); err != nil {
+		t.Fatal(err)
+	}
+
+	unknown := &DaemonNetworkError{Reason: "unknown", Networks: started.daemon.hostedNetworkNames()}
+	for _, selector := range []struct {
+		network   string
+		networkId Id
+		refusal   string
+	}{
+		{network: unlabeledNetworkId.String(), networkId: unlabeledNetworkId},
+		{network: "k7q2m9", networkId: labeledNetworkId},
+		{network: compactAlias, networkId: labeledNetworkId},
+		{network: labeledNetworkId.String(), networkId: labeledNetworkId},
+		{network: conflictingAlias + "." + testLabelRoot, networkId: labeledNetworkId},
+		{network: strings.ToUpper(conflictingAlias), networkId: labeledNetworkId},
+		{network: conflictingAlias, refusal: "ERR ur: that network name is ambiguous\n"},
+		{network: unhostedNetworkId.String(), refusal: "ERR ur: " + unknown.Error() + "\n"},
+	} {
+		url := "ur://" + selector.network + "/notes"
+		repo, err := EvsGitRemoteRepo(url)
+		if err != nil {
+			t.Fatalf("%s: %v", url, err)
+		}
+		client, err := dialGitSession(t, started, repo, daemonGitUploadPack)
+		if err != nil {
+			t.Fatalf("%s: %v", url, err)
+		}
+		// Closing the stream follows the service return or the written refusal.
+		answer, err := io.ReadAll(client.Stream())
+		client.Close()
+		if err != nil {
+			t.Fatalf("%s: reading the git session: %v", url, err)
+		}
+		var session *DaemonGitSession
+		select {
+		case session = <-sessions:
+		default:
+		}
+		if selector.refusal != "" {
+			want := EvsPktLine{Kind: EvsPktLineData, Payload: []byte(selector.refusal)}
+			encoded, err := want.Encode()
+			if err != nil || string(answer) != string(encoded) || session != nil {
+				t.Errorf("%s: response %q, service session %+v, want %q and no session", url, answer, session, encoded)
+			}
+			continue
+		}
+		wantSidecar, _ := started.daemon.SidecarForNetwork(selector.networkId)
+		if len(answer) != 0 || session == nil || session.NetworkId != selector.networkId || session.Sidecar != wantSidecar || session.Repo != "notes" {
+			t.Errorf("%s: response %q, service session %+v, want network %s and repo notes", url, answer, session, selector.networkId)
+		}
+	}
+}
+
+// Unknown names, unhosted ids and legacy names get the same refusal. A daemon without a git service also refuses.
 func TestGitSessionRefusals(t *testing.T) {
 	service := newTestGitService()
 	started, _, _ := startGitTestDaemon(t, service.serve)
-	for _, repo := range []string{"acme/repo", "zz9zz9/repo", "synthetic-canary/repo"} {
+	unhostedNetworkId := testConfigId("unhosted git network")
+	for _, repo := range []string{"acme/repo", "zz9zz9/repo", "synthetic-canary/repo", unhostedNetworkId.String() + "/repo"} {
 		client, err := dialGitSession(t, started, repo, daemonGitUploadPack)
 		if err != nil {
 			t.Fatal(err)
 		}
 		line := readGitPktLine(t, client)
 		client.Close()
-		if !strings.HasPrefix(line, "ERR ur: ") || strings.Contains(line, "canary") || strings.Contains(line, "acme") {
+		if line != "ERR ur: no network of this client goes by that name: one of k7q2m9\n" {
 			t.Errorf("%s: %q", repo, line)
 		}
 	}

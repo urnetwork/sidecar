@@ -157,6 +157,8 @@ type fakeQuotaNetwork struct {
 	unbilledByteCount int64
 	storageRefusal    *sidecar.QuotaRefusal
 	spentRefusal      *sidecar.QuotaRefusal
+	// a downgrade's grace (§20.7): Limits carries its kind and end, OverLimit lists it whatever the switch says
+	grace *sidecar.QuotaGrace
 }
 
 // See the file header.
@@ -292,6 +294,24 @@ func (self *FakeQuota) SetStorageRefusal(networkId connect.Id, refusal *sidecar.
 	self.networkWithLock(networkId).storageRefusal = refusal
 }
 
+// Puts a network in a downgrade's grace, or takes it out by nil (§20.7; owner decision 816): Limits answers its kind
+// and end, and OverLimit lists it in GraceNetworks whatever enforce_sidecar_limits says, as api's list does.
+func (self *FakeQuota) SetGrace(networkId connect.Id, grace *sidecar.QuotaGrace) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkWithLock(networkId).grace = cloneQuotaGrace(grace)
+}
+
+func cloneQuotaGrace(grace *sidecar.QuotaGrace) *sidecar.QuotaGrace {
+	if grace == nil {
+		return nil
+	}
+	copied := *grace
+	copied.Refusal = cloneQuotaRefusal(grace.Refusal)
+	copied.MailRefusal = cloneQuotaRefusal(grace.MailRefusal)
+	return &copied
+}
+
 // Marks a network spent: OverLimit carries the refusal until it is cleared by nil, or a lease draws.
 func (self *FakeQuota) SetSpentRefusal(networkId connect.Id, refusal *sidecar.QuotaRefusal) {
 	self.stateLock.Lock()
@@ -384,6 +404,15 @@ func (self *FakeQuota) Limits(ctx context.Context, networkId connect.Id) (*sidec
 		defer self.stateLock.Unlock()
 		network := self.networkWithLock(networkId)
 		limits = &sidecar.QuotaLimits{Tier: network.limits.Tier, Limits: maps.Clone(network.limits.Limits), Enforced: self.enforced}
+		if grace := network.grace; grace != nil {
+			// a kind not known yet reads as a lapse (QD-1549)
+			limits.GraceKind = grace.Kind
+			if limits.GraceKind == "" {
+				limits.GraceKind = sidecar.QuotaGraceKindLapse
+			}
+			end := grace.EndTime
+			limits.GraceEndTime = &end
+		}
 		return nil
 	})
 	if err != nil {
@@ -539,8 +568,10 @@ type fakeQuotaLeaseEntry struct {
 	draws           []*fakeQuotaDraw
 	drawnByteCount  int64
 	carvedByteCount int64
-	handleCount     int
-	closed          bool
+	// Bytes admitted for writes whose outcome is still pending.
+	writeReservedByteCount int64
+	handleCount            int
+	closed                 bool
 	// what was spent when the last handle closed: the bytes still owed a carve
 	closedSpentByteCount int64
 	// closed, and the settle that gives the unused rest back has not applied: the rest stays reserved while
@@ -558,9 +589,9 @@ func (self *fakeQuotaLeaseEntry) reservedEndWithLock() int64 {
 
 func (self *fakeQuotaLeaseEntry) spentWithLock() int64 {
 	if self.closed {
-		return self.closedSpentByteCount
+		return self.closedSpentByteCount - self.writeReservedByteCount
 	}
-	return self.drawnByteCount - self.available.Load()
+	return self.drawnByteCount - self.available.Load() - self.writeReservedByteCount
 }
 
 // Keeps the lease's live reservations from lapsing, as a real lease extends its tokens.
@@ -873,6 +904,7 @@ func (self *FakeQuota) OverLimit(ctx context.Context) (*sidecar.QuotaOverLimit, 
 	overLimit := &sidecar.QuotaOverLimit{
 		StorageNetworkIdRefusals: map[connect.Id]*sidecar.QuotaRefusal{},
 		SpentNetworkIdRefusals:   map[connect.Id]*sidecar.QuotaRefusal{},
+		GraceNetworks:            map[connect.Id]*sidecar.QuotaGrace{},
 	}
 	err := hostCall(ctx, self.faults, "quota.OverLimit", func() error {
 		self.stateLock.Lock()
@@ -884,6 +916,10 @@ func (self *FakeQuota) OverLimit(ctx context.Context) (*sidecar.QuotaOverLimit, 
 			}
 			if network.spentRefusal != nil {
 				overLimit.SpentNetworkIdRefusals[networkId] = cloneQuotaRefusal(network.spentRefusal)
+			}
+			// a grace's hosted store is read-only whatever the switch says (§20.7)
+			if network.grace != nil {
+				overLimit.GraceNetworks[networkId] = cloneQuotaGrace(network.grace)
 			}
 		}
 		return nil
@@ -928,6 +964,63 @@ func (self *fakeQuotaLease) Spend(byteCount int64) bool {
 		entry.renew()
 	}
 	return true
+}
+
+// Admits a write from local capacity, with the fake's renewal performed inline.
+func (self *fakeQuotaLease) ReserveWrite(byteCount int64) bool {
+	entry := self.entry
+	quota := entry.quota
+	quota.stateLock.Lock()
+	defer quota.stateLock.Unlock()
+	if byteCount <= 0 || self.closed.Load() || entry.closed {
+		return false
+	}
+	now := quota.clock.Now()
+	for {
+		available := entry.available.Load()
+		if available < byteCount {
+			if quota.redisFailing {
+				return false
+			}
+			if 0 < quota.drawWithLock(entry, now) {
+				entry.rollWithLock(now)
+				continue
+			}
+			if entry.writeReservedByteCount == 0 {
+				quota.networkWithLock(entry.networkId).spentRefusal = fakeQuotaSpentRefusal(entry.meter)
+			}
+			return false
+		}
+		if entry.available.CompareAndSwap(available, available-byteCount) {
+			break
+		}
+	}
+	entry.writeReservedByteCount += byteCount
+	renewAt := (1 - quota.settings.LeaseRenewFraction) * float64(entry.drawByteCount)
+	if !quota.redisFailing && float64(entry.available.Load()) <= renewAt {
+		quota.drawWithLock(entry, now)
+		entry.rollWithLock(now)
+	}
+	return true
+}
+
+// Makes only carried bytes available to accounting and gives back the rest even after Close.
+func (self *fakeQuotaLease) CompleteWrite(reservedByteCount int64, carriedByteCount int64) {
+	entry := self.entry
+	quota := entry.quota
+	quota.stateLock.Lock()
+	defer quota.stateLock.Unlock()
+	if carriedByteCount < 0 || reservedByteCount < carriedByteCount || entry.writeReservedByteCount < reservedByteCount {
+		panic("invalid quota write completion")
+	}
+	entry.writeReservedByteCount -= reservedByteCount
+	unusedByteCount := reservedByteCount - carriedByteCount
+	if entry.closed {
+		entry.closedSpentByteCount -= unusedByteCount
+		quota.forgetSettledLeasesWithLock(quota.clock.Now())
+	} else {
+		entry.available.Add(unusedByteCount)
+	}
 }
 
 // Reserves one more draw, unless the lease closed or Redis fails.

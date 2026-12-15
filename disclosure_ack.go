@@ -13,6 +13,8 @@
 //	          person was shown, else disclosure_changed with nothing written. Never through MCP (its guard refuses the
 //	          vault's harness/), a Harness tool, a run, an RPC ui_response or a server; and no acknowledgment state
 //	          leaves the device but sealed in the vault, so the broker checks none (Q-CTRUST-2)
+//	shown     apps can name the version, revision and locale of the exact text they showed. The write rechecks those
+//	          fields against the newest verified policy on each attempt
 //	locale    an acknowledgment is of a version, so it covers that version in every locale
 //	await     Await returns once the key holds the version, made here or synced from another of the member's devices;
 //	          only the key's value ends it: this device's own act and a change of the vault wake it to read again, and
@@ -226,13 +228,17 @@ func (self *ComputeDisclosureAcks) Ack(ctx context.Context, args *ComputeDisclos
 	if args.Version != disclosure.Version() {
 		return ErrDisclosureChanged
 	}
+	return self.record(ctx, args, computeDisclosureAckChange(disclosure.Id.String(), args.Version))
+}
+
+// Writes the checked acknowledgment through the vault's approval-capable config writer and wakes its waiters.
+func (self *ComputeDisclosureAcks) record(ctx context.Context, args *ComputeDisclosureAckArgs, change MemberHarnessConfigChange) error {
 	store, err := self.store()
 	if err != nil {
 		return err
 	}
 	testHookBarrier("disclosure.ack.write.before", args.Id)
-	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor},
-		computeDisclosureAckChange(disclosure.Id.String(), args.Version))
+	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor}, change)
 	if errors.Is(err, ErrHarnessConfigRefused) {
 		return fmt.Errorf("%w: %w", ErrDisclosureAckRefused, err)
 	}
@@ -242,6 +248,80 @@ func (self *ComputeDisclosureAcks) Ack(ctx context.Context, args *ComputeDisclos
 	testHookBarrier("disclosure.ack.write.after", args.Id)
 	self.Notify()
 	return nil
+}
+
+// The exact text the person saw, using the locale of the disclosure view.
+type ComputeDisclosureShown struct {
+	Id       string
+	Version  uint32
+	Revision uint32
+	Locale   string
+}
+
+// Returns the current verified snapshot if it carries the exact version, revision and locale shown.
+func (self *ComputeDisclosureRegistry) checkShown(shown ComputeDisclosureShown) (*computeDisclosureSnapshot, error) {
+	snapshot, err := self.current()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDisclosureChanged, err)
+	}
+	disclosure, err := snapshot.disclosure(shown.Id)
+	if err != nil || disclosure.Version() != shown.Version || disclosure.Revision() != shown.Revision {
+		return nil, ErrDisclosureChanged
+	}
+	if !slices.ContainsFunc(disclosure.texts, func(text *ComputePolicyDisclosureText) bool {
+		return text.Locale == shown.Locale
+	}) {
+		return nil, ErrDisclosureChanged
+	}
+	return snapshot, nil
+}
+
+// Records the person's confirmed acknowledgment after checking the exact text that was shown.
+func (self *Sidecar) AckComputeDisclosureShown(ctx context.Context, shown ComputeDisclosureShown, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrDisclosureAckRefused
+	}
+	component, err := self.computeDisclosures()
+	if err != nil {
+		return err
+	}
+	if _, err := component.registry.checkShown(shown); err != nil {
+		return err
+	}
+	change := computeDisclosureAckChange(shown.Id, shown.Version)
+	args := &ComputeDisclosureAckArgs{Id: shown.Id, Version: shown.Version, Origin: origin}
+	return component.acks.record(ctx, args, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		if _, err := component.registry.checkShown(shown); err != nil {
+			return nil, err
+		}
+		return change(read)
+	})
+}
+
+// Records that the person opened the exact text described by shown.
+func (self *Sidecar) OpenedComputeDisclosureShown(ctx context.Context, shown ComputeDisclosureShown, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrDisclosureAckRefused
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	component, err := self.computeDisclosures()
+	if err != nil {
+		return err
+	}
+	marks := component.marks
+	marks.fileLock.Lock()
+	defer marks.fileLock.Unlock()
+	snapshot, err := component.registry.checkShown(shown)
+	if err != nil {
+		return err
+	}
+	keepIds := make([]string, 0, len(snapshot.disclosures))
+	for _, disclosure := range snapshot.disclosures {
+		keepIds = append(keepIds, disclosure.Id.String())
+	}
+	return marks.openedWithLock(shown.Id, shown.Version, keepIds)
 }
 
 // Tells every Await the key may have changed, so each reads it again: this device's own act, or a change of the
@@ -411,6 +491,11 @@ func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, ac
 func (self *computeDisclosureMarks) opened(id string, version uint32, keepIds []string) error {
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
+	return self.openedWithLock(id, version, keepIds)
+}
+
+// Writes the opened mark while the caller holds the marks file lock.
+func (self *computeDisclosureMarks) openedWithLock(id string, version uint32, keepIds []string) error {
 	file, store, err := self.readWithLock()
 	if err != nil {
 		return err

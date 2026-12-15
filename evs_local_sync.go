@@ -267,7 +267,7 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 		if evsOidEqual(ref.AppliedTip, ref.Tip) {
 			continue
 		}
-		if err := self.settle(ctx, ref.RefId); err != nil {
+		if err := self.settle(ctx, ref.RefId); err != nil && !errors.Is(err, errEvsQueueStoreChanged) {
 			return err
 		}
 	}
@@ -276,6 +276,7 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 
 // Settles one ref under its L_r, then queues a conflict branch it made.
 func (self *EvsGitSyncEngine) settle(ctx context.Context, refId Id) error {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	release, err := self.mount.locks.LockApply(ctx, refId)
 	if err != nil {
 		return err
@@ -347,6 +348,10 @@ func (self *EvsGitSyncEngine) Replay(ctx context.Context, refId Id) error {
 // head is read at the pin as it stands then, its read in flight until it is pinned with the walk's chains from that
 // pin, or from the mount's own state above it (evsWalkTrail).
 func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo uint64, replaying map[Id]bool) (*EvsGitRef, error) {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	if err := self.checkJournalSource(ctx, refId); err != nil {
+		return nil, err
+	}
 	ref, err := self.loadRef(ctx, refId)
 	if err != nil {
 		return nil, err
@@ -452,6 +457,9 @@ func (self *EvsGitSyncEngine) reachedHead(ctx context.Context, ref *EvsGitRef, h
 		return err
 	}
 	defer release()
+	if err := self.checkJournalSource(ctx, ref.RefId); err != nil {
+		return err
+	}
 	stored, err := self.state.gitRef(ref.RefId)
 	if err != nil {
 		return err
@@ -482,6 +490,9 @@ func (self *EvsGitSyncEngine) writeRef(ctx context.Context, ref *EvsGitRef) erro
 		return err
 	}
 	defer release()
+	if err := self.checkJournalSource(ctx, ref.RefId); err != nil {
+		return err
+	}
 	return self.state.writeGitRef(ref)
 }
 
@@ -1474,6 +1485,9 @@ func (self *evsGitReplayRun) flush(ctx context.Context) error {
 	}
 	settled, err := func() (*evsGitSettled, error) {
 		defer release()
+		if err := engine.checkJournalSource(ctx, ref.RefId); err != nil {
+			return nil, err
+		}
 		state := engine.state
 		if 0 < len(self.tips) {
 			if err := state.appendTips(ref.RefId, self.tips); err != nil {

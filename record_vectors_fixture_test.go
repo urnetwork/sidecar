@@ -67,11 +67,11 @@ func testRecordFreezeDraws(index int) []byte {
 func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 	t.Helper()
 	fixture := &testRecordFreezeFixture{
-		seed:         bytes.Repeat([]byte{0x99}, ed25519.SeedSize),
+		seed:         bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount),
 		writer:       Id(bytes.Repeat([]byte{0x33}, 16)),
 		logId:        Id(bytes.Repeat([]byte{0x44}, 16)),
 		slotId:       Id(bytes.Repeat([]byte{0x09}, 16)),
-		approverSeed: bytes.Repeat([]byte{0x99}, ed25519.SeedSize),
+		approverSeed: bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount),
 	}
 	runId := bytes.Repeat([]byte{0x77}, 16)
 	hash := func(value byte) []byte { return bytes.Repeat([]byte{value}, 32) }
@@ -89,7 +89,7 @@ func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 	cancel := testRecordStored(t, &bridge.Signed{
 		Body:      cancelBody,
 		SignerId:  fixture.writer.Bytes(),
-		Signature: ed25519.Sign(ed25519.NewKeyFromSeed(fixture.seed), bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody)),
+		Signature: testRecordSigningKey(ed25519.NewKeyFromSeed(fixture.seed)).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancelBody),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
 	})
 
@@ -103,7 +103,7 @@ func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 		{kind: RecordKindCheck, source: RecordSourceAgent, agent: true, body: &protocol.CoordinationBody{Text: "the retry tests pass", Result: 1}},
 		{kind: RecordKindNote, source: RecordSourceAgent, agent: true, body: &protocol.CoordinationBody{Text: "synthetic note"}},
 		{kind: RecordKindContext, source: RecordSourceHook, agent: true, body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", HarnessVersion: "2.1.0", AgentLabel: "limiter-fix", SessionIds: []string{"session-0001"},
+			Stage: 1, Harness: "claude", HarnessVersion: "2.1.0", AgentLabel: "limiter-fix", SessionIds: []string{"session-0001"},
 			Model: "sonnet", PermissionMode: "default", Project: "github.com/example/limiter", Branch: "fix/retry",
 			Title: "Fix the limiter's retry path", ConfigSha256: hash(0x21)}},
 		{kind: RecordKindChange, source: RecordSourceObserved, agent: true, body: &protocol.ChangeBody{
@@ -125,13 +125,13 @@ func testRecordFreezeBuild(t *testing.T) *testRecordFreezeFixture {
 		{kind: RecordKindKey, source: RecordSourceObserved, body: &protocol.KeyBody{
 			Event: 1, GroupId: id(0x29), Generation: 3, AuthPosition: 413, StatementSha256: hash(0x2a)}},
 		{kind: RecordKindCoverage, source: RecordSourceObserved, agent: true, body: &protocol.Coverage{
-			RunId: runId, Harness: "claude-code", Version: "0.0.0-test", Sources: []string{RecordCoverageSourceHooks},
+			RunId: runId, Harness: "claude", Version: "0.0.0-test", Sources: []string{RecordCoverageSourceHooks},
 			Gaps: []string{RecordCoverageGapTruncation + ":2"}, FirstSeq: 1, LastSeq: 17}},
 		{kind: RecordKindRead, source: RecordSourceObserved, body: &protocol.ReadBody{ObjectIds: [][]byte{id(0x2b), hash(0x2c)}, Purpose: 1}},
 		{kind: RecordKindErasure, source: RecordSourceObserved, body: &protocol.ErasureBody{ErasureId: id(0x2d), EntryIds: [][]byte{id(0x2e)}, Reason: 1}},
 		{kind: RecordKindInventory, source: RecordSourceObserved, body: &protocol.InventoryBody{
 			SponsorMemberId: id(0x66), Day: 20398, CredentialRef: id(0x2f),
-			Agents: []*protocol.InventoryAgent{{AgentId: id(0x88), AgentLabel: "limiter-fix", AgentSource: 1, Harnesses: []string{"claude-code/2.1.0"},
+			Agents: []*protocol.InventoryAgent{{AgentId: id(0x88), AgentLabel: "limiter-fix", AgentSource: 1, Harnesses: []string{"claude/2.1.0"},
 				Models: []string{"sonnet"}, Projects: []string{"github.com/example/limiter"}, Runs: 1, FirstSeenMillis: 1762387200000, LastSeenMillis: 1762387260000}}}},
 		{kind: RecordKindTranscript, source: RecordSourceHook, agent: true, body: &protocol.TranscriptBody{
 			FirstLine: 1, LineCount: 1, Lines: []byte("{\"type\":\"user\",\"text\":\"synthetic\"}\n")}},
@@ -163,7 +163,8 @@ func testRecordFreezeCompute(t *testing.T) *testRecordFreezeVectors {
 			"writer's chain in one log, each drawing its entry_id, key, salt and nonce from random, in that order, and " +
 			"pushed in one slot at key_index 0 up; each entry's slot row is key || salt; deposit_batch is the first two " +
 			"entries as a depositor sends them; decision is the approval_decision entry's body, a Signed by the approver's " +
-			"key; actions are one of each kind the builder makes. Ed25519 signs deterministically, so the bytes follow " +
+			"key; actions are one of each kind the builder makes. The identity key is the seed's double key, which a test " +
+			"signs deterministically, both halves, so the bytes follow " +
 			"from the inputs, and every leg must compute them. go test -run TestRecordFreezeVectorsSealAgainToTheFile " +
 			"-update-record-freeze-vectors rewrites this file.",
 		IdentitySeed:          hex.EncodeToString(fixture.seed),

@@ -301,13 +301,13 @@ func (self *tlsEdgeConnection) serve() string {
 	}
 	self.lease = lease
 	defer service.leases.Release(lease)
-	if !service.leases.Spend(lease, len(hello.RawBytes)) {
+	helloByteCount := len(hello.RawBytes)
+	if !service.leases.Reserve(lease, helloByteCount) {
 		stream.Reset(protocol.StreamResetCode_RST_QUOTA)
 		self.alert(TlsAlertInternalError)
 		return tlsConnectionResultQuota
 	}
-	self.byteCount.Add(int64(len(hello.RawBytes)))
-	service.metrics.bytes.Add(float64(len(hello.RawBytes)), tlsByteDirectionToListener)
+	self.completeChunk(lease, false, helloByteCount, helloByteCount, tlsByteDirectionToListener)
 
 	// step 6
 	now := service.clock.Now()

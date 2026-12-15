@@ -9,10 +9,9 @@
 //	          (§15.8's later versions)
 //	remove    RemoveGroupMember (`ur id group-rm`): the member leaves the group's mailcfg record, then a RepoRevoke
 //	          ends the member's reader grant of the group's repo, since a group repo's readers are its members
-//	          (§15.7). The record goes first and the revocation after it, each skipped where it is done already, so
-//	          the same call again finishes one cut short, as AddGroupMember files its record and its grant. A
-//	          RepoRevoke's key rotation is §8's and gkm's, as for any reader a repo loses, so what the member's
-//	          devices could open before it, they could already have copied
+//	          (§15.7). The record goes first, then the revocation, then the group writer publishes a drop key that
+//	          covers any holder change. A repeated call finishes any remaining step. Existing copies stay with the
+//	          reader, while GKM's new generation excludes the removed devices
 //	people    People lists the network's members at the verified state, each with its role, whether it is this
 //	          device's member, and the id, agent and admin addresses whose records deliver to its mailbox. Names are
 //	          not the core's: the server's member rows hold them
@@ -116,6 +115,16 @@ func (self *MailClient) Groups(ctx context.Context) ([]*MailGroup, error) {
 // Removes a member from a group (the file header's remove row): by a device that may change the group's record and
 // administers its repo, ErrMailConfigNotOwner otherwise with nothing written or filed.
 func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, memberId Id) error {
+	return self.removeGroupMember(ctx, group, nil, memberId)
+}
+
+// Removes a member and their reader grant for the selected group.
+func (self *MailClient) RemoveGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId Id, memberId Id) error {
+	return self.removeGroupMember(ctx, group, &expectedGroupRepoId, memberId)
+}
+
+// Runs removal with the member's mail configuration and optional selected repo.
+func (self *MailClient) removeGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
 	repos, _, err := self.mailRepos()
 	if err != nil {
 		return err
@@ -124,48 +133,72 @@ func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, mem
 	if err != nil {
 		return err
 	}
-	return repos.RemoveGroupMember(ctx, config, group, memberId)
+	return repos.removeGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
-// The record half and the grant half of a group's removal (the file header's remove row), the converse of
-// AddGroupMember: the member leaves the group's mailcfg record, then a RepoRevoke ends its reader grant of the group's
-// repo, each skipped where it is done already. ErrMailConfigNotOwner from a device that may not change the record,
-// before anything is written; ErrMailReposAbsent where the group's repo is not a standing group inbox.
+// Removes the group membership record, revokes its reader grant and finishes the
+// group key rotation when the set of holders shrinks. The same removal may be
+// retried after any step. ErrMailConfigNotOwner from a device that may not change
+// the record, and ErrMailReposAbsent where the repo is not a standing group inbox.
 func (self *MailRepos) RemoveGroupMember(ctx context.Context, config *MailConfig, localPart string, memberId Id) error {
-	if config == nil || memberId == (Id{}) {
-		return fmt.Errorf("%w: no group or member", ErrMailReposInvalid)
+	return self.removeGroupMember(ctx, config, localPart, nil, memberId)
+}
+
+// Uses one repo for both the membership write and its revocation.
+func (self *MailRepos) removeGroupMember(ctx context.Context, config *MailConfig, localPart string, expectedGroupRepoId *Id, memberId Id) error {
+	groupRepoId, _, err := self.groupRepoForMembership(ctx, config, localPart, expectedGroupRepoId, memberId)
+	if err != nil {
+		return err
 	}
-	if self.fileStatement == nil {
-		return ErrMailReposNoState
+	if err := config.removeGroupMember(ctx, localPart, &groupRepoId, memberId); err != nil {
+		return err
 	}
 	state, err := self.verifiedState()
 	if err != nil {
 		return err
 	}
-	_, groupRepoId, err := config.GroupMembers(ctx, localPart)
+	repo := state.Repo(groupRepoId)
+	if mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		revoke := &protocol.RepoRevoke{RepoId: groupRepoId.Bytes(), Subject: memberId.Bytes()}
+		testHookBarrier("mail.repos.group_remove.revoke.before", "")
+		err := self.fileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
+		testHookBarrier("mail.repos.group_remove.revoke.after", "")
+		if err != nil {
+			return fmt.Errorf("mail repos: RepoRevoke: %w", err)
+		}
+	}
+	// The grant may already be gone when a removal is retried after a failed rotation.
+	return self.finishMailGroupRemoval(ctx, groupRepoId, memberId)
+}
+
+// SMTP deposits wait for a drop key that covers the signed revocation. The
+// group admin is a writer and can advance GKM even when no mail is ready to ingest.
+func (self *MailRepos) finishMailGroupRemoval(ctx context.Context, repoId Id, memberId Id) error {
+	state, err := self.verifiedState()
 	if err != nil {
 		return err
 	}
-	repo := state.Repo(groupRepoId)
-	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_GROUP || !mailRepoStands(repo) {
-		return fmt.Errorf("%w: the group's repo", ErrMailReposAbsent)
+	repo := state.Repo(repoId)
+	if mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		return fmt.Errorf("mail repos: waiting for the signed reader revocation: %w", ErrGkmWait)
 	}
-	if !config.mayChange(groupRepoId) {
-		// nothing written and nothing filed, the grant of a member no longer in the record included
-		return ErrMailConfigNotOwner
-	}
-	if err := config.RemoveGroupMember(ctx, localPart, memberId); err != nil {
-		return err
-	}
-	if !mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+	shrinkAt := repo.GetHoldersShrunkAt()
+	if shrinkAt == 0 {
 		return nil
 	}
-	revoke := &protocol.RepoRevoke{RepoId: groupRepoId.Bytes(), Subject: memberId.Bytes()}
-	testHookBarrier("mail.repos.group_remove.revoke.before", "")
-	err = self.fileStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
-	testHookBarrier("mail.repos.group_remove.revoke.after", "")
+	if self.gkm == nil {
+		return fmt.Errorf("mail repos: group drop key rotation pending: %w", ErrGkmUnavailable)
+	}
+	current, err := self.gkm.CurrentRepoKey(ctx, repoId)
+	if err == nil && current != nil && current.Auth().GetVersion() >= shrinkAt {
+		return nil
+	}
+	key, err := self.gkm.EnsureWritable(ctx, repoId)
 	if err != nil {
-		return fmt.Errorf("mail repos: RepoRevoke: %w", err)
+		return fmt.Errorf("mail repos: group drop key rotation pending: %w", err)
+	}
+	if key == nil || key.Auth().GetVersion() < shrinkAt {
+		return fmt.Errorf("mail repos: group drop key rotation pending at pin %d: %w", shrinkAt, ErrGkmWait)
 	}
 	return nil
 }

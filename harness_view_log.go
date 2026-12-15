@@ -20,6 +20,7 @@ package sidecar
 import (
 	"encoding/json"
 	"sync"
+	"time"
 )
 
 // One kept event: its seq and its JSON as emitted, or a stub where it was too large.
@@ -42,6 +43,12 @@ type harnessViewRing struct {
 	closedOrder uint64
 }
 
+// A person's run attachment and the pacing of its estimate samples.
+type harnessViewRunAttachment struct {
+	detach           func()
+	nextWorkEstimate time.Time
+}
+
 // Every agent's kept events, and the person's attachments.
 type harnessViewLog struct {
 	settings *HarnessSettings
@@ -52,8 +59,8 @@ type harnessViewLog struct {
 	// closed and replaced at each change, so a waiter selects on the channel it read with the log's state
 	changed chan struct{}
 
-	// the runs each person's session attached, with their detaches, by the session's done channel
-	sessionRunDetaches map[<-chan struct{}]map[Id]func()
+	// the runs each person's session attached, by the session's done channel
+	sessionRuns map[<-chan struct{}]map[Id]*harnessViewRunAttachment
 	// called once a closed session's runs are detached: a test's hook, nil otherwise
 	detachedHook func(session <-chan struct{})
 }
@@ -61,10 +68,10 @@ type harnessViewLog struct {
 // An empty log on settings.
 func newHarnessViewLog(settings *HarnessSettings) *harnessViewLog {
 	return &harnessViewLog{
-		settings:           settings,
-		agentRings:         map[Id]*harnessViewRing{},
-		changed:            make(chan struct{}),
-		sessionRunDetaches: map[<-chan struct{}]map[Id]func(){},
+		settings:    settings,
+		agentRings:  map[Id]*harnessViewRing{},
+		changed:     make(chan struct{}),
+		sessionRuns: map[<-chan struct{}]map[Id]*harnessViewRunAttachment{},
 	}
 }
 
@@ -187,6 +194,9 @@ type harnessViewRead struct {
 	gap bool
 	// the agent closed and nothing past next follows
 	closed bool
+	// the last sequence and closure bit at a gap with no events retained
+	resumeAfter  uint64
+	resumeClosed bool
 	// the log holds the agent
 	known bool
 	// closed at the log's next change, read with the state above
@@ -223,6 +233,9 @@ func (self *harnessViewLog) read(agentId Id, after uint64, eventCount int, byteC
 		read.next = event.seq
 	}
 	read.closed = ring.closed && ring.seq <= read.next
+	if read.gap && len(read.events) == 0 {
+		read.resumeAfter, read.resumeClosed = ring.seq, ring.closed
+	}
 	return read
 }
 
@@ -236,29 +249,29 @@ func (self *harnessViewLog) attachSession(broker *HarnessUiBroker, session <-cha
 	first, attached := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		runDetaches, ok := self.sessionRunDetaches[session]
+		runs, ok := self.sessionRuns[session]
 		if !ok {
-			runDetaches = map[Id]func(){}
-			self.sessionRunDetaches[session] = runDetaches
+			runs = map[Id]*harnessViewRunAttachment{}
+			self.sessionRuns[session] = runs
 		}
-		if _, ok := runDetaches[runId]; ok {
+		if _, ok := runs[runId]; ok {
 			return false, true
 		}
-		runDetaches[runId] = broker.AttachPerson(runId)
-		return len(runDetaches) == 1, false
+		runs[runId] = &harnessViewRunAttachment{detach: broker.AttachPerson(runId)}
+		return len(runs) == 1, false
 	}()
 	if first && !attached {
 		go func() {
 			<-session
-			runDetaches, hook := func() (map[Id]func(), func(session <-chan struct{})) {
+			runs, hook := func() (map[Id]*harnessViewRunAttachment, func(session <-chan struct{})) {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
-				runDetaches := self.sessionRunDetaches[session]
-				delete(self.sessionRunDetaches, session)
-				return runDetaches, self.detachedHook
+				runs := self.sessionRuns[session]
+				delete(self.sessionRuns, session)
+				return runs, self.detachedHook
 			}()
-			for _, detach := range runDetaches {
-				detach()
+			for _, run := range runs {
+				run.detach()
 			}
 			if hook != nil {
 				hook(session)
@@ -266,4 +279,21 @@ func (self *harnessViewLog) attachSession(broker *HarnessUiBroker, session <-cha
 		}()
 	}
 	return func() {}
+}
+
+// Allows a time-only sample at the view's polling cadence, even when the
+// attached session keeps receiving events. A standalone read has no session.
+func (self *harnessViewLog) allowWorkEstimate(session <-chan struct{}, runId Id, now time.Time) bool {
+	if session == nil {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.sessionRuns[session][runId]
+	if run == nil || now.Before(run.nextWorkEstimate) {
+		return false
+	}
+	interval := max(self.settings.DaemonViewWait, self.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval)
+	run.nextWorkEstimate = now.Add(interval)
+	return true
 }

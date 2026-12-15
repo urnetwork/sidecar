@@ -72,6 +72,8 @@ type GkmSidecarFacts struct {
 	// The read_only capability (D-TEAM-24): it keeps key upkeep under r, and loses wraps, claims, Welcomes and
 	// GroupInfo (§10.6's scopes).
 	ReadOnly bool
+	// Capability bit 3 from the verified admission. GKM refuses its GroupForm, GenRotate and wrap signatures.
+	Enclave bool
 	// Untagged and not ephemeral: a member device, which alone uploads KeyPackages and commits as a leaf.
 	MemberDevice bool
 	// The member an untagged admission names; nil for a tagged one.

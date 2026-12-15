@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Each default is the design's figure, field by field.
@@ -166,6 +168,31 @@ func TestComputeSpendRequestLimitPreservesLegacySettings(t *testing.T) {
 		if got := scenario.settings.SpendRequestMaxDayCount(); got != scenario.want {
 			t.Errorf("legacy %d, explicit limit %d: accepted up to %d days, want %d",
 				scenario.settings.SpendDayCount, scenario.settings.SpendMaxDayCount, got, scenario.want)
+		}
+	}
+}
+
+func TestComputeSpendMemberByteBudgetSettingUsesExistingReaderLimit(t *testing.T) {
+	const readerLimit int64 = 16 * 1024 * 1024
+	if got := protocol.DefaultComputeSpendSettings().MemberAnswerMaxByteCount; got != readerLimit {
+		t.Fatalf("the shared member response limit is %d bytes, want %d", got, readerLimit)
+	}
+	if got := DefaultComputeLedgerSettings().SpendMemberAnswerByteLimit(); got != readerLimit {
+		t.Fatalf("the default member response limit is %d bytes, want %d", got, readerLimit)
+	}
+	for _, fixture := range []struct {
+		configured int64
+		want       int64
+	}{
+		{0, readerLimit},
+		{-1, readerLimit},
+		{readerLimit - 1, readerLimit - 1},
+		{readerLimit, readerLimit},
+		{readerLimit + 1, readerLimit},
+	} {
+		settings := &ComputeLedgerSettings{SpendMemberAnswerMaxByteCount: fixture.configured}
+		if got := settings.SpendMemberAnswerByteLimit(); got != fixture.want {
+			t.Errorf("configured %d bytes gives %d, want %d", fixture.configured, got, fixture.want)
 		}
 	}
 }

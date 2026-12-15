@@ -647,6 +647,7 @@ type agentWorkSnapshot struct {
 	ClosedAt     time.Time           `json:"closed_at,omitzero"`
 	Counts       agentWorkCounts     `json:"counts"`
 	Done24h      *int                `json:"done_24h,omitempty"`
+	Progress     *AgentWorkProgress  `json:"progress,omitempty"`
 	Added        int                 `json:"added,omitempty"`
 	Steps        []agentWorkStepView `json:"steps"`
 	Truncated    bool                `json:"truncated,omitempty"`

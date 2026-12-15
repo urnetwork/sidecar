@@ -8,14 +8,15 @@ package tlsedgeservice_test
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	cryptorand "crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,20 +31,38 @@ import (
 
 const testChargeIssuer = "https://auth.root.example"
 
-// One chg- signing key.
+// One chg- signing pair.
 type testChargeSigner struct {
-	privateKey *ecdsa.PrivateKey
+	privateKey *sidecar.TokenPairPrivateKey
 	kid        string
 }
 
-// A fresh P-256 key and its kid.
+// Test RSA-3072 keys, made once each and handed out in turn: one takes a large part of a second.
+var testChargeRsaKeys [4]func() *rsa.PrivateKey
+var testChargeRsaKeyNext atomic.Uint32
+
+func init() {
+	for i := range testChargeRsaKeys {
+		testChargeRsaKeys[i] = sync.OnceValue(func() *rsa.PrivateKey {
+			key, err := rsa.GenerateKey(cryptorand.Reader, 3072)
+			if err != nil {
+				panic(err)
+			}
+			return key
+		})
+	}
+}
+
+// A fresh pair, one of four RSA keys in turn and a new ML-DSA-65 key, and its kid.
 func newTestChargeSigner(t *testing.T) *testChargeSigner {
 	t.Helper()
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	mlDsaKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	kid, err := sidecar.TlsChargeGrantKid(&privateKey.PublicKey)
+	rsaKey := testChargeRsaKeys[int(testChargeRsaKeyNext.Add(1))%len(testChargeRsaKeys)]()
+	privateKey := &sidecar.TokenPairPrivateKey{Rsa: rsaKey, MlDsa: mlDsaKey}
+	kid, err := sidecar.TlsChargeGrantKid(privateKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +103,9 @@ func (self *testChargeKeySource) loads() int {
 // The set of signers' keys under the test issuer.
 func testChargeKeys(t *testing.T, signers ...*testChargeSigner) *sidecar.TlsChargeGrantKeys {
 	t.Helper()
-	kidKeys := map[string]*ecdsa.PublicKey{}
+	kidKeys := map[string]*sidecar.TokenPairPublicKey{}
 	for _, signer := range signers {
-		kidKeys[signer.kid] = &signer.privateKey.PublicKey
+		kidKeys[signer.kid] = signer.privateKey.Public()
 	}
 	keys, err := sidecar.NewTlsChargeGrantKeys(testChargeIssuer, kidKeys)
 	if err != nil {
@@ -99,6 +118,8 @@ func testChargeKeys(t *testing.T, signers ...*testChargeSigner) *sidecar.TlsChar
 type testChargeOptions struct {
 	// the engine takes no ChargeKeys
 	noKeys bool
+	// the quota host answers with handles exposing only the original QuotaLease methods
+	legacyQuota bool
 	// the visitor network's and the listening network's balances; zero refuses every lease
 	visitorBalance   int64
 	listeningBalance int64
@@ -108,6 +129,18 @@ type testChargeOptions struct {
 // Keys given, and a gibibyte in each network.
 func defaultTestChargeOptions() *testChargeOptions {
 	return &testChargeOptions{visitorBalance: 1024 * 1024 * 1024, listeningBalance: 1024 * 1024 * 1024}
+}
+
+type testLegacyQuota struct {
+	sidecar.Quota
+}
+
+func (self testLegacyQuota) Lease(ctx context.Context, networkId connect.Id, meter string) (sidecar.QuotaLease, *sidecar.QuotaRefusal, error) {
+	lease, refusal, err := self.Quota.Lease(ctx, networkId, meter)
+	if lease != nil {
+		lease = struct{ sidecar.QuotaLease }{lease}
+	}
+	return lease, refusal, err
 }
 
 // A ready engine serving 443 behind a PROXY listener, one listening network with a label, a visitor's network,
@@ -158,6 +191,9 @@ func newTestChargeWorld(t *testing.T, options *testChargeOptions) *testChargeWor
 	quota := &testCountingQuota{Quota: host.Quota}
 	serviceHost := host.ServiceHost()
 	serviceHost.Quota = quota
+	if options.legacyQuota {
+		serviceHost.Quota = testLegacyQuota{Quota: quota}
+	}
 	settings := testServiceSettings()
 	if options.configure != nil {
 		options.configure(settings)
@@ -333,7 +369,7 @@ func (self *testChargeWorld) bind(t *testing.T, visitor *testChargeVisitor, gran
 	return status
 }
 
-// Bytes from the listener reach the visitor, the proof the connection is spliced and its spends land.
+// Waits for bytes from the listener to reach the visitor. Accounting settles once the write returns.
 func (self *testChargeWorld) roundTrip(t *testing.T, visitor *testChargeVisitor, byteCount int) {
 	t.Helper()
 	payload := bytes.Repeat([]byte{0x5a}, byteCount)
@@ -377,7 +413,28 @@ func TestTlsChargeBindAnswersBound(t *testing.T) {
 		t.Fatalf("%v binds counted bound", got)
 	}
 	world.roundTrip(t, visitor, 100)
+	world.closeClean(t, visitor, 1)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength) || visitorBytes != 100 {
+		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
+	}
+}
+
+// A host with legacy quota handles keeps routing on the site's lease and declines visitor billing.
+func TestTlsChargeLegacyQuotaKeepsOnlySitePaidTraffic(t *testing.T) {
+	options := defaultTestChargeOptions()
+	options.legacyQuota = true
+	world := newTestChargeWorld(t, options)
+	visitor := world.open(t, "blog", "192.0.2.10")
+	claims := world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk)
+	if status, err := world.bindFrom(t, world.listenerClientId, visitor.connectionId, world.grant(t, claims)); err == nil {
+		t.Fatalf("a visitor bind on a legacy quota host answered %v", status)
+	}
+	if counts := world.service.LiveBindingCountsForTest(); len(counts) != 0 {
+		t.Fatalf("live bindings %v", counts)
+	}
+	world.roundTrip(t, visitor, 100)
+	world.closeClean(t, visitor, 1)
+	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+100) || visitorBytes != 0 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
 }
@@ -507,6 +564,7 @@ func TestTlsChargeBindAnswersEachRefusal(t *testing.T) {
 	}
 	// the connection went on, unreset, on the listening network's lease
 	world.roundTrip(t, visitor, 10)
+	world.closeClean(t, visitor, 1)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength)+10 || visitorBytes != 0 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}

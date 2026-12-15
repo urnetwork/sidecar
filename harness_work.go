@@ -110,7 +110,7 @@ func (self *agentWorkRun) commitWorkWithLock(next *agentWorkRun, settings *Agent
 
 // Runs a native work call with its ordinary journaled tool result as the commit.
 // Other tools retain their existing result path, including parallel read calls.
-func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCall, settings *AgentWorkSettings, emitEnd func(*harnessCallResult)) (*HarnessPiMessage, error) {
+func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCall, settings *AgentWorkSettings, emitEnd func(*harnessCallResult), settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
 	work := &self.run.work
 	key := self.run.Id().String()
 	testHookBarrier("harness_work.write.before", key)
@@ -135,9 +135,15 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 			}
 			result.details = encoded
 		}
-		message, err := self.journalToolResult(ctx, result)
+		message, err := self.journalToolResult(ctx, result, settleMeter)
 		if err == nil && !result.isError {
 			changed = work.commitWorkWithLock(&staged.work, settings)
+			if changed {
+				at := self.harness.clock.Now()
+				update := self.run.workUpdate(at, settings)
+				entry := self.workEntryAgent()
+				entry.workActivity.observePlan(self.id, self == entry, update, at, false)
+			}
 		}
 		return message, err
 	}()
@@ -184,19 +190,26 @@ func (self *Harness) workAgent(agentId Id, runId Id) (*harnessAgent, error) {
 	return agent, nil
 }
 
-// Returns the current state for the person's local Harness view, even if it
-// subscribed after the last report. An unreported run has no work state.
+// Returns the current plan and its numeric projection, including for a view
+// that first opens after the report. An unreported run has no work state.
 func (self *Harness) WorkState(agentId Id, runId Id) (*HarnessWorkUpdate, error) {
 	agent, err := self.workAgent(agentId, runId)
 	if err != nil {
 		return nil, err
 	}
-	return agent.run.workUpdate(self.clock.Now(), self.workSettings()), nil
+	at := self.clock.Now()
+	update := agent.run.workUpdate(at, self.workSettings())
+	if update != nil {
+		update.ProgressRevision = agent.projectWorkSnapshot(update.Work, at)
+	}
+	return update, nil
 }
 
 // Registers a local run view before reading its current work revision. A
 // report before registration is in the snapshot, and later reports can reach
-// the listener. Revisions order a queued update with the returned snapshot.
+// the listener. Compare accepted plan revisions first, then progress revisions
+// for the same plan and sample times within the same cursor. A fresh initial
+// snapshot starts a new subscription's ordering.
 func (self *Harness) SubscribeWork(agentId Id, runId Id, listener func(*HarnessEvent)) (*HarnessWorkUpdate, func(), error) {
 	if listener == nil {
 		return nil, nil, ErrHarnessSpecInvalid
@@ -247,17 +260,59 @@ type harnessWorkEvents struct {
 	active    chan struct{}
 }
 
-// A new work report invalidates the status and the local live views.
+// An accepted report can change or clear the plan.
 func (self *harnessAgent) workChanged() {
-	agentsHarnessTurnHook.noteWork(self)
-	update := self.run.workUpdate(self.harness.clock.Now(), self.harness.workSettings())
-	if update == nil {
+	self.publishWork(true)
+}
+
+// A lifecycle or attention change publishes progress for an existing plan.
+func (self *harnessAgent) workProgressChanged() {
+	self.publishWork(false)
+}
+
+// Offers the current revision to the existing bounded work event stream.
+func (self *harnessAgent) publishWork(allowClear bool) {
+	at := self.harness.clock.Now()
+	update := self.run.workUpdate(at, self.harness.workSettings())
+	if update == nil || update.Work == nil && !allowClear {
 		return
 	}
+	agentsHarnessTurnHook.noteWork(self)
+	entry := self.workEntryAgent()
+	serial := entry.workActivity.observePlan(self.id, self == entry, update, at, false)
+	if update.Work != nil {
+		update.ProgressRevision = serial
+	}
 	interval := max(self.harness.settings.WorkUpdateMinInterval, DefaultHarnessSettings().WorkUpdateMinInterval)
-	self.workEvents.offer(update, self.workObserved(), self.harness.clock, interval, func(update *HarnessWorkUpdate) {
-		self.emit(NewHarnessWorkUpdateEvent(update))
-	})
+	self.workEvents.offer(update, serial, self.workObserved(), self.harness.clock, interval, self.emitWorkUpdate)
+}
+
+// Refreshes the ETA at delivery only while the selected plan and cursor still
+// describe that sample. An accepted clear is itself a complete report.
+func (self *harnessAgent) emitWorkUpdate(update *HarnessWorkUpdate) {
+	if update.Work != nil && self.projectWorkSnapshot(update.Work, self.harness.clock.Now()) != update.ProgressRevision {
+		return
+	}
+	self.emit(NewHarnessWorkUpdateEvent(update))
+}
+
+// Carries the numeric addendum on each copy held by a person's work view.
+func (self *harnessAgent) projectWorkSnapshot(snapshot *agentWorkSnapshot, at time.Time) uint64 {
+	if snapshot == nil {
+		return 0
+	}
+	progress, publication := self.workProgress(snapshot, at)
+	snapshot.Progress = &progress
+	return publication
+}
+
+// Primes the estimator from the recovered counts before the agent is visible.
+func (self *harnessAgent) restoreWorkProgress() {
+	at := self.harness.clock.Now()
+	if update := self.run.workUpdate(at, self.harness.workSettings()); update != nil {
+		entry := self.workEntryAgent()
+		entry.workActivity.observePlan(self.id, self == entry, update, at, true)
+	}
 }
 
 // A view attaching later reads current state through the subscription handoff.
@@ -275,13 +330,13 @@ func (self *harnessAgent) workObserved() bool {
 }
 
 // Gives this agent's latest revision to the existing publication or starts one.
-func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
+func (self *harnessWorkEvents) offer(update *HarnessWorkUpdate, serial uint64, observed bool, clock Clock, interval time.Duration, emit func(*HarnessWorkUpdate)) {
 	self.stateLock.Lock()
-	if update.Revision <= self.latest {
+	if serial <= self.latest {
 		self.stateLock.Unlock()
 		return
 	}
-	self.latest = update.Revision
+	self.latest = serial
 	if !observed && self.active == nil {
 		self.stateLock.Unlock()
 		return

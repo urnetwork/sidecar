@@ -188,7 +188,7 @@ func TestDecisionVersionsRefusedByOldReader(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, version := range []uint32{0, 4} {
+	for _, version := range []uint32{0, 5} {
 		decision := proto.Clone(selected).(*protocol.ApprovalDecision)
 		decision.Version = version
 		if _, err := ParseSignedApprovalDecision(testRecordSignDecision(t, decision)); !errors.Is(err, ErrApprovalVersionUnknown) {

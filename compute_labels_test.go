@@ -189,7 +189,7 @@ func TestComputeSpendAnswerKeepsOnlyIdsAndNumbers(t *testing.T) {
 	figures := func(amount int64) string {
 		return fmt.Sprintf(`{"amount_nano_usd":%d,"refunded_nano_usd":0,"count":1,"units":{"input_tokens":10,"prompt":%q},"note":%q}`, amount, canary, canary)
 	}
-	days := "[" + strings.TrimSuffix(strings.Repeat(figures(1)+",", testComputeSpendDayCount), ",") + "]"
+	days := "[" + strings.TrimSuffix(strings.Repeat(figures(1)+",", 7), ",") + "]"
 	answer := fmt.Sprintf(`{"by":"member","days":%s,"first_charge_day":"2026-10-02","held_nano_usd":0,"update_time_ms":1795000000000,`+
 		`"message":%q,"member_names":{%q:%q},"lines":[{"kind":1,"service_name":%q,"total":%s,"days":%s,"rows":[`+
 		`{"member_id":%q,"member_label":%q,"total":%s,"days":%s},{"member_id":%q,"total":%s,"days":%s},{"total":%s,"days":%s}]}]}`,
@@ -230,7 +230,7 @@ func TestComputeSpendAnswerKeepsOnlyIdsAndNumbers(t *testing.T) {
 		view.AllDays[0].AmountNanoUsd != 1 {
 		t.Errorf("figures %+v %+v", view.Lines[0].Total, view.AllTotal)
 	}
-	if !view.WindowStart.Equal(time.Date(2026, time.October, 26, 0, 0, 0, 0, time.UTC)) ||
+	if !view.WindowStart.Equal(time.Date(2026, time.November, 18, 0, 0, 0, 0, time.UTC)) ||
 		!view.WindowEnd.Equal(time.Date(2026, time.November, 25, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("window %s to %s", view.WindowStart, view.WindowEnd)
 	}

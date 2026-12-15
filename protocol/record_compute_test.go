@@ -1,8 +1,6 @@
-// CACL-M11-04: record.proto's version 5 as DESIGN-COMPUTE.md writes it, read from the registered descriptors, so a
-// number, a type or a reservation that leaves §16.3's, §23.9's, §25.10's or §27.9's text fails here as well as in the
-// fence guard: CanonicalAction's fields 42 to 70 and the messages they hold, CanonicalActionDetail5, kinds 19 to 26,
-// ApprovalDecision's versions 2 and 3, AutoVerdict and channel 4. record.proto froze at M3 for numbers and meanings, so
-// each of these is pinned for good, and none holds a oneof (§6.11).
+// The version-5 action and approval extensions, read from the registered descriptors. The field numbers,
+// types and reservations in DESIGN-COMPUTE §§16.3, 23.9, 25.10, 27.9, 28.8 and 29.10 stay exact here as in
+// the fence guard. The descriptor also keeps the version-6 publish fields from QD-1510.
 
 package protocol
 
@@ -107,9 +105,8 @@ func testComputeNumbers(first protoreflect.FieldNumber, last protoreflect.FieldN
 	return numbers
 }
 
-// §16.3's field list: 42 to 49 and their messages, §23.9's 50 to 56 with 57 to 59 reserved, §25.10's 60 with 61 to
-// 69 reserved, §27.9's 70 with 71 to 79 reserved, and what field 38 opens to at version 5; DESIGN's 1 to 41 stay as
-// they were, 23, 24, 25 and 34 reserved, and no message holds a oneof.
+// The version-5 action fields and the two version-6 publish fields. DESIGN's fields 1 to 41 keep their
+// original positions and reservations, and field 38 holds CanonicalActionDetail5 at version 5.
 func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 42, 79, []string{
 		"42 enclave EnclaveFields",
@@ -133,9 +130,11 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	action := testComputeMessage(t, testRecordProtoPath, "CanonicalAction")
 	// §28.8's field 80, kind 27's, with 81 to 89 reserved (support-skill)
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 80, 89, []string{"80 support SupportFields"})
-	// a publish's sign-in fields, version 6's, after the 90 to 119 DESIGN-COMPUTE.md gives kinds 28 and 29 (QD-1510)
+	// Programs use field 90 for kinds 28 and 29 and reserve 91 to 119 (QD-1675).
+	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 90, 119, []string{"90 device_action DeviceActionFields"})
+	// A publish's version-6 sign-in fields (QD-1510).
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32"})
-	if action.Fields().Len() != 41-4+17+1+2 {
+	if action.Fields().Len() != 41-4+17+1+1+2 {
 		t.Errorf("CanonicalAction holds %d fields", action.Fields().Len())
 	}
 	for number := protoreflect.FieldNumber(1); number <= 41; number++ {
@@ -147,6 +146,7 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	wantReserved := slices.Concat(
 		[]protoreflect.FieldNumber{23, 24, 25, 34},
 		testComputeNumbers(57, 59), testComputeNumbers(61, 69), testComputeNumbers(71, 79), testComputeNumbers(81, 89),
+		testComputeNumbers(91, 119),
 	)
 	if got := testComputeReserved(action); !slices.Equal(got, wantReserved) {
 		t.Errorf("CanonicalAction reserves %v", got)
@@ -215,32 +215,37 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		25: "SIDECAR_ACTION_KIND_CALENDAR_WRITE",
 		26: "SIDECAR_ACTION_KIND_SERVICE_WRITE",
 		27: "SIDECAR_ACTION_KIND_SUPPORT_SEND",
+		28: "SIDECAR_ACTION_KIND_PROGRAM_SHARE",
+		29: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 28 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 30 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }
 
-// §23.9's selected at decision version 2, §27.9's auto and auto_verdict at version 3, and channel 4; DESIGN's 1 to 13
-// stay as they were.
-func TestApprovalDecisionVersions2And3Descriptor(t *testing.T) {
+// §23.9's selected at version 2, §27.9's automatic decision at version 3 and §29.10's standing basis at version 4.
+func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "ApprovalDecision", 1, protowire.MaxValidNumber, []string{
 		"1 approval_id bytes", "2 request_sha256 bytes", "3 payload_sha256 bytes", "4 decision uint32", "5 uses uint32",
 		"6 not_after_millis int64", "7 approver_member_id bytes", "8 channel uint32", "9 sshsig bytes",
 		"10 evidence_sha256 bytes", "11 requester_sidecar_id bytes", "12 auth_pin AuthPin", "13 version uint32",
-		"14 selected repeated uint32", "15 auto bool", "16 auto_verdict AutoVerdict",
+		"14 selected repeated uint32", "15 auto bool", "16 auto_verdict AutoVerdict", "17 basis StandingBasis",
 	})
 	if len(testComputeReserved(testComputeMessage(t, testRecordProtoPath, "ApprovalDecision"))) != 0 {
 		t.Error("ApprovalDecision reserves a number")
 	}
-	if ApprovalChannel_name[4] != "APPROVAL_CHANNEL_AUTO" || len(ApprovalChannel_name) != 5 {
+	if ApprovalChannel_name[4] != "APPROVAL_CHANNEL_AUTO" || ApprovalChannel_name[5] != "APPROVAL_CHANNEL_STANDING" ||
+		len(ApprovalChannel_name) != 6 {
 		t.Errorf("ApprovalChannel holds %v", ApprovalChannel_name)
 	}
+	testComputeMessageFields(t, testRecordProtoPath, "StandingBasis", 1, protowire.MaxValidNumber, []string{
+		"1 approval_id bytes", "2 payload_sha256 bytes",
+	})
 	// selected is packed, as every repeated scalar of proto3 is: one record, whatever the count
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(&ApprovalDecision{Selected: []uint32{0, 2, 3}, Version: 2})
 	if err != nil {

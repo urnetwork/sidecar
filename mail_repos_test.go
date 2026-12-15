@@ -575,6 +575,155 @@ func TestMailReposGroupAddWritesTheRecordAndTheGrantTogether(t *testing.T) {
 	}
 }
 
+// Two group inbox repos whose authorized address records can occupy one path.
+type mailGroupReplacementTest struct {
+	world             *mailReposTestWorld
+	mailcfg           *mailConfigTestRepo
+	config            *MailConfig
+	authority         *mailConfigTestAuthority
+	repos             *MailRepos
+	adminDeviceId     Id
+	memberId          Id
+	groupRepoId       Id
+	replacementRepoId Id
+	path              string
+}
+
+// Starts with the first group's repo and address standing.
+func newMailGroupReplacementTest(t *testing.T) *mailGroupReplacementTest {
+	t.Helper()
+	world := newMailReposTestWorld(t)
+	_, adminDeviceId := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	memberId, _ := world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.rebuild()
+	mailcfg := newMailConfigTestRepo()
+	authority := newMailConfigTestAuthority()
+	authority.grant(adminDeviceId, "*")
+	fixture := &mailGroupReplacementTest{
+		world:             world,
+		mailcfg:           mailcfg,
+		config:            newMailConfigTestDevice(t, mailcfg, authority, adminDeviceId, nil).config,
+		authority:         authority,
+		repos:             world.repos(adminDeviceId),
+		adminDeviceId:     adminDeviceId,
+		memberId:          memberId,
+		groupRepoId:       evsTestId("original group repo"),
+		replacementRepoId: evsTestId("replacement group repo"),
+		path:              testMailConfigAddressPath(t, "team@acme.root.example"),
+	}
+	for _, repoId := range []Id{fixture.groupRepoId, fixture.replacementRepoId} {
+		if err := world.file(adminDeviceId, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		authority.own(repoId, adminDeviceId)
+	}
+	fixture.putGroup(t, fixture.groupRepoId, nil)
+	return fixture
+}
+
+// Commits an authorized address record as a writer outside the call under test.
+func (self *mailGroupReplacementTest) putGroup(t *testing.T, repoId Id, memberIds []Id) {
+	t.Helper()
+	record := &protocol.MailAddress{
+		Kind: protocol.MailAddressKind_MAIL_ADDRESS_GROUP, Mailbox: repoId.Bytes(), Creator: self.adminDeviceId.Bytes(),
+	}
+	for _, memberId := range memberIds {
+		record.Members = append(record.Members, memberId.Bytes())
+	}
+	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.mailcfg.commit(self.path, self.adminDeviceId, content)
+}
+
+// Reuses the address for the second repo between a writer's read and CAS.
+func (self *mailGroupReplacementTest) replace(t *testing.T, memberIds []Id) {
+	t.Helper()
+	self.mailcfg.commit(self.path, self.adminDeviceId, nil)
+	self.putGroup(t, self.replacementRepoId, memberIds)
+}
+
+// A conflict cannot send the membership write to a replacement or the grant
+// to the original, even if the replacement already lists the member.
+func TestMailReposGroupAddRefusesReplacementOnRetry(t *testing.T) {
+	for _, alreadyMember := range []bool{false, true} {
+		fixture := newMailGroupReplacementTest(t)
+		var replacementMembers []Id
+		if alreadyMember {
+			replacementMembers = []Id{fixture.memberId}
+		}
+		fixture.mailcfg.beforeWrite = func() { fixture.replace(t, replacementMembers) }
+		err := fixture.repos.AddGroupMember(t.Context(), fixture.config, "team", fixture.memberId)
+		if !errors.Is(err, ErrMailConfigGroupChanged) {
+			t.Fatalf("group-add retried on a replacement with existing member %t: %v", alreadyMember, err)
+		}
+		members, repoId, err := fixture.config.GroupMembers(t.Context(), "team")
+		if err != nil || repoId != fixture.replacementRepoId || !slices.Equal(members, replacementMembers) ||
+			fixture.mailcfg.versionCount(fixture.path) != 3 || fixture.world.filedCount(bridge.SignedType_SIGNED_REPO_GRANT) != 0 {
+			t.Fatal("a refused add changed the replacement or filed a grant")
+		}
+	}
+}
+
+// A conflicting update of the same repo can be read and retried.
+func TestMailReposGroupAddRetriesTheSameRepo(t *testing.T) {
+	fixture := newMailGroupReplacementTest(t)
+	otherId := evsTestId("another group member")
+	fixture.mailcfg.beforeWrite = func() { fixture.putGroup(t, fixture.groupRepoId, []Id{otherId}) }
+	err := fixture.repos.addGroupMember(t.Context(), fixture.config, "team", &fixture.groupRepoId, fixture.memberId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, repoId, err := fixture.config.GroupMembers(t.Context(), "team")
+	expected := []Id{fixture.memberId, otherId}
+	slices.SortFunc(expected, Id.Cmp)
+	if err != nil || repoId != fixture.groupRepoId || !slices.Equal(members, expected) ||
+		fixture.mailcfg.versionCount(fixture.path) != 3 ||
+		!mailRepoGrantStands(fixture.world.state().Repo(repoId), fixture.memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		t.Fatal("the same-repo retry did not preserve the competing member and file its own grant")
+	}
+}
+
+// The last conflict is classified by a read, without another write attempt.
+func TestMailReposGroupAddClassifiesTheFinalConflict(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		bound   bool
+		replace bool
+		want    error
+	}{
+		{name: "bound replacement", bound: true, replace: true, want: ErrMailConfigGroupChanged},
+		{name: "bound same repo", bound: true, want: ErrMailStoreConflict},
+		{name: "unbound replacement", replace: true, want: ErrMailStoreConflict},
+	} {
+		fixture := newMailGroupReplacementTest(t)
+		fixture.config.settings.WriteRetryCount = 0
+		fixture.mailcfg.beforeWrite = func() {
+			if test.replace {
+				fixture.replace(t, nil)
+				return
+			}
+			fixture.putGroup(t, fixture.groupRepoId, []Id{evsTestId("competing member")})
+		}
+		ctx := t.Context()
+		var err error
+		if test.bound {
+			err = fixture.repos.addGroupMember(ctx, fixture.config, "team", &fixture.groupRepoId, fixture.memberId)
+		} else {
+			err = fixture.config.AddGroupMember(ctx, "team", fixture.memberId)
+		}
+		if !errors.Is(err, test.want) {
+			t.Fatalf("%s: unexpected final conflict: %v", test.name, err)
+		}
+		if fixture.mailcfg.writeCount != 1 || fixture.world.filedCount(bridge.SignedType_SIGNED_REPO_GRANT) != 0 {
+			t.Fatalf("%s: classifying a conflict attempted another write or filed a grant", test.name)
+		}
+	}
+}
+
 // One device's group, created confirmed on world's network, the member joined to it by group-add from the same
 // device, which administers the group's record as its repo's admin; and the group's repo id.
 func mailReposTestGroupWithMember(t *testing.T, world *mailReposTestWorld, repos *MailRepos, device Id, memberId Id) Id {

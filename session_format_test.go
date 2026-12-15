@@ -43,8 +43,8 @@ type testSessionWireField struct {
 	message  protoreflect.Name
 }
 
-// Every field of every message §24.5 writes, and the fields it adds to RecordEntry, Coverage and ModelCallBody, and
-// the plan's ApprovalNotice and SeqRange, by the descriptors this build registers.
+// The fields of §24.5's messages, with §29.13's program and schedule ids, and the fields session history adds to
+// RecordEntry, Coverage and ModelCallBody. Includes the plan's ApprovalNotice and SeqRange.
 func TestSessionWireFieldNumbersMatchDesign(t *testing.T) {
 	cases := []struct {
 		message protoreflect.ProtoMessage
@@ -65,6 +65,8 @@ func TestSessionWireFieldNumbersMatchDesign(t *testing.T) {
 			{name: "redactions", number: 10, kind: protoreflect.Uint32Kind},
 			{name: "stubs", number: 11, kind: protoreflect.Uint32Kind},
 			{name: "marks", number: 12, kind: protoreflect.Uint32Kind},
+			{name: "program_id", number: 13, kind: protoreflect.BytesKind},
+			{name: "schedule_id", number: 14, kind: protoreflect.BytesKind},
 		}},
 		{message: &protocol.SessionPart{}, whole: true, fields: []testSessionWireField{
 			{name: "pointer", number: 1, kind: protoreflect.StringKind},

@@ -12,8 +12,8 @@
 //	POST /compute/auto-renew     one mode's change, a mode turned on naming a card the person turning it on saved
 //	GET  /compute/charges        per-request charges, a page at a time (§9.10's roles, filtered server-side)
 //	GET  /compute/statement      a month's day rows and the lots bought or redeemed (§9.13)
-//	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its recent
-//	                             UTC days, net of refunds with the refunds apart, broken down by one dimension
+//	GET  /compute/spend          §9.13's spend view: each charge kind's total since the first charge day and its last
+//	                             7 UTC days, net of refunds with the refunds apart, broken down by one dimension
 //	POST /compute/refund         a Stripe lot's unspent part, within 30 days of its purchase (§9.12)
 //	POST /compute/promo/redeem   one promotion code (§9.11)
 //
@@ -35,14 +35,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The routes, as errors name them.
@@ -461,7 +458,7 @@ const (
 	ComputeSpendByEnclave ComputeSpendBy = "enclave"
 	// Whom each charge counts to, the network's own line among them.
 	ComputeSpendByMember ComputeSpendBy = "member"
-	// The recent UTC days alone, since lifetime totals omit agents (Q-BAL-10).
+	// The last 7 days only: no total is kept by agent (Q-BAL-10).
 	ComputeSpendByAgent ComputeSpendBy = "agent"
 )
 
@@ -495,7 +492,7 @@ func (self *ComputeSpendFigures) add(other *ComputeSpendFigures) *ComputeSpendFi
 	}
 }
 
-// One line of the spend view: one charge kind's total since the network's first charge day, each of its recent UTC
+// One line of the spend view: one charge kind's total since the network's first charge day, each of its last 7 UTC
 // days, and its rows by the view's dimension.
 type ComputeSpendLine struct {
 	Kind  ComputeChargeKind      `json:"kind"`
@@ -1216,21 +1213,17 @@ func (self *computeSpendRowAnswer) read(by ComputeSpendBy, dayCount int, setting
 	return row, true
 }
 
-// GET /compute/spend (§9.13, §14.3): the spend view as the caller's role sees it, broken down by by. The window has
-// SpendDayCount consecutive UTC days, or the legacy window from a server that does not take the days parameter. Each
-// line has a total, a figure per day, and rows by by.
+// GET /compute/spend (§9.13, §14.3): the spend view as the caller's role sees it, broken down by by. The window is
+// SpendDayCount consecutive UTC days, oldest first; each line a charge kind at most once, with a total, a figure for
+// each day, and rows by by.
 func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*ComputeSpend, error) {
 	settings := self.computeSettings()
 	if _, err := ParseComputeSpendBy(string(by)); err != nil {
 		return nil, computeArgsError(computeSpendRoute, "a breakdown is provider, model, enclave, member or agent")
 	}
-	dayCount := settings.SpendDayCount
-	if dayCount <= 0 {
-		return nil, computeArgsError(computeSpendRoute, "a spend window must have a positive day count")
-	}
-	query := url.Values{"days": {strconv.Itoa(dayCount)}}
+	var query url.Values
 	if by != ComputeSpendByNone {
-		query.Set("by", string(by))
+		query = url.Values{"by": []string{string(by)}}
 	}
 	answer := struct {
 		By             *ComputeSpendBy           `json:"by"`
@@ -1240,37 +1233,22 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 		UpdateTimeMs   *int64                    `json:"update_time_ms"`
 		Lines          []*computeSpendLineAnswer `json:"lines"`
 	}{}
-	request := &sidecarApiRequest{
-		route:                computeSpendRoute,
-		operation:            "compute_spend",
-		method:               "GET",
-		url:                  self.computeUrl("/compute/spend", query),
-		bearer:               true,
-		responseMaxByteCount: settings.SpendAnswerMaxByteCount,
-	}
-	if err := self.sendJson(ctx, request, nil, &answer); err != nil {
-		// An older route rejects the new key with bad_request after its authorization check. A route that takes
-		// days refuses invalid counts separately. A successful explicit response always has to match the count.
-		var refusal *SidecarApiError
-		if !errors.As(err, &refusal) || refusal.Route != computeSpendRoute || refusal.Status != http.StatusBadRequest || refusal.Code != "bad_request" {
-			return nil, err
-		}
-		query.Del("days")
-		request.url = self.computeUrl("/compute/spend", query)
-		if err := self.sendJson(ctx, request, nil, &answer); err != nil {
-			return nil, err
-		}
-		defaults := protocol.DefaultComputeSpendSettings()
-		if dayCount == defaults.DayCount && len(answer.Days) == defaults.LegacyDayCount {
-			dayCount = defaults.LegacyDayCount
-		}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     computeSpendRoute,
+		operation: "compute_spend",
+		method:    "GET",
+		url:       self.computeUrl("/compute/spend", query),
+		bearer:    true,
+	}, nil, &answer)
+	if err != nil {
+		return nil, err
 	}
 	if answer.By == nil || *answer.By != by || answer.HeldNanoUsd == nil || *answer.HeldNanoUsd < 0 ||
 		answer.UpdateTimeMs == nil || *answer.UpdateTimeMs < 0 || answer.Lines == nil {
 		return nil, computeReplyError(computeSpendRoute, "another breakdown, or a required field absent or negative")
 	}
-	if len(answer.Days) != dayCount {
-		return nil, computeReplyError(computeSpendRoute, "%d days, not %d", len(answer.Days), dayCount)
+	if len(answer.Days) != settings.SpendDayCount {
+		return nil, computeReplyError(computeSpendRoute, "%d days, not %d", len(answer.Days), settings.SpendDayCount)
 	}
 	for index, day := range answer.Days {
 		if !computeDayValid(day) {
@@ -1313,7 +1291,7 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 		if !ok {
 			return nil, computeReplyError(computeSpendRoute, "line %d's total", index)
 		}
-		days, ok := computeSpendDaysOf(line.Days, dayCount)
+		days, ok := computeSpendDaysOf(line.Days, settings.SpendDayCount)
 		if !ok {
 			return nil, computeReplyError(computeSpendRoute, "line %d's days", index)
 		}
@@ -1322,7 +1300,7 @@ func (self *SidecarApi) ComputeSpend(ctx context.Context, by ComputeSpendBy) (*C
 		}
 		rows := []*ComputeSpendRow{}
 		for rowIndex, rowAnswer := range line.Rows {
-			row, ok := rowAnswer.read(by, dayCount, settings)
+			row, ok := rowAnswer.read(by, settings.SpendDayCount, settings)
 			if !ok {
 				return nil, computeReplyError(computeSpendRoute, "line %d's row %d is not a %s row", index, rowIndex, by)
 			}

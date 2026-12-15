@@ -38,7 +38,8 @@ func TestFakeApiChecksAForwardingDelegationsHostClient(t *testing.T) {
 
 	hostKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x31}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
 	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x32}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
-	forwardingKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x33}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	// a forwarding key is a double signing key (§6.9; owner decision 821)
+	forwardingKey := TestForwardingKey("fake api forwarding key").PublicKey()
 	delegation := func(hostId *sidecar.Id, hostPublicKey []byte) []byte {
 		forward := &bridge.ForwardScope{ForwardSidecarId: env.owner.sidecarId.Bytes(), HostClientPublicKey: hostPublicKey}
 		if hostId != nil {

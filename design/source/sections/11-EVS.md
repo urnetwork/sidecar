@@ -22,7 +22,7 @@ Keys come from §10, identity from §5, push from §6, tokens, the projection an
 | R-EVS-10 | Real-time agent branches, tip CAS on shared git refs, a twenty-agent test, plain-git export | sidecar/design/market2.md:513-531; owner decision 141 |
 | R-EVS-11 | Per-entry erasure for record-class repos and mail from the start, never deferred by a hold | REC:217-223; owner decisions 61, 133 |
 | R-EVS-12 | Every server-visible field published; signed pushes; refs pinned against rollback | sidecar/design/pitch5.html:745; I-4, I-16, I-18 |
-| R-EVS-13 | Hosted storage quotas by tier, Pro's and Team's, as §20.4 gives them (PLAN.md: 1/20/200 GB), PLAN.md's Community 1 GB giving way (11.19); Community's storage is local, unbounded unless a device caps it (R-EVS-28); transfer debits the balance | PLAN.md:353-355; owner decisions 10, 27, 816, 831 |
+| R-EVS-13 | Hosted storage quotas by tier, Pro's and Team's, as §20.4 gives them (PLAN.md: 1/20/200 GB), PLAN.md's Community 1 GB giving way (11.19); Community's storage is local, unbounded unless a device caps it (R-EVS-28); transfer debits the balance | PLAN.md:353-355; owner decisions 10, 27, 816, 911 |
 | R-EVS-14 | Desktop, gomobile, wasm; ≤ 4 MiB in the iOS app process: bodies seal and open by 64 KiB frame, and bodies, segments, parts, lists and delta bases stream through Blobs under each operation's budget, or from the mirror, rather than being read whole, which working-set tests assert on every path (11.15) | PLAN.md:28; §18.4; owner decisions 814, 815 |
 | R-EVS-15 | No Postgres or durable Redis storage state (Redis holds only rebuildable soft state); 3-5 store round trips per push: three, one more for new slots and one when the head is not cached (11.8's costs) | owner decisions 2, 136 |
 | R-EVS-16 | Reader or writer grants, by repo or network admins; owner-bound readers need the owner's consent | owner decisions 7, 8, 126 |
@@ -290,10 +290,10 @@ format          a repo's format is repo/'s object format: 1, or 2 from v1; PUT /
                 pushes (503) and purges nothing
 ```
 
-**Records** are `checkpoint`, `diff` (a git pack delta against the file's previous version, https://git-scm.com/docs/gitformat-pack) or `chunk`. Trees are not stored: directory names and each child's sealed {mode, oid} rebuild them exactly, except an imported tree that does not, which travels as its bytes beside the commit that brought it (`EvsSealedCommit.trees`), the tree builder using them once git's reading of them equals the entries it built; an imported commit travels as its bytes, and only a sidecar's new commits meet the strict codec, so owner decision 81's committer rule stays as strict as it is (owner decision 236). Commits travel sealed in push records with provenance (§5.5's `agent_id`; agent-subkey signatures from v1, each with its `AgentCert`, a `Signed` of purpose `agent-cert` that rides in the push's sealed metadata and that a reader checks under the pushing sidecar's identity key before the subkey's signature, an absent certificate reading `agent_asserted`; from M3, format 1 included, the writing run's `tainted` bit, so §16.6 and the search index mark files from a tainted run: a version so marked reads `trust: untrusted` and reading it taints the run first, while a push bound to no run, a person's own `git push` included, carries none; owner decision 245; beside it a `limited_use` bit, for a push bound to a run carrying DESIGN-COMPUTE.md §25.10's mark, which a reader takes into its run as it takes the tainted bit, and §11.14's index rows carry the mark as that section gives it, each with its code (owner decision 768) and §10's `epoch_authenticator`. A file's random 16-B `file_id`, sealed in its entry, lets a rename keep its chain and stops evs swapping chains between files. From format 2 the sealed metadata also carries `index_none`, under sealed_metadata_sha256, on a push that changes no document (11.14's coverage row); nothing server-visible changes.
+**Records** are `checkpoint`, `diff` (a git pack delta against the file's previous version, https://git-scm.com/docs/gitformat-pack) or `chunk`. Trees are not stored: directory names and each child's sealed {mode, oid} rebuild them exactly, except an imported tree that does not, which travels as its bytes beside the commit that brought it (`EvsSealedCommit.trees`), the tree builder using them once git's reading of them equals the entries it built; an imported commit travels as its bytes, and only a sidecar's new commits meet the strict codec, so owner decision 81's committer rule stays as strict as it is (owner decision 236). Commits travel sealed in push records with provenance (§5.5's `agent_id`; agent-subkey signatures from v1, each with its `AgentCert`, which rides in the push's sealed metadata under the push's double signature and whose sidecar a reader checks is the pusher before the subkey's signature, an absent certificate reading `agent_asserted`; from M3, format 1 included, the writing run's `tainted` bit, so §16.6 and the search index mark files from a tainted run: a version so marked reads `trust: untrusted` and reading it taints the run first, while a push bound to no run, a person's own `git push` included, carries none; owner decision 245; beside it a `limited_use` bit, for a push bound to a run carrying DESIGN-COMPUTE.md §25.10's mark, which a reader takes into its run as it takes the tainted bit, and §11.14's index rows carry the mark as that section gives it, each with its code (owner decision 768) and §10's `epoch_authenticator`. A file's random 16-B `file_id`, sealed in its entry, lets a rename keep its chain and stops evs swapping chains between files. From format 2 the sealed metadata also carries `index_none`, under sealed_metadata_sha256, on a push that changes no document (11.14's coverage row); nothing server-visible changes.
 
 ```proto
-message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 1 KiB signed
+message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 5 KiB signed (owner decision 821)
   bytes repo_id = 1; bytes ref_id = 2; uint32 ref_kind = 3; bytes owner_sidecar_id = 4;
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
@@ -402,6 +402,7 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   uint64 version = 3; bytes chain = 4;  // the moved head: v and C_v as the source held them
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
+  AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -986,7 +987,7 @@ repo/<repo>                                kind, owner_member_id, state and dele
 head/<repo>/<ref>                          the commit point: fields, 64-byte window         If-Match; created   <= 9 KiB   the ref; DELETE leaves
                                            entries                                          If-None-Match       (17 while  a tombstone head
                                                                                                                 folds lag)
-log/<repo>/<ref>/<n>                       versions 64n..64n+63: their window entries and   If-None-Match;      <= 70 KiB  history; packed after
+log/<repo>/<ref>/<n>                       versions 64n..64n+63: their window entries and   If-None-Match;      <= 290 KiB history; packed after
                                            Signed EvsPush, C_{64n-1} and C_{64n+63}          equal bytes on 412             24 h (11.13)
 pb/<yyyymmddhh>/<mm>/<instance>-<seq>      a batch: push, part, seal and reseed records     If-None-Match and   <= 256 KiB 25-26 h, then evacuated
                                            of one evs process (below), with their staged    its checksum        (one record: 1 MiB) whole (11.13)
@@ -1157,7 +1158,7 @@ digest    a 64-bit Bloom filter, k = 2, over each changed token path and, when t
           all of them proves the push changed neither the path nor a prefix holding it
 size      at most ~0.85 KiB of fields, 127 entries and 8 refusal records: ~8.9 KiB, typically ~7 KiB with no
           record, so its xl.meta is one 4 KiB block (or three 1 KiB blocks) on each drive; a log page holds its 64
-          versions' entries and Signed EvsPush statements and C at both ends, at most ~70 KiB
+          versions' entries and Signed EvsPush statements and C at both ends, at most ~290 KiB
 fill      at step 7 evs appends P's entry from the statement it checked and the place its batch write returned;
           readers never parse the head object (they get 11.9's head summary)
 etag      every head write raises the version or, for a write that commits nothing (a refusal record, a fence, a
@@ -3372,11 +3373,22 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
-          generations likewise (§10.9), and judge every later push in the destination's log; `ur evs log` marks the
+          generations likewise (§10.9), and judge every later push in the destination's log; if the witness's
+          destination pin is pruned before activation, the driver verifies the source's stopped head again and files
+          a witness of that same head at a retained destination pin. Only the hidden arrival can replace it. The
+          replacement's signed bytes are staged by SHA-256 and its prior ETag is reserved in repo/ until settled,
+          so activation and retry cannot change an active repo's witness. `ur evs log` marks the
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
-          row; RECORD.md section 4.1); a whole move needs none, its pins lying in the log it carries (D-EVS-82)
+          row; RECORD.md section 4.1). A whole move signs no new EvsMoved (D-EVS-82). It preserves a prior witness
+          byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
+          arrival carrying prior witnesses or a GKM floor reserves its own hidden state when the fresh destination
+          is first placed. Earlier builds refuse that state. It opens intake only after binding the frozen source's
+          floor, count and ordered digest of GroupForms. The copied signed forms and ladders must prove that floor.
+          It accepts the named form slots create-once and verifies the exact inventory at activation.
+          Activation seals one registration revision, then fences and rechecks the registered histories before
+          publishing their original witnesses and opening the repo.
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no
@@ -3557,7 +3569,7 @@ text      invalid UTF-8 -> U+FFFD; NFKC; full case folding, cases.Fold() followe
           each side, fields joined in field order
 tables    golang.org/x/text links Unicode 15.0.0 tables under Go < 1.27 and 17.0.0 under Go 1.27
           (.gomodcache/golang.org/x/text@v0.44.0/unicode/norm/tables15.0.0.go:3, tables17.0.0.go:3; cases/ alike),
-          and connect and sdk declare go 1.27.4 (connect/go.mod:3, sdk/go.mod:3): normalizer 1 is Unicode 17.0.0
+          and connect and sdk declare go 1.27.5 (connect/go.mod:3, sdk/go.mod:3): normalizer 1 is Unicode 17.0.0
           from one x/text module version, v0.44.0, linked by every leg with one toolchain, since one norm.Version
           does not fix NFC: v0.40.0 and v0.41.0 compose U+05D2 U+0307 to U+105C9 and U+05DA U+0307 to U+105E4
           (U+FB32 and U+FB3A alike), where v0.42.0 to v0.44.0 keep them, all reporting 17.0.0, examples of a

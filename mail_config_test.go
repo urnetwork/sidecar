@@ -36,16 +36,16 @@ type mailConfigTestVersion struct {
 }
 
 // A mailcfg repo in memory: every version of every path with its signer, evs's path CAS, and History's reach, every
-// life of a path since QD-888. beforeWrite, when set, runs once with no lock held at the start of the next write, so a
-// test lands a racing write between a writer's read and its write; loseAnswer commits the next write and answers it
-// with an error, as a lost reply does; a path in unreadBelow reads as evs answers one it cannot read below the newest
-// life's creation of (History's BelowUnknown).
+// life of a path since QD-888. beforeWrite and beforeRemove run once without a lock before the next CAS.
+// loseAnswer commits the next write and answers it with an error, as a lost reply does. A path in unreadBelow reads
+// as evs answers one it cannot read below the newest life's creation (History's BelowUnknown).
 type mailConfigTestRepo struct {
 	repoId Id
 
 	stateLock    sync.Mutex
 	pathVersions map[string][]*mailConfigTestVersion
 	beforeWrite  func()
+	beforeRemove func()
 	loseAnswer   error
 	refuseWrite  error
 	followers    map[int]func()
@@ -292,6 +292,16 @@ func (self *mailConfigTestStore) ReadVersion(ctx context.Context, path string, v
 }
 
 func (self *mailConfigTestStore) Remove(ctx context.Context, path string, ifVersion uint64) error {
+	hook := func() func() {
+		self.repo.stateLock.Lock()
+		defer self.repo.stateLock.Unlock()
+		hook := self.repo.beforeRemove
+		self.repo.beforeRemove = nil
+		return hook
+	}()
+	if hook != nil {
+		hook()
+	}
 	err := func() error {
 		self.repo.stateLock.Lock()
 		defer self.repo.stateLock.Unlock()
@@ -1291,6 +1301,59 @@ func TestMailConfigDeleteAddress(t *testing.T) {
 	effect := &mailConfigDeleteAddressEffect{config: phone.config, name: &mailConfigName{key: "lin@acme.root.example", alias: "lin", path: linPath}, baseVersion: 7}
 	if _, err := effect.Run(ctx, nil); !errors.Is(err, ErrSidecarEffectNotDone) || repo.versionCount(linPath) != 1 {
 		t.Fatalf("a removal on a version the path is not at: %v", err)
+	}
+}
+
+// A delete stays on the version whose group matched when it was authorized.
+func TestMailConfigDeleteGroupUsesTheAuthorizedVersion(t *testing.T) {
+	repo, authority := newMailConfigTestWorld(t)
+	phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+	ctx := t.Context()
+	originalId := testMailConfigGroupId
+	replacementId := evsTestId("replacement group")
+	authority.own(originalId, testMailConfigPhoneId, testMailConfigDesktopId)
+	authority.own(replacementId, testMailConfigPhoneId, testMailConfigDesktopId)
+	path := testMailConfigAddressPath(t, "team@acme.root.example")
+	version := repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t,
+		protocol.MailAddressKind_MAIL_ADDRESS_GROUP, originalId, testMailConfigPhoneId))
+	deleteArgs := &MailDeleteAddressArgs{LocalPart: "team"}
+
+	repo.beforeRemove = func() {
+		repo.commit(path, testMailConfigDesktopId, nil)
+		repo.commit(path, testMailConfigDesktopId, testMailConfigAddressBytes(t,
+			protocol.MailAddressKind_MAIL_ADDRESS_GROUP, replacementId, testMailConfigDesktopId))
+	}
+	if err := phone.config.deleteAddress(ctx, deleteArgs, &originalId); !errors.Is(err, ErrMailConfigGroupChanged) || !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("a group delete raced with replacement: %v", err)
+	}
+	action, err := ParseStoredCanonicalAction(phone.gate.lastAction().Canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action.Action.GetBaseVersion() != version || action.Action.GetPath() != path ||
+		!bytes.Equal(action.Action.GetRepoId(), repo.repoId.Bytes()) {
+		t.Fatal("the removal was authorized for a different record version")
+	}
+	if lookup := phone.resolve(t, "team@acme.root.example"); lookup.MailboxRepoId != replacementId || repo.versionCount(path) != 3 {
+		t.Fatal("the approved deletion removed the replacement")
+	}
+	gates, runs := phone.gate.counts()
+	if err := phone.config.deleteAddress(ctx, deleteArgs, &originalId); !errors.Is(err, ErrMailConfigGroupChanged) {
+		t.Fatalf("a stale group delete: %v", err)
+	}
+
+	// Even an alias delivering to the selected repo is a different kind.
+	repo.commit(path, testMailConfigDesktopId, nil)
+	repo.commit(path, testMailConfigDesktopId, testMailConfigAddressBytes(t,
+		protocol.MailAddressKind_MAIL_ADDRESS_ID, originalId, testMailConfigDesktopId))
+	if err := phone.config.deleteAddress(ctx, deleteArgs, &originalId); !errors.Is(err, ErrMailConfigGroupChanged) {
+		t.Fatalf("a stale group delete on an alias: %v", err)
+	}
+	if afterGates, afterRuns := phone.gate.counts(); afterGates != gates || afterRuns != runs || repo.versionCount(path) != 5 {
+		t.Fatal("a mismatched group delete reached the gate or the store")
+	}
+	if lookup := phone.resolve(t, "team@acme.root.example"); lookup.Kind != protocol.MailAddressKind_MAIL_ADDRESS_ID || lookup.MailboxRepoId != originalId {
+		t.Fatal("the replacement alias could not be read")
 	}
 }
 

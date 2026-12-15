@@ -3,10 +3,9 @@
 // StreamClose to a FIN, so each half closes by itself; a visitor's reset maps to StreamReset and a
 // listener's StreamReset to a reset of the visitor's connection.
 //
-// Each chunk is spent before it moves (lease.go) from whoever pays for the connection now: the listening
-// network, or from a charge bind on the visitor's network, both ways (charge_payer.go; owner decisions 812
-// and 813). It is then drawn from its endpoint's bandwidth bucket (§13.9), the splice waiting out a draw's
-// debt on the engine's clock.
+// Each chunk takes capacity from whoever pays for the connection now: the listening network, or from a charge
+// bind on the visitor's network, both ways (owner decisions 812 and 813). It is then drawn from its endpoint's
+// bandwidth bucket (§13.9), waiting out a draw's debt on the engine's clock. Only bytes actually written are billed.
 //
 // A spliced connection ends, once, when both halves have closed, when either side resets, when no byte
 // has moved for idle_timeout_s, at its grant's expire_time_millis, on a kill of its name, when the lease
@@ -62,20 +61,20 @@ func (self *tlsEdgeConnection) end(reason string, code protocol.StreamResetCode)
 	})
 }
 
-// Accounts one chunk before it moves: the lease, then the bandwidth bucket. False when the connection
-// ended instead.
-func (self *tlsEdgeConnection) admitChunk(byteCount int) bool {
+// Reserves a chunk, then waits for its bandwidth allowance. The returned lease fixes the payer of this write.
+func (self *tlsEdgeConnection) admitChunk(byteCount int) (*tlsEdgeLease, bool) {
 	service := self.service
 	select {
 	case <-self.ended:
-		return false
+		return nil, false
 	default:
 	}
 	// a byte that arrived is activity, whether or not its write has finished
 	self.lastActiveNanos.Store(service.clock.Now().UnixNano())
-	if !self.spendChunk(byteCount) {
+	lease, visitorPaid := self.reserveChunk(byteCount)
+	if lease == nil {
 		self.end(tlsStreamEndQuota, protocol.StreamResetCode_RST_QUOTA)
-		return false
+		return nil, false
 	}
 	if bucket := self.hold.Bandwidth(); bucket != nil {
 		now := service.clock.Now()
@@ -83,18 +82,28 @@ func (self *tlsEdgeConnection) admitChunk(byteCount int) bool {
 			// the draw's wait runs from its reading of the clock: a wait for that time itself (QD-1425)
 			select {
 			case <-self.ended:
-				return false
+				service.leases.Complete(lease, byteCount, 0)
+				return nil, false
 			case <-sidecar.ClockAfterAt(service.clock, now.Add(wait)):
 			}
 		}
 	}
-	return true
+	return lease, visitorPaid
 }
 
-// Counts one chunk that moved.
-func (self *tlsEdgeConnection) movedChunk(byteCount int, direction string) {
-	self.byteCount.Add(int64(byteCount))
-	self.service.metrics.bytes.Add(float64(byteCount), direction)
+// Settles the admitted payer's share of the write, recording exactly the bytes the writer carried.
+func (self *tlsEdgeConnection) completeChunk(lease *tlsEdgeLease, visitorPaid bool, reservedByteCount int, carriedByteCount int, direction string) {
+	self.service.leases.Complete(lease, reservedByteCount, carriedByteCount)
+	if carriedByteCount == 0 {
+		return
+	}
+	if visitorPaid {
+		self.payer.stateLock.Lock()
+		self.payer.boundByteCount += int64(carriedByteCount)
+		self.payer.stateLock.Unlock()
+	}
+	self.byteCount.Add(int64(carriedByteCount))
+	self.service.metrics.bytes.Add(float64(carriedByteCount), direction)
 }
 
 // Visitor to listener, until the visitor's FIN, which half-closes the stream, or an end.
@@ -103,14 +112,16 @@ func (self *tlsEdgeConnection) copyToListener() {
 	for {
 		n, err := self.conn.Read(buffer)
 		if 0 < n {
-			if !self.admitChunk(n) {
+			lease, visitorPaid := self.admitChunk(n)
+			if lease == nil {
 				return
 			}
-			if _, writeErr := self.stream.Write(buffer[:n]); writeErr != nil {
+			written, writeErr := self.stream.Write(buffer[:n])
+			self.completeChunk(lease, visitorPaid, n, written, tlsByteDirectionToListener)
+			if writeErr != nil || written < n {
 				self.end(tlsStreamEndListenerReset, protocol.StreamResetCode_RST_UNSPECIFIED)
 				return
 			}
-			self.movedChunk(n, tlsByteDirectionToListener)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -134,14 +145,16 @@ func (self *tlsEdgeConnection) copyToVisitor() {
 	for {
 		n, err := self.stream.Read(buffer)
 		if 0 < n {
-			if !self.admitChunk(n) {
+			lease, visitorPaid := self.admitChunk(n)
+			if lease == nil {
 				return
 			}
-			if _, writeErr := self.conn.Write(buffer[:n]); writeErr != nil {
+			written, writeErr := self.conn.Write(buffer[:n])
+			self.completeChunk(lease, visitorPaid, n, written, tlsByteDirectionToVisitor)
+			if writeErr != nil || written < n {
 				self.end(tlsStreamEndVisitorReset, protocol.StreamResetCode_RST_CANCELLED)
 				return
 			}
-			self.movedChunk(n, tlsByteDirectionToVisitor)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {

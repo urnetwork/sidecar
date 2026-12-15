@@ -58,7 +58,7 @@ func testRunCardPrepared(t testing.TB, document *IndexDocument, refId Id) *index
 func TestCardKeyIsPerStream(t *testing.T) {
 	runId := evsTestId("run")
 	refKey := bytes.Repeat([]byte{0x2c}, 32)
-	contextEntry := testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code", Title: "Rotate the keys"})
+	contextEntry := testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude", Title: "Rotate the keys"})
 	streamA := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "a")
 	streamB := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "b")
 	streamA.add(t, contextEntry)
@@ -169,7 +169,7 @@ func TestCardFoldOrder(t *testing.T) {
 func TestCardIsAFunction(t *testing.T) {
 	runId := evsTestId("run")
 	entries := []*indexRecordEntry{
-		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code", Title: "Index the archive"}),
+		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude", Title: "Index the archive"}),
 		testRecordEntry(t, "tool 1", RecordKindToolCall, runId, 2, &protocol.ToolCallBody{ToolName: "Read", Paths: []string{"docs/b.md"}}),
 		testRecordEntry(t, "tool 2", RecordKindToolCall, runId, 3, &protocol.ToolCallBody{ToolName: "Edit", Paths: []string{"docs/a.md"}}),
 		testRecordEntry(t, "change", RecordKindChange, runId, 6, &protocol.ChangeBody{Commits: []string{"feedface"}}),
@@ -211,7 +211,7 @@ func TestCardIsAFunction(t *testing.T) {
 func TestCardRebuild(t *testing.T) {
 	runId := evsTestId("run")
 	stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "rebuild")
-	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "cursor", Title: "Fix the flaky test"}))
+	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "grok", Title: "Fix the flaky test"}))
 	stream.add(t, testRecordEntry(t, "tool", RecordKindToolCall, runId, 2, &protocol.ToolCallBody{ToolName: "Bash"}))
 	first := testRecordDocuments(t, testRecordSource(t, stream, 4, nil, nil), stream.readTo)
 	rebuilt := testRecordDocuments(t, testRecordSource(t, stream, 9, nil, nil), stream.readTo)
@@ -269,7 +269,7 @@ func TestCardBlockedBeforeTheCut(t *testing.T) {
 	build := func(applied bool) *testRecordStream {
 		stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "blocked")
 		stream.add(t, testRecordEntry(t, "other", RecordKindContext, otherRunId, 1, &protocol.ContextBody{Harness: "codex"}))
-		stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 2, &protocol.ContextBody{Harness: "claude-code"}))
+		stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 2, &protocol.ContextBody{Harness: "claude"}))
 		erased := testRecordEntry(t, "erased", RecordKindToolCall, runId, 3, &protocol.ToolCallBody{ToolName: "Secret"})
 		if applied {
 			erased.keyGone, erased.body = true, nil
@@ -326,10 +326,10 @@ func TestCardTeamRecordHoldsNoVaultTitle(t *testing.T) {
 	runId := evsTestId("run")
 	entries := []*indexRecordEntry{
 		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{
-			Harness: "claude-code", Title: "Vault only title", Branch: "feature/vault-only", Project: "atlas",
+			Harness: "claude", Title: "Vault only title", Branch: "feature/vault-only", Project: "atlas",
 		}),
 		testRecordEntry(t, "prompt", RecordKindContext, runId, 2, &protocol.ContextBody{
-			Stage: 2, Harness: "claude-code", Title: "Vault only title", Branch: "feature/vault-only", Project: "atlas",
+			Stage: 2, Harness: "claude", Title: "Vault only title", Branch: "feature/vault-only", Project: "atlas",
 			Prompts: []string{"Vault only prompt"},
 		}),
 		testRecordEntry(t, "tool", RecordKindToolCall, runId, 3, &protocol.ToolCallBody{ToolName: "Bash", Paths: []string{"vault/only/path.md"}}),
@@ -402,10 +402,10 @@ func TestCardPromptsInFoldOrder(t *testing.T) {
 func TestCardPromptsAreAFunctionOfTheEntries(t *testing.T) {
 	runId := evsTestId("run")
 	one := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "one")
-	one.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Stage: 1, Harness: "cursor"}))
-	one.add(t, testRecordEntry(t, "prompt 1", RecordKindContext, runId, 2, &protocol.ContextBody{Stage: 2, Harness: "cursor", Prompts: []string{"Trim the logs\nin every service"}}))
+	one.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Stage: 1, Harness: "grok"}))
+	one.add(t, testRecordEntry(t, "prompt 1", RecordKindContext, runId, 2, &protocol.ContextBody{Stage: 2, Harness: "grok", Prompts: []string{"Trim the logs\nin every service"}}))
 	one.add(t, testRecordEntry(t, "tool", RecordKindToolCall, runId, 3, &protocol.ToolCallBody{ToolName: "Bash"}))
-	one.add(t, testRecordEntry(t, "prompt 2", RecordKindContext, runId, 4, &protocol.ContextBody{Stage: 2, Harness: "cursor", Prompts: []string{"then rotate them"}}))
+	one.add(t, testRecordEntry(t, "prompt 2", RecordKindContext, runId, 4, &protocol.ContextBody{Stage: 2, Harness: "grok", Prompts: []string{"then rotate them"}}))
 	other := &testRecordStream{logKind: one.logKind, refId: one.refId, readTo: one.readTo, entries: slices.Clone(one.entries)}
 	slices.Reverse(other.entries)
 	for pin := uint64(1); pin <= one.readTo; pin += 1 {
@@ -454,13 +454,13 @@ func TestCardPromptsCutAt2KiB(t *testing.T) {
 		t.Fatalf("the card's prompt bound %d", settings.CardPromptByteCount)
 	}
 	stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "cut")
-	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Stage: 1, Harness: "claude-code", Title: "Long prompts"}))
+	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Stage: 1, Harness: "claude", Title: "Long prompts"}))
 	stream.add(t, testRecordEntry(t, "edit", RecordKindToolCall, runId, 2, &protocol.ToolCallBody{ToolName: "Edit", Paths: []string{"a.md"}}))
 	// 2,000 B, a line, then 46 B of "x" and a 3-byte rune from byte 2,047: the rune crosses the cut
 	firstPrompt := strings.Repeat("a", 2000)
 	secondPrompt := strings.Repeat("x", 46) + "€" + "never shown"
-	stream.add(t, testRecordEntry(t, "prompt 1", RecordKindContext, runId, 3, &protocol.ContextBody{Stage: 2, Harness: "claude-code", Title: "Long prompts", Prompts: []string{firstPrompt}}))
-	stream.add(t, testRecordEntry(t, "prompt 2", RecordKindContext, runId, 4, &protocol.ContextBody{Stage: 2, Harness: "claude-code", Title: "Long prompts", Prompts: []string{secondPrompt}}))
+	stream.add(t, testRecordEntry(t, "prompt 1", RecordKindContext, runId, 3, &protocol.ContextBody{Stage: 2, Harness: "claude", Title: "Long prompts", Prompts: []string{firstPrompt}}))
+	stream.add(t, testRecordEntry(t, "prompt 2", RecordKindContext, runId, 4, &protocol.ContextBody{Stage: 2, Harness: "claude", Title: "Long prompts", Prompts: []string{secondPrompt}}))
 	card, _, err := testRunCard(t, stream, runId, 1, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -470,7 +470,7 @@ func TestCardPromptsCutAt2KiB(t *testing.T) {
 		t.Fatalf("the fixture's cut is at %d", len(wantPrompts))
 	}
 	text := testRecordField(card, indexFieldBody)
-	if want := "claude-code\nEdit:1\na.md\n" + wantPrompts; text != want {
+	if want := "claude\nEdit:1\na.md\n" + wantPrompts; text != want {
 		t.Fatalf("text of %d bytes ends %q", len(text), text[max(len(text)-64, 0):])
 	}
 	if strings.Contains(text, "never shown") || !utf8.ValidString(text) {
@@ -557,7 +557,7 @@ func TestCardVaultMapping(t *testing.T) {
 	runId := evsTestId("run")
 	stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "vault mapping")
 	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{
-		Harness: "claude-code", HarnessVersion: "2.1.0", Model: "opus", Project: "atlas", Branch: "main", Title: "Tidy the docs",
+		Harness: "claude", HarnessVersion: "2.1.0", Model: "opus", Project: "atlas", Branch: "main", Title: "Tidy the docs",
 		AgentLabel: "docs-bot", SessionIds: []string{"s1", "s2", "s3", "s4", "s5"},
 	}))
 	stream.add(t, testRecordEntry(t, "edit 1", RecordKindToolCall, runId, 2, &protocol.ToolCallBody{ToolName: "Edit", Paths: []string{"docs/z.md"}}))
@@ -589,7 +589,7 @@ func TestCardVaultMapping(t *testing.T) {
 			t.Errorf("field %d %q, want %q", field, got, want)
 		}
 	}
-	wantText := "claude-code 2.1.0\nopus\natlas main\nEdit:2\nBash:1\nc1\nc2\ndocs/a.md\ndocs/m.md\ndocs/z.md"
+	wantText := "claude 2.1.0\nopus\natlas main\nEdit:2\nBash:1\nc1\nc2\ndocs/a.md\ndocs/m.md\ndocs/z.md"
 	if got := testRecordField(card, indexFieldBody); got != wantText {
 		t.Fatalf("text %q, want %q", got, wantText)
 	}
@@ -698,7 +698,7 @@ func TestCardRaceAfterTheRead(t *testing.T) {
 func TestCardVaultClaimFields(t *testing.T) {
 	runId := evsTestId("run")
 	stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "claims")
-	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code"}))
+	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude"}))
 	check := func(label string, wantC uint64, wantExpires string, wantState string) {
 		t.Helper()
 		card, c, err := testRunCard(t, stream, runId, 1, nil, nil)
@@ -773,7 +773,7 @@ func TestCardIsAFunctionOfClaimsAndCoverage(t *testing.T) {
 	})
 	coverage := testRecordEntry(t, "coverage", RecordKindCoverage, runId, 6, &protocol.Coverage{Sources: []string{"hooks"}})
 	entries := []*indexRecordEntry{
-		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code", Title: "Split the parser"}),
+		testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude", Title: "Split the parser"}),
 		testRecordEntry(t, "tool", RecordKindToolCall, runId, 2, &protocol.ToolCallBody{ToolName: "Edit", Paths: []string{"parser/lex.go"}}),
 		testRecordEntry(t, "change", RecordKindChange, runId, 3, &protocol.ChangeBody{Commits: []string{"5eed"}}),
 		claim,

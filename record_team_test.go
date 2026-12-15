@@ -145,7 +145,7 @@ func testTeamRunDrafts(runId *sidecar.Id) []*sidecar.RecordDraft {
 	sha := bytes.Repeat([]byte{0x5a}, 32)
 	return []*sidecar.RecordDraft{
 		{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: runId, Body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", HarnessVersion: "2.0.1", AgentLabel: "builder", RepoId: repoId.Bytes(),
+			Stage: 1, Harness: "claude", HarnessVersion: "2.0.1", AgentLabel: "builder", RepoId: repoId.Bytes(),
 			Project: "acme-frobnicator", Branch: "feature/secret-branch", Title: "Fix the frobnicator in widget.go",
 			InstructionFiles: []*protocol.InstructionFile{{Scope: 3, Name: "AGENTS.md", Sha256: sha, Size: 10}},
 			Truncations:      []string{"notes.md: cut at 1 MiB"},
@@ -173,7 +173,7 @@ func TestRecordTeamProjectionHoldsNoRunText(t *testing.T) {
 	vaultEntries := map[sidecar.Id][]byte{}
 	drafts := append(testTeamRunDrafts(&runId), &sidecar.RecordDraft{
 		Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: &runId, Body: &protocol.ContextBody{
-			Stage: 2, Harness: "claude-code", HarnessVersion: "2.0.1", AgentLabel: "builder",
+			Stage: 2, Harness: "claude", HarnessVersion: "2.0.1", AgentLabel: "builder",
 			Title: "Fix the frobnicator in widget.go", Prompts: []string{"Rename the quarterly-forecast flag"},
 		},
 	})
@@ -452,7 +452,7 @@ func TestRecordTeamDepositsCoalesceAndFlush(t *testing.T) {
 	// and so does a run's end
 	testRecordAppendAll(t, record, &sidecar.RecordDraft{
 		Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved, RunId: &runId,
-		Body: &protocol.Coverage{RunId: runId.Bytes(), Harness: "claude-code", Sources: []string{"hooks"}},
+		Body: &protocol.Coverage{RunId: runId.Bytes(), Harness: "claude", Sources: []string{"hooks"}},
 	})
 	testRecordAwaitCommit(t, teamCommits)
 	if count := deposits(); count != 3 {

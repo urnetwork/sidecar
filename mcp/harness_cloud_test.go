@@ -348,7 +348,7 @@ const testCloudKeyFile = "/run/ur/authkey"
 // committed file holds a key; the seal holds the path, so the daemon's check reads the install unchanged, a
 // session-start step with its connect cut reads changed, and running the install again restores it.
 func TestProjectCloudProfileCommitsConnectStep(t *testing.T) {
-	for _, harness := range []string{"claude-code", "codex"} {
+	for _, harness := range []string{"claude", "codex"} {
 		home := testHarnessHome(t, harness)
 		project := t.TempDir()
 		state := t.TempDir()
@@ -459,7 +459,7 @@ func TestProjectCloudProfileRefusals(t *testing.T) {
 		_, err := PlanHarnessInstall(args)
 		return err
 	}
-	if err := plan("claude-code", func(args *HarnessInstallArgs) {}); err != nil {
+	if err := plan("claude", func(args *HarnessInstallArgs) {}); err != nil {
 		t.Fatalf("the twin: %v", err)
 	}
 	refusals := map[string]func(args *HarnessInstallArgs){
@@ -470,14 +470,14 @@ func TestProjectCloudProfileRefusals(t *testing.T) {
 		"a key as the path":   func(args *HarnessInstallArgs) { args.CloudKeyFile = "/" + testCloudKey },
 	}
 	for name, update := range refusals {
-		if err := plan("claude-code", update); !errors.Is(err, ErrHarnessCloudProfile) {
+		if err := plan("claude", update); !errors.Is(err, ErrHarnessCloudProfile) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := plan("cursor", func(args *HarnessInstallArgs) {}); !errors.Is(err, ErrHarnessCloudProfile) {
+	if err := plan("grok", func(args *HarnessInstallArgs) {}); !errors.Is(err, ErrHarnessCloudProfile) {
 		t.Errorf("a harness with no session start: %v", err)
 	}
-	if err := plan("cursor", func(args *HarnessInstallArgs) { args.CloudKeyFile = "" }); err != nil {
+	if err := plan("grok", func(args *HarnessInstallArgs) { args.CloudKeyFile = "" }); err != nil {
 		t.Errorf("cursor's twin, with no key file: %v", err)
 	}
 }
@@ -624,10 +624,12 @@ func TestWitnessBoundSpoolsCapture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		publicKey, key, err := ed25519.GenerateKey(nil)
+		_, key, err := ed25519.GenerateKey(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// the agent's identity key, the double key of key's seed (owner decision 821)
+		publicKey := sidecartest.IdentityPublicKeyOf(key)
 		// the cloud agent: tagged, so it has a sponsor and no member, and the sponsor's vault takes its deposits alone
 		agentId := sidecar.NewId()
 		sponsorId := sidecar.NewId()
@@ -664,7 +666,7 @@ func TestWitnessBoundSpoolsCapture(t *testing.T) {
 				return &bridge.Signed{
 					Body:      bytes.Clone(body),
 					SignerId:  agentId.Bytes(),
-					Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+					Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body),
 					Type:      uint32(signedType),
 				}, nil
 			},

@@ -23,8 +23,8 @@
 // A request that omits days uses the established window, SpendDayCount. SpendRequestMaxDayCount bounds explicit requests.
 //
 // The answer is the device's computeSpend body (sidecar/compute_client_api.go): ids and typed numbers only (I-13); the
-// device names the ids (BAL-M12-17's labeler). An answer past the ledger's AnswerMaxRowCount is refused as too_large,
-// never cut.
+// device names the ids (BAL-M12-17's labeler). The ledger's row limit and the compact JSON limit for the explicit
+// default window grouped by member refuse the entire answer as too_large.
 
 package handler
 
@@ -32,6 +32,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -40,6 +41,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const ComputeApiRefusalInvalidDayCount = "invalid_day_count"
@@ -330,6 +332,50 @@ func ComputeSpendAnswerOf(read *ComputeSpendRead, maxRowCount int) (*ComputeSpen
 	return answer, nil
 }
 
+// Counts the frame's compact JSON before it encodes the whole response. The empty slices already contain the
+// brackets, so each item adds its own encoding and a comma only after the first item of that array.
+func checkComputeSpendAnswerBytes(ctx context.Context, answer *ComputeSpendAnswer, remaining int64) error {
+	count := func(component any, comma bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(component)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if comma {
+			remaining--
+		}
+		size := int64(len(encoded))
+		if size > remaining {
+			return computeApiRefusal(http.StatusRequestEntityTooLarge, ComputeApiRefusalTooLarge)
+		}
+		remaining -= size
+		return nil
+	}
+	envelope := *answer
+	envelope.Lines = []*ComputeSpendLineBody{}
+	if err := count(&envelope, false); err != nil {
+		return err
+	}
+	for i, line := range answer.Lines {
+		header := *line
+		header.Rows = []*ComputeSpendRowBody{}
+		if err := count(&header, i > 0); err != nil {
+			return err
+		}
+		for j, row := range line.Rows {
+			if err := count(row, j > 0); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
+}
+
 // The view's read for caller's role by by at now, in the configured default window.
 func ComputeSpendReadOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, memberId *operator.Id, by model.ComputeSpendBy, now time.Time) (*ComputeSpendRead, error) {
 	return computeSpendReadOf(env, ctx, settings, networkId, memberId, by, now, settings.SpendDayCount)
@@ -375,6 +421,13 @@ func computeSpendReadOf(env operator.Env, ctx context.Context, settings *model.C
 
 // The route's handler over the ledger's settings, nil taking the defaults.
 func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHandler {
+	return newComputeSpendHandler(settings, computeSpendReadOf)
+}
+
+type computeSpendReader func(operator.Env, context.Context, *model.ComputeLedgerSettings, operator.Id, *operator.Id,
+	model.ComputeSpendBy, time.Time, int) (*ComputeSpendRead, error)
+
+func newComputeSpendHandler(settings *model.ComputeLedgerSettings, readSpend computeSpendReader) ComputeApiHandler {
 	if settings == nil {
 		settings = model.DefaultComputeLedgerSettings()
 	}
@@ -384,7 +437,8 @@ func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHan
 			return nil, computeApiBadRequest()
 		}
 		dayCount := settings.SpendDayCount
-		if request.Query.Has("days") {
+		explicit := request.Query.Has("days")
+		if explicit {
 			text := request.Query.Get("days")
 			dayCount, err = strconv.Atoi(text)
 			if err != nil || dayCount <= 0 || settings.SpendRequestMaxDayCount() < dayCount || strconv.Itoa(dayCount) != text {
@@ -398,10 +452,25 @@ func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHan
 		if err != nil {
 			return nil, err
 		}
-		read, err := computeSpendReadOf(env, ctx, settings, caller.NetworkId, computeApiViewMember(caller), by, clock.Now(), dayCount)
+		bounded := explicit && by == model.ComputeSpendByMember && dayCount == protocol.DefaultComputeSpendSettings().DayCount
+		read, err := readSpend(env, ctx, settings, caller.NetworkId, computeApiViewMember(caller), by, clock.Now(), dayCount)
 		if err != nil {
 			return nil, err
 		}
-		return ComputeSpendAnswerOf(read, settings.AnswerMaxRowCount)
+		if bounded {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		answer, err := ComputeSpendAnswerOf(read, settings.AnswerMaxRowCount)
+		if err != nil {
+			return nil, err
+		}
+		if bounded {
+			if err := checkComputeSpendAnswerBytes(ctx, answer, settings.SpendMemberAnswerByteLimit()); err != nil {
+				return nil, err
+			}
+		}
+		return answer, nil
 	}
 }

@@ -26,6 +26,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The push fixture with format 2's own rules, an admin, a day's drops, and path x written at versions 1 to n, each
@@ -457,6 +458,121 @@ func TestCheckDropConsent(t *testing.T) {
 	requireCheckPass(t, "the owner's device", CheckDrop(view))
 	view.Auth = &dropTestConsentAuth{GkmAuthView: fixture.auth, ownerDeviceId: fixture.otherId}
 	requireCheckRefusal(t, "another admin", CheckDrop(view), EvsCheckReasonDropConsent)
+}
+
+// The same authenticated administrator with the enclave bit set in the fixture's verified row.
+type dropTestEnclaveAuth struct {
+	sidecar.GkmAuthView
+	signer sidecar.Id
+}
+
+func (self *dropTestEnclaveAuth) SidecarRow(sidecarId sidecar.Id) *bridge.SidecarRow {
+	row := self.GkmAuthView.SidecarRow(sidecarId)
+	if row != nil && sidecarId == self.signer {
+		row = proto.Clone(row).(*bridge.SidecarRow)
+		row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	}
+	return row
+}
+
+func TestCheckDropRefsRefusesAnEnclaveSigner(t *testing.T) {
+	fixture := newCheckFixture(t)
+	drop := dropTestView(t, fixture, nil)
+	plan := fixture.plan()
+	plan.BaseVersion = 2
+	plan.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_DROP)
+	body, err := proto.Marshal(&protocol.EvsDropHistory{
+		DropId: testId("cancel by enclave").Bytes(), Action: evsDropActionCancel,
+		CancelsDropId: drop.Payload.Drop.History.GetDropId(), CancelsVersion: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.DropBody = body
+	cancel := fixture.viewFormat2(plan, nil)
+	cancel.Head = checkTestHead(cancel, 2)
+	cancel.Rights |= sidecar.AclEvsAdmin
+	cases := []struct {
+		name   string
+		view   *PushView
+		stages []PushStage
+	}{
+		{name: "drop", view: drop, stages: []PushStage{PushStageOnePart, PushStagePart, PushStageSeal}},
+		{name: "cancel", view: cancel, stages: []PushStage{PushStageOnePart}},
+	}
+	for _, c := range cases {
+		ordinary := c.view.Auth
+		enclave := &dropTestEnclaveAuth{GkmAuthView: ordinary, signer: fixture.signerId}
+		for _, stage := range c.stages {
+			c.view.Stage = stage
+			c.view.Auth = ordinary
+			requireCheckPass(t, c.name, CheckDropRefs(c.view))
+			c.view.Auth = enclave
+			requireCheckPass(t, c.name+" signature", CheckSignature(c.view))
+			requireCheckRefusal(t, c.name, CheckDropRefs(c.view), EvsCheckReasonScope)
+			requireCheckRefusal(t, c.name+" at push stage", CheckPush(c.view), EvsCheckReasonScope)
+		}
+		retained := &reseedPin{auth: enclave, newest: ordinary}
+		requireCheckPass(t, c.name+" retained reseed signature", checkReseedSignature(c.view, retained))
+		requireCheckRefusal(t, c.name+" retained reseed scope", CheckDropRefs(c.view), EvsCheckReasonScope)
+		c.view.Auth = &reseedUnjudgedAuth{GkmAuthView: enclave}
+		historical := &reseedPin{auth: c.view.Auth, newest: enclave, unjudged: true}
+		requireCheckPass(t, c.name+" historical reseed signature", checkReseedSignature(c.view, historical))
+		requireCheckPass(t, c.name+" historical reseed scope", CheckDropRefs(c.view))
+		c.view.Auth = nil
+		requireCheckPass(t, c.name+" direct view without auth", CheckDropRefs(c.view))
+	}
+	drop.Auth = &dropTestEnclaveAuth{GkmAuthView: fixture.auth, signer: fixture.signerId}
+	drop.TokenSidecarId = fixture.otherId
+	requireCheckRefusal(t, "statement bound to another sidecar", CheckPush(drop), EvsCheckReasonSignerMismatch)
+}
+
+// The newest view stays ordinary. Only its retained view at the statement's pin carries the enclave bit.
+type dropTestRetainedEnclaveAuth struct {
+	sidecar.GkmAuthView
+	signer  sidecar.Id
+	version uint64
+}
+
+func (self *dropTestRetainedEnclaveAuth) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error) {
+	view, err := self.GkmAuthView.At(pin)
+	if err == nil && view != nil && pin.GetVersion() == self.version {
+		return &dropTestEnclaveAuth{GkmAuthView: view, signer: self.signer}, nil
+	}
+	return view, err
+}
+
+func TestReseedDropRefusesTheOriginalEnclaveSigner(t *testing.T) {
+	for _, enclave := range []bool{false, true} {
+		drops := newDropTestFixture(t, 2)
+		fixture := reseedFixtureOf(drops.pushFixture)
+		fixture.gateFormat2(true)
+		check := fixture.check
+		writers := []sidecar.Id{check.signerId, fixture.adminId}
+		retained := fixture.appendState(check.signingKey, writers, writers...)
+		newest := fixture.appendState(check.signingKey, writers, writers...)
+		if enclave {
+			fixture.engine.deps.GateViews = &fixedGateViews{
+				networkId: check.networkId,
+				view: &dropTestRetainedEnclaveAuth{
+					GkmAuthView: newest, signer: check.signerId, version: retained.Pin().GetVersion(),
+				},
+			}
+		}
+		plan, _ := drops.dropPlan(false, drops.listedBelow(3))
+		plan.Auth = retained.Pin()
+		body := drops.bodyFormat2(plan)
+		// The recovery fixture submits as its other admin. The statement names the original writer.
+		response := fixture.reseed(&protocol.EvsReseedRequest{Statement: body.GetStatement(), Payload: body.GetPayload()})
+		if enclave {
+			requireRefusal(t, response, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+			if fixture.head().Version() != 2 {
+				t.Fatal("a refused enclave DROP moved the head")
+			}
+		} else {
+			fixture.requireCommitted(response, 3)
+		}
+	}
 }
 
 // A removed boundary passes when step 4 read the standing removal at through_version, is refused when the path stands

@@ -174,8 +174,12 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		return err
 	}
 	signedTimeMs := self.args.clock.Now().UnixMilli()
+	writerId, err := repo.indexSidecarId()
+	if err != nil {
+		return err
+	}
 	headPlan, err := indexPlanHead(ctx, &indexHeadPlanArgs{
-		view: view, root: view.writeRoot(), writer: client.args.Identity().SidecarId, signedTimeMs: signedTimeMs,
+		view: view, root: view.writeRoot(), writer: writerId, signedTimeMs: signedTimeMs,
 		tables: tables, pending: documents.pending, mayMerge: self.args.mayMerge != nil && self.args.mayMerge(),
 	})
 	switch {

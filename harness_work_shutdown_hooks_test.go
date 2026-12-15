@@ -3,8 +3,10 @@
 package sidecar
 
 import (
+	"reflect"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Forces Harness shutdown to reach the agent publication wait before the
@@ -50,12 +52,25 @@ func TestHarnessWorkSubscriptionHandoffOrdersConcurrentReport(t *testing.T) {
 	}()
 	<-registered
 	harnessWorkPrompt(t, world, agent, [3]string{"next", AgentToolWorkPlan, `{"goal":"Second","steps":[]}`})
-	concurrent := <-updates
+	continued := <-updates
+	if continued == nil || continued.Revision != 1 || continued.ProgressRevision == 0 || continued.Work == nil ||
+		continued.Work.Goal != "First" || continued.Work.Progress == nil || continued.Work.Progress.Ended != nil {
+		t.Fatalf("the registered view missed the continued plan: %+v", continued)
+	}
 	release()
 	view := <-subscribed
-	if view.err != nil || view.update == nil || concurrent == nil || concurrent.Revision != 2 ||
-		view.update.Revision != concurrent.Revision || view.update.Work.Goal != "Second" {
-		t.Fatalf("subscription handoff: callback %+v, snapshot %+v, %v", concurrent, view.update, view.err)
+	if view.err != nil || view.update == nil || view.update.Revision != 2 || view.update.Work == nil ||
+		view.update.Work.Goal != "Second" || view.update.Work.Progress == nil || view.update.Work.Progress.Ended == nil {
+		t.Fatalf("the initial read missed the concurrent report: %+v, %v", view.update, view.err)
 	}
 	t.Cleanup(view.stop)
+	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	select {
+	case delivered := <-updates:
+		if !reflect.DeepEqual(delivered, view.update) {
+			t.Fatalf("the delivered report differs from the initial snapshot: callback %+v, snapshot %+v", delivered, view.update)
+		}
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("timed out waiting for the concurrent report")
+	}
 }

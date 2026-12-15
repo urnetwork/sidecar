@@ -105,6 +105,12 @@ func (self *HarnessRun) evidenceWanted() []string {
 // header says. Answers the effect's outcome once the gate passed, ErrHarnessApprovalRefused where a person refused
 // or the request expired, ctx's error where the run stopped waiting, or the gate's own refusal.
 func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+	return self.authorize(ctx, request, nil)
+}
+
+// The native tool loop tracks only the intervals in which this call actually waits. A pending card that does not
+// hold the loop, such as support outbox mail, is not itself evidence of inactivity.
+func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorizeRequest, approvalWait func(bool)) (*SidecarOutcome, error) {
 	if request == nil || request.Action == nil || request.Action.Action == nil || request.Effect == nil {
 		return nil, ErrSidecarActionInvalid
 	}
@@ -140,10 +146,22 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 	}
 	defer removeCallback()
 
+	waiting := false
+	setWaiting := func(next bool) {
+		if approvalWait != nil && next != waiting {
+			waiting = next
+			approvalWait(waiting)
+		}
+	}
+	defer setWaiting(false)
+
 	announcedIds := []Id{}
 	// the approval's status read just before the latest presentation, nil before one is known
 	var presentedWith *ApprovalStatus
+	resumeWork := func() {}
+	defer func() { resumeWork() }()
 	for {
+		resumeWork()
 		err := self.gate.Authorize(ctx, action, nil)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
@@ -151,6 +169,8 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 				for _, approvalId := range announcedIds {
 					self.emitResolved(approvalId)
 				}
+			} else if self.emitApprovalGateRefusals(err, announcedIds) {
+				err = fmt.Errorf("%w: %w", ErrHarnessApprovalRefused, err)
 			}
 			return action.Outcome, err
 		}
@@ -158,6 +178,8 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 			return nil, fmt.Errorf("%w: approval %s waits for a person", ErrHarnessApprovalUnavailable, pending.ApprovalId)
 		}
 		approvalId := pending.ApprovalId
+		resumeWork = harnessObserveWorkWait(ctx, runId, agentId, "waiting for approval",
+			AgentWorkAttentionApproval, approvalId.String())
 		if !slices.Contains(announcedIds, approvalId) {
 			announcedIds = append(announcedIds, approvalId)
 			self.emitPending(approvalId)
@@ -168,6 +190,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		switch status.State {
 		case ApprovalStatusDenied, ApprovalStatusCancelled, ApprovalStatusExpired:
+			resumeWork()
 			self.emitResolved(approvalId)
 			return nil, fmt.Errorf("%w: approval %s is %s", ErrHarnessApprovalRefused, approvalId, status.State)
 		}
@@ -178,6 +201,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 			continue
 		}
 		// nothing new for the gate (no decision yet, or one it did not count): wait for the approval to move
+		setWaiting(true)
 		for moved := false; !moved; {
 			select {
 			case <-changed:
@@ -191,7 +215,33 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 			moved = harnessApprovalMoved(status, now)
 			presentedWith = now
 		}
+		// the gate may be able to spend the approval and run the effect now
+		setWaiting(false)
 	}
+}
+
+// The real gate may return a denial or cancellation directly when a known
+// decision wakes the call. Close only previously announced approvals whose
+// verified terminal state agrees with that refusal.
+func (self *HarnessRun) emitApprovalGateRefusals(err error, approvalIds []Id) bool {
+	var want ApprovalStatusState
+	switch {
+	case errors.Is(err, ErrApprovalDenied):
+		want = ApprovalStatusDenied
+	case errors.Is(err, ErrApprovalCancelled):
+		want = ApprovalStatusCancelled
+	default:
+		return false
+	}
+	emitted := false
+	for _, approvalId := range approvalIds {
+		status, statusErr := self.approvals.Status(approvalId)
+		if statusErr == nil && status.State == want {
+			self.emitResolved(approvalId)
+			emitted = true
+		}
+	}
+	return emitted
 }
 
 // Whether an approval moved between two reads: its state, a decision kept, a use reserved.

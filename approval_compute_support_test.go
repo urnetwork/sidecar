@@ -31,9 +31,10 @@ func testSupportSendActionArgs() *SupportSendActionArgs {
 
 // Kind 27 is on the gate's list after 26, a compute kind, its row version 5's alone.
 func TestSupportSendIsKind27OnTheGateAtVersion5(t *testing.T) {
-	if sidecarGateKinds[len(sidecarGateKinds)-1] != SidecarActionSupportSend || !sidecarGateKindKnown(SidecarActionSupportSend) ||
+	index := slices.Index(sidecarGateKinds[:], SidecarActionSupportSend)
+	if index < 1 || sidecarGateKinds[index-1] != SidecarActionServiceWrite || !sidecarGateKindKnown(SidecarActionSupportSend) ||
 		!approvalComputeKind(SidecarActionSupportSend) {
-		t.Fatal("kind 27 is not the gate's last, or not a compute kind")
+		t.Fatal("kind 27 does not follow kind 26 on the gate or is not a compute kind")
 	}
 	row, ok := CanonicalActionFields(SidecarActionSupportSend)
 	if !ok || !slices.Equal(row.Versions, []uint32{canonicalActionVersionCompute}) || len(row.Server) != 0 {

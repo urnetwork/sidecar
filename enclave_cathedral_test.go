@@ -14,7 +14,7 @@ import (
 // the policy's disclosure form, version 2 with no grace, since it widens who can read what an enclave holds (§2.8); it
 // says plainly that URnetwork's account key and Cathedral can run commands inside and read all of it, that members'
 // enclaves share one virtual machine, that a restart of the machine stops them all, and that an indexer's mail,
-// password-reset mail among it, is readable there; and it claims nothing version 1's TEE did (CO-54, Q-CATH-8, Q-CATH-9).
+// password-reset mail among it, is readable there; and it claims nothing version 1's TEE did (QD-1632, Q-CATH-8, Q-CATH-9).
 func TestEnclaveCathedralDisclosureAsOffered(t *testing.T) {
 	data, err := os.ReadFile("testdata/enclave/cathedral/disclosure.json")
 	if err != nil {

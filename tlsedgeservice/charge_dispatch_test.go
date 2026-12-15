@@ -91,6 +91,7 @@ func TestTlsChargeBindOverARealDispatcher(t *testing.T) {
 		t.Fatalf("the listener's bind answered %v", status)
 	}
 	world.roundTrip(t, visitor, 100)
+	world.closeClean(t, visitor, 1)
 	if _, visitorBytes := world.usedBytes(t); visitorBytes != 100 {
 		t.Fatalf("the visitor's network paid %d", visitorBytes)
 	}

@@ -178,7 +178,10 @@ func (self *testAgentsRepoAs) List(ctx context.Context, args *EvsReadArgs) (*Evs
 	self.repo.world.stateLock.Lock()
 	defer self.repo.world.stateLock.Unlock()
 	listing := &EvsListing{Path: args.Path}
-	prefix := args.Path + "/"
+	prefix := args.Path
+	if prefix != "" {
+		prefix += "/"
+	}
 	directories := map[string]bool{}
 	for path := range self.repo.paths {
 		name, found := strings.CutPrefix(path, prefix)

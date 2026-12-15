@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,94 @@ func TestHarnessCompactionThresholds(t *testing.T) {
 	}
 }
 
+// A continued run can replace its prior context on demand. Its summary sees
+// both conversations, and the next turn uses just the summary and new input.
+func TestHarnessManualCompactionAfterContinue(t *testing.T) {
+	ctx := t.Context()
+	const firstPrompt, firstAnswer = "Plan the rehearsal.", "Reserve the music room."
+	const continuedPrompt, continuedAnswer = "When should we start?", "Start at three."
+	const summary, instructions = "Rehearse in the music room at three.", "Keep the room and the start time."
+	const nextPrompt = "Give me the short reminder."
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	router.script(harnessTextCall(firstAnswer), harnessTextCall(continuedAnswer), harnessTextCall(summary), harnessTextCall("Music room at three."))
+	first := world.agent(t, nil)
+	firstLog := harnessCollect(t, first)
+	harnessPromptIdle(t, first, firstPrompt)
+	firstLog.until(t, HarnessEventAgentSettled)
+	if err := first.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	firstAgent := first.(*harnessAgent)
+	var history []*HarnessPiEntry
+	for _, node := range firstAgent.contextNodes {
+		history = append(history, node.entry)
+	}
+	continued, err := world.harness.Continue(ctx, &HarnessAgentSpec{Model: harnessTestModel}, &HarnessContinuation{
+		ParentRunId: first.Run().Id(), ParentNodeId: firstAgent.leafNodeId, Nodes: history,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, continued)
+	harnessPromptIdle(t, continued, continuedPrompt)
+	log.until(t, HarnessEventAgentSettled)
+	if err := continued.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := continued.Compact(ctx, instructions); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventCompactionEnd)
+	end := events[len(events)-1]
+	var reason string
+	var result HarnessCompactionResult
+	if !end.Decode("reason", &reason) || reason != HarnessCompactionManual || !end.Decode("result", &result) || result.Summary != summary {
+		t.Fatal("manual compaction did not report the summary of the continued run")
+	}
+	// With no old messages retained, the journal entry names itself as the
+	// first kept node and still links back to its previous leaf.
+	entry := world.journal.node(continued.Run().Id(), result.FirstKeptEntryId)
+	if entry == nil || entry.Entry.Type() != HarnessPiEntryCompaction {
+		t.Fatal("the summary was not the first kept journal entry")
+	}
+	parentId, _ := entry.Entry.ParentId()
+	parent := world.journal.node(continued.Run().Id(), parentId)
+	if parent == nil || parent.Entry.Message() == nil || parent.Entry.Message().Text() != continuedAnswer {
+		t.Fatal("the summary did not preserve the journal link to the previous answer")
+	}
+
+	harnessPromptIdle(t, continued, nextPrompt)
+	events = log.until(t, HarnessEventAgentSettled)
+	if harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatal("the turn after compaction did not complete")
+	}
+	requests := router.made()
+	if len(requests) != 4 {
+		t.Fatalf("got %d model calls, want four", len(requests))
+	}
+	for _, expectation := range []struct {
+		label string
+		call  *InferRequest
+		texts []string
+	}{
+		{label: "summary call", call: requests[2], texts: []string{firstPrompt, firstAnswer, continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
+		{label: "after compaction", call: requests[3], texts: []string{"Summary of the conversation so far:\n" + summary, nextPrompt}},
+	} {
+		messages := expectation.call.Messages
+		if len(messages) != len(expectation.texts)+1 || messages[0].Role != InferRoleSystem {
+			t.Fatalf("%s has %d messages or no system message", expectation.label, len(messages))
+		}
+		var texts []string
+		for _, message := range messages[1:] {
+			texts = append(texts, message.Text())
+		}
+		if !slices.Equal(texts, expectation.texts) {
+			t.Fatalf("%s context = %q, want %q", expectation.label, texts, expectation.texts)
+		}
+	}
+}
+
 // A provider refusing a request as too large compacts the context (reason overflow) and calls again.
 func TestHarnessCompactionOnTooLargeRefusal(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
@@ -132,5 +221,55 @@ func TestHarnessCompactionOnTooLargeRefusal(t *testing.T) {
 	if reason != HarnessCompactionOverflow || final == nil || final.Text() != "after the overflow" ||
 		harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
 		t.Fatalf("an overflow: reason %q, %v", reason, harnessEventTypesOf(events))
+	}
+}
+
+// Manual compaction replaces an idle run's entire context, including one ending with a tool result.
+func TestHarnessManualCompactionKeepsNoMessages(t *testing.T) {
+	for _, withTool := range []bool{false, true} {
+		ctx := context.Background()
+		router := newHarnessScriptedRouter(t)
+		var tools map[string]*HarnessToolSpec
+		first := harnessTextCall("answer")
+		if withTool {
+			tools = map[string]*HarnessToolSpec{"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead,
+				func(context.Context, []byte) (*HarnessToolResult, error) {
+					return &HarnessToolResult{Text: "tool answer", Trust: HarnessToolTrusted}, nil
+				})}
+			first = harnessToolsCall([3]string{"lookup_1", "lookup", `{}`})
+		}
+		world := newHarnessTestWorld(t, router, tools, nil)
+		router.script(first, harnessTextCall("summary"))
+		agent := world.agent(t, &HarnessAgentSpec{MaxTurnCount: 1})
+		log := harnessCollect(t, agent)
+		harnessPromptIdle(t, agent, "question")
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.Compact(ctx, ""); err != nil {
+			t.Fatalf("manual compaction (tool=%t): %v", withTool, err)
+		}
+		events := log.until(t, HarnessEventCompactionEnd)
+		var result HarnessCompactionResult
+		events[len(events)-1].Decode("result", &result)
+		node := world.journal.node(agent.Run().Id(), result.FirstKeptEntryId)
+		if node == nil {
+			t.Fatalf("manual compaction (tool=%t): missing first kept journal entry", withTool)
+		}
+		summary, firstKept, _, ok := node.Entry.Compaction()
+		if !ok || summary != "summary" || firstKept != node.Entry.Id() {
+			t.Fatalf("manual compaction (tool=%t): first kept entry is not the new summary", withTool)
+		}
+		requests := router.made()
+		if len(requests) != 2 {
+			t.Fatalf("manual compaction (tool=%t): got %d model calls", withTool, len(requests))
+		}
+		if withTool {
+			messages := requests[1].Messages
+			if len(messages) < 2 || messages[len(messages)-2].Role != InferRoleTool {
+				t.Fatal("compaction did not summarize a context ending with a tool result")
+			}
+		}
 	}
 }

@@ -243,26 +243,20 @@ func mailRepoGrantStands(repo *protocol.AclRepo, subject Id, role protocol.RepoG
 // that may change the group's record and administers its repo: ErrMailConfigNotOwner otherwise, and
 // ErrMailConfigGroupFull past the bound, with nothing filed.
 func (self *MailRepos) AddGroupMember(ctx context.Context, config *MailConfig, localPart string, memberId Id) error {
-	if config == nil || memberId == (Id{}) {
-		return fmt.Errorf("%w: no group or member", ErrMailReposInvalid)
-	}
-	if self.fileStatement == nil {
-		return ErrMailReposNoState
-	}
-	state, err := self.verifiedState()
+	return self.addGroupMember(ctx, config, localPart, nil, memberId)
+}
+
+// Uses one repo for both the membership write and its grant.
+func (self *MailRepos) addGroupMember(ctx context.Context, config *MailConfig, localPart string, expectedGroupRepoId *Id, memberId Id) error {
+	groupRepoId, repo, err := self.groupRepoForMembership(ctx, config, localPart, expectedGroupRepoId, memberId)
 	if err != nil {
+		if err == ErrMailReposAbsent {
+			return fmt.Errorf("%w: the group's repo", err)
+		}
 		return err
-	}
-	_, groupRepoId, err := config.GroupMembers(ctx, localPart)
-	if err != nil {
-		return err
-	}
-	repo := state.Repo(groupRepoId)
-	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_GROUP || !mailRepoStands(repo) {
-		return fmt.Errorf("%w: the group's repo", ErrMailReposAbsent)
 	}
 	// the record: the bound, and whether this device may change it, are MailConfig's to refuse, before any grant
-	if err := config.AddGroupMember(ctx, localPart, memberId); err != nil {
+	if err := config.addGroupMember(ctx, localPart, &groupRepoId, memberId); err != nil {
 		return err
 	}
 	if mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
@@ -273,4 +267,42 @@ func (self *MailRepos) AddGroupMember(ctx context.Context, config *MailConfig, l
 		return fmt.Errorf("mail repos: RepoGrant: %w", err)
 	}
 	return nil
+}
+
+// Selects the group's repo for both halves of a member write.
+func (self *MailRepos) groupRepoForMembership(
+	ctx context.Context,
+	config *MailConfig,
+	localPart string,
+	expectedGroupRepoId *Id,
+	memberId Id,
+) (Id, *protocol.AclRepo, error) {
+	if config == nil || memberId == (Id{}) {
+		return Id{}, nil, fmt.Errorf("%w: no group or member", ErrMailReposInvalid)
+	}
+	if expectedGroupRepoId != nil && *expectedGroupRepoId == (Id{}) {
+		return Id{}, nil, fmt.Errorf("%w: no expected group repo", ErrMailReposInvalid)
+	}
+	if self.fileStatement == nil {
+		return Id{}, nil, ErrMailReposNoState
+	}
+	state, err := self.verifiedState()
+	if err != nil {
+		return Id{}, nil, err
+	}
+	_, groupRepoId, err := config.GroupMembers(ctx, localPart)
+	if err != nil {
+		if expectedGroupRepoId != nil && errors.Is(err, ErrMailConfigAddressAbsent) {
+			return Id{}, nil, ErrMailConfigGroupChanged
+		}
+		return Id{}, nil, err
+	}
+	if expectedGroupRepoId != nil && groupRepoId != *expectedGroupRepoId {
+		return Id{}, nil, ErrMailConfigGroupChanged
+	}
+	repo := state.Repo(groupRepoId)
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_GROUP || !mailRepoStands(repo) {
+		return Id{}, nil, ErrMailReposAbsent
+	}
+	return groupRepoId, repo, nil
 }

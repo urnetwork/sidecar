@@ -66,8 +66,8 @@ func (self *AclState) RepoLockAllowsDrop(repoId Id, cancel bool) bool {
 
 // D-ACL-25: whether the sidecar may sign a DROP push or its cancel on the repo at now. A repo admin may; in an
 // owner-bound repo only one that is also a consented, not-read-only device of the owner, any other admin refused as
-// unconsented (409 DROP_CONSENT). The config, mailcfg and listeners repos take no drop. The lock is RepoLockAllowsDrop's,
-// beside this.
+// unconsented (409 DROP_CONSENT). An enclave cannot sign either action. The config, mailcfg and listeners repos take
+// no drop. The lock is RepoLockAllowsDrop's, beside this.
 func (self *AclState) MayDrop(subjectId Id, repoId Id, now time.Time) AclDecision {
 	nowMs := now.UnixMilli()
 	sidecar := self.sidecarState(subjectId)
@@ -86,6 +86,9 @@ func (self *AclState) MayDrop(subjectId Id, repoId Id, now time.Time) AclDecisio
 	}
 	switch repo.kind {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_LISTENERS:
+		return aclDeny(AclReasonNoGrant)
+	}
+	if sidecar.facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) {
 		return aclDeny(AclReasonNoGrant)
 	}
 	if aclRepoKindOwnerBound(repo.kind) {

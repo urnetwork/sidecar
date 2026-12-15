@@ -3,7 +3,8 @@
 // state, and enqueueEvent orders each event for delivery. Neither names a connect type, so
 // both build on every leg.
 //
-// Locked → Unenrolled ⇄ Offline ⇄ Online, a locked store → Locked (§5.9), and only a verified
+// Locked → Unenrolled ⇄ Offline ⇄ Online, or Locked → Offline after verifying a paused app's saved enrollment.
+// A locked store leads to Locked (§5.9), and only a verified
 // SidecarRevoke → Revoked (D-CORE-8). A move is between neighbors, so a client refused while Online
 // reports Offline, as its connection drops, and then Unenrolled, as its refresh is refused. A
 // generation whose subprotocol store failed as it started stays Offline with that store's reason
@@ -68,6 +69,10 @@ type sidecarTransition struct {
 	// Set only by the code that verified a SidecarRevoke against the config (CORE-M2-07), and read
 	// only for a move to Revoked, which it alone allows.
 	verifiedRevocation bool
+	// Set when the paused app's stored credential and committed network row match its restored identity.
+	verifiedPausedEnrollment bool
+	// A loss observed while reconciling this record may outlast a concurrent start-over.
+	lostNetworkRecord *SidecarNetworkRecord
 }
 
 // What the machine did with an input.
@@ -130,7 +135,8 @@ func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition
 	edgeFits := func() bool {
 		switch current.state {
 		case SidecarStateLocked:
-			return transition.to == SidecarStateUnenrolled
+			return transition.to == SidecarStateUnenrolled ||
+				(transition.to == SidecarStateOffline && transition.verifiedPausedEnrollment)
 		case SidecarStateUnenrolled:
 			switch transition.to {
 			case SidecarStateLocked, SidecarStateOffline, SidecarStateRevoked:
@@ -195,6 +201,12 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if expected := transition.lostNetworkRecord; expected != nil {
+			if record, ok := self.networkRecordOf(expected.NetworkId); !ok || record != *expected {
+				result = sidecarTransitionDropped
+				return
+			}
+		}
 		current = self.lifecycle
 		next, result = nextSidecarLifecycle(current, transition)
 		self.lifecycle = next

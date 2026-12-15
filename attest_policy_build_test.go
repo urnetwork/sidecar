@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A builder pinning the test release key, on a clock at at.
@@ -485,6 +487,26 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 	if bytes.Contains(first.Document, []byte(`"search"`)) || bytes.Contains(first.Document, []byte(`"services"`)) {
 		t.Error("a raw line the policy does not carry is written")
 	}
+	if bytes.Contains(first.Document, []byte(`"harness_mode"`)) {
+		t.Error("an unmeasured model changes the canonical policy bytes")
+	}
+	for _, row := range []struct {
+		model any
+		want  string
+	}{
+		{
+			model: first.Policy.Provider("teetest").Model("test-model-27b"),
+			want:  `{"model":"test-model-27b","provider_model_id":"chute-test-0001"}`,
+		},
+		{
+			model: first.Policy.DirectProvider("directtest").Model("test-model-35b"),
+			want:  `{"model":"test-model-35b","provider_model_id":"test/test-model-35b","aliases":[],"zero_retention":true,"upstreams":[]}`,
+		},
+	} {
+		if data, err := json.Marshal(row.model); err != nil || string(data) != row.want {
+			t.Errorf("legacy policy model bytes %s, want %s: %v", data, row.want, err)
+		}
+	}
 	escaped, err := builder.Build(&ComputePolicyBuildArgs{
 		Previous: first.Policy,
 		Changes: &ComputePolicyChangeSet{Disclosures: []*ComputePolicyDisclosureChange{{
@@ -493,6 +515,118 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 	})
 	if err != nil || !bytes.Contains(escaped.Document, []byte("teetest <one> & more")) {
 		t.Errorf("HTML escaping in the bytes: %v", err)
+	}
+}
+
+// A present harness mode must be one of the two enum values in either signed model row.
+func TestComputePolicyHarnessModeRefusesMalformedValues(t *testing.T) {
+	for _, field := range []string{`"provider_model_id": "chute-test-0001"`, `"provider_model_id": "test/model-35b"`} {
+		for _, value := range []string{`""`, `"Lean"`, `"auto"`, `null`, `true`, `"guided", "harness_mode": "lean"`} {
+			document := testAttestPolicyEdit(t, field, field+`, "harness_mode": `+value)
+			testAttestWantFormatRefusal(t, field+" with harness mode "+value, document)
+		}
+	}
+}
+
+// Cached broker rows take their modes from the current verified policy on every join. A new pin needs its own
+// measurement, and an older catalog snapshot keeps the modes it resolved. A TEE row outside the policy is absent.
+func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
+	world := newTestAttestGateWorld(t, false)
+	settings := DefaultInferSettings()
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
+		testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1"),
+		testInferCatalogAnswerModel("directtest", "test-model-35b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT, "none"),
+		testInferCatalogAnswerModel("teetest", "uncovered-model", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1"),
+	}}
+	fetcher := &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}
+	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
+		Ctx:     t.Context(),
+		Fetcher: fetcher,
+		Policy: func() (*ComputePolicy, error) {
+			return world.gate.PolicyCurrent()
+		},
+		Settings: settings,
+		Clock:    world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkModes := func(catalog *InferCatalog, teeMode HarnessMode, directMode HarnessMode) {
+		t.Helper()
+		for _, model := range []struct {
+			name string
+			mode HarnessMode
+		}{
+			{name: "teetest-test-model-27b-high", mode: teeMode},
+			{name: "directtest-test-model-35b", mode: directMode},
+		} {
+			resolved, err := catalog.Resolve(model.name, "")
+			if err != nil || resolved.Entry.HarnessMode != model.mode {
+				t.Fatalf("%s should resolve in %s mode, got %+v, %v", model.name, model.mode, resolved, err)
+			}
+		}
+		if _, err := catalog.Resolve("teetest-uncovered-model-high", ""); !errors.Is(err, ErrInferModelUnknown) {
+			t.Fatalf("an uncovered TEE model was present: %v", err)
+		}
+	}
+	snapshot := func(teeMode HarnessMode, directMode HarnessMode) *InferCatalog {
+		t.Helper()
+		entries, err := catalog.Entries(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined, err := NewInferCatalog(entries, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkModes(joined, teeMode, directMode)
+		return joined
+	}
+	snapshot(HarnessModeGuided, HarnessModeGuided)
+
+	legacy, legacySignature := world.policy(t, 4)
+	measured := bytes.Replace(legacy, []byte(`"provider_model_id": "chute-test-0001"`),
+		[]byte(`"provider_model_id": "chute-test-0001", "harness_mode": "lean"`), 1)
+	measured = bytes.Replace(measured, []byte(`"provider_model_id": "test/model-35b"`),
+		[]byte(`"provider_model_id": "test/model-35b", "harness_mode": "guided"`), 1)
+	if _, err := world.policyStore.Offer(measured, legacySignature); !errors.Is(err, errComputePolicySignature) {
+		t.Fatalf("an edit outside the signature was accepted: %v", err)
+	}
+	snapshot(HarnessModeGuided, HarnessModeGuided)
+	active, err := world.policyStore.Offer(measured, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, measured))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(active.Document(), measured) || active.DirectProvider("directtest").Model("test-model-35b").HarnessMode != HarnessModeGuided {
+		t.Fatal("the verified policy did not retain the signed bytes and explicit guided mode")
+	}
+	measuredSnapshot := snapshot(HarnessModeLean, HarnessModeGuided)
+	world.reopen(t)
+	snapshot(HarnessModeLean, HarnessModeGuided)
+
+	direct, err := computePolicyJsonCopy(&active.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct.Providers[0].Model("test-model-35b").HarnessMode = HarnessModeLean
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
+	next, err := builder.Build(&ComputePolicyBuildArgs{Previous: active, Changes: &ComputePolicyChangeSet{
+		Models: []*ComputePolicyModelChange{{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"}},
+		Direct: direct,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.policyStore.Offer(next.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, next.Document)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot(HarnessModeGuided, HarnessModeLean)
+	checkModes(measuredSnapshot, HarnessModeLean, HarnessModeGuided)
+	fetcher.stateLock.Lock()
+	fetches := fetcher.fetches
+	fetcher.stateLock.Unlock()
+	if fetches != 1 {
+		t.Fatalf("policy changes triggered %d broker fetches, want 1", fetches)
 	}
 }
 
@@ -508,6 +642,216 @@ func TestPolicyBuilderRefusesASupportLineItsClientCannotRead(t *testing.T) {
 		changes.Support = json.RawMessage(line)
 		_, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 		testAttestWantBuildRefused(t, line, err, errComputePolicyBuildFormat)
+	}
+}
+
+// The builder sets, replaces and removes plans while keeping existing raw lines.
+func TestPolicyBuilderPutsAndRemovesPlans(t *testing.T) {
+	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
+	changes := testAttestFirstChanges()
+	changes.Search = json.RawMessage(`{"synthetic_search": 1}`)
+	changes.Services = json.RawMessage(`[{"synthetic_service": 2}]`)
+	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put, err := ParseComputePolicyChangeSet([]byte(`{"plans":`+testPlansLine+`}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: put})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, second.Document)
+	signed, err := keys.verifier(false).Verify(second.Document, signature, testAttestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(signed.Plans, second.Policy.Plans) || !bytes.Equal(signed.Document(), second.Document) {
+		t.Fatal("the verifier did not preserve the builder's signed bytes")
+	}
+	definitions, err := ParsePlanDefinitions(signed.Plans, signed.Version, nil)
+	if err != nil || len(definitions.List()) != 2 {
+		t.Fatalf("the built plans: %+v, %v", definitions, err)
+	}
+	replacement := json.RawMessage("[" + testPlanGrokDefinition + "]")
+	third, err := builder.Build(&ComputePolicyBuildArgs{
+		Previous: signed,
+		Changes:  &ComputePolicyChangeSet{Plans: replacement},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions, err = ParsePlanDefinitions(third.Policy.Plans, third.Policy.Version, nil)
+	if err != nil || len(definitions.List()) != 1 || definitions.Get(PlanIdGrok) == nil {
+		t.Fatalf("the replaced plans: %+v, %v", definitions, err)
+	}
+	remove, err := ParseComputePolicyChangeSet([]byte(`{"remove":{"plans":true}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fourth, err := builder.Build(&ComputePolicyBuildArgs{Previous: third.Policy, Changes: remove})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fourth.Policy.Plans != nil || bytes.Contains(fourth.Document, []byte(`"plans"`)) {
+		t.Fatal("the removed plans line still appears")
+	}
+	for _, policy := range []*ComputePolicy{signed, third.Policy, fourth.Policy} {
+		if !bytes.Equal(policy.Search, first.Policy.Search) || !bytes.Equal(policy.Services, first.Policy.Services) ||
+			!bytes.Equal(policy.Support, first.Policy.Support) {
+			t.Fatalf("changes to plans altered another raw line at version %d", policy.Version)
+		}
+	}
+
+	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: second.Policy, Changes: &ComputePolicyChangeSet{
+		Plans: put.Plans, Remove: remove.Remove,
+	}})
+	testAttestWantBuildRefused(t, "both put and remove plans", err, errComputePolicyBuildChange)
+	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: fourth.Policy, Changes: remove})
+	testAttestWantBuildRefused(t, "remove absent plans", err, errComputePolicyBuildChange)
+	invalid := json.RawMessage(`[{"on":true}]`)
+	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{Plans: invalid}})
+	testAttestWantBuildRefused(t, "build invalid plans", err, errComputePolicyBuildFormat)
+	document := bytes.Replace(second.Document, second.Policy.Plans, invalid, 1)
+	if bytes.Equal(document, second.Document) {
+		t.Fatal("the signable-policy test did not change the plans")
+	}
+	_, err = builder.CheckSignable(document)
+	testAttestWantBuildRefused(t, "sign invalid plans", err, errComputePolicyBuildFormat)
+}
+
+// The definition source uses the newest policy's verified plan line and exact lifetime, without a ticket.
+func TestPlanOffUnlistsFromCurrentPolicy(t *testing.T) {
+	world := newTestAttestStoreWorld(t)
+	store := world.open(t, 0)
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
+		Store: store, Verifier: world.verifier, Settings: DefaultAttestSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := NewPlanPolicyDefinitionSource(gate, nil)
+	if definitions, err := source.PlanDefinitions(); definitions != nil || !errors.Is(err, ErrComputePolicyNotCurrent) {
+		t.Fatalf("without any policy: %+v, %v", definitions, err)
+	}
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
+	first := testAttestBuildFirst(t, builder)
+	if _, err := store.Offer(first.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, first.Document)); err != nil {
+		t.Fatal(err)
+	}
+	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 1 || len(definitions.List()) != 0 {
+		t.Fatalf("without a plans line: %+v, %v", definitions, err)
+	}
+	second, err := builder.Build(&ComputePolicyBuildArgs{
+		Previous: first.Policy,
+		Changes:  &ComputePolicyChangeSet{Plans: json.RawMessage(testPlansLine)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, second.Document)
+	if _, err := store.Offer(second.Document, signature); err != nil {
+		t.Fatal(err)
+	}
+	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 2 || len(definitions.List()) != 2 || gate.Ticket() != nil {
+		t.Fatalf("active plans without a ticket: %+v, %v", definitions, err)
+	}
+	offLine := strings.Replace(testPlansLine, `"on": true`, `"on": false`, 1)
+	offLine = strings.Replace(offLine, "api.device.example", "next-api.device.example", 1)
+	expires := testAttestNow.Add(time.Hour)
+	third, err := builder.Build(&ComputePolicyBuildArgs{
+		Previous: second.Policy,
+		NotAfter: expires,
+		Changes:  &ComputePolicyChangeSet{Plans: json.RawMessage(offLine)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Offer(third.Document, signature); !errors.Is(err, ErrComputePolicyRefused) {
+		t.Fatalf("offered new plans with the previous signature: %v", err)
+	}
+	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 2 || len(definitions.List()) != 2 {
+		t.Fatalf("a refused offer changed the plans: %+v, %v", definitions, err)
+	}
+	if _, err := store.Offer(third.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, third.Document)); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Set(expires.Add(-time.Millisecond))
+	definitions, err := source.PlanDefinitions()
+	if err != nil || definitions.PolicyVersion != 3 || len(definitions.List()) != 1 || definitions.Get(PlanIdChatGpt) != nil {
+		t.Fatalf("a plan remains listed after it was turned off: %+v, %v", definitions, err)
+	}
+	device := definitions.Get(PlanIdGrok)
+	if device == nil || device.AllowsUrl("https://api.device.example/test/models") ||
+		!device.AllowsUrl("https://next-api.device.example/test/models") {
+		t.Fatalf("the enabled plan did not pick up its new signed host: %+v", device)
+	}
+	world.clock.Set(expires)
+	if definitions, err := source.PlanDefinitions(); definitions != nil || !errors.Is(err, ErrComputePolicyNotCurrent) {
+		t.Fatalf("at expiry with an older, longer-lived policy: %+v, %v", definitions, err)
+	}
+}
+
+// A newer signed policy still takes effect when its plans line is beyond this device's plan reader.
+func TestPlanDefinitionRefusalKeepsNewerPolicyCurrent(t *testing.T) {
+	world := newTestAttestStoreWorld(t)
+	store := world.open(t, 0)
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
+		Store: store, Verifier: world.verifier, Settings: DefaultAttestSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := NewPlanPolicyDefinitionSource(gate, nil)
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
+	changes := testAttestFirstChanges()
+	changes.Plans = json.RawMessage(testPlansLine)
+	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Offer(first.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, first.Document)); err != nil {
+		t.Fatal(err)
+	}
+	if definitions, err := source.PlanDefinitions(); err != nil || definitions.PolicyVersion != 1 || definitions.Get(PlanIdGrok) == nil {
+		t.Fatalf("the first policy's plans: %+v, %v", definitions, err)
+	}
+	if line, err := store.SupportLine(); err != nil || line.Host != "feedback.test.example" {
+		t.Fatalf("the first policy's support line: %+v, %v", line, err)
+	}
+
+	const nextSupportHost = "next.feedback.test.example"
+	support := strings.Replace(testAttestSupportLine, "feedback.test.example", nextSupportHost, 1)
+	second, err := builder.Build(&ComputePolicyBuildArgs{
+		Previous: first.Policy,
+		Changes:  &ComputePolicyChangeSet{Support: json.RawMessage(support)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans := bytes.Replace(second.Policy.Plans, []byte(`"referrer":`), []byte(`"future_setting": true, "referrer":`), 1)
+	document := bytes.Replace(second.Document, second.Policy.Plans, plans, 1)
+	if bytes.Equal(document, second.Document) {
+		t.Fatal("the newer policy needs a definition this device cannot read")
+	}
+	if _, err := builder.CheckSignable(document); !errors.Is(err, ErrPlanDefinitionRefused) {
+		t.Fatalf("this builder's reading of the newer plans: %v", err)
+	}
+	signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, document)
+	if _, err := store.Offer(document, signature); err != nil {
+		t.Fatalf("accepting the newer signed policy: %v", err)
+	}
+	current, err := gate.PolicyCurrent()
+	if err != nil || current.Version != 2 || !bytes.Equal(current.Plans, plans) || !bytes.Equal(current.Document(), document) {
+		t.Fatalf("the current policy: %+v, %v", current, err)
+	}
+	if line, err := store.SupportLine(); err != nil || line.Host != nextSupportHost {
+		t.Fatalf("the newer policy's support line: %+v, %v", line, err)
+	}
+	if definitions, err := source.PlanDefinitions(); definitions != nil || !errors.Is(err, ErrPlanDefinitionRefused) {
+		t.Fatalf("the unsupported plans must leave no plan available: %+v, %v", definitions, err)
 	}
 }
 

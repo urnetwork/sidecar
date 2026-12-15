@@ -80,9 +80,9 @@ func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
 	}
 	// the mark lands, and its event, while the bind holds its lease uncommitted
 	world.revoke(t, claims.GrantId)
-	passes := world.service.ChargePassCountForTest().Value()
+	passes := world.service.ChargeEventPassCountForTest().Value()
 	world.service.ChargeGrantRevoked(claims.GrantId)
-	world.awaitChargePass(t, passes)
+	world.awaitChargeEventPass(t, passes)
 	release()
 	select {
 	case status := <-answered:
@@ -101,6 +101,7 @@ func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
 	// the connection goes on, unreset, paid for by the listening network
 	world.roundTrip(t, visitor, 10)
 	testNotReset(t, visitor.stream)
+	world.closeClean(t, visitor, 1)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+10) || visitorBytes != 0 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}
@@ -151,6 +152,7 @@ func TestTlsChargeBindAbandonedBeforeItsCommitBindsNothing(t *testing.T) {
 	if status := world.bind(t, visitor, world.grant(t, claims)); status != protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND {
 		t.Fatalf("the next bind answered %v", status)
 	}
+	world.closeClean(t, visitor, 1)
 	if listening, visitorBytes := world.usedBytes(t); listening != int64(visitor.helloLength+10) || visitorBytes != 0 {
 		t.Fatalf("the listening network paid %d and the visitor's %d", listening, visitorBytes)
 	}

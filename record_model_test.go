@@ -488,9 +488,9 @@ func TestRecordInventoryRollsADayOnTheClock(t *testing.T) {
 	agentId := sidecar.NewId()
 	repoId := sidecar.NewId()
 	runs := []*sidecar.RecordInventoryRun{
-		{RunId: sidecar.NewId(), AgentId: &agentId, AgentLabel: "limiter-fix", AgentSource: sidecar.RecordAgentSourceAsserted, Harness: "claude-code/2.1", Model: "sonnet", Project: "github.com/example/limiter"},
+		{RunId: sidecar.NewId(), AgentId: &agentId, AgentLabel: "limiter-fix", AgentSource: sidecar.RecordAgentSourceAsserted, Harness: "claude/2.1", Model: "sonnet", Project: "github.com/example/limiter"},
 		{RunId: sidecar.NewId(), AgentId: &agentId, AgentLabel: "limiter-fix", AgentSource: sidecar.RecordAgentSourceAsserted, Harness: "codex/0.50", Model: "sonnet", RepoId: &repoId, Project: "a private repo's label"},
-		{RunId: sidecar.NewId(), AgentLabel: "by-hand", Harness: "claude-code/2.1", Model: "local-coder"},
+		{RunId: sidecar.NewId(), AgentLabel: "by-hand", Harness: "claude/2.1", Model: "local-coder"},
 	}
 	for _, run := range runs {
 		if err := inventory.NoteRun(run); err != nil {
@@ -539,7 +539,7 @@ func TestRecordInventoryRollsADayOnTheClock(t *testing.T) {
 		t.Fatalf("inventory %v", body)
 	}
 	agent, byHand := body.GetAgents()[0], body.GetAgents()[1]
-	if !bytes.Equal(agent.GetAgentId(), agentId.Bytes()) || agent.GetRuns() != 2 || !slices.Equal(agent.GetHarnesses(), []string{"claude-code/2.1", "codex/0.50"}) ||
+	if !bytes.Equal(agent.GetAgentId(), agentId.Bytes()) || agent.GetRuns() != 2 || !slices.Equal(agent.GetHarnesses(), []string{"claude/2.1", "codex/0.50"}) ||
 		!slices.Equal(agent.GetModels(), []string{"sonnet"}) || !slices.Equal(agent.GetProjects(), []string{"github.com/example/limiter"}) ||
 		len(agent.GetRepoIds()) != 1 || !bytes.Equal(agent.GetRepoIds()[0], repoId.Bytes()) || agent.GetLastSeenMillis() <= agent.GetFirstSeenMillis() {
 		t.Fatalf("agent %v", agent)

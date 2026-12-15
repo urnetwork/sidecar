@@ -295,6 +295,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		if model := harnessTerminalString(event, "model"); model != "" {
 			self.status.model = model
 		}
+		if meter := event.TurnMeter(); meter != nil {
+			self.noteWithLock(prefix, meter.Text())
+		}
 	case HarnessEventAgentSpawned:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s started (%s, %s)", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "model"), harnessTerminalString(event, "where")))
@@ -433,6 +436,9 @@ func (self *HarnessTerminalRenderer) messageEndWithLock(ctx context.Context, pre
 	switch message.Role() {
 	case HarnessPiRoleAssistant:
 		for index, piBlock := range message.Blocks() {
+			if piBlock == nil {
+				continue
+			}
 			kind := piBlock.Type()
 			if kind != HarnessPiBlockText && kind != HarnessPiBlockThinking {
 				continue
@@ -444,17 +450,26 @@ func (self *HarnessTerminalRenderer) messageEndWithLock(ctx context.Context, pre
 		}
 		self.blocks = map[int]*harnessTerminalBlock{}
 		self.fence = ""
-		if stopReason := message.StopReason(); stopReason == HarnessPiStopError || stopReason == HarnessPiStopAborted {
+		stopReason := message.StopReason()
+		if stopReason == HarnessPiStopError || stopReason == HarnessPiStopAborted {
 			errorMessage := ""
 			json.Unmarshal(message.Field("errorMessage"), &errorMessage)
 			self.noteWithLock(prefix, strings.TrimSuffix("the answer ended: "+stopReason+": "+errorMessage, ": "))
 		}
-		if model := message.Model(); model != "" && self.status.model == "" {
+		if response := harnessResponseUsageOf(message); response != nil {
+			self.status.runNanoUsd = response.RunNanoUsd
+			self.status.chargeNanoUsd = 0
+			if response.Call != nil {
+				self.status.chargeNanoUsd = response.Call.ChargeNanoUsd
+			}
+		}
+		if model := message.Model(); model != "" {
 			self.status.model = model
 		}
 		self.writeLine(prefix + self.statusLineWithLock(ctx))
 	case HarnessPiRoleUser:
-		lines := strings.Split(HarnessSanitize(message.Text()), "\n")
+		blocks := message.Blocks()
+		lines := strings.Split(HarnessSanitize(harnessTerminalText(blocks)), "\n")
 		for i, line := range lines {
 			lead := "  "
 			if i == 0 {
@@ -462,8 +477,9 @@ func (self *HarnessTerminalRenderer) messageEndWithLock(ctx context.Context, pre
 			}
 			self.writeLine(prefix + lead + self.style(harnessTerminalBold, line))
 		}
-		for _, piBlock := range message.Blocks() {
-			if data, mimeType := piBlock.Image(); piBlock.Type() == HarnessPiBlockImage {
+		for _, piBlock := range blocks {
+			if piBlock != nil && piBlock.Type() == HarnessPiBlockImage {
+				data, mimeType := piBlock.Image()
 				self.noteWithLock(prefix, fmt.Sprintf("  [image: %s, %d bytes]", mimeType, len(data)))
 			}
 		}
@@ -471,13 +487,24 @@ func (self *HarnessTerminalRenderer) messageEndWithLock(ctx context.Context, pre
 		display := false
 		json.Unmarshal(message.Field("display"), &display)
 		if display {
-			for _, line := range strings.Split(HarnessSanitize(message.Text()), "\n") {
+			for _, line := range strings.Split(HarnessSanitize(harnessTerminalText(message.Blocks())), "\n") {
 				self.writeLine(prefix + self.style(harnessTerminalDim, line))
 			}
 		}
 	case HarnessPiRoleCompactionSummary, HarnessPiRoleBranchSummary:
 		self.noteWithLock(prefix, "(a summary of the context so far stands in for what came before)")
 	}
+}
+
+// Joins the text of the content blocks present in a terminal message.
+func harnessTerminalText(blocks []*HarnessPiBlock) string {
+	var text strings.Builder
+	for _, block := range blocks {
+		if block != nil && block.Type() == HarnessPiBlockText {
+			text.WriteString(block.Text())
+		}
+	}
+	return text.String()
 }
 
 // The status line: the model, its badge, the cost meter and the provider's disclosure line from the signed policy.
@@ -630,6 +657,9 @@ func (self *HarnessTerminalRenderer) toolEndWithLock(prefix string, event *Harne
 	}
 	texts := []string{}
 	for _, block := range result.Content {
+		if block == nil {
+			continue
+		}
 		switch block.Type() {
 		case HarnessPiBlockText:
 			texts = append(texts, block.Text())

@@ -209,6 +209,7 @@ func (self *evsFormat2Rules) verifyDropPath(ctx context.Context, verifier *EvsVe
 	verified.Drop = &EvsDropState{
 		DropId: drop.dropId, DropVersion: drop.version, SignerSidecarId: drop.signer, NotBefore: notBefore, Withheld: withheld,
 	}
+	verified.dropStatement, verified.dropLineage = drop.statement, listing
 	state := SidecarDropPending
 	if verified.Drop.Dropped(client.clock.Now()) {
 		state = SidecarDropDone
@@ -337,9 +338,9 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 	return &evsReadDrop{statement: statement, version: version, lists: lists, dropId: dropId, signer: signerId}, nil
 }
 
-// Whether the DROP's signer may sign it at the statement's own auth pin: a repo admin; in an owner-bound repo a
-// consented device of its owner; for a drop, no lock standing there (AclState.MayDrop and RepoLockAllowsDrop over that
-// state's rows). An error refuses the statement. A pin before what the reader retains is not judged (QD-1178): the
+// Whether the verified DROP's signer may sign it at the statement's own auth pin. It must be a repo admin outside an
+// enclave and, in an owner-bound repo, a consented device of its owner. A drop also needs no standing lock
+// (AclState.MayDrop and RepoLockAllowsDrop). A pin before what the reader retains is not judged (QD-1178): the
 // statement, which VerifyStatement took on its signature, still may not drop in a config or mailcfg repo, the kind its
 // creation fixed, and nothing else of its signer is judged.
 func evsDropSignedBy(verifier *EvsVerifier, statement *EvsStatement, repoId Id, cancel bool) error {
@@ -367,6 +368,8 @@ func evsDropSignedBy(verifier *EvsVerifier, statement *EvsStatement, repoId Id, 
 		return nil
 	case !evsRepoAdmin(state, repo, signerId):
 		return fmt.Errorf("%w: a DROP by a non-admin", ErrEvsStatementRefused)
+	case configRowEnclave(state.SidecarRow(signerId)):
+		return fmt.Errorf("%w: a DROP by an enclave", ErrEvsStatementRefused)
 	case aclRepoKindOwnerBound(repo.GetKind()) && !evsDropOwnerDevice(state, repo, signerId):
 		return fmt.Errorf("%w: an owner-bound repo's DROP by another device", ErrEvsStatementRefused)
 	case !cancel && repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED:

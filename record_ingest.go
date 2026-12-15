@@ -194,7 +194,7 @@ func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthV
 		return true
 	}
 	key := pinView.IdentityKey(writerId)
-	if len(key) == 0 || bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, key) != nil {
+	if len(key) == 0 || bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key) != nil {
 		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
 		return true
 	}
@@ -222,8 +222,8 @@ func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthV
 		return true
 	}
 	// 5 class
-	if pinView.ReceiptOnly(logId, writerId) &&
-		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved) {
+	if recordProgramKind(header.Kind()) || (pinView.ReceiptOnly(logId, writerId) &&
+		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved)) {
 		self.raise(SidecarRecordAlarmDepositorKind, logId, depositorId)
 		return true
 	}

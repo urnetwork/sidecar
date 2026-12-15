@@ -254,7 +254,7 @@ func runUrBridgeDiscoverySetting(ctx context.Context, cli *urCli, network string
 		return err
 	}
 	if params.Setting == sidecar.DaemonBridgeDiscoveryOwn && params.Value == sidecar.DaemonBridgeDiscoveryOff {
-		cli.printf("own        off: this device's own services take no Bonjour name; the Listeners section still lists them, and ur listeners hide --device hides them there\n")
+		cli.printf("own        off: this device's own services take no Bonjour name; the Listeners section still lists them, and ur listeners hide device hides them there\n")
 		return nil
 	}
 	cli.printf("%s %s\n", strings.TrimSpace(params.Setting), value)

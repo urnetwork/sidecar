@@ -1,6 +1,8 @@
 // ur calendar (DESIGN-COMPUTE §15.1, §23.6; MAILCAL-M13-04): the person's calendar links from the terminal, over the
 // daemon's calendar.link methods (the root's calendar_daemon.go, registered by cmd_calendar_methods.go):
 //
+//	ur calendar [--from=<date>] [--to=<date>] [--calendar=<label>] [--json]
+//	    the person's events, the runs above this process tainted first (cmd_calendar_list.go, MAILCAL-M13-10)
 //	ur calendar link set <label> --caldav=<url-or-host> --user=<name> [--egress=direct] [--default]
 //	    the app password read on /dev/tty with echo off, then discovery through the egress and what it found shown
 //	    there: the calendar's name and the person's privileges, each host, what else the password opens, a private
@@ -9,7 +11,9 @@
 //	ur calendar link set <label> --ics [--egress=direct] [--default]
 //	    the same, the address read on /dev/tty, never shown again but by its host
 //	ur calendar link set <label> --google|--microsoft [--connection=<label>]
-//	    not built until MAILCAL-M13-12, which reaches them through connections
+//	    a calendar of a connection's account (§25.13, MAILCAL-M13-12): the member's connection of that service carrying
+//	    the calendar feature, by its label or the only one, its calendars listed through it for the person to pick on
+//	    /dev/tty; the link keeps the connection's repo id and the calendar's id, never a token
 //	ur calendar link ls [--json]
 //	    label, provider host, form, writable, default and egress: never a secret, a user name or an ics path or query
 //	ur calendar link rm <label>
@@ -36,7 +40,8 @@ import (
 )
 
 // ur calendar's forms.
-const urCalendarUsage = "  ur calendar link set <label> --caldav=<url-or-host> --user=<name> [--egress=<mode>] [--default] [--network=<net>]\n" +
+const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar=<label>] [--json] [--network=<net>]\n" +
+	"  ur calendar link set <label> --caldav=<url-or-host> --user=<name> [--egress=<mode>] [--default] [--network=<net>]\n" +
 	"  ur calendar link set <label> --ics [--egress=<mode>] [--default] [--network=<net>]\n" +
 	"  ur calendar link set <label> (--google | --microsoft) [--connection=<label>] [--network=<net>]\n" +
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
@@ -45,8 +50,8 @@ const urCalendarUsage = "  ur calendar link set <label> --caldav=<url-or-host> -
 	"  ur calendar reconcile <approval-id> <index> (--applied | --send) [--network=<net>]"
 
 var (
-	// The OAuth forms, which MAILCAL-M13-12 builds.
-	errUrCalendarFormUnbuilt = errors.New("google and microsoft calendars come with connections (ur connect), which are not built yet: use --caldav or --ics")
+	// A daemon that answers the OAuth forms unbuilt: one older than MAILCAL-M13-12.
+	errUrCalendarFormUnbuilt = errors.New("this daemon does not save google and microsoft calendars yet: use --caldav or --ics")
 	// An egress other than auto or direct.
 	errUrCalendarEgress = errors.New("--egress takes direct, or auto, the default")
 	// Nothing typed at the terminal.
@@ -62,7 +67,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "calendar",
 		usage:   urCalendarUsage,
-		summary: "the person's calendar links, which only sidecar's calendar tools read",
+		summary: "the person's events, and the calendar links only sidecar's calendar tools read",
 		run:     runUrCalendar,
 	})
 }
@@ -80,8 +85,10 @@ func runUrCalendar(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrCalendarLinkDefault(ctx, cli, options)
 	case urOptionBool(options, "reconcile"):
 		return runUrCalendarReconcile(ctx, cli, options)
+	case urOptionBool(options, "link"):
+		return errors.New("ur calendar: a form its usage does not name")
 	}
-	return errors.New("ur calendar: a form its usage does not name")
+	return runUrCalendarList(ctx, cli, options)
 }
 
 // A refusal the daemon answered: its code, with the check of a save that waits on the person.
@@ -111,6 +118,8 @@ func urCalendarRefusalFix(code string) string {
 		return "a link changes only by the person's own confirmation"
 	case sidecar.DaemonCalendarCodeUnbuilt:
 		return errUrCalendarFormUnbuilt.Error()
+	case sidecar.DaemonCalendarCodeNoConnection:
+		return "connect the service with its calendar feature first (ur connect), or name the connection with --connection"
 	case string(sidecar.CalendarCodeLinkRejected):
 		return "the provider refused the user name or app password"
 	case string(sidecar.CalendarCodeAddressRefused):

@@ -123,7 +123,7 @@ func TestDaemonInferRunRefusesWithoutARecord(t *testing.T) {
 // disclosure is refused.
 type testInferDisclosureChecker struct{}
 
-func (self *testInferDisclosureChecker) check(ctx context.Context, call *InferCall) error {
+func (self *testInferDisclosureChecker) check(ctx context.Context, call *InferCall, _ bool) error {
 	if call.Entry.Kind == InferCatalogKindLocal {
 		return nil
 	}

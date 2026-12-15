@@ -9,9 +9,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,7 +91,7 @@ type harnessRecordTestWorld struct {
 	recorder *harnessRecorder
 }
 
-func newHarnessRecordTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[string]*HarnessToolSpec) *harnessRecordTestWorld {
+func newHarnessRecordTestWorld(t *testing.T, router InferRouter, tools map[string]*HarnessToolSpec) *harnessRecordTestWorld {
 	t.Helper()
 	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	store, err := instance.Store(&testNetworkId).Directory(sessionComponentName, sessionComponentName)
@@ -118,13 +120,116 @@ func newHarnessRecordTestWorld(t *testing.T, router *harnessScriptedRouter, tool
 		Version:  "test-1",
 		Catalog:  router.Catalog,
 	}, journal)
-	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Observer: journal.observe})
+	scripted, _ := router.(*harnessScriptedRouter)
+	world := newHarnessTestWorld(t, scripted, tools, &HarnessArgs{Router: router, Observer: journal.observe})
 	// the world's run store is its own: the recorder reads the same one
 	recorder.args.Runs = world.runs
 	recorder.bind(world.harness)
 	// the loop journals through the session journal, not the test journal
 	world.harness.journal = journal
 	return &harnessRecordTestWorld{harnessTestWorld: world, record: record, sessions: sessions, journal: journal, recorder: recorder}
+}
+
+// The policy link can close as a local call starts. Remote network settings
+// count every read so the test also detects an unintended preflight.
+type harnessTestLocalModelPolicy struct {
+	offline     atomic.Bool
+	remoteReads atomic.Int32
+}
+
+func (self *harnessTestLocalModelPolicy) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.offline.Load() {
+		return nil, errors.New("the model-policy link closed")
+	}
+	return &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}, nil
+}
+
+func (self *harnessTestLocalModelPolicy) ComputeNetworkModels(ctx context.Context) (*ComputeNetworkModels, error) {
+	self.remoteReads.Add(1)
+	return DefaultComputeNetworkModels(), nil
+}
+
+// Checks a bundled model through the real router and runs it through the
+// Harness with a cold broker catalog. Once the engine has accepted the call it
+// can finish offline, even if the current policy cannot be read for later calls.
+func TestHarnessLocalCallSkipsRemoteCatalogAndRecords(t *testing.T) {
+	ctx := t.Context()
+	policy := &harnessTestLocalModelPolicy{}
+	models := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		world.sources.ModelsKey = policy
+		world.sources.ComputeBlock = policy
+	})
+	// the broker lists a TEE model only under a current signed policy that covers it, as the signed fixture's does
+	signed, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := signed.Provider("teetest")
+	teeModel := testInferCatalogAnswerModel(provider.Id, "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{teeModel}}
+	fetcher := &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}
+	models.router.remoteCatalog = newTestInferRemoteCatalog(t, fetcher, signed, newTestInferCatalogClock(testAttestNow))
+	models.engine.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
+		policy.offline.Store(true)
+		return testInferAnswer("A local answer.")(ctx, call, emit)
+	}
+	agentWorld := newHarnessRecordTestWorld(t, models.router, nil)
+	var observedLocalCall atomic.Bool
+	observe := agentWorld.harness.observer
+	agentWorld.harness.observer = func(agentId Id, event *HarnessEvent) {
+		if event.localModelCall {
+			observedLocalCall.Store(true)
+			if event.Clone().localModelCall {
+				t.Error("a copied completion kept the recorder's local execution evidence")
+			}
+		}
+		observe(agentId, event)
+	}
+	const alias = "local-gemma-4-e4b"
+	const model = alias + "-off"
+	if err := models.router.Check(ctx, testInferRequest(alias, "")); err != nil {
+		t.Fatal(err)
+	}
+	agent := agentWorld.agent(t, &HarnessAgentSpec{Name: "offline", Model: alias})
+	events := harnessCollect(t, agent)
+	if err := agent.Prompt(ctx, "Answer on this phone.", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events.until(t, HarnessEventAgentSettled) {
+		if event.localModelCall {
+			t.Error("a subscriber received the recorder's local execution evidence")
+		}
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !observedLocalCall.Load() {
+		t.Error("the recorder's observer did not get local execution evidence")
+	}
+	refusal := testInferErrorOf(t, models.router.Check(ctx, testInferRequest(model, "")), InferErrorModelRefused)
+	if refusal.Reason != string(ComputeModelRuleAllow) {
+		t.Errorf("the next call did not check the current local allow policy: %+v", refusal)
+	}
+	if fetcher.fetches != 0 || policy.remoteReads.Load() != 0 || len(models.engine.called()) != 1 {
+		t.Errorf("a local turn made %d broker catalog fetches, %d remote policy reads and %d engine calls",
+			fetcher.fetches, policy.remoteReads.Load(), len(models.engine.called()))
+	}
+	calls, _ := agentWorld.record.ofKind(RecordKindModelCall)
+	if len(calls) != 1 {
+		t.Errorf("the finished local call was recorded %d times", len(calls))
+	} else if body := harnessRecordBody(t, calls[0], &protocol.ModelCallBody{}); body.GetRoute() != RecordModelCallRouteLocal ||
+		body.GetModel() != model || body.GetReportedMicroUsd() != 0 || body.GetContext() == nil || !body.GetContext().GetExact() {
+		t.Errorf("the finished call lost its local provenance or context: %v", body)
+	}
+	policy.offline.Store(false)
+	catalog, err := models.router.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// listed, the broker's catalog read once; this world's checks run the local model policy, so it lists it unusable
+	if testInferJoinedEntry(catalog.Entries(), provider.Id, teeModel.Model) == nil || fetcher.fetches != 1 {
+		t.Errorf("the full catalog did not fetch the broker's model: %d fetches", fetcher.fetches)
+	}
 }
 
 // The body of a draft, decoded into body.
@@ -181,7 +286,7 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	for _, modelCall := range modelCalls {
 		body := harnessRecordBody(t, modelCall, &protocol.ModelCallBody{})
 		call := body.GetContext()
-		if body.GetModel() != harnessTestModel || call == nil || call.GetRenderer() != SessionRendererHarness1 || len(call.GetRequestSha256()) != 32 ||
+		if body.GetModel() != harnessTestModel || call == nil || call.GetRenderer() != SessionRendererHarness2 || len(call.GetRequestSha256()) != 32 ||
 			!call.GetExact() || len(call.GetOutputNodeIds()) != 1 || *modelCall.RunId != agent.Run().Id() {
 			t.Fatalf("a model_call: %v", body)
 		}
@@ -281,10 +386,15 @@ func TestHarnessModelChangeWritesStageTwoWithPrompts(t *testing.T) {
 // A built-in's keep: false result, a web search's, is journaled as its stub: the session entry holds neither its text
 // nor its details, and its call is not exact.
 func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
+	const marker = "fixture-web-search-provider-result-marker"
+	const resultText = "provider result text " + marker
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
 	search := &harnessTestTool{name: "web_search", execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: "provider result text 9c1e", Details: []byte(`{"kind":"web_search","keep":false,"results":["9c1e"]}`),
-			Trust: HarnessToolUntrusted}, nil
+		return &HarnessToolResult{
+			Text:    resultText,
+			Details: []byte(`{"kind":"web_search","keep":false,"results":["` + marker + `"]}`),
+			Trust:   HarnessToolUntrusted,
+		}, nil
 	}}
 	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{"web_search": harnessTestSpec(search, true, HarnessProfileLocal)})
 	router.script(harnessToolsCall([3]string{"call_s", "web_search", `{"objective":"x"}`}), harnessTextCall("found"))
@@ -298,7 +408,7 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	stubbed := false
 	for _, draft := range sessionDrafts {
 		entry := harnessRecordBody(t, draft, &protocol.SessionEntryBody{})
-		if strings.Contains(string(entry.GetItem()), "9c1e") {
+		if strings.Contains(string(entry.GetItem()), marker) {
 			t.Fatalf("a session entry keeps the search's results: %s", entry.GetItem())
 		}
 		if 0 < entry.GetStubs() {
@@ -312,7 +422,7 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	}
 	// the model read the results all the same
 	requests := router.made()
-	if text := requests[len(requests)-1].Messages[len(requests[len(requests)-1].Messages)-1].Text(); !strings.Contains(text, "provider result text 9c1e") {
+	if text := requests[len(requests)-1].Messages[len(requests[len(requests)-1].Messages)-1].Text(); !strings.Contains(text, resultText) {
 		t.Fatalf("the model read %q", text)
 	}
 }
@@ -322,10 +432,12 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 // request as recorded: the reference's content, naming the SHA-256 of the text the model read, in the text's place,
 // which a rebuild reaches with no mailbox (§24.9; QD-1631, S-REACH-6).
 func TestHarnessMailResultRecordedByReference(t *testing.T) {
+	const textMarker = "fixture-mail-reference-message-content-marker"
+	const resultText = "the words of a message " + textMarker
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
 	repoId := NewId()
 	mail := &harnessTestTool{name: HarnessToolMailRead, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: "the words of a message 7d2f", Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
+		return &HarnessToolResult{Text: resultText, Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
 			hex.EncodeToString(repoId[:]) + `","message_ids":["202612/a"],"start":0,"max_chars":16000,"sign_in_withheld":false}}`),
 			Trust: HarnessToolUntrusted}, nil
 	}}
@@ -344,14 +456,14 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	referenced := false
 	for _, draft := range sessionDrafts {
 		entry := harnessRecordBody(t, draft, &protocol.SessionEntryBody{})
-		if strings.Contains(string(entry.GetItem()), "7d2f") {
+		if strings.Contains(string(entry.GetItem()), textMarker) {
 			t.Fatalf("a session entry keeps the message's text: %s", entry.GetItem())
 		}
 		referenced = referenced || strings.Contains(string(entry.GetItem()), `"mail_reference"`)
 	}
 	requests := router.made()
 	last := requests[len(requests)-1]
-	if text := last.Messages[len(last.Messages)-1].Text(); !referenced || !strings.Contains(text, "7d2f") {
+	if text := last.Messages[len(last.Messages)-1].Text(); !referenced || !strings.Contains(text, resultText) {
 		t.Fatalf("referenced %t, the model read %q", referenced, text)
 	}
 	modelCalls, _ := world.record.ofKind(RecordKindModelCall)
@@ -370,13 +482,13 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	if sent, err = SessionRequestSha256Of(last); err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256([]byte("the words of a message 7d2f"))
+	digest := sha256.Sum256([]byte(resultText))
 	marker := "[mail reference: 1 messages, sha256 " + hex.EncodeToString(digest[:]) + "]"
 	replaced := 0
 	for _, message := range last.Messages {
 		for _, part := range message.Parts {
-			if part != nil && strings.Contains(part.Text, "the words of a message 7d2f") {
-				part.Text = strings.ReplaceAll(part.Text, "the words of a message 7d2f", marker)
+			if part != nil && strings.Contains(part.Text, resultText) {
+				part.Text = strings.ReplaceAll(part.Text, resultText, marker)
 				replaced += 1
 			}
 		}

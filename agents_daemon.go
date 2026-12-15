@@ -80,6 +80,8 @@ type DaemonAgentsSendParams struct {
 	Thread string `json:"thread,omitempty"`
 	// Opens a thread to every agent.
 	Broadcast bool `json:"broadcast,omitempty"`
+	// Scope of a new broadcast, mine or team.
+	Scope string `json:"scope,omitempty"`
 	// Writes kind close in Thread.
 	Close bool `json:"close,omitempty"`
 }
@@ -231,8 +233,11 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if err := agentsCheckBroadcastScope(params.Scope, params.Broadcast && params.Thread == "" && params.To == "" && !params.Close); err != nil {
+					return nil, ErrDaemonAgentsParams
+				}
 				person := &AgentPersonSendArgs{To: params.To, Subject: params.Subject, Body: params.Body, Thread: params.Thread,
-					Broadcast: params.Broadcast, Close: params.Close}
+					Broadcast: params.Broadcast, Scope: params.Scope, Close: params.Close}
 				switch {
 				case underHarness(ctx, call):
 					// that run's message, untrusted, never the person's
@@ -358,7 +363,7 @@ func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, agent string
 	case args.Close:
 		answer, err = tools.Close(ctx, caller, &AgentCloseToolArgs{Thread: args.Thread})
 	case args.Broadcast:
-		answer, err = tools.Broadcast(ctx, caller, &AgentBroadcastToolArgs{Subject: args.Subject, Body: args.Body})
+		answer, err = tools.Broadcast(ctx, caller, &AgentBroadcastToolArgs{Subject: args.Subject, Body: args.Body, Scope: args.Scope})
 	default:
 		answer, err = tools.Send(ctx, caller, &AgentSendToolArgs{To: args.To, Subject: args.Subject, Body: args.Body, Thread: args.Thread})
 	}

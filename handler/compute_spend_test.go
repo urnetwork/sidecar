@@ -11,8 +11,10 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -75,7 +77,7 @@ func testComputeReadSums(amount int64, refunded int64, count int64, units model.
 	return model.ComputeSpendSums{Units: units, AmountNanoUsd: amount, RefundedNanoUsd: refunded, Count: count}
 }
 
-// The spend read the goldens are built from, by by: an Owner's view of 2026-10-26 to 2026-11-24, remote inference on two
+// The spend read the goldens are built from, by by: an Owner's view of 2026-11-18 to 2026-11-24, remote inference on two
 // providers and two models, one with a refund, a search, an adjustment, and an enclave's running time.
 func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	memberA, memberB := testComputeReadId(0x0a), testComputeReadId(0x0b)
@@ -144,7 +146,7 @@ func testComputeSpendRead(by model.ComputeSpendBy) *ComputeSpendRead {
 	}
 	return &ComputeSpendRead{
 		By:          by,
-		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), model.DefaultComputeLedgerSettings().SpendRequestMaxDayCount()),
+		Days:        ComputeSpendWindow(time.Date(2026, time.November, 24, 23, 59, 0, 0, time.UTC), 7),
 		Totals:      project(totals, true),
 		DayRows:     project(days, false),
 		Account:     account,
@@ -168,25 +170,31 @@ func TestComputeSpendAnswersMatchTheirGoldens(t *testing.T) {
 	}
 }
 
-// Each line and row fills the 30-day window. The line keeps its lifetime total and the agent rows have their daily
-// spend (Q-BAL-10). A refund nets into the line with the refund accounted for separately (Q-BAL-12).
+// Every line has its kind's total and the window's 7 days, every row its days; a row by agent has no total, while its
+// line keeps the kind's (Q-BAL-10); a refund nets into its kind's line with the refund apart (Q-BAL-12); the window is
+// 7 UTC days ending today, oldest first.
 func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
-	answer, err := ComputeSpendAnswerOf(testComputeSpendRead(model.ComputeSpendByAgent), settings.AnswerMaxRowCount)
+	answer, err := ComputeSpendAnswerOf(testComputeSpendRead(model.ComputeSpendByAgent), 10_000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(answer.Days) != 30 || answer.Days[0] != "2026-10-26" || answer.Days[len(answer.Days)-1] != "2026-11-24" {
+	want := []string{"2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"}
+	if len(answer.Days) != len(want) {
 		t.Fatalf("%d days", len(answer.Days))
+	}
+	for i := range want {
+		if answer.Days[i] != want[i] {
+			t.Errorf("day %d is %s, want %s", i, answer.Days[i], want[i])
+		}
 	}
 	kinds := []int16{}
 	for _, line := range answer.Lines {
 		kinds = append(kinds, line.Kind)
-		if line.Total == nil || len(line.Days) != len(answer.Days) {
+		if line.Total == nil || len(line.Days) != 7 {
 			t.Errorf("line %d: total %v, %d days", line.Kind, line.Total, len(line.Days))
 		}
 		for _, row := range line.Rows {
-			if row.Total != nil || len(row.Days) != len(answer.Days) || row.Provider != nil || row.CatalogId != nil || row.EnclaveId != nil {
+			if row.Total != nil || len(row.Days) != 7 || row.Provider != nil || row.CatalogId != nil || row.EnclaveId != nil {
 				t.Errorf("line %d's agent row %+v", line.Kind, row)
 			}
 		}
@@ -198,7 +206,7 @@ func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
 	if inference.Total.AmountNanoUsd != 11_250_000_000 || inference.Total.RefundedNanoUsd != 500_000_000 || inference.Total.Count != 39 {
 		t.Errorf("inference's total %+v", inference.Total)
 	}
-	if today := inference.Days[len(inference.Days)-1]; today.AmountNanoUsd != 1_000_000_000 || today.RefundedNanoUsd != 250_000_000 || today.Count != 4 {
+	if today := inference.Days[6]; today.AmountNanoUsd != 1_000_000_000 || today.RefundedNanoUsd != 250_000_000 || today.Count != 4 {
 		t.Errorf("inference's today %+v", today)
 	}
 	// two agent rows: the agent's and the calls that named none
@@ -214,73 +222,13 @@ func TestComputeSpendLinesTotalsAndDays(t *testing.T) {
 	}
 }
 
-// The dense and sparse rows retain all thirty positions for both views, including the oldest day and today's partial
-// day. Lifetime totals include spend before the window. An agent's lifetime total is absent.
-func TestComputeSpendThirtyDaysByAgentAndMember(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
-	days := ComputeSpendWindow(testComputeReadDay(24), settings.SpendRequestMaxDayCount())
-	memberA, memberB := testComputeReadId(1), testComputeReadId(2)
-	agentA, agentB := testComputeReadId(3), testComputeReadId(4)
-	kind := model.ComputeChargeKindInference
-	outside := days[0].AddDate(0, 0, -1)
-	dayRows := []*model.ComputeSpendGroup{{Kind: kind, MemberId: &memberA, AgentId: &agentA, Day: &outside, Sums: testComputeReadSums(100, 0, 1, model.ComputeUnits{})}}
-	for index := range days {
-		dayRows = append(dayRows, &model.ComputeSpendGroup{Kind: kind, MemberId: &memberA, AgentId: &agentA,
-			Day: &days[index], Sums: testComputeReadSums(1, 0, 1, model.ComputeUnits{})})
-	}
-	dayRows = append(dayRows, &model.ComputeSpendGroup{Kind: kind, MemberId: &memberB, AgentId: &agentB,
-		Day: &days[0], Sums: testComputeReadSums(4, 0, 1, model.ComputeUnits{})})
-	for _, by := range []model.ComputeSpendBy{model.ComputeSpendByAgent, model.ComputeSpendByMember} {
-		totals := []*model.ComputeSpendGroup{{Kind: kind, Sums: testComputeReadSums(134, 0, 32, model.ComputeUnits{})}}
-		rows := dayRows
-		if by == model.ComputeSpendByMember {
-			totals = []*model.ComputeSpendGroup{
-				{Kind: kind, MemberId: &memberA, Sums: testComputeReadSums(130, 0, 31, model.ComputeUnits{})},
-				{Kind: kind, MemberId: &memberB, Sums: testComputeReadSums(4, 0, 1, model.ComputeUnits{})},
-			}
-			rows = make([]*model.ComputeSpendGroup, len(dayRows))
-			for index, group := range dayRows {
-				row := *group
-				row.AgentId = nil
-				rows[index] = &row
-			}
-		}
-		answer, err := ComputeSpendAnswerOf(&ComputeSpendRead{By: by, Days: days, Totals: totals, DayRows: rows}, settings.AnswerMaxRowCount)
-		if err != nil || len(answer.Lines) != 1 || len(answer.Lines[0].Rows) != 2 {
-			t.Fatalf("by %q: %v, %v", by, answer, err)
-		}
-		line := answer.Lines[0]
-		dense, sparse := line.Rows[0], line.Rows[1]
-		if len(dense.Days) != 30 || len(sparse.Days) != 30 || len(line.Days) != 30 || line.Total.AmountNanoUsd != 134 {
-			t.Fatalf("by %q: wrong lengths or total", by)
-		}
-		for index := range days {
-			var sparseAmount int64
-			if index == 0 {
-				sparseAmount = 4
-			}
-			if dense.Days[index].AmountNanoUsd != 1 || sparse.Days[index].AmountNanoUsd != sparseAmount || line.Days[index].AmountNanoUsd != 1+sparseAmount {
-				t.Errorf("by %q, day %d: dense=%+v sparse=%+v line=%+v", by, index, dense.Days[index], sparse.Days[index], line.Days[index])
-			}
-		}
-		if by == model.ComputeSpendByAgent {
-			if dense.AgentId == nil || *dense.AgentId != agentA || sparse.AgentId == nil || *sparse.AgentId != agentB || dense.Total != nil || sparse.Total != nil {
-				t.Errorf("wrong agent keys or totals: %+v %+v", dense, sparse)
-			}
-		} else if dense.MemberId == nil || *dense.MemberId != memberA || sparse.MemberId == nil || *sparse.MemberId != memberB ||
-			dense.Total == nil || dense.Total.AmountNanoUsd != 130 || sparse.Total == nil || sparse.Total.AmountNanoUsd != 4 {
-			t.Errorf("wrong member keys or totals: %+v %+v", dense, sparse)
-		}
-	}
-}
-
 // The window is the UTC days before the route's now, whatever zone that now was read in.
 func TestComputeSpendWindowIsUtcDays(t *testing.T) {
 	kiritimati := time.FixedZone("UTC+14", 14*60*60)
 	// 20:30 UTC on the 24th is already the 25th at UTC+14
 	now := time.Date(2026, time.November, 25, 10, 30, 0, 0, kiritimati)
-	days := ComputeSpendWindow(now, model.DefaultComputeLedgerSettings().SpendRequestMaxDayCount())
-	if len(days) != 30 || days[len(days)-1] != testComputeReadDay(24) || days[0] != testComputeReadDay(24).AddDate(0, 0, -29) {
+	days := ComputeSpendWindow(now, 7)
+	if len(days) != 7 || days[6] != testComputeReadDay(24) || days[0] != testComputeReadDay(18) {
 		t.Errorf("the window %v", days)
 	}
 	for _, day := range days {
@@ -292,26 +240,356 @@ func TestComputeSpendWindowIsUtcDays(t *testing.T) {
 
 // An answer past the bound is refused whole as too_large, never cut.
 func TestComputeSpendAnswerPastItsBoundIsRefused(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
-	for _, by := range []model.ComputeSpendBy{model.ComputeSpendByNone, model.ComputeSpendByProvider, model.ComputeSpendByModel,
-		model.ComputeSpendByEnclave, model.ComputeSpendByMember, model.ComputeSpendByAgent} {
-		read := testComputeSpendRead(by)
-		answer, err := ComputeSpendAnswerOf(read, settings.AnswerMaxRowCount)
+	read := testComputeSpendRead(model.ComputeSpendByProvider)
+	answer, err := ComputeSpendAnswerOf(read, 10_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, line := range answer.Lines {
+		count += 1 + len(line.Rows)
+	}
+	if _, err := ComputeSpendAnswerOf(read, count); err != nil {
+		t.Errorf("an answer of exactly its bound: %v", err)
+	}
+	_, err = ComputeSpendAnswerOf(read, count-1)
+	var refusal *ComputeApiRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ComputeApiRefusalTooLarge || refusal.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("an answer past its bound: %v", err)
+	}
+}
+
+func TestComputeSpendMemberByteBudgetMatchesCompactBody(t *testing.T) {
+	now := testComputeReadDay(24)
+	days := ComputeSpendWindow(now, 30)
+	reader := testComputeSpendRead(model.ComputeSpendByMember)
+	reader.Days = days
+	member := testComputeReadId(2)
+	for _, fixture := range []struct {
+		name     string
+		read     *ComputeSpendRead
+		hideRows bool
+	}{
+		{"empty", &ComputeSpendRead{By: model.ComputeSpendByMember, Days: days}, false},
+		{"kind without rows", reader, true},
+		{"multiple kinds and a nil member key", reader, false},
+		{"largest signed figures", &ComputeSpendRead{By: model.ComputeSpendByMember, Days: days, Totals: []*model.ComputeSpendGroup{
+			{Kind: model.ComputeChargeKindAdjustment, MemberId: &member,
+				Sums: model.ComputeSpendSums{AmountNanoUsd: math.MinInt64, RefundedNanoUsd: math.MaxInt64, Count: math.MaxInt64}},
+		}}, false},
+	} {
+		answer, err := ComputeSpendAnswerOf(fixture.read, 10_000)
 		if err != nil {
-			t.Fatalf("by %q: %v", by, err)
+			t.Fatalf("%s: %v", fixture.name, err)
 		}
-		count := len(answer.Lines)
-		for _, line := range answer.Lines {
-			count += len(line.Rows)
+		if fixture.hideRows {
+			for _, line := range answer.Lines {
+				line.Rows = []*ComputeSpendRowBody{}
+			}
 		}
-		if _, err := ComputeSpendAnswerOf(read, count); err != nil {
-			t.Errorf("by %q, exactly at the row bound: %v", by, err)
+		handler := func(operator.Env, context.Context, *ComputeApiCaller, *ComputeApiRequest) (any, error) {
+			return answer, nil
 		}
-		_, err = ComputeSpendAnswerOf(read, count-1)
-		var refusal *ComputeApiRefusal
-		if !errors.As(err, &refusal) || refusal.Code != ComputeApiRefusalTooLarge || refusal.Status != http.StatusRequestEntityTooLarge {
-			t.Errorf("by %q, past the row bound: %v", by, err)
+		testWithComputeSpendBudgetHandler(t, handler, func(route *ComputeApiRoute) {
+			owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+			query := url.Values{"days": {"30"}, "by": {"member"}}
+			encoded := route.Serve(t.Context(), owner, query, nil)
+			if encoded.Status != http.StatusOK {
+				t.Fatalf("%s: the frame answered %d", fixture.name, encoded.Status)
+			}
+			length := int64(len(encoded.Body))
+			for _, limit := range []int64{length, length + 1} {
+				if err := checkComputeSpendAnswerBytes(t.Context(), answer, limit); err != nil {
+					t.Errorf("%s: frame body of %d bytes should fit %d bytes: %v", fixture.name, length, limit, err)
+				}
+			}
+			var refusal *ComputeApiRefusal
+			if err := checkComputeSpendAnswerBytes(t.Context(), answer, length-1); !errors.As(err, &refusal) ||
+				refusal.Status != http.StatusRequestEntityTooLarge || refusal.Code != ComputeApiRefusalTooLarge {
+				t.Fatalf("%s: the frame body of %d bytes should not fit %d bytes: %v", fixture.name, length, length-1, err)
+			}
+			after := route.Serve(t.Context(), owner, query, nil)
+			if after.Status != encoded.Status || !bytes.Equal(after.Body, encoded.Body) {
+				t.Fatalf("%s: counting changed the frame's encoded response", fixture.name)
+			}
+		})
+	}
+}
+
+type testComputeSpendBudgetClock struct {
+	operator.Clock
+	now time.Time
+}
+
+func (self testComputeSpendBudgetClock) Now() time.Time {
+	return self.now
+}
+
+type testComputeSpendBudgetEnv struct {
+	operator.Env
+	now time.Time
+}
+
+func (self *testComputeSpendBudgetEnv) Clock() (operator.Clock, error) {
+	return testComputeSpendBudgetClock{now: self.now}, nil
+}
+
+type testComputeSpendBudgetCall struct {
+	network operator.Id
+	member  *operator.Id
+	by      model.ComputeSpendBy
+	now     time.Time
+	days    int
+}
+
+// Uses the real Spend frame with one case's handler and puts back the previous registration on exit.
+func testWithComputeSpendBudgetHandler(t *testing.T, handler ComputeApiHandler, check func(*ComputeApiRoute)) {
+	t.Helper()
+	const method, path = http.MethodGet, "/compute/spend"
+	key := computeApiRouteKey(method, path)
+	computeApiStateLock.Lock()
+	saved, registered := computeApiHandlers[key]
+	delete(computeApiHandlers, key)
+	computeApiStateLock.Unlock()
+	defer func() {
+		computeApiStateLock.Lock()
+		defer computeApiStateLock.Unlock()
+		delete(computeApiHandlers, key)
+		if registered {
+			computeApiHandlers[key] = saved
 		}
+	}()
+	RegisterComputeApiHandler(method, path, handler)
+	check(testComputeApiRoute(t, method, path))
+}
+
+// Runs a case with its own clock, ledger read recorder, and request context.
+func testWithComputeSpendBudgetRoute(t *testing.T, fixtureName string, settings *model.ComputeLedgerSettings,
+	now time.Time, memberCount int, cancelAfterRead bool,
+	check func(context.Context, *ComputeApiRoute, *[]testComputeSpendBudgetCall)) {
+	t.Helper()
+	env := &testComputeSpendBudgetEnv{now: now}
+	previous := operator.GlobalEnv()
+	operator.SetGlobalEnv(env)
+	defer operator.SetGlobalEnv(previous)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls []testComputeSpendBudgetCall
+	spend := newComputeSpendHandler(settings, func(gotEnv operator.Env, _ context.Context, _ *model.ComputeLedgerSettings,
+		network operator.Id, member *operator.Id, by model.ComputeSpendBy, instant time.Time, days int) (*ComputeSpendRead, error) {
+		if gotEnv != env {
+			t.Fatalf("%s: the handler did not use the synthetic environment", fixtureName)
+		}
+		call := testComputeSpendBudgetCall{network: network, member: member, by: by, now: instant, days: days}
+		calls = append(calls, call)
+		answer := testComputeSpendBudgetFixture(call, memberCount)
+		if cancelAfterRead {
+			cancel()
+		}
+		return answer, nil
+	})
+	testWithComputeSpendBudgetHandler(t, spend, func(route *ComputeApiRoute) {
+		check(ctx, route, &calls)
+	})
+}
+
+func testComputeSpendBudgetFixture(call testComputeSpendBudgetCall, memberCount int) *ComputeSpendRead {
+	first := testComputeReadDay(2)
+	read := &ComputeSpendRead{
+		By: call.by, Days: ComputeSpendWindow(call.now, call.days), HeldNanoUsd: 13,
+		Account: &model.ComputeAccount{NetworkId: call.network, FirstChargeDay: &first, UpdateTime: call.now.Add(-time.Hour)},
+	}
+	for i := range memberCount {
+		member := testComputeReadId(0)
+		binary.BigEndian.PutUint16(member[14:], uint16(i+1))
+		if call.member != nil {
+			member = *call.member
+		}
+		read.Totals = append(read.Totals, &model.ComputeSpendGroup{
+			Kind: model.ComputeChargeKindInference, MemberId: &member,
+			Sums: testComputeReadSums(1, 0, 1, model.ComputeUnits{InputTokens: 1}),
+		})
+	}
+	return read
+}
+
+// Checks the exact UTC window of a successful fixture response.
+func requireComputeSpendBudgetDays(t *testing.T, fixtureName string, body *ComputeApiAnswer, width int, by model.ComputeSpendBy) ComputeSpendAnswer {
+	t.Helper()
+	var spend ComputeSpendAnswer
+	if body.Status != http.StatusOK {
+		t.Fatalf("%s: expected the intact %d-day view, got status %d", fixtureName, width, body.Status)
+	}
+	if err := json.Unmarshal(body.Body, &spend); err != nil {
+		t.Fatalf("%s: %v", fixtureName, err)
+	}
+	end := testComputeReadDay(24)
+	first := end.AddDate(0, 0, 1-width)
+	if spend.By != string(by) || len(spend.Days) != width {
+		t.Fatalf("%s: the returned breakdown/window is %q with %d days", fixtureName, spend.By, len(spend.Days))
+	}
+	for i, day := range spend.Days {
+		if want := first.AddDate(0, 0, i).Format(time.DateOnly); day != want {
+			t.Fatalf("%s: day %d is %q, want %q", fixtureName, i, day, want)
+		}
+	}
+	return spend
+}
+
+func TestComputeSpendMemberByteBudgetBoundaryAndWholeRefusal(t *testing.T) {
+	now := testComputeReadDay(24).Add(13 * time.Hour)
+	caller := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	small := testComputeSpendBudgetFixture(testComputeSpendBudgetCall{network: caller.NetworkId, by: model.ComputeSpendByMember, now: now, days: 30}, 2)
+	settings := model.DefaultComputeLedgerSettings()
+	smallAnswer, err := ComputeSpendAnswerOf(small, settings.AnswerMaxRowCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	smallBody, err := json.Marshal(smallAnswer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name       string
+		members    int
+		budget     int64
+		wantRefuse bool
+	}{
+		{"exact byte limit", 2, int64(len(smallBody)), false},
+		{"one byte over limit", 2, int64(len(smallBody)) - 1, true},
+		{"500 members fit the Spend limit", 500, 0, false},
+		{"4000 historical members exceed the Spend limit", 4000, 0, true},
+	} {
+		settings := model.DefaultComputeLedgerSettings()
+		settings.SpendMemberAnswerMaxByteCount = fixture.budget
+		if 1+fixture.members > settings.AnswerMaxRowCount {
+			t.Fatalf("%s: fixture would hit the row count before the byte check", fixture.name)
+		}
+		check := func(ctx context.Context, route *ComputeApiRoute, calls *[]testComputeSpendBudgetCall) {
+			answer := route.Serve(ctx, caller, url.Values{"days": {"30"}, "by": {"member"}}, nil)
+			if len(*calls) != 1 {
+				t.Fatalf("%s: performed %d ledger reads, want 1", fixture.name, len(*calls))
+			}
+			if call := (*calls)[0]; call.network != caller.NetworkId || call.member != nil ||
+				call.by != model.ComputeSpendByMember || call.days != 30 || !call.now.Equal(now) {
+				t.Fatalf("%s: network-wide read was not the verified 30-day request: %+v", fixture.name, call)
+			}
+			if fixture.wantRefuse {
+				want := computeApiRefusalAnswer(computeApiRefusal(http.StatusRequestEntityTooLarge, ComputeApiRefusalTooLarge))
+				if answer.Status != want.Status || !bytes.Equal(answer.Body, want.Body) {
+					t.Fatalf("%s: over-budget view answered %d with %d bytes instead of the whole 413 refusal", fixture.name, answer.Status, len(answer.Body))
+				}
+				return
+			}
+			spend := requireComputeSpendBudgetDays(t, fixture.name, answer, 30, model.ComputeSpendByMember)
+			if len(spend.Lines) != 1 || spend.Lines[0] == nil || len(spend.Lines[0].Rows) != fixture.members ||
+				spend.Lines[0].Total == nil || spend.Lines[0].Total.Count != int64(fixture.members) ||
+				len(spend.Lines[0].Days) != 30 || spend.HeldNanoUsd != 13 ||
+				spend.FirstChargeDay != "2026-11-02" || spend.UpdateTimeMs != now.Add(-time.Hour).UnixMilli() {
+				t.Fatalf("%s: the complete view lost rows, its all-time total, or the same read's bounds", fixture.name)
+			}
+			for i, row := range spend.Lines[0].Rows {
+				want := testComputeReadId(0)
+				binary.BigEndian.PutUint16(want[14:], uint16(i+1))
+				if row == nil || row.MemberId == nil || *row.MemberId != want || len(row.Days) != 30 || row.Total == nil || row.Total.Count != 1 {
+					t.Fatalf("%s: member row %d did not retain the same key, days and lifetime total", fixture.name, i)
+				}
+			}
+			if fixture.budget > 0 && !bytes.Equal(answer.Body, smallBody) {
+				t.Fatalf("%s: an exact-limit response changed its encoding", fixture.name)
+			}
+			if fixture.members == 500 && (len(answer.Body) <= 2*1024*1024 || int64(len(answer.Body)) > settings.SpendMemberAnswerByteLimit()) {
+				t.Fatalf("%s: the 500-member response did not exercise the wider Spend-only budget", fixture.name)
+			}
+		}
+		testWithComputeSpendBudgetRoute(t, fixture.name, settings, now, fixture.members, false, check)
+	}
+}
+
+func TestComputeSpendMemberByteBudgetPreservesLegacyAndAuthorization(t *testing.T) {
+	now := testComputeReadDay(24).Add(13 * time.Hour)
+	memberCaller := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	for _, fixture := range []struct {
+		name, requested        string
+		omitted, maximum, days int
+		by                     model.ComputeSpendBy
+		noConsent, noRole      bool
+		defaultBudget          bool
+		cancelAfterRead        bool
+		wantCode               string
+		wantStatus             int
+		wantReads              int
+	}{
+		{name: "omitted default seven", omitted: 7, days: 7, by: model.ComputeSpendByMember, wantStatus: http.StatusOK, wantReads: 1},
+		{name: "omitted configured thirty", omitted: 30, days: 30, by: model.ComputeSpendByMember, wantStatus: http.StatusOK, wantReads: 1},
+		{name: "same configured thirty explicitly refused", requested: "30", omitted: 30, days: 30, by: model.ComputeSpendByMember,
+			wantStatus: http.StatusRequestEntityTooLarge, wantCode: ComputeApiRefusalTooLarge, wantReads: 1},
+		{name: "explicit thirty default member budget", requested: "30", omitted: 7, days: 30, by: model.ComputeSpendByMember,
+			defaultBudget: true, wantStatus: http.StatusOK, wantReads: 1},
+		{name: "explicit seven", requested: "7", omitted: 30, days: 7, by: model.ComputeSpendByMember, wantStatus: http.StatusOK, wantReads: 1},
+		{name: "explicit thirty other grouping", requested: "30", omitted: 7, days: 30, by: model.ComputeSpendByModel, wantStatus: http.StatusOK, wantReads: 1},
+		{name: "invalid day text", requested: "030", omitted: 7, by: model.ComputeSpendByMember,
+			wantStatus: http.StatusBadRequest, wantCode: ComputeApiRefusalInvalidDayCount},
+		{name: "above configured window max", requested: "30", omitted: 30, maximum: 29, by: model.ComputeSpendByMember,
+			wantStatus: http.StatusBadRequest, wantCode: ComputeApiRefusalInvalidDayCount},
+		{name: "consent refusal", requested: "30", omitted: 7, by: model.ComputeSpendByMember, noConsent: true,
+			wantStatus: http.StatusForbidden, wantCode: ComputeApiRefusalConsentedDeviceRequired},
+		{name: "role refusal", requested: "30", omitted: 7, by: model.ComputeSpendByMember, noRole: true,
+			wantStatus: http.StatusForbidden, wantCode: ComputeApiRefusalMayNotSee},
+		{name: "caller canceled after the read", requested: "30", omitted: 7, days: 30, by: model.ComputeSpendByMember, cancelAfterRead: true,
+			wantStatus: http.StatusInternalServerError, wantCode: ComputeApiRefusalInternal, wantReads: 1},
+	} {
+		settings := model.DefaultComputeLedgerSettings()
+		settings.SpendDayCount = fixture.omitted
+		settings.SpendMaxDayCount = fixture.maximum
+		if !fixture.defaultBudget {
+			settings.SpendMemberAnswerMaxByteCount = 1
+		}
+		check := func(ctx context.Context, route *ComputeApiRoute, calls *[]testComputeSpendBudgetCall) {
+			caller := *memberCaller
+			caller.Consented = !fixture.noConsent
+			if fixture.noRole {
+				caller.Role = bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED
+			}
+			query := url.Values{"by": {string(fixture.by)}}
+			if fixture.requested != "" {
+				query.Set("days", fixture.requested)
+			}
+			answer := route.Serve(ctx, &caller, query, nil)
+			if answer.Status != fixture.wantStatus {
+				t.Fatalf("%s: got status %d, want %d", fixture.name, answer.Status, fixture.wantStatus)
+			}
+			if len(*calls) != fixture.wantReads {
+				t.Fatalf("%s: performed %d ledger reads, want %d", fixture.name, len(*calls), fixture.wantReads)
+			}
+			if fixture.cancelAfterRead && !errors.Is(ctx.Err(), context.Canceled) {
+				t.Fatalf("%s: the synthetic read did not cancel its request", fixture.name)
+			}
+			for _, call := range *calls {
+				if call.network != caller.NetworkId || call.member == nil || *call.member != *caller.MemberId ||
+					call.by != fixture.by || call.days != fixture.days || !call.now.Equal(now) {
+					t.Fatalf("%s: read lost the verified viewer, network, or width: %+v", fixture.name, call)
+				}
+			}
+			if fixture.wantStatus != http.StatusOK {
+				want := computeApiRefusalAnswer(computeApiRefusal(fixture.wantStatus, fixture.wantCode))
+				if !bytes.Equal(answer.Body, want.Body) {
+					t.Fatalf("%s: the frame did not write only the expected refusal", fixture.name)
+				}
+				return
+			}
+			spend := requireComputeSpendBudgetDays(t, fixture.name, answer, fixture.days, fixture.by)
+			if fixture.by == model.ComputeSpendByMember {
+				if len(spend.Lines) != 1 || spend.Lines[0] == nil || len(spend.Lines[0].Rows) != 1 {
+					t.Fatalf("%s: the member's view should contain one line and one member row", fixture.name)
+				}
+				row := spend.Lines[0].Rows[0]
+				if row == nil || row.MemberId == nil || *row.MemberId != *caller.MemberId || spend.HeldNanoUsd != 13 {
+					t.Fatalf("%s: the member's view lost its sole verified member row or hold", fixture.name)
+				}
+			}
+		}
+		testWithComputeSpendBudgetRoute(t, fixture.name, settings, now, 1, fixture.cancelAfterRead, check)
 	}
 }
 
@@ -436,21 +714,6 @@ func TestComputeReadRoutesRefuseBadQueries(t *testing.T) {
 	}
 }
 
-func TestComputeSpendRouteRefusesInvalidDayCount(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
-	settings.SpendDayCount = 45
-	settings.SpendMaxDayCount = 21
-	handler := NewComputeSpendHandler(settings)
-	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
-	for _, text := range []string{"", "0", "-2", "02", "+2", " 2", "2.0", "ten", "22", "999999999999999999999"} {
-		_, err := handler(nil, context.Background(), owner, &ComputeApiRequest{Query: url.Values{"days": {text}}})
-		var refusal *ComputeApiRefusal
-		if !errors.As(err, &refusal) || refusal.Status != http.StatusBadRequest || refusal.Code != ComputeApiRefusalInvalidDayCount {
-			t.Errorf("days=%q: %v", text, err)
-		}
-	}
-}
-
 // The spend view is refused to a tagged sidecar, an enclave, an ephemeral and a Delegation-admitted one and the network's
 // own credential, whatever role stands behind them, before any handler runs; the person's consented device reaches it.
 func TestComputeSpendRouteRefusesWhatIsNoConsentedDevice(t *testing.T) {
@@ -489,16 +752,12 @@ func TestComputeSpendRouteRefusesWhatIsNoConsentedDevice(t *testing.T) {
 		t.Fatalf("a refused caller reached the handler")
 	}
 	for _, role := range []bridge.MemberRole{bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_MEMBER, bridge.MemberRole_MEMBER_ROLE_AUDITOR} {
-		if answer := route.Serve(context.Background(), testComputeMemberDevice(role), url.Values{"by": {"model"}, "days": {"30"}}, nil); answer.Status != http.StatusOK {
+		if answer := route.Serve(context.Background(), testComputeMemberDevice(role), url.Values{"by": {"model"}}, nil); answer.Status != http.StatusOK {
 			t.Errorf("a consented device of role %v answers %d", role, answer.Status)
 		}
 	}
 	if reached != 3 {
 		t.Errorf("the consented devices reached the handler %d times", reached)
-	}
-	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
-	if answer := route.Serve(context.Background(), owner, url.Values{"days": {"2", "3"}}, nil); answer.Status != http.StatusBadRequest || reached != 3 {
-		t.Errorf("a duplicated day count answered %d after %d handler calls", answer.Status, reached)
 	}
 }
 

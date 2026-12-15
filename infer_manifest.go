@@ -41,12 +41,17 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
+	"sync/atomic"
 )
 
 // This build's manifest. A source build's holds the format and no entry; the release pipeline writes its entries.
 //
 //go:embed infer_manifest.json
 var inferManifestJson []byte
+
+// The source-build test fixture's manifest. Only the test-hooks build has a setter.
+var inferReleaseManifestForTest atomic.Pointer[[]byte]
 
 // The format's version, which the file's version member carries.
 const inferManifestVersion = 1
@@ -178,6 +183,8 @@ type InferManifestModel struct {
 	MaxOutput int64 `json:"max_output"`
 	// Whether it calls tools; a small model's tool use is weaker, and the catalog says so (§6.5).
 	Tools bool `json:"tools"`
+	// The Harness bench's mode for this model (§7.4). Omitted until measured.
+	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
 	// Whether it gives structured output, LiteRT-LM's LLGuidance mode (§6.5).
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in: text, and image where it reads images.
@@ -194,9 +201,31 @@ type InferManifestModel struct {
 	DecodeRates []*InferDecodeRate `json:"decode_rates"`
 }
 
+// Reads a model for the release and its draft tooling. The measured mode's member name matches by exact spelling.
+func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name := range members {
+		if name != "harness_mode" && strings.EqualFold(name, "harness_mode") {
+			return inferManifestFault("the model's harness mode member must be named harness_mode")
+		}
+	}
+
+	type model InferManifestModel
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*model)(self))
+}
+
 // This build's manifest, parsed from the copy embedded in it.
 func InferReleaseManifest(settings *InferSettings) (*InferManifest, error) {
-	return ParseInferManifest(inferManifestJson, settings)
+	data := inferManifestJson
+	if fixture := inferReleaseManifestForTest.Load(); fixture != nil {
+		data = *fixture
+	}
+	return ParseInferManifest(data, settings)
 }
 
 // The manifest data holds, refused with ErrInferManifestInvalid unless it is one JSON value of at most the settings'
@@ -371,6 +400,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	}
 	fault := func(format string, a ...any) error {
 		return inferManifestFault("the model %s: %s", self.Model, fmt.Sprintf(format, a...))
+	}
+	if self.HarnessMode != "" && !self.HarnessMode.valid() {
+		return fault("unknown harness mode")
 	}
 	if len(self.Efforts) == 0 {
 		return fault("no effort")

@@ -314,15 +314,15 @@ func (self *FakeAuthority) AdmitSidecar(admission *FakeAuthorityAdmission) uint6
 		AdmittedAt:        at,
 		Capabilities:      admission.Capabilities,
 		NotAfter:          admission.NotAfter,
-		IdentityPublicKey: bytes.Clone(admission.IdentityPublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityKeySha256: fakeAuthorityKeyHash(admission.IdentityPublicKey),
+		IdentityAlg:       "mldsa65-ed25519",
 		Ephemeral:         admission.Ephemeral,
 		LiveSince:         at,
 	}
 	for _, signer := range admission.Signers {
 		row.AdmissionSigners = append(row.AdmissionSigners, bytes.Clone(signer))
 	}
-	aclSidecar := &sidecar.AclSidecar{Row: row, Ephemeral: admission.Ephemeral}
+	aclSidecar := &sidecar.AclSidecar{Row: row, Ephemeral: admission.Ephemeral, IdentityKey: bytes.Clone(admission.IdentityPublicKey)}
 	if 0 < len(admission.TagIds) {
 		for _, tagId := range admission.TagIds {
 			row.TagIds = append(row.TagIds, tagId.Bytes())
@@ -525,4 +525,13 @@ func (self *FakeAuthority) CatchUpCount() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.catchUpCount
+}
+
+// The hash a row holds of publicKey (identity_key_sha256; D-TEAM-44), empty for no key.
+func fakeAuthorityKeyHash(publicKey []byte) []byte {
+	if len(publicKey) == 0 {
+		return nil
+	}
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

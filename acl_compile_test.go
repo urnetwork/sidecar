@@ -932,6 +932,67 @@ func TestCompileAclLocalKeepsWhatRowsDrop(t *testing.T) {
 	}
 }
 
+// The ports of a listener dial grant go from the document to the host's bridge rules (§26.7).
+func TestCompileAclCarriesListenerPorts(t *testing.T) {
+	world := newAclCompileWorld("listener ports")
+	owner := world.member("owner@example.com", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	source := world.device("laptop", owner)
+	host := world.agent("server", owner, "server")
+	world.setPolicy(t, `{
+	  "tagOwners": {"tag:server": ["autogroup:admin"]},
+	  "grants": [{"src": ["autogroup:member"], "dst": ["listener:tag:server"], "allow": ["dial"], "ip": ["tcp:443", "tcp:8000-8999"]}]
+	}`)
+	input := world.input()
+	input.AuthFeatures = AuthFeatureListeners
+	rows, err := CompileAcl(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := CompileAclLocal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := NewAclState(rows, world.view())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reach := state.ListenerReach(AclSidecarSubject(source), AclSidecarSubject(host), aclTestNow)
+	ruleId := world.documentRuleId(t, "grant", 0)
+	if len(reach) != 1 || !bytes.Equal(reach[0].RuleId, ruleId.Bytes()) || !reach[0].PortsLimited {
+		t.Fatalf("listener reach: %+v", reach)
+	}
+	detail := local.Rule(reach[0].RuleId)
+	wantPorts := []AclPortRange{
+		{Protocol: aclIpProtocolTcp, First: 443, Last: 443},
+		{Protocol: aclIpProtocolTcp, First: 8000, Last: 8999},
+	}
+	if detail == nil || !slices.Equal(detail.Ports, wantPorts) {
+		t.Fatalf("the listener rule's local detail: %+v", detail)
+	}
+	portRows, ok := bridgeCompilePortRows(reach[0], detail)
+	if !ok {
+		t.Fatal("the listener rule compiled no bridge port ranges")
+	}
+	for _, c := range []struct {
+		protocol uint32
+		port     uint32
+		allowed  bool
+	}{
+		{protocol: aclIpProtocolTcp, port: 443, allowed: true},
+		{protocol: aclIpProtocolTcp, port: 8000, allowed: true},
+		{protocol: aclIpProtocolTcp, port: 8999, allowed: true},
+		{protocol: aclIpProtocolTcp, port: 9000, allowed: false},
+		{protocol: aclIpProtocolUdp, port: 443, allowed: false},
+	} {
+		matches := slices.ContainsFunc(portRows, func(row bridgeCompilePortRow) bool {
+			return (row.protocol == 0 || row.protocol == c.protocol) && (!row.ranged || row.first <= c.port && c.port <= row.last)
+		})
+		if matches != c.allowed {
+			t.Errorf("listener reach for protocol %d port %d: %t, want %t", c.protocol, c.port, matches, c.allowed)
+		}
+	}
+}
+
 // The tag:mail mail indexers' kind defaults compile as two fixed rules over the log's repos, reading mailcfg and
 // depositing to vault and mailbox, and only while the tags file holds mail (owner decision 150).
 func TestCompileAclMailIndexerKindRules(t *testing.T) {

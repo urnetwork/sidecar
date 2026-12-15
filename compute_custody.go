@@ -79,6 +79,9 @@ type ComputeCustodySource interface {
 // never the source's own words, which could hold a value.
 var ErrComputeCustodyUnavailable = errors.New("compute credentials unreadable")
 
+// The Sidecar's lifetime ended before the custody read could complete.
+var errComputeCustodyClosed = fmt.Errorf("%w: %w", ErrComputeCustodyUnavailable, ErrSidecarClosed)
+
 // What RegisterComputeCustody refuses, wrapped: a kind no device-held row of §2.5 names, or a nil source.
 var ErrComputeCustodyRefused = errors.New("compute custody registration refused")
 
@@ -149,24 +152,31 @@ func (self *Sidecar) RegisterComputeCustody(kind ComputeCustodyKind, source Comp
 
 // The credentials every registered source holds now, read outside every lock, each a copy the caller clears, also
 // where the error is set: what a failing source returned is among them. The error wraps ErrComputeCustodyUnavailable
-// and names the first failing source's kind, with only computeCustodyPassedErrors of its own words. A source reads
-// under the Sidecar's context, which its close ends, or none before NewSidecar set one.
+// and names the first failing source's kind, with only computeCustodyPassedErrors of its own words. The Sidecar's
+// context ending refuses a read even where the source does not observe it. Before NewSidecar sets one, reads have
+// no lifetime context.
 func (self *Sidecar) computeCustodyCredentials() ([][]byte, error) {
-	custody := self.computeCustodyRegistry(false)
-	if custody == nil {
-		return nil, nil
-	}
-	registrations := func() []*computeCustodyRegistration {
-		custody.stateLock.Lock()
-		defer custody.stateLock.Unlock()
-		return slices.Clone(custody.registrations)
-	}()
 	ctx := self.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	credentials := [][]byte{}
+	if ctx.Err() != nil {
+		return nil, errComputeCustodyClosed
+	}
+	var registrations []*computeCustodyRegistration
+	var credentials [][]byte
+	if custody := self.computeCustodyRegistry(false); custody != nil {
+		registrations = func() []*computeCustodyRegistration {
+			custody.stateLock.Lock()
+			defer custody.stateLock.Unlock()
+			return slices.Clone(custody.registrations)
+		}()
+		credentials = [][]byte{}
+	}
 	for _, registration := range registrations {
+		if ctx.Err() != nil {
+			return credentials, errComputeCustodyClosed
+		}
 		held, err := registration.source.CustodyCredentials(ctx)
 		for _, credential := range held {
 			if credential != nil {
@@ -181,6 +191,9 @@ func (self *Sidecar) computeCustodyCredentials() ([][]byte, error) {
 			}
 			return credentials, fmt.Errorf("%w: %s", ErrComputeCustodyUnavailable, registration.kind)
 		}
+	}
+	if ctx.Err() != nil {
+		return credentials, errComputeCustodyClosed
 	}
 	return credentials, nil
 }

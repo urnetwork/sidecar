@@ -280,6 +280,9 @@ type ComputeLedgerSettings struct {
 	// The explicit request limit in UTC days. Zero uses the larger of 30 days (Q-UI-13) and the configured
 	// legacy window. A positive value caps explicit requests, while an omitted day count uses SpendDayCount.
 	SpendMaxDayCount int
+	// The compact JSON byte limit for the explicit default window grouped by member. A positive value
+	// can tighten the protocol default. A nonpositive value uses that default.
+	SpendMemberAnswerMaxByteCount int64
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
@@ -293,6 +296,15 @@ func (self *ComputeLedgerSettings) SpendRequestMaxDayCount() int {
 		return max(protocol.DefaultComputeSpendSettings().DayCount, self.SpendDayCount)
 	}
 	return self.SpendMaxDayCount
+}
+
+// The maximum response size for the explicit default window grouped by member.
+func (self *ComputeLedgerSettings) SpendMemberAnswerByteLimit() int64 {
+	limit := protocol.DefaultComputeSpendSettings().MemberAnswerMaxByteCount
+	if self.SpendMemberAnswerMaxByteCount > 0 {
+		return min(self.SpendMemberAnswerMaxByteCount, limit)
+	}
+	return limit
 }
 
 // The ledger's defaults, the only place one is set.
@@ -430,8 +442,9 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 
 		BudgetRaiseDecisionMaxCount: 16,
 
-		SpendDayCount:       spend.LegacyDayCount,
-		ChargesPageRowCount: 100,
-		AnswerMaxRowCount:   10_000,
+		SpendDayCount:                 spend.LegacyDayCount,
+		SpendMemberAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
+		ChargesPageRowCount:           100,
+		AnswerMaxRowCount:             10_000,
 	}
 }

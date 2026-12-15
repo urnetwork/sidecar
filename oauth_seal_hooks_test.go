@@ -2,7 +2,7 @@
 
 // The seal's hooks (§22.4; CONN-M13-01): testHookSecret at every seal and open of a value, and the keeper's barriers
 // around each conditional write, which hold two devices between their reads and their writes as a fault schedule
-// would.
+// would. A repo scan uses its captured config even when the follower closes before it reads the ACL.
 
 package sidecar
 
@@ -14,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Every seal and open of a value reaches testHookSecret with the value, and each keeper write is between
@@ -156,5 +159,66 @@ func TestDeviceSealConcurrentResealsKeepBothAtTheBarrier(t *testing.T) {
 	if secret.Entry(desktop.id).ReaderKeySha256 != hex.EncodeToString(desktopKey.sha256) ||
 		secret.Entry(laptop.id).ReaderKeySha256 != hex.EncodeToString(laptopKey.sha256) {
 		t.Fatal("an entry was lost or not re-sealed")
+	}
+}
+
+// Closing the follower after capture leaves the in-flight enumeration on its verified snapshot.
+func TestDeviceSealRepoEnumerationUsesOneVerifiedSnapshot(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, other := net.consentedMember("another connection repo owner")
+	create := func(device testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(),
+			RepoId: repoId.Bytes(),
+			Kind:   kind,
+		})
+		return repoId
+	}
+	ownRepoId := create(net.owner, "owned secret repo", protocol.RepoKind_REPO_KIND_SECRET)
+	create(other, "other secret repo", protocol.RepoKind_REPO_KIND_SECRET)
+	create(net.owner, "owned general repo", protocol.RepoKind_REPO_KIND_GENERAL)
+	deletedRepoId := create(net.owner, "owned deleted secret repo", protocol.RepoKind_REPO_KIND_SECRET)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header:     net.header(),
+		RepoId:     deletedRepoId.Bytes(),
+		DeletionId: NewId().Bytes(),
+	})
+
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: cancel}
+	client.configLog.Store(net.log)
+	follower := &SidecarConfigFollower{
+		state:  NewMonitorValue(SidecarConfigFollowerStanding),
+		client: client,
+		cancel: cancel,
+	}
+	defer follower.Close()
+	core := &Sidecar{}
+	core.configFollower.Store(follower)
+	store := &deviceSealSidecarStore{sidecar: core}
+	baseline, err := store.secretRepos(net.ownerMemberId)
+	if err != nil || !slices.Equal(baseline, []Id{ownRepoId}) {
+		t.Fatalf("verified repo scan: %v, %v", baseline, err)
+	}
+
+	captures := 0
+	SetTestHooks(&TestHooks{
+		Barrier: func(name string, key string) {
+			if name == "oauth_seal.repos.snapshot" && key == net.ownerMemberId.String() {
+				captures += 1
+				follower.Close()
+			}
+		},
+	})
+	defer SetTestHooks(nil)
+	repoIds, err := store.secretRepos(net.ownerMemberId)
+	if captures != 1 || err != nil || !slices.Equal(repoIds, []Id{ownRepoId}) {
+		t.Fatalf("captured repo scan after %d closes: %v, %v", captures, repoIds, err)
+	}
+	if repoIds, err := store.secretRepos(net.ownerMemberId); repoIds != nil || err == nil ||
+		err.Error() != "device seal: no verified authorization state" || captures != 1 {
+		t.Fatalf("a fresh scan found a verified state after close: %v, %v", repoIds, err)
 	}
 }

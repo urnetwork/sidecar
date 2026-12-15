@@ -114,7 +114,7 @@ func newTestBridgeEffectWorld(t *testing.T) *testBridgeEffectWorld {
 	if world.runs, err = NewRunStore(world.localStore, settings, world.clock); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude-code"}); err != nil {
+	if err := world.runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	world.open()
@@ -133,10 +133,6 @@ func (self *testBridgeEffectWorld) open() {
 	self.filer.args.AclLocal = self.aclLocal
 	unregister := self.filer.Register()
 	removeForward := self.sidecar.RegisterEffectLookup(SidecarActionForward, self.filer.args.Grants.Lookup)
-	counter, err := NewApprovalPresenceCounts(self.localStore)
-	if err != nil {
-		self.t.Fatal(err)
-	}
 	args := &ApprovalArgs{
 		SidecarId: self.hostId,
 		Ledger:    self.ledgerRows,
@@ -145,7 +141,6 @@ func (self *testBridgeEffectWorld) open() {
 		States: func() (ApprovalStates, error) {
 			return NewConfigApprovalStates(self.net.log.State(), false, nil)
 		},
-		Counter:  counter,
 		Clock:    self.clock,
 		Settings: defaultSidecarMcpSettings(),
 		Spend:    DefaultSpendSettings(),

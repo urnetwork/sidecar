@@ -122,16 +122,19 @@ type CalendarComponentArgs struct {
 	Clock Clock
 	// Nil logs nothing.
 	Log Logger
+	// Optional support log for the dispatch's saved write outcomes.
+	SupportLog SupportLogWriter
 }
 
 // See the file header.
 type CalendarComponent struct {
-	settings  *CalendarSettings
-	links     func() (CalendarToolLinks, error)
-	transport func() (*CalendarTransport, error)
-	ledger    func() (*ApprovalLedger, error)
-	clock     Clock
-	log       Logger
+	settings   *CalendarSettings
+	links      func() (CalendarToolLinks, error)
+	transport  func() (*CalendarTransport, error)
+	ledger     func() (*ApprovalLedger, error)
+	clock      Clock
+	log        Logger
+	supportLog SupportLogWriter
 
 	stateLock sync.Mutex
 	// one dispatch a use at a time, by its action id; a lock is dropped once no dispatch holds or waits on it
@@ -161,13 +164,14 @@ func NewCalendarComponent(args *CalendarComponentArgs) (*CalendarComponent, erro
 		log = NewNoopLogger()
 	}
 	return &CalendarComponent{
-		settings:  settings,
-		links:     args.Links,
-		transport: args.Transport,
-		ledger:    args.Ledger,
-		clock:     clockOrReal(args.Clock),
-		log:       log,
-		useLocks:  map[[32]byte]*calendarUseLock{},
+		settings:   settings,
+		links:      args.Links,
+		transport:  args.Transport,
+		ledger:     args.Ledger,
+		clock:      clockOrReal(args.Clock),
+		log:        log,
+		supportLog: SupportLogOrNone(args.SupportLog),
+		useLocks:   map[[32]byte]*calendarUseLock{},
 	}, nil
 }
 
@@ -183,17 +187,20 @@ func init() {
 // The component over sidecar's links, transport and approval ledger, kind 25's Lookup registered on its gate.
 func newSidecarCalendarComponent(sidecar *Sidecar) (*CalendarComponent, error) {
 	var settings *CalendarSettings
+	var supportLog SupportLogWriter
 	if sidecar.settings != nil {
 		settings = sidecar.settings.Calendar
+		supportLog = sidecar.settings.SupportLog
 	}
 	component, err := NewCalendarComponent(&CalendarComponentArgs{
 		Settings: settings,
 		Links: func() (CalendarToolLinks, error) {
 			return sidecar.CalendarLinkStore()
 		},
-		Transport: sidecar.CalendarTransport,
-		Ledger:    sidecar.ApprovalLedger,
-		Clock:     sidecar.clock,
+		Transport:  sidecar.CalendarTransport,
+		Ledger:     sidecar.ApprovalLedger,
+		Clock:      sidecar.clock,
+		SupportLog: supportLog,
 	})
 	if err != nil {
 		return nil, err
@@ -451,13 +458,14 @@ func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*
 	if entry == nil {
 		return nil, CalendarCodeDestinationChanged, nil
 	}
-	target, err := CalendarLinkTarget(entry.Link, nil)
-	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
 	transport, err := self.transport()
 	if err != nil {
 		return nil, "", err
+	}
+	// an OAuth form's target binds its connection's issuer and subject, read from the member's record
+	target, err := calendarLinkTargetOf(ctx, transport, entry.Link)
+	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
+		return nil, CalendarCodeDestinationChanged, nil
 	}
 	call, err := calendarToolOpen(ctx, links, transport, entry)
 	if err != nil {
@@ -580,16 +588,26 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 			if changed != "" {
 				// a read from another destination would settle nothing: the person checks it
 				receipts[index], err = self.result(ledger, use, index, event, CalendarReceiptUncertain, "", nil, receipt.Answer)
-				if err != nil {
-					return nil, err
-				}
-				continue
+			} else {
+				receipts[index], err = self.settle(ctx, ledger, use, index, event, call, receipt)
 			}
-			receipts[index], err = self.settle(ctx, ledger, use, index, event, call, receipt)
 			if err != nil {
 				return nil, err
 			}
 			stopped = receipts[index].State == CalendarReceiptSending
+		default:
+			continue
+		}
+		// A pending reply waits for settlement. Only a newly saved outcome about a dispatched write reaches here.
+		switch receipts[index].State {
+		case CalendarReceiptDone:
+			self.supportLog.Event(SupportLogCodeCalendarWriteDone)
+		case CalendarReceiptNotDone:
+			self.supportLog.Event(SupportLogCodeCalendarWriteNotDone)
+		case CalendarReceiptConflict:
+			self.supportLog.Event(SupportLogCodeCalendarWriteConflict)
+		case CalendarReceiptUncertain:
+			self.supportLog.Event(SupportLogCodeCalendarWriteUncertain)
 		}
 	}
 	return receipts, nil
@@ -626,7 +644,7 @@ func (self *CalendarComponent) outcome(use *calendarUse, receipts map[uint32]*Ca
 
 // A receipt of index's event in state, appended and fsynced: its code, or its write's revision and reference.
 func (self *CalendarComponent) result(ledger *ApprovalLedger, use *calendarUse, index uint32, event *protocol.CalendarEventAction,
-	state CalendarReceiptState, code CalendarErrorCode, written *CalendarWritten, answer string) (*CalendarReceipt, error) {
+	state CalendarReceiptState, code CalendarErrorCode, recorded *calendarRecordedResponse, answer string) (*CalendarReceipt, error) {
 	receipt := &CalendarReceipt{
 		ActionId:   slices.Clone(use.actionId[:]),
 		Index:      index,
@@ -639,8 +657,8 @@ func (self *CalendarComponent) result(ledger *ApprovalLedger, use *calendarUse, 
 		Answer:     answer,
 		Millis:     self.clock.Now().UnixMilli(),
 	}
-	if written != nil {
-		receipt.Revision, receipt.Ref = written.Revision, written.Ref
+	if recorded != nil {
+		receipt.Revision, receipt.Ref = recorded.revision, recorded.ref
 	}
 	if err := ledger.Append(use.approvalId, receipt); err != nil {
 		return nil, err
@@ -673,7 +691,11 @@ func (self *CalendarComponent) send(ctx context.Context, ledger *ApprovalLedger,
 	if again && (code == CalendarCodeConflict || code == CalendarCodeNotFound || code == CalendarCodeDeleted) {
 		return sending, true, nil
 	}
-	receipt, err := self.result(ledger, use, index, event, state, code, written, answer)
+	var recorded *calendarRecordedResponse
+	if state == CalendarReceiptDone {
+		recorded = calendarRecordedResponseOf(call.call.opened, written, self.settings.ResponseMaxByteCount)
+	}
+	receipt, err := self.result(ledger, use, index, event, state, code, recorded, answer)
 	testHookBarrier(calendarDispatchResultAfter, key)
 	return receipt, false, err
 }
@@ -893,7 +915,8 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 	return client.Update(ctx, &series, expected, nil)
 }
 
-// What a read makes of an event left sending (§23.9's CalDAV row).
+// What a read makes of an event left sending (§23.9's table: CalDAV's row, and Google's and Microsoft's by
+// calendarSettleReader).
 type calendarSettled int
 
 const (
@@ -907,8 +930,28 @@ const (
 	calendarSettledConflict
 )
 
-// What read, the event as it stands now, nil where none does, makes of event's write left sending.
-func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent, zone *time.Location) calendarSettled {
+// A client whose provider a read after a lost answer reads its own way (§23.9's Google and Microsoft rows).
+type calendarSettleReader interface {
+	// The event a write of event left, as the provider holds it now: not_found where none stands.
+	settleRead(ctx context.Context, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, error)
+	// Whether the provider holds a change to the revision it names (If-Match); false for Graph, which documents none.
+	conditionalWrites() bool
+}
+
+// What a read after a lost answer finds of event (§23.9's table): the provider's own read where its client has one,
+// else the event by its uid; and whether the provider's changes are conditional.
+func calendarSettleRead(ctx context.Context, client CalendarClient, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, bool, error) {
+	if reader, ok := client.(calendarSettleReader); ok {
+		read, err := reader.settleRead(ctx, event, zone)
+		return read, reader.conditionalWrites(), err
+	}
+	read, err := client.Get(ctx, event.GetUid())
+	return read, true, err
+}
+
+// What read, the event as it stands now, nil where none does, makes of event's write left sending; conditional where
+// the provider holds a change to the revision it names.
+func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent, zone *time.Location, conditional bool) calendarSettled {
 	if event.GetOperation() == approvalComputeEventOperationAdd {
 		switch {
 		case read != nil:
@@ -923,8 +966,13 @@ func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent,
 	case read == nil:
 		// a removal's: removed by this write or another, with nothing left to send
 		return calendarSettledUncertain
+	case read.Revision == event.GetExpected() && !conditional && event.GetOperation() == approvalComputeEventOperationChange &&
+		0 < len(event.GetAttendees()):
+		// Graph's: with no conditional write, nothing would stop a late first request applying and mailing too
+		return calendarSettledUncertain
 	case read.Revision == event.GetExpected():
-		// not applied: sent again under the same If-Match, so at most one of the two applies and mails
+		// not applied: sent again under the same If-Match, so at most one of the two applies and mails; for Graph after
+		// the same read of its changeKey
 		return calendarSettledAgain
 	}
 	holds := false
@@ -950,7 +998,7 @@ func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent,
 func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedger, use *calendarUse, index uint32,
 	event *protocol.CalendarEventAction, call *calendarDispatchCall, receipt *CalendarReceipt) (*CalendarReceipt, error) {
 	for sentAgain := false; ; {
-		read, err := call.call.client.Get(ctx, event.GetUid())
+		read, conditional, err := calendarSettleRead(ctx, call.call.client, event, call.zone)
 		if err != nil {
 			if CalendarErrorCodeOf(err) != CalendarCodeNotFound {
 				// the read itself failed: still sending, for a later read
@@ -958,10 +1006,11 @@ func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedge
 			}
 			read = nil
 		}
-		switch calendarSettledOf(event, read, call.zone) {
+		switch calendarSettledOf(event, read, call.zone, conditional) {
 		case calendarSettledDone:
-			return self.result(ledger, use, index, event, CalendarReceiptDone, "",
-				&CalendarWritten{Uid: read.Uid, Revision: read.Revision, Ref: read.Ref}, receipt.Answer)
+			written := &CalendarWritten{Revision: read.Revision, Ref: read.Ref}
+			recorded := calendarRecordedResponseOf(call.call.opened, written, self.settings.ResponseMaxByteCount)
+			return self.result(ledger, use, index, event, CalendarReceiptDone, "", recorded, receipt.Answer)
 		case calendarSettledConflict:
 			return self.result(ledger, use, index, event, CalendarReceiptConflict, CalendarCodeConflict, nil, receipt.Answer)
 		case calendarSettledAgain:

@@ -383,6 +383,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 		defer self.stateLock.Unlock()
 		delete(self.idPendings, asked.Id)
 	}()
+	resumeWork := harnessObserveWorkWait(ctx, runId, agentId, "waiting for an answer",
+		AgentWorkAttentionQuestion, asked.Id)
+	defer resumeWork()
 	if err := self.emit(agentId, NewHarnessUiRequestEvent(&asked)); err != nil {
 		return nil, err
 	}
@@ -412,10 +415,12 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 		answer = &HarnessUiResponse{Id: asked.Id, Cancelled: true}
 	case <-ctx.Done():
 		// every view closes the dialog the run stopped waiting on
+		resumeWork()
 		self.emit(agentId, NewHarnessUiResponseEvent(&HarnessUiResponse{Id: asked.Id, Cancelled: true}))
 		return nil, ctx.Err()
 	}
 	// every view closes the dialog
+	resumeWork()
 	self.emit(agentId, NewHarnessUiResponseEvent(answer))
 	if asked.Method == HarnessUiDisclosure && !answer.Acknowledged {
 		return nil, harnessDisclosureRequired(&asked, InferDisclosureReasonDeclined, "the person declined the disclosure for now")
@@ -429,10 +434,14 @@ func (self *HarnessUiBroker) askConnect(ctx context.Context, runId Id, agentId I
 	if handler == nil {
 		return nil, ErrHarnessUiNoHandler
 	}
+	resumeWork := harnessObserveWorkWait(ctx, runId, agentId, "waiting for an answer",
+		AgentWorkAttentionQuestion, request.Id)
+	defer resumeWork()
 	if err := self.emit(agentId, NewHarnessUiRequestEvent(request)); err != nil {
 		return nil, err
 	}
 	answer, err := handler(ctx, runId, request)
+	resumeWork()
 	if err != nil {
 		// every view closes the dialog its handler could not answer
 		self.emit(agentId, NewHarnessUiResponseEvent(&HarnessUiResponse{Id: request.Id, Cancelled: true}))

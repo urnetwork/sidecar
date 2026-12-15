@@ -4,7 +4,7 @@
 // tool registered and still listed passing as CONTRACTS C-29 lets it while a §16.5 tool so registered fails, every
 // registered compute tool held to its row whether listed or not, none taking uses, and nothing in the table or the
 // daemon's catalog that buys, redeems, renews, refunds, infers, fetches, asks for a connection or acknowledges a
-// disclosure (§14.3, Q-FETCH-5, Q-CONN-12, D-CSURF-1).
+// disclosure (§14.3, Q-FETCH-5, Q-CONN-12, D-CSURF-1), or names a program (D-PROG-2, Q-PROG-8; PROG-M13-06).
 
 package mcp
 
@@ -18,9 +18,17 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The daemon's catalog with §15.2's rows: the check passes, and the compute tools whose areas landed and register once
-// their rows are here, BAL-M12-20's two and SKILL-M11-07's eight, are in it at their rows while still listed. With the
-// support switch on, support's three join and the check still passes.
+// The compute registrations that have passed the C-29 review.
+var testReviewedComputeMcpNames = []string{
+	mcpToolComputeBalance, mcpToolComputeSpend,
+	sidecar.AgentToolRegister, sidecar.AgentToolSummary, sidecar.AgentToolList, sidecar.AgentToolFind,
+	sidecar.AgentToolSend, sidecar.AgentToolBroadcast, sidecar.AgentToolInbox, sidecar.AgentToolClose,
+	mcpToolWebSearch, sidecar.ListenersToolName,
+	sidecar.CalendarToolList, sidecar.CalendarToolAdd, sidecar.CalendarToolUpdate, sidecar.CalendarToolDelete,
+}
+
+// The daemon registers the reviewed compute tools at their design rows. With the support switch on, support's three
+// join and the catalog check still passes.
 func TestComputeRowsPassTheCatalogCheck(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	server := newTestMcpServer(newFakeMcpDaemon(), clock)
@@ -29,16 +37,12 @@ func TestComputeRowsPassTheCatalogCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := catalog.Names()
-	joined := []string{mcpToolComputeBalance, mcpToolComputeSpend}
-	for _, spec := range sidecar.AgentToolSpecs() {
-		joined = append(joined, spec.Name)
-	}
-	for _, name := range joined {
+	for _, name := range testReviewedComputeMcpNames {
 		if !slices.Contains(names, name) {
 			t.Errorf("%s has its row and is not registered", name)
 		}
-		if !slices.Contains(mcpCatalogUnbuilt, name) {
-			t.Errorf("%s left the unbuilt list, which the review phase prunes (C-29)", name)
+		if slices.Contains(mcpCatalogUnbuilt, name) {
+			t.Errorf("%s is registered and still listed unbuilt after review", name)
 		}
 	}
 
@@ -55,8 +59,8 @@ func TestComputeRowsPassTheCatalogCheck(t *testing.T) {
 	}
 }
 
-// Every §15.2 row is a compute row taking no uses (owner decision 613), each owned, W where it may act, and listed
-// unbuilt; no §16.5 row is a compute row, so C-29's exception reaches §15.2 alone.
+// Each compute row takes no uses (owner decision 613), names its owner, and is W where it may act. The unreviewed
+// rows stay listed unbuilt, and the §16.5 rows stay outside C-29's exception.
 func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 	computeCount := 0
 	for _, design := range mcpCatalogDesign {
@@ -73,8 +77,9 @@ func TestComputeRowsTakeNoUsesAndStayListed(t *testing.T) {
 		if design.mayAct && design.tier != McpTierWrite {
 			t.Errorf("%s may act at %s", design.name, design.tier)
 		}
-		if !slices.Contains(mcpCatalogUnbuilt, design.name) {
-			t.Errorf("%s is not listed unbuilt", design.name)
+		wantUnbuilt := !slices.Contains(testReviewedComputeMcpNames, design.name)
+		if slices.Contains(mcpCatalogUnbuilt, design.name) != wantUnbuilt {
+			t.Errorf("%s should be listed unbuilt: %t", design.name, wantUnbuilt)
 		}
 	}
 	// §15.2's twenty-five tools and §28.4's three support tools it lists beside them
@@ -197,5 +202,52 @@ func TestComputeRowsMayStayListedOnceRegistered(t *testing.T) {
 	AddTool(right, &McpToolSpec[testToolIn]{Name: "plain_listed", Tier: McpTierRead, Description: "reads", Access: none}, echo)
 	if err := checkMcpCatalogAgainst(right, design, []string{"compute_listed", "compute_wrong_tier"}); err != nil {
 		t.Errorf("a right catalog: %v", err)
+	}
+}
+
+// The words that name a program in a tool's name.
+var testComputeMcpProgramWords = []string{"program", "programs", "agentx"}
+
+// The names among names that name a program: no MCP tool lists, runs, exports, imports, trusts, shares or schedules one,
+// or changes it at all, the program editor's own tools included, which are its Harness agent's alone (PROG-M13-09).
+func testComputeMcpProgramFindings(names []string) []string {
+	findings := []string{}
+	for _, name := range names {
+		words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return r == '_' || r == '-' || r == '.' })
+		if slices.ContainsFunc(words, func(word string) bool { return slices.Contains(testComputeMcpProgramWords, word) }) {
+			findings = append(findings, name)
+		}
+	}
+	return findings
+}
+
+// Neither the design table nor the daemon's catalog, with every switch on, holds a tool that names a program, since
+// the person's programs are theirs to list, run, export, import, trust, share and schedule on their own devices (D-PROG-2,
+// Q-PROG-8; DESIGN-COMPUTE §29.6); a planted tool of each kind is found.
+func TestComputeMcpDesignHasNoProgramTool(t *testing.T) {
+	designNames := []string{}
+	for _, design := range mcpCatalogDesign {
+		designNames = append(designNames, design.name)
+	}
+	if findings := testComputeMcpProgramFindings(designNames); len(findings) != 0 {
+		t.Errorf("the design table holds %v", findings)
+	}
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	server := newTestMcpServer(newFakeMcpDaemon(), clock)
+	server.settings.Support = sidecar.DefaultSupportSettings()
+	server.settings.Support.ServiceEnabled = true
+	if findings := testComputeMcpProgramFindings(NewDaemonMcpCatalog(server, nil).Names()); len(findings) != 0 {
+		t.Errorf("the daemon's catalog holds %v", findings)
+	}
+	planted := []string{
+		"programs", "program_list", "program_show", "program_run", "program_stop", "program_favorite", "program_export",
+		"agentx_import", "program_trust", "program_share", "program_unshare", "program_schedule", "program_unschedule",
+		"program_manifest", "program_history", "program_propose",
+	}
+	if findings := testComputeMcpProgramFindings(planted); !slices.Equal(findings, planted) {
+		t.Errorf("planted %v, found %v", planted, findings)
+	}
+	if findings := testComputeMcpProgramFindings([]string{"evs_list", "agents_list", "harness_runs"}); len(findings) != 0 {
+		t.Errorf("tools that name no program are found: %v", findings)
 	}
 }

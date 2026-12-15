@@ -142,7 +142,7 @@ func (self *testSafetyDecisionSigner) SignAutoDecision(request *StoredApprovalRe
 	return proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: testRecordSigningKey(self.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	})
 }
@@ -457,7 +457,7 @@ func TestSafetyDecisionOnlyTaintDrivenRequestsAsk(t *testing.T) {
 	}
 	// a fresh untainted run
 	clean := testConfigId("safety decision clean run")
-	if err := world.runs.Create(t.Context(), &RunFile{RunId: clean, Harness: "claude-code"}); err != nil {
+	if err := world.runs.Create(t.Context(), &RunFile{RunId: clean, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	action := world.action(world.fetchAction("https://docs.example/f"))

@@ -1194,7 +1194,7 @@ func TestIndexReenterFoldsACardAgain(t *testing.T) {
 	refKey := bytes.Repeat([]byte{0x2c}, 32)
 	runId := evsTestId("run")
 	stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "a")
-	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code", Title: "Rotate the keys"}))
+	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude", Title: "Rotate the keys"}))
 	erased := stream.add(t, testRecordEntry(t, "change", RecordKindChange, runId, 2, nil))
 	stream.add(t, testRecordEntry(t, "tool", RecordKindToolCall, runId, 3, nil))
 	cardKey, err := indexDocKey(refKey, stream.refId, indexRunCardName(runId), 0)
@@ -1252,7 +1252,7 @@ func TestIndexReenterFoldsACardAgain(t *testing.T) {
 
 	// another run's card, not yet standing: a quota refusal of its push waits, tried again in ReentryRetryInterval
 	otherRunId := evsTestId("other run")
-	stream.add(t, testRecordEntry(t, "other context", RecordKindContext, otherRunId, 4, &protocol.ContextBody{Harness: "claude-code", Title: "Ship it"}))
+	stream.add(t, testRecordEntry(t, "other context", RecordKindContext, otherRunId, 4, &protocol.ContextBody{Harness: "claude", Title: "Ship it"}))
 	otherKey, err := indexDocKey(refKey, stream.refId, indexRunCardName(otherRunId), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -1507,7 +1507,7 @@ func testIndexReenterOnAFullCluster(t *testing.T, noWait bool) {
 	refKey := testIndexDropEvsRefKey(t, writer)
 	runId := evsTestId("run")
 	stream := testNewRecordStream(protocol.RepoKind_REPO_KIND_VAULT, "a")
-	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude-code", Title: "Rotate the keys"}))
+	stream.add(t, testRecordEntry(t, "context", RecordKindContext, runId, 1, &protocol.ContextBody{Harness: "claude", Title: "Rotate the keys"}))
 	erased := stream.add(t, testRecordEntry(t, "change", RecordKindChange, runId, 2, nil))
 	stream.add(t, testRecordEntry(t, "tool", RecordKindToolCall, runId, 3, nil))
 	cardKey, err := indexDocKey(refKey, stream.refId, indexRunCardName(runId), 0)
