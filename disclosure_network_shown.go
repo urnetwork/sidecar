@@ -181,58 +181,66 @@ func (self *ComputeNetworkDisclosureReview) AckShown(ctx context.Context, shown 
 	if err := check(); err != nil {
 		return nil, err
 	}
-	if err := self.checkRecordedDisclosure(shown); err != nil {
+	pending, err := self.checkRecordedDisclosure(shown)
+	if err != nil {
 		return nil, err
 	}
-	return self.ackWithWriterLock(ctx, shown, check)
+	return self.ackWithWriterLock(ctx, shown, check, pending)
 }
 
 // Refuses to replace a verified newer acknowledgment with this device's older text. The
 // opening ref can already contain a pending config edit, so read the exact head the writer
 // will compare and save against, including when the verified base has not followed it yet.
-func (self *ComputeNetworkDisclosureReview) checkRecordedDisclosure(shown ComputeDisclosureShown) error {
+func (self *ComputeNetworkDisclosureReview) checkRecordedDisclosure(shown ComputeDisclosureShown) (*bridge.Signed, error) {
 	head := self.actor.tip.Head
 	document, err := head.ReadFile(ConfigHeadPolicyPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var block *AclComputeBlock
 	if document == nil {
 		record, err := head.ReadFile(ConfigHeadComputePath)
 		if err != nil || record == nil {
-			return err
+			return nil, err
 		}
 		block, err = ParseAclComputeRecord(record)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		policy, err := ParseAclPolicy(document)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		block = policy.Compute
 	}
 	if block == nil {
-		return nil
+		return nil, nil
 	}
 	for _, entry := range block.Disclosures {
 		if entry.Id == shown.Id {
 			recorded := computeNetworkDisclosureJudge(self.actor.view, entry, self.actor.registry.Settings())
 			if recorded.Taken && (recorded.Version > shown.Version ||
 				(recorded.Version == shown.Version && recorded.Revision > shown.Revision)) {
-				return fmt.Errorf("%w: the network already acknowledged version %d revision %d", ErrDisclosureChanged, recorded.Version, recorded.Revision)
+				return nil, fmt.Errorf("%w: the network already acknowledged version %d revision %d", ErrDisclosureChanged, recorded.Version, recorded.Revision)
 			}
-			return nil
+			// A pending push can already contain this device's verified acknowledgment.
+			// A published entry or another device's act is never a retry candidate.
+			base := self.actor.state.Base()
+			if recorded.Taken && recorded.SidecarId == self.actor.sidecarId && base != nil &&
+				self.actor.tip.Version > base.GetConfigVersion() {
+				return parseComputeDisclosureAckStatement(entry.Statement)
+			}
+			return nil, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Uses a private copy of the writer's arguments while holding the original writer's publication lock.
 // Both ACL save layouts keep their ordinary planning, expected-head check, and publication.
 func (self *ComputeNetworkDisclosureReview) ackWithWriterLock(ctx context.Context, shown ComputeDisclosureShown,
-	check func() error) (*bridge.AuthPin, error) {
+	check func() error, pending *bridge.Signed) (*bridge.AuthPin, error) {
 	writer := self.actor.writer
 	identity := self.scope.owner.identity
 	args := *writer.args
@@ -272,8 +280,18 @@ func (self *ComputeNetworkDisclosureReview) ackWithWriterLock(ctx context.Contex
 		if head == nil || version != actor.tip.Version || chain != actor.tip.Chain {
 			return nil, fmt.Errorf("%w: the reviewed config head changed", ErrDisclosureChanged)
 		}
-		return signNetworkDisclosureAs(identity, check, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, func() (*bridge.Signed, error) {
+		// Always require the confirmed act to sign under the current enrollment. The
+		// identity signature is hedged, so signing the same body again changes its bytes.
+		signed, err := signNetworkDisclosureAs(identity, check, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, func() (*bridge.Signed, error) {
 			return self.actor.sign(body)
+		})
+		if err != nil || pending == nil || !bytes.Equal(pending.GetBody(), body) || !bytes.Equal(signed.GetBody(), body) {
+			return signed, err
+		}
+		// Keep the exact pending statement only for the same body, including its full
+		// authorization pin. Verify it again under this review's key and signing checks.
+		return signNetworkDisclosureAs(identity, check, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, func() (*bridge.Signed, error) {
+			return pending, nil
 		})
 	}
 	pin, err := actor.ack(ctx, &ComputeNetworkDisclosureAckArgs{
