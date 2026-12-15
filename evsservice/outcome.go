@@ -87,6 +87,10 @@ func (self *pushAttempt) recheck(reread *EvsStoredHead) (*pushOutcome, bool) {
 	if self.fenced(reread.Head) {
 		return self.unknown(), false
 	}
+	if self.reseed != nil && self.reseed.arrival != nil {
+		// A seal can have fenced this arrival while the attempt was issuing its earlier head write.
+		return nil, true
+	}
 	self.head = reread
 	if outcome := self.readGateView(); outcome != nil {
 		return outcome, false

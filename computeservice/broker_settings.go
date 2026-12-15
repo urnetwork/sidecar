@@ -28,6 +28,10 @@ type ComputeBrokerSettings struct {
 	// hourly job publishes reaches every broker instance within it while a burst of devices reads Postgres once. A
 	// request naming a version newer than the newest held reads again at once. Non-positive reads at every request.
 	CatalogCacheMaxAge time.Duration
+	// How many of the newest versions an engine reads and holds: 2, the current one and the one before it, which
+	// CatalogPreviousGrace takes (§6.3's rule, so a protocol value). 1 holds the current one alone, as a non-positive
+	// CatalogPreviousGrace takes it. Positive.
+	CatalogVersionsHeld int
 	// The largest version a build publishes, in bytes of its deterministic protobuf: 4 MiB, room for thousands of
 	// models where the launch providers list under a hundred. A build past it publishes nothing, and the version that
 	// stands keeps standing. A format limit the device's InferSettings.RemoteCatalogMaxByteCount reads at the same
@@ -151,6 +155,7 @@ func DefaultComputeBrokerSettings() *ComputeBrokerSettings {
 		CatalogRebuildInterval:    24 * time.Hour,
 		CatalogPreviousGrace:      24 * time.Hour,
 		CatalogCacheMaxAge:        30 * time.Second,
+		CatalogVersionsHeld:       2,
 		CatalogAnswerMaxByteCount: 4 * 1024 * 1024,
 		CatalogModelMaxCount:      4096,
 		Ledger:                    model.DefaultComputeLedgerSettings(),
@@ -223,6 +228,8 @@ func (self *ComputeBrokerSettings) Validate() error {
 		return fmt.Errorf("compute broker: the catalog bound %d is not positive", self.CatalogAnswerMaxByteCount)
 	case self.CatalogModelMaxCount <= 0:
 		return fmt.Errorf("compute broker: the catalog's model bound %d is not positive", self.CatalogModelMaxCount)
+	case self.CatalogVersionsHeld <= 0:
+		return fmt.Errorf("compute broker: the catalog versions held %d is not positive", self.CatalogVersionsHeld)
 	}
 	ledger := self.ledger()
 	if ledger.MarkupNumerator <= 0 || ledger.MarkupDenominator <= 0 || ledger.TokenPriceStepNanoUsd <= 0 {

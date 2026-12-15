@@ -4,12 +4,16 @@
 // the device finishes the batch, and whatever step the kill cut, the log holds one entry for that batch, a note
 // journaled before the kill is the note filed after it, no witness is asked to cosign a second root at one size, and
 // every note a witness holds is in the log. The log key reaches testHookSecret where it is drawn and no entry, slot
-// row or witness request holds it.
+// row or witness request holds it in any form: its seed, either half's seed, or the Ed25519 half's private key.
 
 package sidecar_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/mldsa"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"runtime"
@@ -148,8 +152,28 @@ func TestRecordLogCrashAtEachStepSignsNoSecondRoot(t *testing.T) {
 	}
 }
 
-// The log key reaches the secret hook where it is drawn, once, and nothing that leaves the device holds it: no entry
-// or slot row a push carries, and no witness request.
+// The byte strings a leak of the log key of seed would show: the seed, each half's seed, and the Ed25519 half's
+// private key, by record_log_note.go's derivation (TestRecordLogKeyHalvesAndIdsAreSection10_2s holds it).
+func testLogKeySecretForms(t *testing.T, seed []byte) [][]byte {
+	t.Helper()
+	ed25519Seed, err := hkdf.Key(sha256.New, seed, nil, "urnetwork-sidecar-v1/record-log-ed25519", ed25519.SeedSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mlDsaSeed, err := hkdf.Key(sha256.New, seed, nil, "urnetwork-sidecar-v1/record-log-mldsa44", mldsa.PrivateKeySize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [][]byte{seed, ed25519Seed, ed25519.NewKeyFromSeed(ed25519Seed), mlDsaSeed}
+}
+
+// Whether data holds any of forms.
+func testHoldsAny(data []byte, forms [][]byte) bool {
+	return slices.ContainsFunc(forms, func(form []byte) bool { return bytes.Contains(data, form) })
+}
+
+// The log key reaches the secret hook where it is drawn, once, and nothing that leaves the device holds it in any
+// form: no entry or slot row a push carries, and no witness request.
 func TestRecordLogKeyReachesTheHookAndNoPush(t *testing.T) {
 	world := newTestLogWorld(t)
 	admin := world.admin()
@@ -167,23 +191,24 @@ func TestRecordLogKeyReachesTheHookAndNoPush(t *testing.T) {
 	if got := hooks.count("record_log_key", seed); got != 1 {
 		t.Fatalf("the log key reached the hook %d times", got)
 	}
+	forms := testLogKeySecretForms(t, seed)
 	admin.tap.stateLock.Lock()
 	defer admin.tap.stateLock.Unlock()
 	for _, push := range admin.tap.pushes {
 		for _, entry := range push.Entries {
 			entryBytes, err := sidecar.RecordStreamBytes(entry.Entry)
-			if err != nil || bytes.Contains(entryBytes, seed) {
+			if err != nil || testHoldsAny(entryBytes, forms) {
 				t.Fatalf("an entry holds the log key")
 			}
 		}
 		for _, row := range push.SlotRows {
-			if bytes.Contains(row.Row, seed) {
+			if testHoldsAny(row.Row, forms) {
 				t.Fatalf("a slot row holds the log key")
 			}
 		}
 	}
 	for _, note := range witness.heldNotes() {
-		if bytes.Contains(note, seed) {
+		if testHoldsAny(note, forms) {
 			t.Fatalf("a note holds the log key")
 		}
 	}

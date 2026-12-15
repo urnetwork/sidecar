@@ -35,12 +35,13 @@ import (
 
 // A component on the stand, alice's personal calendar linked, and the ledger its receipts are rows of.
 type testCalendarDispatch struct {
-	t         *testing.T
-	stand     *testCalendarStand
-	links     *testCalendarToolLinks
-	entry     *sidecar.CalendarLinkEntry
-	ledger    *sidecar.ApprovalLedger
-	component *sidecar.CalendarComponent
+	t          *testing.T
+	stand      *testCalendarStand
+	links      *testCalendarToolLinks
+	entry      *sidecar.CalendarLinkEntry
+	ledger     *sidecar.ApprovalLedger
+	component  *sidecar.CalendarComponent
+	supportLog sidecar.SupportLogWriter
 	// a client of the calendar, for the test's own reads and setup writes
 	client sidecar.CalendarClient
 }
@@ -66,11 +67,12 @@ func newTestCalendarDispatch(t *testing.T) *testCalendarDispatch {
 func (self *testCalendarDispatch) open(settings *sidecar.CalendarSettings) {
 	self.t.Helper()
 	component, err := sidecar.NewCalendarComponent(&sidecar.CalendarComponentArgs{
-		Settings:  settings,
-		Links:     func() (sidecar.CalendarToolLinks, error) { return self.links, nil },
-		Transport: func() (*sidecar.CalendarTransport, error) { return self.stand.transport, nil },
-		Ledger:    func() (*sidecar.ApprovalLedger, error) { return self.ledger, nil },
-		Clock:     self.stand.clock,
+		Settings:   settings,
+		Links:      func() (sidecar.CalendarToolLinks, error) { return self.links, nil },
+		Transport:  func() (*sidecar.CalendarTransport, error) { return self.stand.transport, nil },
+		Ledger:     func() (*sidecar.ApprovalLedger, error) { return self.ledger, nil },
+		Clock:      self.stand.clock,
+		SupportLog: self.supportLog,
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -629,6 +631,114 @@ func TestCalendarRefusalIsNotDone(t *testing.T) {
 			t.Errorf("a %d: %+v, %v", status, outcome, err)
 		}
 	}
+}
+
+// Approved writes report their saved outcomes once, without event details. A lost reply waits for a read, and
+// replaying the ledger after a component restart leaves the support log and the provider alone.
+func TestCalendarWriteSupportLogOutcomes(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	log, err := sidecar.OpenSupportLog(&sidecar.SupportLogArgs{
+		Directory: t.TempDir(),
+		Settings:  sidecar.DefaultSupportSettings(),
+		Clock:     world.stand.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(log.Close)
+	world.supportLog = log
+	world.open(nil)
+
+	ctx := context.Background()
+	const (
+		uidPrefix = "kkkkkkkkkkkkkkkk"
+		title     = "Private schedule marker"
+		attendee  = "private-participant@calendar.example"
+	)
+	newUse := func(suffix string, attendees ...string) *testCalendarUse {
+		uid := uidPrefix + suffix + "@uid.calendar.example"
+		action := world.action(testCalendarAddition(world.stand, uid, title, 9, attendees...))
+		return world.use(action, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	}
+	requireEvents := func(want ...string) {
+		t.Helper()
+		bundle, err := log.Bundle(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var codes []string
+		for _, event := range bundle.Document.Events {
+			if event.Component == "calendar" {
+				codes = append(codes, event.Code)
+				if len(event.Fields) != 0 {
+					t.Errorf("%s recorded fields", event.Code)
+				}
+			}
+		}
+		if !slices.Equal(codes, want) {
+			t.Errorf("calendar support events %v, want %v", codes, want)
+		}
+		document, err := json.Marshal(bundle.Document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{uidPrefix, title, attendee, testCalendarPassword} {
+			if bytes.Contains(document, []byte(private)) {
+				t.Error("support bundle holds calendar content or a credential")
+			}
+		}
+	}
+	replay := func(use *testCalendarUse) {
+		t.Helper()
+		writes := len(world.stand.fake.Writes())
+		world.open(nil)
+		if _, err := world.dispatch(ctx, use); err != nil || len(world.stand.fake.Writes()) != writes {
+			t.Fatalf("saved receipt replay sent a write or failed: %v", err)
+		}
+	}
+
+	for _, c := range []struct {
+		suffix string
+		status int
+		state  sidecar.CalendarReceiptState
+		err    error
+	}{
+		{suffix: "1111111111111111", state: sidecar.CalendarReceiptDone},
+		{suffix: "2222222222222222", status: 423, state: sidecar.CalendarReceiptNotDone, err: sidecar.ErrSidecarEffectNotDone},
+		{suffix: "3333333333333333", status: 412, state: sidecar.CalendarReceiptConflict, err: sidecar.ErrSidecarEffectNotDone},
+	} {
+		use := newUse(c.suffix)
+		if c.status != 0 {
+			world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: c.status})
+		}
+		if _, _, err := world.run(ctx, use); !errors.Is(err, c.err) {
+			t.Fatalf("write with provider status %d: %v, want %v", c.status, err, c.err)
+		}
+		if receipt := world.receipts(use)[0]; receipt == nil || receipt.State != c.state {
+			t.Fatalf("write with provider status %d did not save %s", c.status, c.state)
+		}
+		replay(use)
+	}
+
+	use := newUse("4444444444444444", attendee)
+	world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: 503})
+	if outcome, err := world.dispatch(ctx, use); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("write without a reply: %+v, %v", outcome, err)
+	}
+	if receipt := world.receipts(use)[0]; receipt == nil || receipt.State != sidecar.CalendarReceiptSending {
+		t.Fatal("write without a reply did not stay pending")
+	}
+	requireEvents("write_done", "write_not_done", "write_conflict")
+
+	world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+	if outcome, err := world.dispatch(ctx, use); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("write the read could not settle: %+v, %v", outcome, err)
+	}
+	if receipt := world.receipts(use)[0]; receipt == nil || receipt.State != sidecar.CalendarReceiptUncertain {
+		t.Fatal("write the read could not settle did not save an uncertain outcome")
+	}
+	replay(use)
+	requireEvents("write_done", "write_not_done", "write_conflict", "write_uncertain")
 }
 
 // What a settle sends again and finds moved is read once more: an addition whose PUT then answers 412 while nothing

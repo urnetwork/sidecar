@@ -520,3 +520,58 @@ func TestConfigHeadTlsRecordEntersNoRow(t *testing.T) {
 		t.Errorf("the head itself: %v", err)
 	}
 }
+
+// The live follower's comparisons read the retained range directly. A
+// custom source still receives copies it can keep beyond the check.
+func TestConfigHeadPrivateAndPublicFoldRecords(t *testing.T) {
+	net := newTestConfigNet(t)
+	registerTestConfigAclCompiler(t)
+	net.tick(&bridge.ApiTick{})
+	net.tick(&bridge.ApiTick{})
+	kept, ok := net.log.keptForFold(1, net.n)
+	if !ok || len(kept) != 3 {
+		t.Fatal("fixture did not retain its three records")
+	}
+	records, _ := net.log.foldedRecords(1, net.n)
+	head := testConfigHead(t, net, records[:1], records[1:])
+	compileRows := &ConfigCompileRows{
+		Members: []*bridge.MemberRow{{MemberId: net.ownerMemberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
+	}
+	rows, err := CompileProjectionRows(head, compileRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := &ConfigHeadCheck{
+		Previous:    net.statesAt[0],
+		Header:      &bridge.ProjectionHeader{FoldedThrough: net.n, ConfigHeadSha256: testConfigHeadSha256(2), ConfigVersion: 2},
+		FoldedKnown: true,
+		CompileRows: compileRows,
+		Rows:        rows,
+	}
+	client := &ConfigClient{
+		args:          &ConfigClientArgs{Heads: &testConfigHeadReader{forged: head}},
+		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
+	}
+	private := configPrefetchedRowsSource{next: &configClientRowsSource{client: client, ctx: t.Context()}}
+	if _, err := checkConfigLogHead(private, kept, nil, check); err != nil || check.Folded != nil {
+		t.Fatalf("private comparison materialized records or refused the head: %v", err)
+	}
+	public := configRetainedRowsSource{next: net.source}
+	if _, err := checkConfigLogHead(public, kept, nil, check); err != nil || len(check.Folded) != len(records) {
+		t.Fatalf("external reader did not receive the expected records: %v", err)
+	}
+	check.Folded[0].Body[0] ^= 1
+	check.Folded[0].Id[0] ^= 1
+	if !bytes.Equal(kept[0].entry.GetBody(), records[0].Body) || !bytes.Equal(kept[0].verdict.StatementId[:], records[0].Id) {
+		t.Fatal("an external reader changed a retained record")
+	}
+
+	// A wrong first fold cannot mask failure to read a later one.
+	if _, err := CheckConfigBase(head, check, compileRows); !errors.Is(err, ErrConfigHeadMismatch) {
+		t.Fatalf("changed record accepted: %v", err)
+	}
+	head.files[ConfigFoldPath(2)] = newConfigHeadFile([]byte{0xff})
+	if _, err := CheckConfigBase(head, check, compileRows); !errors.Is(err, ErrConfigHeadMalformed) {
+		t.Fatalf("earlier difference masked an unreadable fold: %v", err)
+	}
+}

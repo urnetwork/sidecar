@@ -332,7 +332,7 @@ func RecordRetentionGoverning(auth RecordAuthView, logId Id, entries []*RecordRe
 			continue
 		}
 		key := judged.IdentityKey(writerId)
-		if len(key) == 0 || bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RETENTION_POLICY, bridge.SignedKeyAlgEd25519, key) != nil {
+		if len(key) == 0 || bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RETENTION_POLICY, bridge.SignedKeyAlgSigning, key) != nil {
 			ignore(false, "a policy signature that does not verify")
 			continue
 		}

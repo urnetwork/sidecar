@@ -45,7 +45,6 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"maps"
@@ -274,7 +273,7 @@ func configBridgeBlockRecordHeld(head *ConfigHead, state *ConfigState, held []by
 	if state.base == nil && state.genesis != nil {
 		purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_BRIDGE_BLOCK)
 		if !bytes.Equal(signed.GetSignerId(), state.genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 ||
-			bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedKeyAlgEd25519, state.genesis.GetOwnerIdentityPublicKey()) != nil {
+			bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedKeyAlgSigning, state.genesis.GetOwnerIdentityPublicKey()) != nil {
 			return bytes.Clone(held), nil
 		}
 		return recordSha256, nil
@@ -365,6 +364,13 @@ type BridgeLedgerReader struct {
 	FormedThrough uint64
 	// Nil is the defaults.
 	Settings *BridgeLedgerSettings
+	// The network whose addresses §17.4's Community derivation binds within the store (D-BRIDGE-30, QD-1681): a claim
+	// that is no derivation of its claimant's sidecar_id in the network (CommunityBridgeDerivationOf) is refused, as
+	// a claim another took first is. Every reader of a store must agree on it, or two would fold one log apart, so it
+	// is set only from a signed Community marker every reader verifies; no signed record carries one yet
+	// (.stack/questions/storage-bridge-derive-community-marker.md), so nothing sets it and within a store the first
+	// claim wins, the derivation checked on cross-island inputs alone (CheckCommunityBridgeClaim). Nil checks none.
+	CommunityNetworkId *Id
 }
 
 // One overlay address, live or a tombstone.
@@ -849,6 +855,11 @@ func (self *BridgeLedger) applyAddress(entry *BridgeLedgerEntry) error {
 	}
 	if !bridgeHostBitsValid(hostBits) {
 		return errors.New("no host address: in the block's services, or ending in 0 or 255")
+	}
+	if networkId := self.reader.CommunityNetworkId; networkId != nil {
+		if _, err := CommunityBridgeDerivationOf(*networkId, statement.Subject, hostBits); err != nil {
+			return errors.New("on Community an address is a derivation of its sidecar's id")
+		}
 	}
 	if !self.hostBitsFree(hostBits, statement) {
 		return errors.New("the address is held or a tombstone: the first claim in log order wins")
@@ -1536,7 +1547,7 @@ func (self *BridgeLedger) holdAliasRow(body *bridge.BridgeAliasBody, statement *
 	if len(body.GetShareId()) != len(Id{}) || len(body.GetHost()) != len(Id{}) {
 		return errors.New("an alias with a malformed share_id or host")
 	}
-	if key := body.GetHostIdentityPublicKey(); len(key) != 0 && len(key) != ed25519.PublicKeySize {
+	if key := body.GetHostIdentityPublicKey(); len(key) != 0 && len(key) != bridge.SigningPublicKeyByteCount {
 		return errors.New("an alias with a malformed host identity key")
 	}
 	if networkId := body.GetSharingNetworkId(); len(networkId) != 0 && len(networkId) != len(Id{}) {

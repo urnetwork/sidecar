@@ -775,11 +775,11 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "IndexerSet", fields: []string{"enclave_id", "header", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
 		{
 			message: "RecoveryBind",
-			fields:  []string{"ed25519_public_key_sha256", "header", "member_id", "prev_sha256", "sealed_body"},
+			fields:  []string{"header", "member_id", "prev_sha256", "sealed_body", "signing_key_sha256"},
 		},
 		{
 			message: "RecoveryRebind",
-			fields:  []string{"ed25519_public_key_sha256", "header", "member_id", "prev_sha256", "reason", "sealed_body"},
+			fields:  []string{"header", "member_id", "prev_sha256", "reason", "sealed_body", "signing_key_sha256"},
 		},
 		{message: "RepoVersioning", fields: []string{"header", "lock", "repo_id", "sealed_rules"}},
 		// api-7 sees that a set exists, its signer, position and padded length, never a rule (DESIGN-DETAILS 16.8)

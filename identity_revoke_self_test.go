@@ -82,7 +82,7 @@ func TestLogoutSignsThenRemovesThenWipes(t *testing.T) {
 		revokedId != identity.SidecarId || revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED {
 		t.Fatalf("the sign-out: type %#x, signer %s, revoked %s, reason %s", signed.GetType(), signerId, revokedId, revoke.GetReason())
 	}
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 		t.Errorf("the sign-out does not verify under the identity key: %v", err)
 	}
 	if len(world.api.removed) != 1 || world.api.removed[0] != identity.ClientId {

@@ -48,14 +48,18 @@ type socketFindAnswer struct {
 	tickets []*SocketFindTicket
 }
 
-// Whether args is a Find the route takes: one network, exactly one of an edge name and a token path, and each failed
-// ticket whole.
+// Whether args is a Find the route takes: one network, exactly one of an edge name and a token path, a holder exactly
+// on evs/store, and each failed ticket whole.
 func checkSocketFindArgs(args *SocketFindArgs) error {
 	if args == nil || args.NetworkId == nil {
 		return fmt.Errorf("%w: a find names no network", errSocketFindInvalid)
 	}
 	if (args.Name == "") == (len(args.NameToken) == 0) {
 		return fmt.Errorf("%w: a find names exactly one of a name and a token path", errSocketFindInvalid)
+	}
+	// evs/store names its holder, and only evs/store names one (§9.6, §9.9; D-SOCK-17)
+	if (args.Name == SocketStoreName) != (args.Holder != nil) {
+		return fmt.Errorf("%w: a find names a holder exactly on evs/store", errSocketFindInvalid)
 	}
 	for _, failed := range args.FailedTickets {
 		if failed == nil || len(failed.Ticket) == 0 || (failed.Reason != SocketFailedReasonTimeout && failed.Reason != SocketFailedReasonRefused) {

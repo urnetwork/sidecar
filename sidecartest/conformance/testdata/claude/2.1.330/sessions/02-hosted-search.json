@@ -1,0 +1,25 @@
+{
+  "session_id": "3f6ab3ac-84d2-4f05-a511-000000000002",
+  "title": "Claude Code's streaming WebSearch side request",
+  "requests": [
+    {
+      "name": "web-search",
+      "body": {
+        "model": "local-scripted-off",
+        "max_tokens": 1024,
+        "stream": true,
+        "thinking": { "type": "disabled" },
+        "system": [{ "type": "text", "text": "Summarize one search for the calling model." }],
+        "messages": [{ "role": "user", "content": "Perform a web search for the query: fixture shoreline survey" }],
+        "tool_choice": { "type": "tool", "name": "web_search" },
+        "tools": [{ "type": "web_search_20250305", "name": "web_search", "max_uses": 8 }]
+      },
+      "expect": {
+        "status": 200,
+        "output": ["server_tool_use", "web_search_tool_result"],
+        "stop_reason": "end_turn",
+        "hosted_search_error": "unavailable"
+      }
+    }
+  ]
+}
