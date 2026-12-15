@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Whether one source can account for all its pending items in the captured scope.
@@ -208,11 +210,17 @@ func (self *MemberPendingApprovals) readAuthority() {
 		}
 		if item.Kind == SidecarApprovalAdmission || item.Kind == SidecarApprovalAdmissionAlarm {
 			if checkedAnchor != nil {
-				identityKey := item.IdentityPublicKey
-				if len(identityKey) == 0 && item.SidecarId != nil {
-					identityKey = scope.state.IdentityKey(*item.SidecarId)
+				var identityKeySha256 [bridge.SigningKeyHashSize]byte
+				known := false
+				switch {
+				case isSigningKeyLength(item.IdentityPublicKey):
+					identityKeySha256, known = bridge.SigningKeyHash(item.IdentityPublicKey), true
+				case len(item.IdentityPublicKey) == 0 && item.SidecarId != nil:
+					identityKeySha256, known = admissionIdentityKeySha256(scope.state.admissionForKeyHash(*item.SidecarId))
 				}
-				row.SafetyNumber, _ = SafetyNumber(checkedAnchor.GenesisSha256, identityKey)
+				if known {
+					row.SafetyNumber, _ = SafetyNumber(checkedAnchor.GenesisSha256, identityKeySha256)
+				}
 			}
 			if row.SafetyNumber == "" {
 				row.Decisions = slices.DeleteFunc(row.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })

@@ -50,7 +50,7 @@ func TestMemberPendingApprovalsShowsAuthorityWithoutOpeningCleanup(t *testing.T)
 		t.Fatalf("unexpected pending approval coverage: %v, %v, %v", pending.AuthorityStatus, pending.RecordStatus, pending.DirectoryStatus)
 	}
 	admission, cleanup := pending.Authority[0], pending.Authority[1]
-	wantNumber, err := SafetyNumber(scope.state.genesisChain[:], device.publicKey())
+	wantNumber, err := SafetyNumber(scope.state.genesisChain[:], bridge.SigningKeyHash(device.publicKey()))
 	if err != nil || admission.ApprovalId != admissionId || admission.SafetyNumber != wantNumber ||
 		!slices.Equal(admission.Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) {
 		t.Fatal("the native admission card lost its exact safety number or eligibility")
