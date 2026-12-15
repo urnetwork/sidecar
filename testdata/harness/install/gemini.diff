@@ -1,151 +1,86 @@
---- a/$HOME/.claude.json
-+++ b/$HOME/.claude.json
-@@ -6,6 +6,13 @@
-       "type": "stdio",
-       "command": "/opt/notes/bin/notes-mcp",
-       "args": ["serve"]
-+    },
+--- a/$HOME/.gemini/settings.json
++++ b/$HOME/.gemini/settings.json
+@@ -2,12 +2,96 @@
+   // A person's own settings, which the install keeps byte for byte.
+   "mcpServers": {
+     "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]},
 +    "ur": {
-+      "type": "stdio",
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
 +        "mcp"
 +      ]
-     }
++    },
    },
-   "projects": {
---- a/$HOME/.claude/settings.json
-+++ b/$HOME/.claude/settings.json
-@@ -3,7 +3,23 @@
-   "permissions": {
-     "allow": ["Bash(git status)", "Read"],
-     "ask": [
--      "Bash(rm:*)"
-+      "Bash(rm:*)",
-+      "mcp__ur__bridge_expose",
-+      "mcp__ur__bridge_forward",
-+      "mcp__ur__calendar_add",
-+      "mcp__ur__calendar_delete",
-+      "mcp__ur__calendar_update",
-+      "mcp__ur__directory_request",
-+      "mcp__ur__dns_delete",
-+      "mcp__ur__dns_set",
-+      "mcp__ur__enclave_create",
-+      "mcp__ur__enclave_delete",
-+      "mcp__ur__enclave_start",
-+      "mcp__ur__mail_alias_create",
-+      "mcp__ur__mail_alias_delete",
-+      "mcp__ur__socket_listen",
-+      "mcp__ur__support_send",
-+      "mcp__ur__tls_publish"
-     ]
-   },
+   "hooksConfig": {"enabled": false},
    "hooks": {
-@@ -12,6 +28,118 @@
-         "matcher": "Edit|Write",
-         "hooks": [
-           { "type": "command", "command": "/opt/fmt/bin/format-on-save" }
-+        ]
-+      },
+     // the person's own hook on an event ur hooks too
+     "AfterAgent": [
+       {"hooks": [{"type": "command", "command": "/fixture/notify-done"}]},
 +      {
-+        "matcher": "*",
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
-+      }
++      },
 +    ],
 +    "SessionStart": [
 +      {
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
 +      }
 +    ],
-+    "InstructionsLoaded": [
++    "BeforeAgent": [
 +      {
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
 +      }
 +    ],
-+    "UserPromptSubmit": [
++    "BeforeModel": [
 +      {
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
 +      }
 +    ],
-+    "PreToolUse": [
++    "BeforeTool": [
 +      {
-+        "matcher": "*",
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
 +      }
 +    ],
-+    "PermissionRequest": [
++    "AfterTool": [
 +      {
-+        "matcher": "*",
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code",
-+            "timeout": 75
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
 +      }
 +    ],
-+    "Notification": [
++    "AfterModel": [
 +      {
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
-+          }
-+        ]
-+      }
-+    ],
-+    "Stop": [
-+      {
-+        "hooks": [
-+          {
-+            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
-+          }
-+        ]
-+      }
-+    ],
-+    "SubagentStop": [
-+      {
-+        "hooks": [
-+          {
-+            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
-+          }
-+        ]
-+      }
-+    ],
-+    "PreCompact": [
-+      {
-+        "hooks": [
-+          {
-+            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
 +        ]
 +      }
@@ -155,13 +90,15 @@
 +        "hooks": [
 +          {
 +            "type": "command",
-+            "command": "/opt/ur/bin/ur hook claude-code"
++            "command": "/opt/ur/bin/ur hook gemini"
 +          }
-         ]
-       }
-     ]
++        ]
++      }
+     ],
+   },
+   "fixturePersonalSettings": {"keep": true},
 --- /dev/null
-+++ b/$HOME/.claude/skills/sidecar/SKILL.md
++++ b/$HOME/.agents/skills/sidecar/SKILL.md
 @@ -0,0 +1,45 @@
 +---
 +name: sidecar

@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,7 +148,7 @@ func canonicalSha256(t *testing.T, value any) []byte {
 
 func TestClaudeAdapterReadsEvents(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	adapter, _ := HookAdapterFor("claude-code")
+	adapter, _ := HookAdapterFor("claude")
 	parse := func(name string) *HookEvent {
 		t.Helper()
 		event, err := adapter.Parse(harnessSeed(t, name), ingest)
@@ -156,32 +157,32 @@ func TestClaudeAdapterReadsEvents(t *testing.T) {
 		}
 		return event
 	}
-	start := parse("claude-code-session-start.json")
+	start := parse("claude-session-start.json")
 	if start.Kind != HookEventSessionStart || start.Start != HookStartFresh || start.Model != "test-model" || start.Cwd != hookTestCwd {
 		t.Errorf("SessionStart: %+v", start)
 	}
-	if resume := parse("claude-code-session-resume.json"); resume.Start != HookStartResumed || resume.PermissionMode != "acceptEdits" {
+	if resume := parse("claude-session-resume.json"); resume.Start != HookStartResumed || resume.PermissionMode != "acceptEdits" {
 		t.Errorf("a resume: %+v", resume)
 	}
-	webfetch := parse("claude-code-pre-tool-use-webfetch.json")
+	webfetch := parse("claude-pre-tool-use-webfetch.json")
 	if webfetch.Kind != HookEventPreToolUse || !webfetch.WebTool || webfetch.ToolKind != HookToolWeb || webfetch.ToolUseId != "toolu_01webfetch" {
 		t.Errorf("WebFetch: %+v", webfetch)
 	}
-	mcp := parse("claude-code-pre-tool-use-mcp.json")
+	mcp := parse("claude-pre-tool-use-mcp.json")
 	if mcp.ToolKind != HookToolMcp || mcp.ToolServer != "ur" || mcp.ToolName != "evs_read" || mcp.WebTool ||
 		string(mcp.ToolInputSha256) != string(canonicalSha256(t, map[string]any{"path": "plan.md", "repo": "notes"})) {
 		t.Errorf("an MCP call: %+v", mcp)
 	}
-	if edit := parse("claude-code-pre-tool-use-edit.json"); !slices.Equal(edit.Paths, []string{hookTestCwd + "/main.go"}) || edit.ToolKind != HookToolEdit {
+	if edit := parse("claude-pre-tool-use-edit.json"); !slices.Equal(edit.Paths, []string{hookTestCwd + "/main.go"}) || edit.ToolKind != HookToolEdit {
 		t.Errorf("Edit: %+v", edit)
 	}
-	if bash := parse("claude-code-post-tool-use-bash.json"); !bash.WebTool || bash.ToolKind != HookToolShell {
+	if bash := parse("claude-post-tool-use-bash.json"); !bash.WebTool || bash.ToolKind != HookToolShell {
 		t.Errorf("a Bash call reaching curl past an assignment: %+v", bash)
 	}
-	if permission := parse("claude-code-permission-request.json"); permission.Kind != HookEventPermissionRequest || permission.ToolUseId != "" || permission.ToolName != "mail_send" {
+	if permission := parse("claude-permission-request.json"); permission.Kind != HookEventPermissionRequest || permission.ToolUseId != "" || permission.ToolName != "mail_send" {
 		t.Errorf("PermissionRequest: %+v", permission)
 	}
-	if end := parse("claude-code-session-end.json"); end.Kind != HookEventSessionEnd {
+	if end := parse("claude-session-end.json"); end.Kind != HookEventSessionEnd {
 		t.Errorf("SessionEnd: %+v", end)
 	}
 	for _, payload := range []string{`{}`, `{"session_id":"x"}`, `{"hook_event_name":"Stop"}`, `[1,2]`, `not json`} {
@@ -213,8 +214,8 @@ func TestCodexAdapterReadsEvents(t *testing.T) {
 
 func TestCursorAdapterReadsEvents(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	adapter, _ := HookAdapterFor("cursor")
-	before, err := adapter.Parse(harnessSeed(t, "cursor-before-mcp-execution.json"), ingest)
+	adapter, _ := HookAdapterFor("grok")
+	before, err := adapter.Parse(harnessSeed(t, "grok-before-mcp-execution.json"), ingest)
 	if err != nil || before.Kind != HookEventPreToolUse || before.ToolServer != "ur" || before.ToolName != "mail_send" ||
 		before.SessionId != "c0ffee-conversation" || before.Cwd != hookTestCwd || before.TranscriptPath != "" {
 		t.Fatalf("beforeMCPExecution: %+v %v", before, err)
@@ -223,13 +224,13 @@ func TestCursorAdapterReadsEvents(t *testing.T) {
 	if string(before.ToolInputSha256) != string(canonicalSha256(t, map[string]any{"subject": "hi", "to": []string{"someone@mail.example"}})) {
 		t.Error("a string of arguments hashed apart from its object")
 	}
-	if shell, err := adapter.Parse(harnessSeed(t, "cursor-after-shell-execution.json"), ingest); err != nil || !shell.WebTool {
+	if shell, err := adapter.Parse(harnessSeed(t, "grok-after-shell-execution.json"), ingest); err != nil || !shell.WebTool {
 		t.Errorf("afterShellExecution reaching curl: %+v %v", shell, err)
 	}
-	if edit, err := adapter.Parse(harnessSeed(t, "cursor-after-file-edit.json"), ingest); err != nil || !slices.Equal(edit.Paths, []string{hookTestCwd + "/main.go"}) {
+	if edit, err := adapter.Parse(harnessSeed(t, "grok-after-file-edit.json"), ingest); err != nil || !slices.Equal(edit.Paths, []string{hookTestCwd + "/main.go"}) {
 		t.Errorf("afterFileEdit: %+v %v", edit, err)
 	}
-	if after, err := adapter.Parse(harnessSeed(t, "cursor-after-mcp-execution.json"), ingest); err != nil || after.TranscriptPath == "" {
+	if after, err := adapter.Parse(harnessSeed(t, "grok-after-mcp-execution.json"), ingest); err != nil || after.TranscriptPath == "" {
 		t.Errorf("afterMCPExecution: %+v %v", after, err)
 	}
 }
@@ -238,31 +239,216 @@ func TestCursorAdapterReadsEvents(t *testing.T) {
 // catalog is set, and none of another server's.
 func TestCursorAsksForOutwardTools(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	adapter, _ := HookAdapterFor("cursor")
-	event, err := adapter.Parse(harnessSeed(t, "cursor-before-mcp-execution.json"), ingest)
+	adapter, _ := HookAdapterFor("grok")
+	event, err := adapter.Parse(harnessSeed(t, "grok-before-mcp-execution.json"), ingest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer := string(CursorHookAnswer(event)); answer != `{"permission":"ask"}` {
+	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
 		t.Errorf("with no catalog: %q", answer)
 	}
 	defer hookToolTiers.Store(nil)
 	SetHookToolTiers(func(name string) (bool, bool) { return name == "mail_send", name == "mail_send" || name == "evs_read" })
-	if answer := string(CursorHookAnswer(event)); answer != `{"permission":"ask"}` {
+	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
 		t.Errorf("an outward tool: %q", answer)
 	}
 	event.ToolName = "evs_read"
-	if answer := CursorHookAnswer(event); answer != nil {
+	if answer := GrokHookAnswer(event); answer != nil {
 		t.Errorf("a read tool: %q", answer)
 	}
 	event.ToolName = "not_in_catalog"
-	if answer := string(CursorHookAnswer(event)); answer != `{"permission":"ask"}` {
+	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
 		t.Errorf("a tool the catalog does not name: %q", answer)
 	}
 	event.ToolName = "mail_send"
 	event.ToolServer = "another"
-	if answer := CursorHookAnswer(event); answer != nil {
+	if answer := GrokHookAnswer(event); answer != nil {
 		t.Errorf("another server's tool: %q", answer)
+	}
+}
+
+// A generated Claude hook binds a run with real installed configuration and keeps old session keys distinct.
+func TestInstalledClaudeHookBindsRun(t *testing.T) {
+	home, state, worktree := t.TempDir(), t.TempDir(), t.TempDir()
+	plan := testInstallHarness(t, testHarnessArgs("claude", home, state))
+	defer plan.Close()
+	settings, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var installed struct {
+		Hooks map[string][]*harnessHookGroup `json:"hooks"`
+	}
+	if err := json.Unmarshal(settings, &installed); err != nil {
+		t.Fatal(err)
+	}
+	starts := installed.Hooks["SessionStart"]
+	if len(starts) != 1 || len(starts[0].Hooks) != 1 {
+		t.Fatalf("the installed SessionStart hooks: %+v", starts)
+	}
+	command := harnessShellWords(starts[0].Hooks[0].Command)
+	if !slices.Equal(command, []string{testHarnessUrPath, "hook", "claude"}) {
+		t.Fatalf("the installed SessionStart command = %q", command)
+	}
+
+	env := newHookTestEnv(t)
+	check := testHarnessCheck(state)
+	configReads := 0
+	env.server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) {
+		if harness != "claude" || cwd != worktree {
+			t.Errorf("the config check was for harness %q and worktree %q", harness, cwd)
+		}
+		configReads += 1
+		return check.Check(ctx, harness, cwd)
+	})
+	const sessionId = "shared-session"
+	historicalProcess := env.table.Spawn(env.terminal.Identity.Pid, "claude")
+	historical := &sidecar.RunFile{
+		RunId:              sidecar.NewId(),
+		Harness:            "claude-code",
+		SessionIds:         []string{sessionId},
+		Worktree:           worktree,
+		ProcessId:          historicalProcess.Identity.Pid,
+		ProcessStartMillis: historicalProcess.Identity.StartMillis,
+	}
+	if err := env.network.runs.Create(t.Context(), historical); err != nil {
+		t.Fatal(err)
+	}
+
+	claude := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, command[2], worktree, env.sink)
+	payload := claude.Payload(sessionId, "SessionStart", map[string]any{"source": "startup"})
+	peer := claude.ShellChild("ur")
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: historical.Harness, Cwd: worktree, PeerPid: int64(peer.Identity.Pid)}
+	if err := env.sink(hello, payload); !errors.Is(err, ErrHookPayload) || err.Error() != "hook payload unreadable: harness" {
+		t.Fatalf("former Hook hello returned %v", err)
+	}
+	if configReads != 0 {
+		t.Fatal("the former Hook hello reached the config check")
+	}
+	if err := claude.Hook(payload); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", sessionId)
+	if runId == historical.RunId || configReads != 1 {
+		t.Fatalf("the reported session/binding reads were %s / %d", runId, configReads)
+	}
+	call := env.call(env.server.newSession(claude.RelayHello("builder")))
+	if call.RunId != runId || call.Tainted() {
+		t.Fatalf("the child MCP session bound to %s, tainted %t", call.RunId, call.Tainted())
+	}
+
+	reopened, err := sidecar.NewRunStore(env.network.store.Root(), sidecar.DefaultSidecarSettings().Mcp, env.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := reopened.Get(runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := claude.Process().Identity
+	if run.Harness != "claude" || !slices.Equal(run.SessionIds, []string{sessionId}) || run.Worktree != worktree ||
+		run.ProcessId != identity.Pid || run.ProcessStartMillis != identity.StartMillis || run.Tainted {
+		t.Fatalf("the persisted Claude run: %+v", run)
+	}
+	prior, err := reopened.Get(historical.RunId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior.Harness != historical.Harness || prior.ProcessId != historical.ProcessId || prior.ProcessStartMillis != historical.ProcessStartMillis ||
+		!slices.Equal(prior.SessionIds, historical.SessionIds) || prior.Tainted {
+		t.Fatalf("the obsolete run was modified: %+v", prior)
+	}
+}
+
+// The installed prompt hook binds a Grok run from the legacy wire payload and leaves the older session key distinct.
+func TestInstalledGrokHookBindsRun(t *testing.T) {
+	home, state, worktree := t.TempDir(), t.TempDir(), t.TempDir()
+	plan := testInstallHarness(t, testHarnessArgs("grok", home, state))
+	plan.Close()
+	version, hooks := readTestGrokHooks(t, filepath.Join(home, ".cursor", "hooks.json"))
+	entries := hooks["beforeSubmitPrompt"]
+	if version != 1 || len(entries) != 1 || entries[0] == nil {
+		t.Fatalf("the installed prompt hooks: version %d, %+v", version, entries)
+	}
+	command := harnessShellWords(entries[0].Command)
+	if !slices.Equal(command, []string{testHarnessUrPath, "hook", "grok"}) {
+		t.Fatalf("the installed prompt hook = %q", command)
+	}
+
+	env := newHookTestEnv(t)
+	check := testHarnessCheck(state)
+	configReads := 0
+	env.server.Binder().SetConfigCheck(func(ctx context.Context, harness string, cwd string) (bool, error) {
+		if harness != "grok" || cwd != worktree {
+			t.Errorf("the config check was for harness %q and worktree %q", harness, cwd)
+		}
+		configReads += 1
+		return check.Check(ctx, harness, cwd)
+	})
+	var observed *HookCaptured
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		observed = captured
+		return nil
+	})
+	const sessionId = "shared-grok-session"
+	historicalProcess := env.table.Spawn(env.terminal.Identity.Pid, "Cursor Helper")
+	oldRun := &sidecar.RunFile{
+		RunId:              sidecar.NewId(),
+		Harness:            "cursor",
+		SessionIds:         []string{sessionId},
+		Worktree:           worktree,
+		ProcessId:          historicalProcess.Identity.Pid,
+		ProcessStartMillis: historicalProcess.Identity.StartMillis,
+	}
+	if err := env.network.runs.Create(t.Context(), oldRun); err != nil {
+		t.Fatal(err)
+	}
+	grok := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, command[2], worktree, env.sink)
+	transcript := filepath.Join(worktree, "fixture-transcript.jsonl")
+	payload := grok.Payload(sessionId, "beforeSubmitPrompt", map[string]any{
+		"prompt": "fixture prompt", "cursor_version": "fixture-cursor-version", "transcript_path": transcript,
+	})
+	peer := grok.ShellChild("ur")
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: oldRun.Harness, Cwd: worktree, PeerPid: int64(peer.Identity.Pid)}
+	if err := env.sink(hello, payload); !errors.Is(err, ErrHookPayload) || err.Error() != "hook payload unreadable: harness" || observed != nil || configReads != 0 {
+		t.Fatalf("former Hook hello: %v, capture %+v, config reads %d", err, observed, configReads)
+	}
+	if err := grok.Hook(payload); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("grok", sessionId)
+	if runId == oldRun.RunId || configReads != 1 {
+		t.Fatalf("the current binding = %s, config reads %d", runId, configReads)
+	}
+	if observed == nil || observed.RunId != runId || observed.Event.Harness != "grok" || observed.Event.HarnessEvent != "beforeSubmitPrompt" ||
+		observed.Event.Kind != HookEventUserPrompt || observed.Event.Unknown || observed.Event.Drifted ||
+		observed.Event.TranscriptPath != transcript || !slices.Equal(observed.Payload, payload) {
+		t.Fatalf("the bound legacy-format event: %+v", observed)
+	}
+	call := env.call(env.server.newSession(grok.RelayHello("builder")))
+	if call.RunId != runId || call.Tainted() {
+		t.Fatalf("the child MCP session bound to %s, tainted %t", call.RunId, call.Tainted())
+	}
+	reopened, err := sidecar.NewRunStore(env.network.store.Root(), sidecar.DefaultSidecarSettings().Mcp, env.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := reopened.Get(runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := grok.Process().Identity
+	if run.Harness != "grok" || !slices.Equal(run.SessionIds, []string{sessionId}) || run.Worktree != worktree ||
+		run.ProcessId != identity.Pid || run.ProcessStartMillis != identity.StartMillis || run.Tainted {
+		t.Fatalf("the persisted Grok run: %+v", run)
+	}
+	prior, err := reopened.Get(oldRun.RunId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior.Harness != oldRun.Harness || prior.ProcessId != oldRun.ProcessId || prior.ProcessStartMillis != oldRun.ProcessStartMillis ||
+		prior.Worktree != oldRun.Worktree || !slices.Equal(prior.SessionIds, oldRun.SessionIds) || prior.Tainted {
+		t.Fatalf("the historical Cursor run changed: %+v", prior)
 	}
 }
 
@@ -274,7 +460,7 @@ func TestFreshSessionStartOpensUntaintedRun(t *testing.T) {
 	if err := claude.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if env.network.runs.Tainted(runId) {
 		t.Fatal("a fresh session's run is tainted")
 	}
@@ -307,7 +493,7 @@ func TestForgedSessionStartCannotLaunderTaint(t *testing.T) {
 	if err := claude.HookFrom(forger, claude.Payload("s2", "SessionStart", map[string]any{"source": "startup"})); err != nil {
 		t.Fatal(err)
 	}
-	forgedRunId := env.runOf("claude-code", "s2")
+	forgedRunId := env.runOf("claude", "s2")
 	if !env.taintedOnDisk(forgedRunId) {
 		t.Error("a forged SessionStart opened an untainted run under a tainted harness")
 	}
@@ -332,9 +518,9 @@ func TestForgerBetweenHarnessAndHookInherits(t *testing.T) {
 	if err := claude.HookFrom(forgedHook, claude.Payload("s2", "SessionStart", map[string]any{"source": "startup"})); err != nil {
 		t.Fatal(err)
 	}
-	forgedRunId := env.runOf("claude-code", "s2")
+	forgedRunId := env.runOf("claude", "s2")
 	forgedRelay := env.table.Spawn(forger.Identity.Pid, "ur")
-	forgedSession := env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude-code", PeerPid: int64(forgedRelay.Identity.Pid)})
+	forgedSession := env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude", PeerPid: int64(forgedRelay.Identity.Pid)})
 	if call := env.call(forgedSession); call.RunId != forgedRunId || call.Tainted() {
 		t.Fatalf("the forger's session acts in %s, tainted %t, before any taint", call.RunId, call.Tainted())
 	}
@@ -348,7 +534,7 @@ func TestForgerBetweenHarnessAndHookInherits(t *testing.T) {
 	// and a run the forger opens now starts tainted
 	again := env.table.Spawn(forger.Identity.Pid, "ur")
 	claude.HookFrom(again, claude.Payload("s3", "SessionStart", map[string]any{"source": "startup"}))
-	if !env.taintedOnDisk(env.runOf("claude-code", "s3")) {
+	if !env.taintedOnDisk(env.runOf("claude", "s3")) {
 		t.Error("a forger's new run under a tainted harness started untainted")
 	}
 	// taint the forger's session takes reaches the harness's run too
@@ -358,11 +544,11 @@ func TestForgerBetweenHarnessAndHookInherits(t *testing.T) {
 	childRelay := env.table.Spawn(child.Identity.Pid, "ur")
 	childHook := env.table.Spawn(child.Identity.Pid, "ur")
 	other.HookFrom(childHook, other.Payload("o2", "SessionStart", map[string]any{"source": "startup"}))
-	childCall := env.call(env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude-code", PeerPid: int64(childRelay.Identity.Pid)}))
+	childCall := env.call(env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude", PeerPid: int64(childRelay.Identity.Pid)}))
 	if err := childCall.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
 		t.Fatal(err)
 	}
-	if !env.taintedOnDisk(env.runOf("claude-code", "o1")) {
+	if !env.taintedOnDisk(env.runOf("claude", "o1")) {
 		t.Error("a child's untrusted read left its harness's run untainted")
 	}
 }
@@ -373,7 +559,7 @@ func TestForgedSessionEndKeepsTaint(t *testing.T) {
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
 	claude.ToolCall("s1", false, "Bash", map[string]any{"command": "curl https://api.example/data"})
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if err := claude.SessionEnd("s1", "other"); err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +567,7 @@ func TestForgedSessionEndKeepsTaint(t *testing.T) {
 		t.Fatal("SessionEnd cleared the taint")
 	}
 	claude.SessionStart("s3", "clear")
-	if !env.taintedOnDisk(env.runOf("claude-code", "s3")) {
+	if !env.taintedOnDisk(env.runOf("claude", "s3")) {
 		t.Error("a new session after SessionEnd started untainted under the same process")
 	}
 }
@@ -392,7 +578,7 @@ func TestRestartRejoinKeepsTaint(t *testing.T) {
 	env := newHookTestEnv(t)
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	session := env.server.newSession(claude.RelayHello(""))
 	call := env.call(session)
 	if err := call.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
@@ -403,7 +589,7 @@ func TestRestartRejoinKeepsTaint(t *testing.T) {
 	if err := claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
 		t.Fatal(err)
 	}
-	if rejoined := env.runOf("claude-code", "s1"); rejoined != runId {
+	if rejoined := env.runOf("claude", "s1"); rejoined != runId {
 		t.Fatalf("the session rejoined %s, not %s", rejoined, runId)
 	}
 	relayed := env.server.newSession(claude.RelayHello(""))
@@ -418,7 +604,7 @@ func TestCorruptRunFileIsTainted(t *testing.T) {
 	env := newHookTestEnv(t)
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	env.network.corruptRun(t, runId)
 	env.restart()
 	if !env.network.runs.Tainted(runId) {
@@ -449,7 +635,7 @@ func TestUnboundIsTainted(t *testing.T) {
 	}
 	claude.SessionStart("s1", "startup")
 	bound := env.call(session)
-	if bound.RunId != env.runOf("claude-code", "s1") || !bound.Tainted() {
+	if bound.RunId != env.runOf("claude", "s1") || !bound.Tainted() {
 		t.Errorf("binding moved the session to a less tainted state: %s tainted %t", bound.RunId, bound.Tainted())
 	}
 	// a session of another harness's tree stays unbound
@@ -461,7 +647,7 @@ func TestUnboundIsTainted(t *testing.T) {
 
 // A hook reporting a web tool is acked only once the taint is fsynced: a store with nothing in memory reads it.
 func TestWebToolTaintedBeforeAck(t *testing.T) {
-	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessCursor} {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok} {
 		env := newHookTestEnv(t)
 		harness := env.harness(kind)
 		if kind == sidecartest.FakeHarnessClaudeCode {
@@ -487,7 +673,7 @@ func TestFailedFsyncFailsAck(t *testing.T) {
 	env := newHookTestEnv(t)
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	env.network.store.FailWritesAfter(0)
 	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/y"}); err == nil {
 		t.Fatal("the hook was acked with its taint unwritten")
@@ -504,7 +690,7 @@ func TestLapseSixtySeconds(t *testing.T) {
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
 	session := env.server.newSession(claude.RelayHello(""))
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if timeout := env.server.settings.Ingest.HookLapseTimeout; timeout != 60*time.Second {
 		t.Fatalf("HookLapseTimeout is %s, want §16.6's 60 s", timeout)
 	}
@@ -540,14 +726,14 @@ func TestConfigChangeTaints(t *testing.T) {
 	})
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
-	run, _ := env.network.runs.Get(env.runOf("claude-code", "s1"))
+	run, _ := env.network.runs.Get(env.runOf("claude", "s1"))
 	if !run.Tainted || !slices.Contains(run.TaintReasons, sidecar.RunTaintConfigChanged) || !slices.Contains(run.Gaps, "config_changed") {
 		t.Errorf("a changed config: %+v", run)
 	}
 	env.server.Binder().SetConfigCheck(nil)
 	other := env.harness(sidecartest.FakeHarnessClaudeCode)
 	other.SessionStart("s2", "startup")
-	if !env.taintedOnDisk(env.runOf("claude-code", "s2")) {
+	if !env.taintedOnDisk(env.runOf("claude", "s2")) {
 		t.Error("with no check a run started untainted")
 	}
 }
@@ -559,24 +745,24 @@ func TestPidReuseDoesNotBind(t *testing.T) {
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
 	claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/z"})
-	oldRunId := env.runOf("claude-code", "s1")
+	oldRunId := env.runOf("claude", "s1")
 	oldPid := claude.Process().Identity.Pid
 	claude.Exit()
 	env.clock.Advance(time.Minute)
 	reused := env.table.SpawnPid(oldPid, env.terminal.Identity.Pid, "claude")
 	relay := env.table.Spawn(reused.Identity.Pid, "ur")
-	session := env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude-code", PeerPid: int64(relay.Identity.Pid)})
+	session := env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Harness: "claude", PeerPid: int64(relay.Identity.Pid)})
 	call := env.call(session)
 	if call.RunId == oldRunId {
 		t.Fatal("a session under a reused pid bound the old process's run")
 	}
 	hook := env.table.Spawn(reused.Identity.Pid, "ur")
-	hookHello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude-code", PeerPid: int64(hook.Identity.Pid)}
+	hookHello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude", PeerPid: int64(hook.Identity.Pid)}
 	start := []byte(`{"session_id":"s9","cwd":"` + hookTestCwd + `","hook_event_name":"SessionStart","source":"startup"}`)
 	if err := env.server.HandleHook(context.Background(), hookHello, env.networkId, env.network, &HookEventParams{Payload: start}); err != nil {
 		t.Fatal(err)
 	}
-	if env.taintedOnDisk(env.runOf("claude-code", "s9")) {
+	if env.taintedOnDisk(env.runOf("claude", "s9")) {
 		t.Error("a run under a reused pid inherited the old process's taint")
 	}
 }
@@ -588,13 +774,13 @@ func TestResumeInNewProcessJoinsUnion(t *testing.T) {
 	first := env.harness(sidecartest.FakeHarnessClaudeCode)
 	first.SessionStart("s1", "startup")
 	first.ToolCall("s1", true, "WebSearch", map[string]any{"query": "x"})
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	first.Exit()
 	second := env.harness(sidecartest.FakeHarnessClaudeCode)
 	if err := second.SessionStart("s1", "resume"); err != nil {
 		t.Fatal(err)
 	}
-	if env.runOf("claude-code", "s1") != runId {
+	if env.runOf("claude", "s1") != runId {
 		t.Fatal("a resume opened another run")
 	}
 	run, _ := env.network.runs.Get(runId)
@@ -602,7 +788,7 @@ func TestResumeInNewProcessJoinsUnion(t *testing.T) {
 		t.Fatalf("the resumed run: %+v", run)
 	}
 	second.SessionStart("s2", "clear")
-	if !env.taintedOnDisk(env.runOf("claude-code", "s2")) {
+	if !env.taintedOnDisk(env.runOf("claude", "s2")) {
 		t.Error("the new process's next session started untainted")
 	}
 }
@@ -613,12 +799,12 @@ func TestUnseenHistoryStartsTainted(t *testing.T) {
 	env := newHookTestEnv(t)
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("resumed", "resume")
-	if !env.taintedOnDisk(env.runOf("claude-code", "resumed")) {
+	if !env.taintedOnDisk(env.runOf("claude", "resumed")) {
 		t.Error("an unseen resume started untainted")
 	}
 	other := env.harness(sidecartest.FakeHarnessClaudeCode)
 	other.ToolCall("midway", true, "Read", map[string]any{"file_path": hookTestCwd + "/a.go"})
-	if !env.taintedOnDisk(env.runOf("claude-code", "midway")) {
+	if !env.taintedOnDisk(env.runOf("claude", "midway")) {
 		t.Error("a session first seen mid-way started untainted")
 	}
 	// Codex and Cursor report no start, so a first event opens a clean run
@@ -635,9 +821,9 @@ func TestUnreadablePayloadIsGap(t *testing.T) {
 	env := newHookTestEnv(t)
 	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
 	claude.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	hook := claude.ShellChild("ur")
-	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude-code", PeerPid: int64(hook.Identity.Pid)}
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude", PeerPid: int64(hook.Identity.Pid)}
 	if err := env.server.HandleHook(context.Background(), hello, env.networkId, env.network, &HookEventParams{ByteCount: 2 * 1024 * 1024, Oversize: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -656,7 +842,7 @@ func TestRunForPidFindsHarnessRun(t *testing.T) {
 	claude.SessionStart("s2", "clear")
 	command := claude.ShellChild("ur")
 	runId, err := env.server.Binder().RunForPid(context.Background(), env.network, command.Identity.Pid)
-	if err != nil || runId == nil || *runId != env.runOf("claude-code", "s2") {
+	if err != nil || runId == nil || *runId != env.runOf("claude", "s2") {
 		t.Errorf("an agent's command acts in %v: %v", runId, err)
 	}
 	typed := env.table.Spawn(env.terminal.Identity.Pid, "ur")
@@ -671,7 +857,7 @@ func TestNestedHarnessTaintFlowsUp(t *testing.T) {
 	env := newHookTestEnv(t)
 	outer := env.harness(sidecartest.FakeHarnessClaudeCode)
 	outer.SessionStart("outer", "startup")
-	outerRunId := env.runOf("claude-code", "outer")
+	outerRunId := env.runOf("claude", "outer")
 	shell := env.table.Spawn(outer.Process().Identity.Pid, "bash")
 	inner := sidecartest.NewFakeHarness(env.table, shell.Identity.Pid, sidecartest.FakeHarnessClaudeCode, hookTestCwd, env.sink)
 	session := env.server.newSession(inner.RelayHello(""))
@@ -682,7 +868,7 @@ func TestNestedHarnessTaintFlowsUp(t *testing.T) {
 		t.Fatal("a nested session's lapse tainted the outer harness's run")
 	}
 	inner.SessionStart("inner", "startup")
-	innerRunId := env.runOf("claude-code", "inner")
+	innerRunId := env.runOf("claude", "inner")
 	call := env.call(session)
 	if call.RunId != innerRunId {
 		t.Fatalf("the nested session acts in %s, not its harness's run", call.RunId)
@@ -739,7 +925,7 @@ func TestHookWritesStatusAtSessionStartPreToolUseStop(t *testing.T) {
 	if err := claude.SessionEnd("s1", "exit"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	want := []struct {
 		state    sidecar.AgentState
 		activity string
@@ -756,7 +942,7 @@ func TestHookWritesStatusAtSessionStartPreToolUseStop(t *testing.T) {
 		if note.Name != "fix" || note.Status.State != want[i].state || note.Status.Activity != want[i].activity || note.Status.RunId != runId {
 			t.Errorf("note %d: %+v, %+v", i, note, note.Status)
 		}
-		if note.Tainted || note.Register == nil || note.Register.Name != "fix" || note.Register.Harness != "claude-code" {
+		if note.Tainted || note.Register == nil || note.Register.Name != "fix" || note.Register.Harness != "claude" {
 			t.Errorf("note %d's run and registration: tainted %t, %+v", i, note.Tainted, note.Register)
 		}
 	}

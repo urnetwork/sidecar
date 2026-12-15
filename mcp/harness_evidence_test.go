@@ -362,7 +362,7 @@ func TestArgumentKeyOrderMatches(t *testing.T) {
 func TestCursorAskedEventCounts(t *testing.T) {
 	world := newTestHarnessEvidenceWorld(t)
 	event := &HookEvent{
-		Harness: cursorHookHarness, HarnessEvent: "beforeMCPExecution", Kind: HookEventPreToolUse, SessionId: "c1",
+		Harness: grokHookHarness, HarnessEvent: "beforeMCPExecution", Kind: HookEventPreToolUse, SessionId: "c1",
 		ToolKind: HookToolMcp, ToolServer: urMcpServerName, ToolName: "dns_set", ToolInputSha256: hookToolInputSha256(world.arguments),
 	}
 	world.note(event)

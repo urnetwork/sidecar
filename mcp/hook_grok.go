@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// Cursor's hook payloads (§16.7's table; https://cursor.com/docs/agent/hooks, read 2026-11-03 and 2026-11-05):
+// Grok Build (formerly Cursor) uses Cursor's hook payloads (§16.7's table; https://cursor.com/docs/agent/hooks, read 2026-11-03 and 2026-11-05):
 // ~/.cursor/hooks.json version 1, one JSON object on stdin with conversation_id, generation_id, hook_event_name,
 // workspace_roots and transcript_path (null when transcripts are off), and the event's own fields: beforeMCPExecution's
 // and afterMCPExecution's tool_name, tool_input and the server's command or url, afterShellExecution's command, and
@@ -9,7 +9,7 @@
 // Cursor reports no session's start, so a conversation's first event opens its run, which inherits its harness
 // process's taint (plan-MCP-taint-new-session). An event this version does not name reads other, Unknown, and a field
 // outside its event's schema below is drift (MCP-M3-28). beforeMCPExecution answers `ask` for ur's outward tools from the
-// catalog built into this binary, so the answer needs no daemon (CursorHookAnswer).
+// catalog built into this binary, so the answer needs no daemon (GrokHookAnswer).
 
 package mcp
 
@@ -22,8 +22,11 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// `ur hook`'s argument for Cursor.
-const cursorHookHarness = "cursor"
+// `ur hook`'s argument for Grok Build.
+const grokHookHarness = "grok"
+
+// The independently held Gateway planner and its fixture still use this source name.
+const cursorHookHarness = grokHookHarness
 
 // The MCP server name ur installs as, and the binary it runs (§16.7, §4.10).
 const (
@@ -31,29 +34,40 @@ const (
 	urBinaryName    = "ur"
 )
 
-// Cursor's adapter, version 1.
-type cursorHookAdapter struct{}
-
-func (self *cursorHookAdapter) Harness() string {
-	return cursorHookHarness
+// Registers Grok Build: its hook parser, its local permission answer and its install.
+func init() {
+	registerMcpHarness(mcpHarness{
+		name:       "Grok Build (formerly Cursor)",
+		hook:       &grokHookAdapter{},
+		hookAnswer: GrokHookAnswer,
+		install:    &grokInstallAdapter{},
+		ownModels:  "the models of its cloud",
+	})
 }
 
-func (self *cursorHookAdapter) Version() int {
+// Grok Build's adapter for version 1 of the hook protocol.
+type grokHookAdapter struct{}
+
+func (self *grokHookAdapter) Harness() string {
+	return grokHookHarness
+}
+
+func (self *grokHookAdapter) Version() int {
 	return 1
 }
 
 // Cursor's hooks name no session start.
-func (self *cursorHookAdapter) ReportsSessionStart() bool {
+func (self *grokHookAdapter) ReportsSessionStart() bool {
 	return false
 }
 
 // The schema this version was written to (§16.7's sources, read 2026-11-03 and 2026-11-05; MCP-M3-28's recorded
-// payloads, testdata/harness/cursor/): the fields every event carries, then each event's own, by the event's name.
-var cursorHookCommonFields = []string{
+// payloads, testdata/harness/grok/): the fields every event carries, then each event's own, by the event's name.
+var grokHookCommonFields = []string{
 	"conversation_id", "generation_id", "model", "hook_event_name", "cursor_version", "workspace_roots", "user_email", "transcript_path",
 }
 
-var cursorHookEventFields = map[string][]string{
+var grokHookEventFields = map[string][]string{
 	"beforeMCPExecution":   {"tool_name", "tool_input", "url", "command", "server"},
 	"afterMCPExecution":    {"tool_name", "tool_input", "result_json", "duration", "url", "command", "server"},
 	"beforeShellExecution": {"command", "cwd"},
@@ -64,7 +78,7 @@ var cursorHookEventFields = map[string][]string{
 }
 
 // The fields this version reads.
-type cursorHookPayload struct {
+type grokHookPayload struct {
 	ConversationId string          `json:"conversation_id"`
 	HookEventName  string          `json:"hook_event_name"`
 	WorkspaceRoots []string        `json:"workspace_roots"`
@@ -78,8 +92,8 @@ type cursorHookPayload struct {
 	Model          string          `json:"model"`
 }
 
-func (self *cursorHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarIngestSettings) (*HookEvent, error) {
-	read := &cursorHookPayload{}
+func (self *grokHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarIngestSettings) (*HookEvent, error) {
+	read := &grokHookPayload{}
 	if err := json.Unmarshal(payload, read); err != nil {
 		return nil, hookPayloadError("json")
 	}
@@ -90,7 +104,7 @@ func (self *cursorHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInge
 		return nil, hookPayloadError("hook_event_name")
 	}
 	event := &HookEvent{
-		Harness:        cursorHookHarness,
+		Harness:        grokHookHarness,
 		AdapterVersion: self.Version(),
 		HarnessEvent:   read.HookEventName,
 		Kind:           HookEventOther,
@@ -103,9 +117,9 @@ func (self *cursorHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInge
 	if read.TranscriptPath != nil {
 		event.TranscriptPath = *read.TranscriptPath
 	}
-	fields, known := cursorHookEventFields[read.HookEventName]
+	fields, known := grokHookEventFields[read.HookEventName]
 	event.Unknown = !known
-	event.Drifted = known && hookPayloadDrifted(payload, cursorHookCommonFields, fields)
+	event.Drifted = known && hookPayloadDrifted(payload, grokHookCommonFields, fields)
 	switch read.HookEventName {
 	case "beforeMCPExecution", "afterMCPExecution":
 		event.Kind = HookEventPreToolUse
@@ -114,7 +128,7 @@ func (self *cursorHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInge
 		}
 		event.ToolKind = HookToolMcp
 		event.ToolName = read.ToolName
-		event.ToolServer = cursorMcpServer(read)
+		event.ToolServer = grokMcpServer(read)
 		if server, tool, ok := hookMcpToolName(read.ToolName); ok {
 			event.ToolServer = server
 			event.ToolName = tool
@@ -151,7 +165,7 @@ func (self *cursorHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInge
 
 // The MCP server of a Cursor MCP event: its name where the payload gives one, else ur's where its command runs the ur
 // binary, else empty, which no rule reads as ur's.
-func cursorMcpServer(read *cursorHookPayload) string {
+func grokMcpServer(read *grokHookPayload) string {
 	if read.Server != "" {
 		return read.Server
 	}
@@ -179,11 +193,11 @@ func SetHookToolTiers(tierOf func(name string) (outward bool, known bool)) {
 	hookToolTiers.Store(&tierOf)
 }
 
-// The line `ur hook cursor` prints for event, with no daemon: for a beforeMCPExecution of ur's, permission ask for a
+// The line `ur hook grok` prints for event, with no daemon: for a beforeMCPExecution of ur's, permission ask for a
 // tool the catalog names outward or does not name at all, the closed direction while the catalog is not built; nil,
 // printing nothing, for any other event or tool, which leaves Cursor's own rule to decide.
-func CursorHookAnswer(event *HookEvent) []byte {
-	if event.Harness != cursorHookHarness || event.HarnessEvent != "beforeMCPExecution" || event.ToolServer != urMcpServerName {
+func GrokHookAnswer(event *HookEvent) []byte {
+	if event.Harness != grokHookHarness || event.HarnessEvent != "beforeMCPExecution" || event.ToolServer != urMcpServerName {
 		return nil
 	}
 	if tierOf := hookToolTiers.Load(); tierOf != nil {
