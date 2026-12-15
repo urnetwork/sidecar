@@ -1023,6 +1023,8 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 
 // The catalog models joined with their signed policy.
 func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
+	self.t.Helper()
+	now := self.chutes.tdx.clock.Now()
 	entries := []*InferCatalogEntry{}
 	for _, provider := range self.providers {
 		model := &protocol.InferCatalogModel{
@@ -1037,7 +1039,11 @@ func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 			Modalities:      []string{string(InferModalityText)},
 			ProviderModelId: "unsigned-catalog-id",
 		}
-		entries = append(entries, inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, self.policy))
+		entry := inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, self.policy, now)
+		if entry == nil {
+			self.t.Fatalf("signed catalog omitted the path fixture for %q", provider.id)
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }
