@@ -21,7 +21,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// HarnessSkillStatus describes files observed at an adapter's skill location.
+// The skill files observed at an adapter's skill location, by what the release and its install record say of each.
 type HarnessSkillStatus struct {
 	// Empty when the adapter directory is shared and there is no install metadata to attribute it.
 	Harness string
