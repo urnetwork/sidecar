@@ -66,17 +66,22 @@ func TestEnclaveImageCloudUbuntuSnapshotPinned(t *testing.T) {
 	}
 	debian := read("enclave/image/snapshot.conf")
 	ubuntu := read("enclave/image/ubuntu/snapshot.conf")
-	pin := regexp.MustCompile(`(?m)^Mirror=https://snapshot\.ubuntu\.com/ubuntu/([0-9]{8}T[0-9]{6}Z)/$`).FindStringSubmatch(ubuntu)
-	debianPin := regexp.MustCompile(`(?m)^Mirror=https://snapshot\.debian\.org/archive/debian/([0-9]{8}T[0-9]{6}Z)/$`).FindStringSubmatch(debian)
+	// The Debian mirror's host is pinned by TestEnclaveImageDefinitionLint. Here each snapshot is an HTTPS
+	// archive path ending in a timestamp, the two on different hosts at the same timestamp.
+	mirror := regexp.MustCompile(`(?m)^Mirror=https://([a-z0-9.-]+)/[a-z/]+/([0-9]{8}T[0-9]{6}Z)/$`)
+	pin, debianPin := mirror.FindStringSubmatch(ubuntu), mirror.FindStringSubmatch(debian)
 	epoch := regexp.MustCompile(`(?m)^Environment=SOURCE_DATE_EPOCH=([0-9]+)$`)
 	ubuntuEpoch, debianEpoch := epoch.FindStringSubmatch(ubuntu), epoch.FindStringSubmatch(debian)
-	if len(pin) != 2 || len(debianPin) != 2 || len(ubuntuEpoch) != 2 || len(debianEpoch) != 2 {
+	if len(pin) != 3 || len(debianPin) != 3 || len(ubuntuEpoch) != 2 || len(debianEpoch) != 2 {
 		t.Fatalf("the Ubuntu snapshot and epoch must be pinned: %q", ubuntu)
 	}
-	if pin[1] != debianPin[1] || ubuntuEpoch[1] != debianEpoch[1] {
-		t.Errorf("the Ubuntu snapshot %s (epoch %s) differs from the Debian one %s (epoch %s)", pin[1], ubuntuEpoch[1], debianPin[1], debianEpoch[1])
+	if pin[1] == debianPin[1] || !strings.HasSuffix(strings.SplitN(pin[0], "/", 5)[3], "ubuntu") {
+		t.Errorf("the Ubuntu snapshot %q is not an Ubuntu archive apart from the Debian one", pin[0])
 	}
-	snapTime, err := time.Parse("20060102T150405Z", pin[1])
+	if pin[2] != debianPin[2] || ubuntuEpoch[1] != debianEpoch[1] {
+		t.Errorf("the Ubuntu snapshot %s (epoch %s) differs from the Debian one %s (epoch %s)", pin[2], ubuntuEpoch[1], debianPin[2], debianEpoch[1])
+	}
+	snapTime, err := time.Parse("20060102T150405Z", pin[2])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +95,7 @@ func TestEnclaveImageCloudUbuntuSnapshotPinned(t *testing.T) {
 
 // The recipe takes the distribution as its optional fourth argument: ubuntu selects the variant's
 // configuration and snapshot, the Debian default runs as before, and anything else is refused before
-// any work.
+// any work. Both images carry the marker /etc/ur/image naming their version and distribution.
 func TestEnclaveImageCloudRecipeSelectsTheDistribution(t *testing.T) {
 	content, err := os.ReadFile("enclave/image/build.sh")
 	if err != nil {
@@ -98,7 +103,8 @@ func TestEnclaveImageCloudRecipeSelectsTheDistribution(t *testing.T) {
 	}
 	script := string(content)
 	for _, field := range []string{
-		`snapshot="$recipe/snapshot.conf"`, `configs="$recipe"`, `case "${4:-debian}" in`,
+		`snapshot="$recipe/snapshot.conf"`, `configs="$recipe"`, `distribution=${4:-debian}`, `case "$distribution" in`,
+		`printf 'ur-enclave %s %s\n' "$version" "$distribution" > "$guest/etc/ur/image"`,
 		`snapshot="$recipe/ubuntu/snapshot.conf"`, `configs="$recipe/ubuntu"`,
 		`SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")`,
 		`cat "$configs/$role/mkosi.conf" "$snapshot" > "$profile/mkosi.conf"`,

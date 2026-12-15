@@ -22,7 +22,8 @@ recipe=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # each role and its snapshot. Every other file is this recipe's own.
 snapshot="$recipe/snapshot.conf"
 configs="$recipe"
-case "${4:-debian}" in
+distribution=${4:-debian}
+case "$distribution" in
     debian) ;;
     ubuntu)
         snapshot="$recipe/ubuntu/snapshot.conf"
@@ -121,6 +122,11 @@ cp "$recipe/verify-built-uki.py" "$work/guest/verify-built-uki.py"
 cp "$recipe/ur-enclave-boot.service" "$work/guest/ur-enclave-boot.service"
 install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
 install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
+# The image's marker, by which ur update names the cloud wizard's planned move as this ur's way to update
+# (DESIGN-SECOND-PASS.md entry 17, CO-105).
+mkdir -p "$guest/etc/ur"
+printf 'ur-enclave %s %s\n' "$version" "$distribution" > "$guest/etc/ur/image"
+chmod 0644 "$guest/etc/ur/image"
 install -D -m 0644 "$recipe/../container/90-ur-enclave-container.conf" "$guest/etc/sysctl.d/90-ur-enclave-container.conf"
 for name in ur-agents.nspawn ur-edit.nspawn; do
     install -D -m 0644 "$recipe/../container/$name" "$guest/etc/systemd/nspawn/$name"
