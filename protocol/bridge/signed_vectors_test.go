@@ -1,6 +1,8 @@
 // testdata/signed/vectors.json: fixed vectors for VerifySigned and VerifyPresenceCountersign on both §16.6 profiles,
 // which FS-124's verification cases consume. TestSignedVectorsAreByteEqual rebuilds the file on the leg it runs on and
-// holds it to the file's bytes, signatures included, since Ed25519 and a nil rand's RFC 6979 ECDSA are deterministic.
+// holds it to the file's bytes, signatures included, since the double key's ML-DSA half signs deterministically here,
+// as Ed25519 and a nil rand's RFC 6979 ECDSA do. Every statement's signer is a double key: the file holds no
+// single-signature form, which no verifier takes (§2.6's Algorithms; owner decision 821).
 // TestSignedVectorsVerify and TestSignedVectorsWalk read the file as any other consumer does, with no key but the
 // public ones it holds. So a change to a layout or a primitive cannot pass by changing signer and verifier together,
 // and §4.7's legs cannot drift apart. signed_legs_test.go runs these on the sidecar_http leg.
@@ -68,8 +70,10 @@ type testDoubleVector struct {
 
 // The SHA-256 of testdata/signed/vectors.json without its double statements: the file sig-key left, as sig-presence
 // (D-MCP-43) then rewrote its presence-key statements, which now sign their KeyRegister's own proof, and added the
-// refusals of those keys' signatures over anything else. Nothing else in it moved.
-const testLegacySignedVectorsSha256 = "221efc517f4961641cbc0c7f1c196ffdef1e2e4fcd7d88fa391750e71bfca2b7"
+// refusals of those keys' signatures over anything else, and as sig-old-out then moved its identity statements and its
+// acts' identity signatures from an Ed25519 key signing alone to the double key (owner decision 821). Nothing else in
+// it moved.
+const testLegacySignedVectorsSha256 = "24a70e1efb63d8c658f9bb982e669051bb39d1e204d2976103ded011252059e9"
 
 // §6.9's signed bytes and their SHA-256.
 type testSignedBytesVector struct {
@@ -139,7 +143,6 @@ type testCountersignRefusal struct {
 
 // The file's key_alg values, which are §16.6's and §7.9's names for them.
 var testVectorKeyAlgs = map[string]SignedKeyAlg{
-	"ed25519":           SignedKeyAlgEd25519,
 	"ecdsa-p256-sha256": SignedKeyAlgEcdsaP256,
 	"webauthn-es256":    SignedKeyAlgWebAuthnEs256,
 	"double":            SignedKeyAlgDouble,
@@ -211,7 +214,7 @@ func testBuildRefusalVectors(t testing.TB, profile *testPresenceProfile) []*test
 		refusal(
 			"no countersignature",
 			"ErrSignedEvidence",
-			testSignEd25519(statement.purpose, statement.signedType, statement.body),
+			testSignIdentity(statement.purpose, statement.signedType, statement.body),
 		),
 		refusal("another key", "ErrSignedSignature", testCountersignedAct(t, statements, otherKeyCheck)[2]),
 		refusal("another act's root", otherBytesRefusal, spoiled(func(signed *Signed) {
@@ -334,10 +337,10 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 		purpose := "authority"
 		signedType := SignedType_SIGNED_SIDECAR_REVOKE
 		otherType := SignedType_SIGNED_KEY_REVOKE
-		ed25519Public := hex.EncodeToString(testEd25519Public())
+		identityPublic := hex.EncodeToString(testIdentityPublic())
 		p256Public := hex.EncodeToString(publicKey)
 
-		ed25519Signed := testSignEd25519(purpose, signedType, testBody)
+		identitySigned := testSignIdentity(purpose, signedType, testBody)
 		// A presence key signs alone only its KeyRegister's own proof (D-MCP-43), so its statements are proofs, and the
 		// same keys' signatures over another statement, a decision among them, are refused whatever their bytes.
 		proofPurpose, proofType := testProofPurpose, testProofType
@@ -356,15 +359,15 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 		webAuthnDecision := testGoodWebAuthnAssertion(t, "approval", decisionType, testBody).
 			sign(t, key, "approval", decisionType, testBody)
 		countersigned := testCountersignedAct(t, testActStatements(3), testEcdsaPresenceCheck(t, key))[0]
-		withAssertion := proto.CloneOf(ed25519Signed)
+		withAssertion := proto.CloneOf(identitySigned)
 		withAssertion.Webauthn = proto.CloneOf(webAuthnSigned.Webauthn)
-		rewritten := proto.CloneOf(ed25519Signed)
+		rewritten := proto.CloneOf(identitySigned)
 		rewritten.Type = uint32(otherType)
 
 		vectors.Statements = []*testStatementVector{
 			{
-				Name: "ed25519", KeyAlg: "ed25519", PublicKey: ed25519Public, Purpose: purpose,
-				ExpectedType: uint32(signedType), Signed: testHexSigned(t, ed25519Signed),
+				Name: "double", KeyAlg: "double", PublicKey: identityPublic, Purpose: purpose,
+				ExpectedType: uint32(signedType), Signed: testHexSigned(t, identitySigned),
 			},
 			{
 				Name: "ecdsa-p256-sha256 over its KeyRegister's own proof", KeyAlg: "ecdsa-p256-sha256",
@@ -386,39 +389,39 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 				Signed: testHexSigned(t, signedFrom(testDebugBuildOrigin())), Refusal: "ErrSignedEvidence",
 			},
 			{
-				Name: "ed25519 with a countersignature, which this check does not read", KeyAlg: "ed25519",
-				PublicKey: ed25519Public, Purpose: testActStatements(1)[0].purpose,
+				Name: "double with a countersignature, which this check does not read", KeyAlg: "double",
+				PublicKey: identityPublic, Purpose: testActStatements(1)[0].purpose,
 				ExpectedType: uint32(testActStatements(1)[0].signedType), Signed: testHexSigned(t, countersigned),
 			},
 			{
-				Name: "another type expected", KeyAlg: "ed25519", PublicKey: ed25519Public, Purpose: purpose,
-				ExpectedType: uint32(otherType), Signed: testHexSigned(t, ed25519Signed),
+				Name: "another type expected", KeyAlg: "double", PublicKey: identityPublic, Purpose: purpose,
+				ExpectedType: uint32(otherType), Signed: testHexSigned(t, identitySigned),
 				Refusal: "ErrSignedTypeMismatch",
 			},
 			{
-				Name: "type rewritten to the one expected", KeyAlg: "ed25519", PublicKey: ed25519Public, Purpose: purpose,
+				Name: "type rewritten to the one expected", KeyAlg: "double", PublicKey: identityPublic, Purpose: purpose,
 				ExpectedType: uint32(otherType), Signed: testHexSigned(t, rewritten), Refusal: "ErrSignedSignature",
 			},
 			{
-				Name: "type 0 expected", KeyAlg: "ed25519", PublicKey: ed25519Public, Purpose: purpose,
-				ExpectedType: 0, Signed: testHexSigned(t, ed25519Signed), Refusal: "ErrSignedTypeUnknown",
+				Name: "type 0 expected", KeyAlg: "double", PublicKey: identityPublic, Purpose: purpose,
+				ExpectedType: 0, Signed: testHexSigned(t, identitySigned), Refusal: "ErrSignedTypeUnknown",
 			},
 			{
-				Name: "an unregistered type expected", KeyAlg: "ed25519", PublicKey: ed25519Public, Purpose: purpose,
-				ExpectedType: 0x12FF, Signed: testHexSigned(t, ed25519Signed), Refusal: "ErrSignedTypeUnknown",
+				Name: "an unregistered type expected", KeyAlg: "double", PublicKey: identityPublic, Purpose: purpose,
+				ExpectedType: 0x12FF, Signed: testHexSigned(t, identitySigned), Refusal: "ErrSignedTypeUnknown",
 			},
 			{
-				Name: "the countersigned bytes' purpose", KeyAlg: "ed25519", PublicKey: ed25519Public,
-				Purpose: "presence-act", ExpectedType: uint32(signedType), Signed: testHexSigned(t, ed25519Signed),
+				Name: "the countersigned bytes' purpose", KeyAlg: "double", PublicKey: identityPublic,
+				Purpose: "presence-act", ExpectedType: uint32(signedType), Signed: testHexSigned(t, identitySigned),
 				Refusal: "ErrSignedPurpose",
 			},
 			{
-				Name: "another purpose", KeyAlg: "ed25519", PublicKey: ed25519Public, Purpose: "bridge",
-				ExpectedType: uint32(signedType), Signed: testHexSigned(t, ed25519Signed), Refusal: "ErrSignedSignature",
+				Name: "another purpose", KeyAlg: "double", PublicKey: identityPublic, Purpose: "bridge",
+				ExpectedType: uint32(signedType), Signed: testHexSigned(t, identitySigned), Refusal: "ErrSignedSignature",
 			},
 			{
-				Name: "an assertion with no key_id beside an identity key's signature", KeyAlg: "ed25519",
-				PublicKey: ed25519Public, Purpose: purpose, ExpectedType: uint32(signedType),
+				Name: "an assertion with no key_id beside an identity key's signature", KeyAlg: "double",
+				PublicKey: identityPublic, Purpose: purpose, ExpectedType: uint32(signedType),
 				Signed: testHexSigned(t, withAssertion), Refusal: "ErrSignedEvidence",
 			},
 			{
@@ -489,7 +492,7 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 					Name:               fmt.Sprintf("%d statements, %s", size, profile.name),
 					KeyAlg:             profile.name,
 					PublicKey:          hex.EncodeToString(profile.publicKey),
-					IdentityPublicKey:  hex.EncodeToString(testEd25519Public()),
+					IdentityPublicKey:  hex.EncodeToString(testIdentityPublic()),
 					SignerId:           hex.EncodeToString(testSignerId),
 					KeyId:              hex.EncodeToString(testPresenceKeyId),
 					Size:               uint32(size),
@@ -620,7 +623,7 @@ func TestSignedVectorsVerify(t *testing.T) {
 				signed,
 				statement.Purpose,
 				SignedType(statement.Type),
-				SignedKeyAlgEd25519,
+				SignedKeyAlgDouble,
 				testFromHex(t, vector.IdentityPublicKey),
 			)
 			if err != nil {
@@ -804,8 +807,8 @@ func testBuildDoubleVectors(t testing.TB) []*testDoubleVector {
 }
 
 // The legacy path stays byte-identical: the file without its double statements is the file as it was before them, as
-// sig-presence deliberately rewrote it (testLegacySignedVectorsSha256), so no other Ed25519, ECDSA or WebAuthn vector,
-// signatures included, moved.
+// sig-presence and sig-old-out deliberately rewrote it (testLegacySignedVectorsSha256), so no other ECDSA or WebAuthn
+// vector, signatures included, moved.
 func TestSignedVectorsLegacyUnchanged(t *testing.T) {
 	vectors := testReadSignedVectors(t)
 	vectors.Double = nil
