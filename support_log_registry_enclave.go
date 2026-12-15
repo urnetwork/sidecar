@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionEnclave = 2
+const supportLogRegistryVersionEnclave = 3
 
 // The enclave component.
 const SupportLogComponentEnclave SupportLogComponent = 32
@@ -16,6 +16,12 @@ const (
 	SupportLogCodeEnclaveEvidenceRefused SupportLogCode = 32201
 	// enclave.evidence_unattested, info: no fields
 	SupportLogCodeEnclaveEvidenceUnattested SupportLogCode = 32202
+	// enclave.daemon_serving, info: no fields
+	SupportLogCodeEnclaveDaemonServing SupportLogCode = 32203
+	// enclave.daemon_failed, failed: no fields
+	SupportLogCodeEnclaveDaemonFailed SupportLogCode = 32204
+	// enclave.daemon_revoked, info: no fields
+	SupportLogCodeEnclaveDaemonRevoked SupportLogCode = 32205
 )
 
 // The registry's enum enclave_verify_check.
@@ -52,5 +58,8 @@ var supportLogRegistryPartEnclave = supportLogRegistryPart{
 		SupportLogCodeEnclaveEvidenceVerified:   {component: SupportLogComponentEnclave, name: "evidence_verified", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeEnclaveEvidenceRefused:    {component: SupportLogComponentEnclave, name: "evidence_refused", severity: SupportLogSeverityFailed, fields: []SupportLogFieldNumber{supportLogFieldNumberEnclaveVerifyCheck}},
 		SupportLogCodeEnclaveEvidenceUnattested: {component: SupportLogComponentEnclave, name: "evidence_unattested", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeEnclaveDaemonServing:      {component: SupportLogComponentEnclave, name: "daemon_serving", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeEnclaveDaemonFailed:       {component: SupportLogComponentEnclave, name: "daemon_failed", severity: SupportLogSeverityFailed, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeEnclaveDaemonRevoked:      {component: SupportLogComponentEnclave, name: "daemon_revoked", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
 	},
 }
