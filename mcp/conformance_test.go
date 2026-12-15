@@ -333,10 +333,11 @@ func TestHookConformanceSessionReplay(t *testing.T) {
 		}
 		// the asking event, as harness_ok's event half keeps it; a harness §16.6 names no evidence event of keeps none
 		// (QD-1590)
-		_, evidenced := harnessEvidenceEvents[manifest.Harness]
+		evidenceEvent := harnessEvidenceEventName(manifest.Harness)
+		evidenced := evidenceEvent != ""
 		var asking *conformanceEvent
 		for _, want := range version.expected {
-			if evidenced && (want.Kind == string(HookEventPermissionRequest) || want.HarnessEvent == harnessEvidenceEvents[manifest.Harness]) {
+			if evidenced && (want.Kind == string(HookEventPermissionRequest) || want.HarnessEvent == evidenceEvent) {
 				asking = want
 				break
 			}
@@ -405,7 +406,7 @@ func conformanceAsking(harness *sidecartest.FakeHarness, kind string, sessionId 
 	for name, value := range extra {
 		fields[name] = value
 	}
-	return harness.Payload(sessionId, harnessEvidenceEvents[kind], fields)
+	return harness.Payload(sessionId, harnessEvidenceEventName(kind), fields)
 }
 
 // The asking events the store keeps for a run.
