@@ -5502,7 +5502,7 @@ type AgentSignedBody struct {
 	AgentId       []byte                 `protobuf:"bytes,2,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
 	KeyId         []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
 	Signature     []byte                 `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
-	AgentCert     []byte                 `protobuf:"bytes,5,opt,name=agent_cert,json=agentCert,proto3" json:"agent_cert,omitempty"` // QD-159: the Signed AgentCert the subkey's signature checks under, by
+	AgentCert     []byte                 `protobuf:"bytes,5,opt,name=agent_cert,json=agentCert,proto3" json:"agent_cert,omitempty"` // QD-159: the AgentCert the subkey's signature checks under, with no
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

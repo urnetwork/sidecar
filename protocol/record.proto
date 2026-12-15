@@ -631,8 +631,9 @@ message InventoryAgent {
 }
 message AgentSignedBody {                   // the sealed plaintext of RecordEntry.versions 2 and 3 (M6; section 5.3)
   bytes body = 1; bytes agent_id = 2; bytes key_id = 3; bytes signature = 4;
-  bytes agent_cert = 5;                     // QD-159: the Signed AgentCert the subkey's signature checks under, by
-                                            // the writing sidecar's identity key; absent, the agent reads agent_asserted
+  bytes agent_cert = 5;                     // QD-159: the AgentCert the subkey's signature checks under, with no
+                                            // signature of its own, covered by the header's double signature (owner
+                                            // decision 821); absent, the agent reads agent_asserted
 }
 message Opening {                           // an entry with what opens it
   bytes header = 1;                         // RecordEntry.header, the whole Signed, as stored

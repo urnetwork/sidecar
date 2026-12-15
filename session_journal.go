@@ -887,8 +887,7 @@ func (self *SidecarRecord) pendingSessionWorkNode(header *StoredRecordHeader, en
 	defer clear(body)
 	if recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil {
 		body, _, err = recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-			header: header, sealed: body, version: entry.Version, identityPublicKey: self.writer.identityPublicKey,
-			settings: self.reader.agentSubkeys,
+			header: header, sealed: body, version: entry.Version, settings: self.reader.agentSubkeys,
 		})
 		if err != nil {
 			return nil, err

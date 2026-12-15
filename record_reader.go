@@ -267,9 +267,9 @@ type recordAgentBodyOpenArgs struct {
 	read      *SidecarRecordSettings
 	// RecordEntry.version, 2 or 3, which says what the subkey signed and under which tag (D-RECORD-17)
 	version uint32
-	// the writer's identity key as the reader's state admits it
-	identityPublicKey []byte
-	settings          *SidecarAgentSubkeySettings
+	// the header is verified before it comes here: its double signature is what vouches for the AgentCert in the
+	// body (owner decision 821), so no key is needed
+	settings *SidecarAgentSubkeySettings
 }
 
 // Opens an agent-signed entry's AgentSignedBody, at version 2 or 3: the kind's body as stored and what its agent
@@ -966,8 +966,7 @@ func (self *RecordReader) openBody(logId Id, writerId Id, entry *RecordReadEntry
 		// the agent's subkey signed inside the body, as its version says: the kind's message is the
 		// AgentSignedBody's body
 		opened, openErr := recordAgentBodyStreamOpener(&recordAgentBodyOpenArgs{
-			header: entry.Header, committed: committed, version: version, identityPublicKey: self.authNow().IdentityKey(writerId),
-			settings: self.agentSubkeys, read: self.settings,
+			header: entry.Header, committed: committed, version: version, settings: self.agentSubkeys, read: self.settings,
 		})
 		if openErr != nil && !errors.Is(openErr, ErrRecordBodyInvalid) {
 			clear(salt)
