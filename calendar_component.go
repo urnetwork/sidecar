@@ -458,13 +458,14 @@ func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*
 	if entry == nil {
 		return nil, CalendarCodeDestinationChanged, nil
 	}
-	target, err := CalendarLinkTarget(entry.Link, nil)
-	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
 	transport, err := self.transport()
 	if err != nil {
 		return nil, "", err
+	}
+	// an OAuth form's target binds its connection's issuer and subject, read from the member's record
+	target, err := calendarLinkTargetOf(ctx, transport, entry.Link)
+	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
+		return nil, CalendarCodeDestinationChanged, nil
 	}
 	call, err := calendarToolOpen(ctx, links, transport, entry)
 	if err != nil {

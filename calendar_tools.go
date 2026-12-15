@@ -252,8 +252,11 @@ type calendarToolCall struct {
 	client CalendarClient
 	// an OAuth form's: ends its connection's session and clears its token
 	release func()
-	// an OAuth form's: its connection's definition, whose model rule a read is held to
+	// an OAuth form's: its connection's definition, whose model rule a read is held to; the connection's issuer and
+	// subject, which the link's target binds; and the API host it reaches, which an action names as its host
 	definition *ServiceDefinition
+	account    *CalendarConnectionAccount
+	host       string
 }
 
 // Ends the call's path and clears the link's secret, or the connection's token.
@@ -278,11 +281,12 @@ func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *C
 	}
 	call := &calendarToolCall{entry: entry, opened: opened}
 	if opened.Link != nil && opened.Link.Form.Oauth() {
-		call.client, call.release, call.definition, err = transport.openOauth(ctx, opened)
+		oauth, err := transport.openOauth(ctx, opened)
 		if err != nil {
 			call.close()
 			return nil, err
 		}
+		call.client, call.release, call.definition, call.account, call.host = oauth.client, oauth.release, oauth.definition, oauth.account, oauth.host
 		return call, nil
 	}
 	call.http, err = transport.Open(ctx, opened)

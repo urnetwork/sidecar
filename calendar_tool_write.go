@@ -826,13 +826,15 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	secrets, _ := self.secrets()
 	stored, err := CalendarWriteAction(&CalendarWriteActionArgs{
-		Link:     call.entry.Link,
-		RepoId:   call.entry.RepoId,
-		Calendar: calendarName,
-		Audience: audience,
-		Events:   actionEvents,
-		Secrets:  secrets,
-		Safety:   self.safety,
+		Link:       call.entry.Link,
+		RepoId:     call.entry.RepoId,
+		Connection: call.account,
+		Host:       call.host,
+		Calendar:   calendarName,
+		Audience:   audience,
+		Events:     actionEvents,
+		Secrets:    secrets,
+		Safety:     self.safety,
 	})
 	if err != nil {
 		return nil, err

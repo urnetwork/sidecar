@@ -125,7 +125,8 @@ var calendarApproveOperations = map[uint32]string{
 type ApprovalCalendarLink struct {
 	// CalendarLinkTarget over the device's own copy, 32 bytes.
 	Target []byte
-	// The account the link writes as, as the device's copy names it: caldav's principal URL.
+	// The account the link writes as, as the device's copy names it: caldav's principal URL; an OAuth form's
+	// connection's account name.
 	Account string
 }
 

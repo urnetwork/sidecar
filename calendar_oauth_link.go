@@ -60,6 +60,9 @@ type CalendarOauthConnections interface {
 	// The member's active connection of form's service carrying the calendar feature that label names, or with label
 	// empty the only one: ErrCalendarLinkNoConnection where none, or more than one, does.
 	Find(ctx context.Context, form CalendarLinkForm, label string) (*CalendarOauthConnection, error)
+	// The issuer and subject of the connection repoId names, which a link's target binds (§23.6), and its account's
+	// name, as the member's record holds them; no token is read.
+	Account(ctx context.Context, repoId Id) (*CalendarConnectionAccount, string, error)
 }
 
 // A connection a link may name.
@@ -80,7 +83,9 @@ type CalendarOauthCall struct {
 	Host string
 	// The connection's definition as the token was minted under, whose model rule a read is held to.
 	Definition *ServiceDefinition
-	close      func()
+	// The connection's issuer and subject, which a link's target binds.
+	Account *CalendarConnectionAccount
+	close   func()
 }
 
 // Ends the call's session and clears its token.
@@ -146,6 +151,27 @@ func (self *calendarClientConnections) Find(ctx context.Context, form CalendarLi
 }
 
 // See CalendarOauthConnections.
+func (self *calendarClientConnections) Account(ctx context.Context, repoId Id) (*CalendarConnectionAccount, string, error) {
+	store, err := self.store()
+	if err != nil {
+		return nil, "", calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	entry, err := store.Read(ctx, repoId)
+	if err != nil {
+		return nil, "", calendarOauthRefusal(err)
+	}
+	connection := entry.Connection
+	if connection == nil || connection.Issuer == nil || connection.Issuer.Iss == "" || connection.Subject == "" {
+		return nil, "", calendarRefusal(CalendarCodeLinkRejected, errCalendarOauthFeature)
+	}
+	name := ""
+	if connection.Account != nil {
+		name = connection.Account.Name
+	}
+	return &CalendarConnectionAccount{Issuer: connection.Issuer.Iss, Subject: connection.Subject}, name, nil
+}
+
+// See CalendarOauthConnections.
 func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarLink) (*CalendarOauthCall, error) {
 	if link == nil || !link.Form.Oauth() || link.Connection == nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, nil)
@@ -174,7 +200,11 @@ func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarL
 		return nil, calendarOauthRefusal(err)
 	}
 	doer := &calendarConnectionDoer{client: client, session: session, access: access}
-	return &CalendarOauthCall{Doer: doer, Host: host, Definition: access.Definition, close: func() {
+	account := &CalendarConnectionAccount{Subject: access.Connection.Subject}
+	if access.Connection.Issuer != nil {
+		account.Issuer = access.Connection.Issuer.Iss
+	}
+	return &CalendarOauthCall{Doer: doer, Host: host, Definition: access.Definition, Account: account, close: func() {
 		session.Close()
 		doer.clear()
 	}}, nil
@@ -236,23 +266,32 @@ func (self *calendarConnectionDoer) Do(request *http.Request) (*http.Response, e
 	return nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarHttpRefused)
 }
 
-// An OAuth form's client for opened, through connections (see the file header): the client, the call's close and the
-// connection's definition, whose model rule a read is held to (calendarToolMarked).
-func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLinkOpened) (CalendarClient, func(), *ServiceDefinition, error) {
+// An OAuth form's call opened through its connection: its client, its close, the connection's definition whose model
+// rule a read is held to (calendarToolMarked), the issuer and subject a target binds, and the API host it reaches.
+type calendarOauthOpened struct {
+	client     CalendarClient
+	release    func()
+	definition *ServiceDefinition
+	account    *CalendarConnectionAccount
+	host       string
+}
+
+// opened's OAuth form through connections (see the file header).
+func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLinkOpened) (*calendarOauthOpened, error) {
 	if self.connections == nil {
-		return nil, nil, nil, calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
+		return nil, calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
 	}
 	connections, err := self.connections()
 	if err != nil {
-		return nil, nil, nil, calendarRefusal(CalendarCodeUnreachable, err)
+		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
 	call, err := connections.Open(ctx, opened.Link)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	if call.Definition == nil {
+	if call.Definition == nil || call.Account == nil {
 		call.Close()
-		return nil, nil, nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarOauthFeature)
+		return nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarOauthFeature)
 	}
 	var client CalendarClient
 	switch opened.Link.Form {
@@ -267,9 +306,38 @@ func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLi
 	}
 	if err != nil {
 		call.Close()
-		return nil, nil, nil, err
+		return nil, err
 	}
-	return client, call.Close, call.Definition, nil
+	return &calendarOauthOpened{client: client, release: call.Close, definition: call.Definition, account: call.Account, host: call.Host}, nil
+}
+
+// The issuer and subject of an OAuth link's connection, which its target binds, and the account's name; no token is
+// read (CalendarOauthConnections.Account).
+func (self *CalendarTransport) oauthAccount(ctx context.Context, link *CalendarLink) (*CalendarConnectionAccount, string, error) {
+	if self.connections == nil {
+		return nil, "", calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
+	}
+	if link == nil || link.Connection == nil {
+		return nil, "", calendarRefusal(CalendarCodeNoLink, nil)
+	}
+	connections, err := self.connections()
+	if err != nil {
+		return nil, "", calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	return connections.Account(ctx, *link.Connection)
+}
+
+// A link's target (CalendarLinkTarget): an OAuth form's with its connection's issuer and subject, read through
+// transport; every other form's on its own.
+func calendarLinkTargetOf(ctx context.Context, transport *CalendarTransport, link *CalendarLink) ([]byte, error) {
+	if link == nil || !link.Form.Oauth() {
+		return CalendarLinkTarget(link, nil)
+	}
+	account, _, err := transport.oauthAccount(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	return CalendarLinkTarget(link, account)
 }
 
 // The calendars of the account a connection names, listed through it for a link's save; refused as an open is.

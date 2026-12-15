@@ -88,6 +88,10 @@ type CalendarWriteActionArgs struct {
 	Calendar string
 	Audience *CalendarAudience
 	Events   []*CalendarActionEvent
+	// google, microsoft: the connection's issuer and subject, which the target binds (CalendarLinkTarget), and the
+	// API host its calls reach, field 51's host for a link that keeps no URL; nil and empty for caldav.
+	Connection *CalendarConnectionAccount
+	Host       string
 	// The daemon's credentials, for field 70's secret rule; nil holds the rule.
 	Secrets SafetySecretMatcher
 	// Nil reads the defaults.
@@ -267,11 +271,15 @@ func CalendarWriteAction(args *CalendarWriteActionArgs) (*StoredCanonicalAction,
 	if args == nil || args.Link == nil || len(args.Events) == 0 {
 		return nil, fmt.Errorf("%w: a calendar write without its link or events", ErrCanonicalActionInvalid)
 	}
-	target, err := CalendarLinkTarget(args.Link, nil)
+	target, err := CalendarLinkTarget(args.Link, args.Connection)
 	if err != nil {
 		return nil, err
 	}
-	host, err := idna.Lookup.ToASCII(strings.ToLower(args.Link.Host()))
+	linkHost := args.Link.Host()
+	if args.Link.Form.Oauth() {
+		linkHost = args.Host
+	}
+	host, err := idna.Lookup.ToASCII(strings.ToLower(linkHost))
 	if err != nil || host == "" {
 		return nil, fmt.Errorf("%w: a calendar link's host that is no domain", ErrCanonicalActionInvalid)
 	}
