@@ -32,9 +32,9 @@ func TestSkillReadReturnsReleaseBodies(t *testing.T) {
 			set  []*SidecarSkill
 			path string
 		}{
-			{SkillName, defaultSet, "testdata/skill/sidecar." + string(profile) + ".md"},
-			{SkillGitName, all, "testdata/skill/sidecar-git.md"},
-			{SupportSkillName, all, "skill/sidecar-support/SKILL.md"},
+			{name: SkillName, set: defaultSet, path: "testdata/skill/sidecar." + string(profile) + ".md"},
+			{name: SkillGitName, set: all, path: "testdata/skill/sidecar-git.md"},
+			{name: SupportSkillName, set: all, path: "skill/sidecar-support/SKILL.md"},
 		} {
 			body, err := SkillRead(skill.set, skill.name, profile)
 			if err != nil {
