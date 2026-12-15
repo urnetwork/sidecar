@@ -322,7 +322,7 @@ func signNetworkDisclosureAs(identity *SidecarIdentity, check func() error, purp
 		return nil, err
 	}
 	if !bytes.Equal(signed.GetSignerId(), identity.SidecarId.Bytes()) ||
-		bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey) != nil {
+		bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey) != nil {
 		return nil, fmt.Errorf("%w: the signing device changed", ErrNetworkDisclosureRefused)
 	}
 	if err := check(); err != nil {
