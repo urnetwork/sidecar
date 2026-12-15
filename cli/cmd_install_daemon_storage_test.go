@@ -31,6 +31,10 @@ func (self *testStoreUrDaemonTarget) networkStatuses() []urNetworkStatus {
 	return self.networks
 }
 
+func (self *testStoreUrDaemonTarget) localListeners() []sidecar.DaemonLocalListenerStatus {
+	return nil
+}
+
 // A daemon serving ur's methods over target and the scripted storage methods.
 func startTestStoreUrDaemon(t *testing.T, target *testStoreUrDaemonTarget, migrations *testUrMigrations) *testUrDaemon {
 	t.Helper()
@@ -159,6 +163,10 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		}
 		migrations := &testUrMigrations{status: c.status}
 		daemon := startTestStoreUrDaemon(t, target, migrations)
+		// logout is network-scoped: the daemon hosts the network the purge signs out of (CORE-M3-05)
+		if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
 		cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
 		state := filepath.Join(t.TempDir(), "state")
 		if err := os.MkdirAll(state, 0o700); err != nil {
