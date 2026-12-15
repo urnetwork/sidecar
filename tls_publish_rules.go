@@ -12,7 +12,8 @@
 //	routes   SetTlsRoutes makes an endpoint's route table the routes given, and SetTlsInvites its invite list the
 //	         invites given, through the tls block's in-place edit and its save (acl_tls_block_edit.go,
 //	         acl_tls_block_save.go): the person's confirmed act alone, refused from MCP, a hook and an unconfirmed call
-//	         before anything is read (D-CORE-13)
+//	         before anything is read (D-CORE-13); and in the network the call names alone, whose names the person saw:
+//	         a Sidecar enrolled in another network or none by the save saves nothing (ErrTlsSignInWrongNetwork)
 //	publish  PublishTlsSignIn writes the routes and invites a publish names first, on the same confirmation, then
 //	         publishes, the grant's open_routes read from the routes given, or from the endpoint's table where the call
 //	         names none, and false under an audience that signs no visitor in
@@ -53,6 +54,10 @@ const (
 // Routes or invites that are none the tls block could hold, or that mean nothing for the publish they ride: refused
 // before anything is read or filed. The text names no route, invite or name (I-13).
 var ErrTlsSignInRulesInvalid = errors.New("tls sign-in rules refused")
+
+// The call named a network this Sidecar does not act on, or no longer acted on by the save: nothing was saved. The text
+// names no network.
+var ErrTlsSignInWrongNetwork = errors.New("tls sign-in: this device acts on another network")
 
 // One route of an endpoint's table as a person sets it and the state answers it.
 type TlsSignInRoute struct {
@@ -467,13 +472,21 @@ func tlsPublishSignIn(ctx context.Context, backend tlsSignInBackend, publish fun
 // The Sidecar's parts as the sign-in operations run on them.
 type sidecarTlsSignInBackend struct {
 	sidecar *Sidecar
+	// The network the rules are saved in and the grants read from, which the Sidecar must act on then
+	// (ErrTlsSignInWrongNetwork otherwise); nil for whichever it acts on, as on the daemon, whose call resolved the
+	// Sidecar hosting its network.
+	networkId *Id
 }
 
-// See tlsSignInBackend: the newest verified state's rules.
+// See tlsSignInBackend: the newest verified state's rules, refused where that state is another network's than the one
+// named.
 func (self *sidecarTlsSignInBackend) publishedNames(now time.Time) ([]*AclPublishedName, error) {
 	state, err := self.sidecar.configState()
 	if err != nil {
 		return nil, err
+	}
+	if self.networkId != nil && state.NetworkId() != *self.networkId {
+		return nil, ErrTlsSignInWrongNetwork
 	}
 	acl, err := state.Acl()
 	if err != nil {
@@ -510,9 +523,9 @@ func (self *sidecarTlsSignInBackend) mayEditRules() bool {
 	return CheckConfigHeadWriter(state, writer.args.SidecarId) == nil
 }
 
-// See tlsSignInBackend.
+// See tlsSignInBackend: Sidecar.SaveTlsBlock's save, in the network named alone where one is.
 func (self *sidecarTlsSignInBackend) saveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error) {
-	return self.sidecar.SaveTlsBlock(ctx, edit, origin)
+	return self.sidecar.saveTlsBlockIn(ctx, self.networkId, edit, origin)
 }
 
 // See tlsSignInBackend.
@@ -526,16 +539,18 @@ func (self *Sidecar) TlsSignInState() (*TlsSignInState, error) {
 	return tlsSignInStateOf(&sidecarTlsSignInBackend{sidecar: self})
 }
 
-// Sets the route table of name, a tls/<port>/<host> name, to routes, on this device's config writer, as the person's
-// confirmed act alone (D-CORE-13): ErrSidecarActMode for any other origin, before anything is read. A device that is
+// Sets the route table of name, a tls/<port>/<host> name, to routes in networkId, the network whose names the person
+// saw, on this device's config writer, as the person's confirmed act alone (D-CORE-13): ErrSidecarActMode for any other
+// origin, before anything is read; ErrTlsSignInWrongNetwork, with nothing saved, where this Sidecar acts on another
+// network or none before the save, which then goes through networkId's own writer (saveTlsBlockIn). A device that is
 // no config writer answers not_config_writer.
-func (self *Sidecar) SetTlsRoutes(ctx context.Context, name string, routes []TlsSignInRoute, origin SidecarActOrigin) (*TlsSignInRulesResult, error) {
-	return tlsSetSignInRoutes(ctx, &sidecarTlsSignInBackend{sidecar: self}, name, routes, origin)
+func (self *Sidecar) SetTlsRoutes(ctx context.Context, networkId Id, name string, routes []TlsSignInRoute, origin SidecarActOrigin) (*TlsSignInRulesResult, error) {
+	return tlsSetSignInRoutes(ctx, &sidecarTlsSignInBackend{sidecar: self, networkId: &networkId}, name, routes, origin)
 }
 
-// Sets the invite list of name, a tls/<port>/<host> name, to invites, as SetTlsRoutes sets its table.
-func (self *Sidecar) SetTlsInvites(ctx context.Context, name string, invites []string, origin SidecarActOrigin) (*TlsSignInRulesResult, error) {
-	return tlsSetSignInInvites(ctx, &sidecarTlsSignInBackend{sidecar: self}, name, invites, origin)
+// Sets the invite list of name, a tls/<port>/<host> name, to invites in networkId, as SetTlsRoutes sets its table.
+func (self *Sidecar) SetTlsInvites(ctx context.Context, networkId Id, name string, invites []string, origin SidecarActOrigin) (*TlsSignInRulesResult, error) {
+	return tlsSetSignInInvites(ctx, &sidecarTlsSignInBackend{sidecar: self, networkId: &networkId}, name, invites, origin)
 }
 
 // Publishes as PublishTls does, writing the routes and invites the settings name first, on the person's confirmation
