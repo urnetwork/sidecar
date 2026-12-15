@@ -46,6 +46,13 @@ type InferCall struct {
 	// holds each instance it picks to: an A2 floor admits only instances the policy's custody registry vouches for.
 	// Empty for a local call.
 	Floor ComputeLabel
+	// The router consumes this check before an ordinary remote call reaches its path or Check returns.
+	recheckRemoteAdmission *inferRemoteAdmission
+}
+
+// A pending remote admission check. Its pointer keeps InferCall comparable.
+type inferRemoteAdmission struct {
+	check func(context.Context) *InferError
 }
 
 // A remote path: §6.6's TEE path or direct path.

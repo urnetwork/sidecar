@@ -7,6 +7,7 @@
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
 //	providers                `*` alone, or remote inference providers' slugs, never model names
+//	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
 //	                         UTC day or month or both, each a positive decimal in USD read exactly into nano-USD, more
@@ -151,6 +152,16 @@ var aclComputeAssurances = map[string]protocol.ComputeAssurance{
 	"A2":   protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2,
 }
 
+// Which model egress choices the network's compute block allows (§30.8).
+type AclComputeModelEgress string
+
+const (
+	AclComputeModelEgressAny    AclComputeModelEgress = "any"
+	AclComputeModelEgressExits  AclComputeModelEgress = "exits"
+	AclComputeModelEgressAuto   AclComputeModelEgress = "auto"
+	AclComputeModelEgressDevice AclComputeModelEgress = "device"
+)
+
 // An egress a tool's traffic leaves by (§22, §23.7, §25.8).
 type AclComputeEgress string
 
@@ -192,6 +203,8 @@ type AclComputeBlock struct {
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
 	Providers []string
+	// Empty where left out: any.
+	ModelEgress AclComputeModelEgress
 	// 0 where left out: AP.
 	EnclaveAssuranceFloor protocol.ComputeAssurance
 	Budgets               []AclComputeBudget
@@ -321,6 +334,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSlug)
 				return err
 			}
+		case "egress":
+			return func() (err error) {
+				block.ModelEgress, err = aclPolicyRead(self, readAclComputeModelEgress)
+				return err
+			}
 		case "enclave_assurance_floor":
 			return func() (err error) {
 				block.EnclaveAssuranceFloor, err = self.readComputeAssurance(true)
@@ -390,6 +408,17 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		return nil, err
 	}
 	return block, nil
+}
+
+// Accepts the four model egress policy modes.
+func readAclComputeModelEgress(text string) (AclComputeModelEgress, error) {
+	mode := AclComputeModelEgress(text)
+	switch mode {
+	case AclComputeModelEgressAny, AclComputeModelEgressExits, AclComputeModelEgressAuto, AclComputeModelEgressDevice:
+		return mode, nil
+	default:
+		return "", aclPolicyRefusal("an unknown model egress policy")
+	}
 }
 
 // A floor by name: none, AP, A1 or A2, the enclaves' AP or above, since a network only raises theirs (Q-PROV-2).
