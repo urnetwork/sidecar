@@ -4,12 +4,30 @@
 
 package sidecar
 
-const supportLogRegistryVersionPrograms = 2
+const supportLogRegistryVersionPrograms = 4
 
 // The programs component.
 const SupportLogComponentPrograms SupportLogComponent = 31
 
 const (
+	// programs.standing_pending, info: request
+	SupportLogCodeProgramsStandingPending SupportLogCode = 31000
+	// programs.standing_schedule_written, info: request, entry
+	SupportLogCodeProgramsStandingScheduleWritten SupportLogCode = 31001
+	// programs.standing_schedule_found, info: request, entry
+	SupportLogCodeProgramsStandingScheduleFound SupportLogCode = 31002
+	// programs.standing_effect_held, degraded: request
+	SupportLogCodeProgramsStandingEffectHeld SupportLogCode = 31003
+	// programs.standing_start_changed, degraded: request
+	SupportLogCodeProgramsStandingStartChanged SupportLogCode = 31004
+	// programs.standing_start_unproved, degraded: request
+	SupportLogCodeProgramsStandingStartUnproved SupportLogCode = 31005
+	// programs.standing_start_not_covered, degraded: request
+	SupportLogCodeProgramsStandingStartNotCovered SupportLogCode = 31006
+	// programs.standing_lookup_uncertain, degraded: request
+	SupportLogCodeProgramsStandingLookupUncertain SupportLogCode = 31007
+	// programs.standing_read_failed, degraded: request
+	SupportLogCodeProgramsStandingReadFailed SupportLogCode = 31008
 	// programs.prompt_recorded, info: run
 	SupportLogCodeProgramsPromptRecorded SupportLogCode = 31100
 	// programs.prompt_unrecorded, degraded: run
@@ -18,7 +36,16 @@ const (
 
 var supportLogRegistryPartPrograms = supportLogRegistryPart{
 	codes: map[SupportLogCode]*supportLogCodeRow{
-		SupportLogCodeProgramsPromptRecorded:   {component: SupportLogComponentPrograms, name: "prompt_recorded", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
-		SupportLogCodeProgramsPromptUnrecorded: {component: SupportLogComponentPrograms, name: "prompt_unrecorded", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
+		SupportLogCodeProgramsStandingPending:         {component: SupportLogComponentPrograms, name: "standing_pending", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingScheduleWritten: {component: SupportLogComponentPrograms, name: "standing_schedule_written", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest, supportLogFieldNumberEntry}},
+		SupportLogCodeProgramsStandingScheduleFound:   {component: SupportLogComponentPrograms, name: "standing_schedule_found", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest, supportLogFieldNumberEntry}},
+		SupportLogCodeProgramsStandingEffectHeld:      {component: SupportLogComponentPrograms, name: "standing_effect_held", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingStartChanged:    {component: SupportLogComponentPrograms, name: "standing_start_changed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingStartUnproved:   {component: SupportLogComponentPrograms, name: "standing_start_unproved", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingStartNotCovered: {component: SupportLogComponentPrograms, name: "standing_start_not_covered", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingLookupUncertain: {component: SupportLogComponentPrograms, name: "standing_lookup_uncertain", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingReadFailed:      {component: SupportLogComponentPrograms, name: "standing_read_failed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsPromptRecorded:          {component: SupportLogComponentPrograms, name: "prompt_recorded", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
+		SupportLogCodeProgramsPromptUnrecorded:        {component: SupportLogComponentPrograms, name: "prompt_unrecorded", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
 	},
 }

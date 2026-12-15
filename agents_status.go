@@ -1127,7 +1127,13 @@ func (self *agentsTurnHook) TurnStart(agent HarnessAgent) {
 // after SummaryReminderCount unanswered a mechanical one is written for it.
 func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	clock := self.summaryClock(agent)
-	outcome := clock.TurnEnd(agentsTurnHookNow())
+	outcome := AgentSummaryOutcome{}
+	if native, ok := agent.(*harnessAgent); ok && native.leanMode() {
+		// a lean agent is never reminded: the Harness writes the summary itself once it is due (Q-HARN-33)
+		outcome = clock.TurnEndUnreminded(agentsTurnHookNow())
+	} else {
+		outcome = clock.TurnEnd(agentsTurnHookNow())
+	}
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:

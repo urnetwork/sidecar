@@ -11,6 +11,8 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -21,6 +23,9 @@ func TestComputePolicyViewDefaults(t *testing.T) {
 		"no block":    NewComputePolicyView(nil, true),
 		"empty block": NewComputePolicyView(testComputeBlockParsed(t, `{"compute": {}}`), true),
 	} {
+		if view.ModelEgressPolicy() != AclComputeModelEgressAny {
+			t.Errorf("%s: default model egress policy %s", name, view.ModelEgressPolicy())
+		}
 		models := view.NetworkModels()
 		if models.Floor != ComputeLabelNone || !slices.Equal(models.Providers, []string{"*"}) {
 			t.Errorf("%s: the models %+v", name, models)
@@ -178,5 +183,39 @@ func TestAclComputeModelGrantNeverPassesTheFloor(t *testing.T) {
 	}
 	if err := gate.Allows("chutes-qwen3.8-27b-tee-high", ComputeLabelA1); err != nil {
 		t.Errorf("a TEE model above the floor: %v", err)
+	}
+}
+
+// The network's compiled local policy narrows every kind of person-selected route without changing broker rows.
+func TestModelEgressTeamNarrows(t *testing.T) {
+	want := map[AclComputeModelEgress][]ModelEgress{
+		AclComputeModelEgressAny:    {ModelEgressDevice, ModelEgressAuto, "auto:us", "exit:studio", "enclave:mine"},
+		AclComputeModelEgressExits:  {"exit:studio"},
+		AclComputeModelEgressAuto:   {ModelEgressAuto, "auto:us"},
+		AclComputeModelEgressDevice: {ModelEgressDevice},
+	}
+	plain, err := CompileAcl(testComputeBlockInput(newTestComputeBlockWorld(t, `{"compute":{}}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for policy, allowed := range want {
+		input := testComputeBlockInput(newTestComputeBlockWorld(t, `{"compute":{"egress":"`+string(policy)+`"}}`))
+		local, err := CompileAclLocal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := NewComputePolicyView(local.Compute, true)
+		if view.ModelEgressPolicy() != policy {
+			t.Errorf("local policy %s, want %s", view.ModelEgressPolicy(), policy)
+		}
+		for _, choice := range want[AclComputeModelEgressAny] {
+			if view.ModelEgressPolicy().allows(choice) != slices.Contains(allowed, choice) {
+				t.Errorf("policy %s gives the wrong result for %s", policy, choice)
+			}
+		}
+		published, err := CompileAcl(input)
+		if err != nil || !proto.Equal(published.GetComputeRows(), plain.GetComputeRows()) {
+			t.Errorf("policy %s changed broker-facing rows: %v, %v", policy, published, err)
+		}
 	}
 }

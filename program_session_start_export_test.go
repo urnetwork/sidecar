@@ -4,24 +4,7 @@ package sidecar
 
 import (
 	"context"
-	"slices"
-	"testing"
 )
-
-// Registers drive as component's support-log canary driver from a test of the external package, so the corpus test
-// (support_log_canary_test.go) drives it with every other component's.
-func RegisterSupportLogCanaryDriverForTest(component string, drive func(t *testing.T, log *SupportLog)) {
-	registerSupportLogCanaryDriver(component, drive)
-}
-
-// The support log's canary corpus: the strings and ids a driver feeds its component.
-func SupportLogCanaryCorpusForTest() ([]string, [][]byte) {
-	ids := [][]byte{}
-	for _, id := range testSupportLogCanaryIds {
-		ids = append(ids, slices.Clone(id))
-	}
-	return slices.Clone(testSupportLogCanaryStrings), ids
-}
 
 // The daemon's harness methods over harness, by name, as HarnessDaemonMethods serves them over a Sidecar's Harness: a
 // confirmed caller whose pid is personPid is the person, and any other caller reads as one under a harness.

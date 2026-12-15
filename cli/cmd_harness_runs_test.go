@@ -196,15 +196,31 @@ func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	searchCtx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
+	defer cancel()
 	params := &sidecar.HarnessRunsSearchParams{Network: network.String(), SessionSearchFilter: sidecar.SessionSearchFilter{Query: text}}
-	var result sidecar.SessionSearchResult
-	if err := client.Call(world.ctx, sidecar.HarnessDaemonMethodRunsSearch, params, true, &result); err != nil ||
-		len(result.Runs) != 1 || result.Runs[0].RunId != run.RunId || result.Incomplete != nil {
-		t.Fatalf("the confirmed member search returned %+v, %v", result, err)
+	for attempt := 1; ; attempt++ {
+		var result sidecar.SessionSearchResult
+		if err := client.Call(searchCtx, sidecar.HarnessDaemonMethodRunsSearch, params, true, &result); err != nil {
+			t.Fatalf("confirmed search for run %s in vault %s on attempt %d: %v", run.RunId, vault, attempt, err)
+		}
+		incomplete := result.Incomplete
+		if incomplete == nil && len(result.Runs) == 1 && result.Runs[0] != nil && result.Runs[0].RunId == run.RunId {
+			break
+		}
+		if incomplete == nil || !incomplete.HistoryUnavailable || incomplete.StoppedEarly ||
+			len(incomplete.NotSearched) != 0 || len(incomplete.PartiallySearched) != 0 || len(result.Runs) != 0 || len(result.Tree) != 0 {
+			reply, _ := json.Marshal(&result)
+			t.Fatalf("confirmed search for run %s in vault %s returned %s", run.RunId, vault, reply)
+		}
+		// Retry only after the daemon answers. The same deadline bounds every attempt.
+		if err := searchCtx.Err(); err != nil {
+			t.Fatalf("history unavailable for run %s in vault %s after %d attempts: %v", run.RunId, vault, attempt, err)
+		}
 	}
 
 	params.Network = sidecar.NewId().String()
-	err = client.Call(world.ctx, sidecar.HarnessDaemonMethodRunsSearch, params, true, &result)
+	err = client.Call(world.ctx, sidecar.HarnessDaemonMethodRunsSearch, params, true, nil)
 	var refusal *sidecar.DaemonRpcError
 	if !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonRpcFailedPrecondition || strings.Contains(err.Error(), text) {
 		t.Fatalf("another selected network returned %v", err)

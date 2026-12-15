@@ -665,7 +665,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		if err != nil {
 			return nil, err
 		}
-		answer.calendarProposals = calendarProposalsOf(self, result.Proposals, refusal)
+		answer.calendarProposals = calendarProposalsOf(self, items, refusal)
 		return answer, nil
 	}
 	result.Calendar = entry.Link.Label
@@ -842,6 +842,16 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 		item.answer.State = CalendarStatePending
 	}
 	effect := self.writeEffect()
+	var nativeAdd bool
+	var sidecar *Sidecar
+	var nativeEffect *calendarNativeWriteEffect
+	if result.Tool == CalendarToolAdd {
+		sidecar, nativeAdd = calendarNativeAddSidecar(ctx, env)
+		nativeEffect = newCalendarNativeWriteEffect(sidecar, effect)
+		if nativeEffect != nil {
+			effect = nativeEffect
+		}
+	}
 	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
 		Kind:           SidecarActionCalendarWrite,
 		Action:         stored,
@@ -861,10 +871,31 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	// each event's answer from the use's receipts, as the component's dispatch left them (the action's events are the
 	// live items, in order)
-	answers := calendarWriteAnswersOf(outcome, effect)
+	var verified *CalendarWriteAnswers
+	if nativeAdd {
+		if nativeEffect != nil {
+			verified = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
+		}
+		if verified == nil {
+			for _, item := range live {
+				item.answer.State = CalendarStateUncertain
+			}
+			return calendarToolWriteResult(result)
+		}
+	}
+	answers := verified
+	if answers == nil {
+		answers = calendarWriteAnswersOf(outcome, effect)
+	}
 	for i, item := range live {
-		if answers != nil && i < len(answers.Events) {
-			calendarApplyWriteAnswer(item, answers.Events[i])
+		if answers != nil || (outcome != nil && len(outcome.EffectRef) != 0) {
+			item.answer.State = CalendarStateUncertain
+			if answers != nil && i < len(answers.Events) {
+				answer := answers.Events[i]
+				if answer != nil && answer.Index == uint32(i) && answer.Uid == item.shown().Uid {
+					calendarApplyWriteAnswer(item, answer)
+				}
+			}
 			continue
 		}
 		switch {
@@ -883,7 +914,11 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 			}
 		}
 	}
-	return calendarToolWriteResult(result)
+	answer, err := calendarToolWriteResult(result)
+	if err == nil && verified != nil {
+		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified)
+	}
+	return answer, err
 }
 
 // The answers a use's dispatch left, from its outcome's reference or the effect this call ran; nil for none.

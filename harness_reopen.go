@@ -354,6 +354,12 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		key, _ = node.Entry.ParentId()
 	}
 	slices.Reverse(path)
+	path = harnessCompleteModePath(path)
+	if 0 < len(path) {
+		leafKey = path[len(path)-1].Entry.Id()
+	} else {
+		leafKey = ""
+	}
 	systemKey := ""
 	firstSaltKey := ""
 	var recordedSkill string
@@ -382,13 +388,22 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	resolution, err := self.modelEntry(ctx, open.Model)
+	// the run's own record names its model and mode, never the current policy; its next call records any change the
+	// current policy makes (harness_mode_dispatch.go)
+	model := harnessRecordedModel(path, open.Model)
+	resolution, err := self.modelEntry(ctx, model)
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	mode := harnessRecordedMode(path)
+	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
+	}
+	modePatchAt, modeSections := harnessModePatches(path, keyNodes)
+	if 0 <= modePatchAt {
+		// a run that changed mode keeps declaring every tool it declared
+		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
 	}
 	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit})
@@ -438,11 +453,17 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCtx:      lifeCtx,
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
+		mode:         mode,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
 		meter:        harnessRestoreMeter(nodes),
+
+		modePatchSections: modeSections,
+	}
+	if trustedSalt {
+		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)
 	}
 	close(agent.idle)
 	if open.Program != nil && open.PromptProgram && self.programs != nil {
@@ -455,7 +476,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
 	saltSeen := false
-	for _, node := range path {
+	for i, node := range path {
 		if sessionHarnessIsSystem(node.Entry) {
 			systemSeen = true
 			saltSeen = saltSeen || (trustedSalt && node.Entry.Id() == firstSaltKey)
@@ -467,6 +488,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			}
 			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
 				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
+				needsModePatch: i < modePatchAt,
 			})
 		}
 	}
@@ -508,6 +530,7 @@ func (self *harnessAgent) journalReopenedSalt(ctx context.Context, recordedSkill
 		return err
 	}
 	self.reopenedSaltedSkill = inferCacheSaltText(line, recordedSkill)
+	self.saltLine = line
 	entry := self.newCacheSaltPatch(self.leafNodeId)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return err
@@ -522,4 +545,96 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: self.reopenedSaltedSkill}}
 	message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
 	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+}
+
+// Keeps only the path before a mode change whose last system entry did not reach the journal.
+func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
+	for i, node := range path {
+		tailId, transition := harnessModeTransitionTail(node.Entry)
+		if !transition {
+			continue
+		}
+		if tailId == "" || i+1 >= len(path) || path[i+1].Entry.Type() != HarnessPiEntryModelChange {
+			return path[:i]
+		}
+		complete := false
+		for _, patch := range path[i+2:] {
+			if !sessionHarnessIsSystem(patch.Entry) {
+				break
+			}
+			if patch.Entry.Id() == tailId {
+				complete = true
+				break
+			}
+		}
+		if !complete {
+			return path[:i]
+		}
+	}
+	return path
+}
+
+// Where on path the run's newest mode change gave its system message, -1 for none, and the sections its mode changes
+// gave, merged: a system message whose parent is a model_change is a mode change's (harness_mode_dispatch.go).
+func harnessModePatches(path []*HarnessJournalNode, keyNodes map[string]*HarnessJournalNode) (int, []*HarnessPiSection) {
+	at := -1
+	var sections []*HarnessPiSection
+	for i, node := range path {
+		if i == 0 || !sessionHarnessIsSystem(node.Entry) {
+			continue
+		}
+		parentKey, _ := node.Entry.ParentId()
+		parent := keyNodes[parentKey]
+		if parent == nil || parent.Entry.Type() != HarnessPiEntryModelChange {
+			continue
+		}
+		patch, ok := harnessPiSystemSections(node.Entry.Message())
+		if !ok {
+			continue
+		}
+		at = i
+		sections = harnessMergeSections(sections, patch)
+	}
+	return at, sections
+}
+
+// A system message's sections in the order it wrote them, so a patch rebuilt from the record lays them out as the
+// run did; false where it holds none or one is not text.
+func harnessPiSystemSections(message *HarnessPiMessage) ([]*HarnessPiSection, bool) {
+	written := harnessPiObject{}
+	if message == nil || !message.object.decode("sections", &written) {
+		return nil, false
+	}
+	sections := make([]*HarnessPiSection, 0, len(written))
+	for _, field := range written {
+		text := ""
+		if json.Unmarshal(field.value, &text) != nil {
+			return nil, false
+		}
+		sections = append(sections, &HarnessPiSection{Name: field.name, Text: text})
+	}
+	return sections, true
+}
+
+// The tools path's system messages declare that profile serves, in the order they were declared.
+func harnessDeclaredToolSet(registry *HarnessToolRegistry, profile HarnessProfile, path []*HarnessJournalNode) *harnessToolSet {
+	set := &harnessToolSet{}
+	for _, node := range path {
+		if !sessionHarnessIsSystem(node.Entry) {
+			continue
+		}
+		declared := []*HarnessPiTool{}
+		if !node.Entry.Message().object.decode("toolsAdded", &declared) {
+			continue
+		}
+		for _, tool := range declared {
+			if tool == nil {
+				continue
+			}
+			if registered, spec, ok := registry.Tool(tool.Name, profile); ok {
+				set.add(tool.Name, registered, spec)
+			}
+		}
+	}
+	return set
 }

@@ -18,7 +18,7 @@ import (
 )
 
 func init() {
-	sidecar.RegisterSupportLogCanaryDriverForTest("programs", testProgramSessionSupportLogCanary)
+	registerProgramsSupportLogCanaryPart("prompt", testProgramSessionSupportLogCanary)
 }
 
 // Records three prompt programs through a real ProgramStore, the corpus's text as their prompts and instructions and
@@ -26,7 +26,7 @@ func init() {
 // prompt_recorded, then three prompt_unrecorded.
 func testProgramSessionSupportLogCanary(t *testing.T, log *sidecar.SupportLog) {
 	t.Helper()
-	texts, ids := sidecar.SupportLogCanaryCorpusForTest()
+	texts, ids := sidecar.SupportLogCanaryStringsForTest(), sidecar.SupportLogCanaryIdsForTest()
 	world := newTestRecordWorld(t)
 	device := world.device(true)
 	runs, err := sidecar.NewRunStore(sidecartest.NewFakeStore().Root(), sidecar.DefaultSidecarSettings().Mcp, world.clock)
