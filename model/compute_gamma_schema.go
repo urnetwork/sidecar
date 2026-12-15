@@ -218,5 +218,12 @@ func ComputeGammaMigrations() []*operator.Migration {
 				WHERE provider_request_id IS NOT NULL
 			`,
 		},
+		{
+			// the settled and released requests by age, for compute-1's ttl (ComputeUsdcRequestPrune)
+			Id: "compute_usdc_request_settle",
+			Sql: `
+				CREATE INDEX compute_usdc_request_settle ON compute_usdc_request (settle_time) WHERE settle_time IS NOT NULL
+			`,
+		},
 	}
 }
