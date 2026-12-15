@@ -204,7 +204,6 @@ var urComputeCommandUnbuilt = []string{
 	"approvals --json",
 	"approvals mode --kind",
 	"approvals digest --day --json",
-	"program run --input --enclave",
 	"program export --history -o",
 	"program export --goal",
 	"program import",

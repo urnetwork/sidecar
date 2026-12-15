@@ -12,8 +12,12 @@
 //	program.show      {program}: the program's page (ProgramPage)
 //	program.favorite  {program, favorite}: the person's act
 //	program.stop      {program}: the person's act; aborts this device's agents of the program (ProgramStopResult)
+//	program.run       {program, inputs?, enclave?}: the person's act (PROG-M13-05); starts a run from the program's
+//	                  manifest on this device's Harness, the inputs the person's own, and opens the entry agent's view so
+//	                  ur harness follows it (ProgramRunResult); a refusal names its agent or input and why
+//	                  (ProgramRunRefusedError's text), and an enclave answers not_built
 //
-// A person's act (favorite, stop, and every later task's export, import, trust, share and schedule) is refused to a
+// A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
 // caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
 // closed reading where the caller cannot be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct, which
 // ur answers by asking on /dev/tty. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
@@ -35,6 +39,7 @@ const (
 	DaemonMethodProgramShow     = "program.show"
 	DaemonMethodProgramFavorite = "program.favorite"
 	DaemonMethodProgramStop     = "program.stop"
+	DaemonMethodProgramRun      = "program.run"
 )
 
 // program.list's params: the saved Favorites alone, or the list's parts.
@@ -59,15 +64,27 @@ type DaemonProgramFavoriteParams struct {
 	Favorite *bool  `json:"favorite"`
 }
 
+// program.run's params.
+type DaemonProgramRunParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	// Each input by name: a file input's text as its caller read it, a date as YYYY-MM-DD.
+	Inputs map[string]string `json:"inputs,omitempty"`
+	// An enclave to run in, by name; "" runs on this device. Refused not_built until PROG-M14-01.
+	Enclave string `json:"enclave,omitempty"`
+}
+
 // program.favorite's answer: the star as it stands, and whether this call wrote a version.
 type DaemonProgramFavoriteReply struct {
 	Favorite bool `json:"favorite"`
 	Changed  bool `json:"changed"`
 }
 
-// What the methods are built on: the list a call's network reaches, and whether its caller runs under a harness.
+// What the methods are built on: the list a call's network reaches, its runs, and whether its caller runs under a
+// harness.
 type programDaemonSource struct {
 	list         func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
+	run          func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
@@ -76,17 +93,37 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	if daemon == nil {
 		return nil
 	}
+	hosted := func(call *DaemonCall, network string) (*Sidecar, error) {
+		networkId, err := daemon.ResolveNetwork(call.Hello, network)
+		if err != nil {
+			return nil, err
+		}
+		sidecar, ok := daemon.SidecarForNetwork(networkId)
+		if !ok {
+			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
+		}
+		return sidecar, nil
+	}
 	return programDaemonMethods(daemon, &programDaemonSource{
 		list: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) {
-			networkId, err := daemon.ResolveNetwork(call.Hello, network)
+			sidecar, err := hosted(call, network)
 			if err != nil {
 				return nil, err
 			}
-			sidecar, ok := daemon.SidecarForNetwork(networkId)
-			if !ok {
-				return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
-			}
 			return sidecar.ProgramList()
+		},
+		run: func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error) {
+			sidecar, err := hosted(call, network)
+			if err != nil {
+				return nil, err
+			}
+			run, err := sidecar.ProgramRun()
+			if err != nil {
+				return nil, err
+			}
+			// ur harness --agent follows the run from its first prompt
+			args.openView = true
+			return run.Start(ctx, args)
 		},
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
 			if call.Hello == nil || call.Hello.PeerPid <= 0 {
@@ -104,15 +141,16 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 }
 
 // What the program methods are built on outside ur daemon, as an app's tests and another host build them: the list a
-// call's network reaches, and whether its caller runs under a harness process, nil reading as under one, the closed
-// reading.
+// call's network reaches, its runs (nil refusing program.run as unavailable), and whether its caller runs under a
+// harness process, nil reading as under one, the closed reading.
 type DaemonProgramArgs struct {
 	List            func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
+	Run             func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
 }
 
-// program.list, program.show, program.favorite and program.stop over args, as ur daemon serves them. The saved
-// Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused here. Nil without a list.
+// program.list, program.show, program.favorite, program.stop and program.run over args, as ur daemon serves them. The
+// saved Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused here. Nil without a list.
 func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if args == nil || args.List == nil {
 		return nil
@@ -121,7 +159,7 @@ func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if underHarness == nil {
 		underHarness = func(ctx context.Context, call *DaemonCall) bool { return true }
 	}
-	return programDaemonMethods(nil, &programDaemonSource{list: args.List, underHarness: underHarness})
+	return programDaemonMethods(nil, &programDaemonSource{list: args.List, run: args.Run, underHarness: underHarness})
 }
 
 // The methods over source; daemon serves the qualified Favorites read.
@@ -205,6 +243,24 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return list.Stop(ctx, id, true)
+		}},
+		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramRunParams
+			if err := programDaemonParams(call, DaemonMethodProgramRun, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			if source.run == nil {
+				return nil, fmt.Errorf("%w: program runs", ErrComputeComponentUnavailable)
+			}
+			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs,
+				Enclave: params.Enclave, Confirmed: true})
 		}},
 	}
 }
