@@ -81,6 +81,18 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 	return skills
 }
 
+// The release's skills with these names, in the release's order, as an install recorded them; a name the release does
+// not hold selects nothing. Tiers and switches are not applied: the names say what was installed.
+func SkillsNamed(names []string) []*SidecarSkill {
+	var skills []*SidecarSkill
+	for _, skill := range sidecarSkills {
+		if slices.Contains(names, skill.Name) {
+			skills = append(skills, &skill)
+		}
+	}
+	return skills
+}
+
 // Reports whether any known network tier allows the skill, or every tier when the device knows none.
 func skillAllowedByTiers(networks, allowed []string) bool {
 	if len(networks) != 0 {
