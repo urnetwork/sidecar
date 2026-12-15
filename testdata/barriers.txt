@@ -657,6 +657,8 @@ barrier infer.disclosure.ask.before infer_check_disclosure.go
 barrier infer.dispatch.before infer_router.go
 barrier infer.engine.confine.exec.before infer_engine_confine_linux.go
 barrier infer.pull.engine.rename.before infer_pull.go
+barrier infer.tee_nonce.consume.after infer_tee_nonce_store.go
+barrier infer.tee_nonce.consume.before infer_tee_nonce_store.go
 barrier infer.terminal.before infer_router.go
 barrier infer_download.chunk.marked infer_download.go
 barrier infer_download.chunk.synced infer_download.go
@@ -1075,7 +1077,9 @@ barrier sockets.sweep.remove.before socketsservice/sweep.go
 barrier sockets.tls.facts.read.after socketsservice/namespace_tls.go
 barrier sockets.tls.facts.read.before socketsservice/namespace_tls.go
 barrier state.commit.after keys_keychain.go
+barrier state.commit.after support_state.go
 barrier state.commit.before keys_keychain.go
+barrier state.commit.before support_state.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
 barrier storage.backend.delete.after storage_backend_object.go

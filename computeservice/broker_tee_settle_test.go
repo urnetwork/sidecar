@@ -84,7 +84,7 @@ func TestComputeTeeRelayDefaultEngineRefuses(t *testing.T) {
 	w := newTestTeeRelay(t)
 	engine := newComputeInferRelayTestRequest(context.Background(), httptest.NewRecorder()).engine
 	engine.deps = &ComputeEngineDeps{Policy: func() *sidecar.ComputePolicy { return w.policy }}
-	if broker, err := engine.teeBroker(w.broker.settings, w, w, &w.operations); broker != nil || err == nil {
+	if broker, err := engine.teeBroker(w, w, &w.operations); broker != nil || err == nil {
 		t.Fatal("the engine admitted a broker without a configured account store")
 	}
 }
