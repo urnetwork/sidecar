@@ -814,6 +814,28 @@ message InferDisputeUsage {
   uint64 input_tokens = 1; uint64 output_tokens = 2; uint64 cached_tokens = 3; uint64 searches = 4;
 }
 message InferDisputeAnswer { bool recorded = 1; }
+// DESIGN-COMPUTE.md §6.6's TEE path, steps 2 and 5: POST compute/v1/infer/prepare's request and answer, "prepare(model)"
+// and the "instance E2E keys and one-use nonces" with their lifetime and nonce authority; POST compute/v1/infer's body,
+// "header ComputeInferHeader, body the envelope" in one message; and the ur_usage event's charge, which the design
+// writes without fences: deterministic protobuf by compute-plan-infer-wire-format's answer (QD-1246), numbered in the
+// order written (teep-m12b-broker-relay-prepare-invoke-wire).
+message InferPrepareRequest {
+  uint64 catalog_version = 1; string model = 2; bytes request_id = 3; bytes agent_id = 4; uint64 policy_version = 5;
+}
+enum InferNonceAuthority {
+  INFER_NONCE_AUTHORITY_UNSPECIFIED = 0; INFER_NONCE_AUTHORITY_DEVICE = 1; INFER_NONCE_AUTHORITY_BEACON = 2;
+}
+message InferPrepareAnswer {
+  repeated InferPreparedInstance instances = 1; uint64 nonce_lifetime_ms = 2; InferNonceAuthority nonce_authority = 3;
+}
+message InferPreparedInstance {
+  string instance_id = 1; bytes e2e_public_key = 2; repeated string nonces = 3; uint32 load_hint_milli = 4;
+}
+message InferInvokeRequest { ComputeInferHeader header = 1; bytes envelope = 2; }
+message InferInvokeUsage {
+  bytes request_id = 1; bytes charge_id = 2; InferSettleUsage usage = 3; int64 charge_nano_usd = 4;
+  uint64 catalog_version = 5;
+}
 
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to

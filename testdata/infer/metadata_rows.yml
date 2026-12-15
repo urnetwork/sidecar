@@ -119,3 +119,31 @@ ComputeInferHeader.max_output_tokens: {number: 6, type: uint32, row: compute-1, 
 ComputeInferHeader.request_id: {number: 7, type: bytes, row: compute-1, sees: "request id"}
 ComputeInferHeader.agent_id: {number: 8, type: bytes, row: compute-1, sees: "opaque agent id"}
 ComputeInferHeader.stream: {number: 9, type: bool, row: compute-1, sees: "the route"}
+
+# DESIGN-COMPUTE.md §6.6's TEE path, steps 2 and 5 (teep-m12b-broker-relay; teep-m12b-broker-relay-prepare-invoke-wire):
+# POST compute/v1/infer/prepare's request, which the broker reads, and its answer, which it relays from the provider's
+# authenticated instance list without keeping it; POST compute/v1/infer's body, whose envelope it relays unread; and the
+# ur_usage event's charge it builds, under compute-1 and compute-3. What compute-1 does not name yet waits on the question.
+InferPrepareRequest.catalog_version: {number: 1, type: uint64, row: compute-1, sees: "catalog version"}
+InferPrepareRequest.model: {number: 2, type: string, row: compute-1, sees: "model id"}
+InferPrepareRequest.request_id: {number: 3, type: bytes, row: compute-1, sees: "request id"}
+InferPrepareRequest.agent_id: {number: 4, type: bytes, row: compute-1, sees: "opaque agent id"}
+InferPrepareRequest.policy_version: {number: 5, type: uint64, row: compute-1, pending: "teep-m12b-broker-relay-prepare-invoke-wire: compute-1 adds the signed policy version a TEE call is prepared under", until: M12}
+
+InferPrepareAnswer.instances: {number: 1, type: repeated InferPreparedInstance, row: compute-1, sees: "instance id"}
+InferPrepareAnswer.nonce_lifetime_ms: {number: 2, type: uint64, row: compute-1, pending: "teep-m12b-broker-relay-prepare-invoke-wire: compute-1 adds a TEE call's nonce lifetime", until: M12}
+InferPrepareAnswer.nonce_authority: {number: 3, type: InferNonceAuthority, row: compute-1, pending: "teep-m12b-broker-relay-prepare-invoke-wire: compute-1 adds a TEE call's nonce authority", until: M12}
+
+InferPreparedInstance.instance_id: {number: 1, type: string, row: compute-1, sees: "instance id"}
+InferPreparedInstance.e2e_public_key: {number: 2, type: bytes, row: compute-1, pending: "teep-m12b-broker-relay-prepare-invoke-wire: compute-1 adds the instances' public keys prepare relays, kept nowhere", until: M12}
+InferPreparedInstance.nonces: {number: 3, type: repeated string, row: compute-1, sees: "a TEE call's instance and provider nonce"}
+InferPreparedInstance.load_hint_milli: {number: 4, type: uint32, row: compute-1, pending: "teep-m12b-broker-relay-prepare-invoke-wire: compute-1 adds the provider's load hints prepare relays, kept nowhere", until: M12}
+
+InferInvokeRequest.header: {number: 1, type: ComputeInferHeader, row: compute-1, sees: "per remote call"}
+InferInvokeRequest.envelope: {number: 2, type: bytes, row: compute-1, sees: "request and response sizes (TEE path)"}
+
+InferInvokeUsage.request_id: {number: 1, type: bytes, row: compute-1, sees: "request id"}
+InferInvokeUsage.charge_id: {number: 2, type: bytes, row: compute-1, sees: "its operation row until it is booked"}
+InferInvokeUsage.usage: {number: 3, type: InferSettleUsage, row: compute-1, sees: "reported usage"}
+InferInvokeUsage.charge_nano_usd: {number: 4, type: int64, row: compute-3, sees: "amount, cost and what URnetwork absorbed of it"}
+InferInvokeUsage.catalog_version: {number: 5, type: uint64, row: compute-1, sees: "catalog version"}

@@ -236,3 +236,70 @@ message ComputeInferHeader {
   bytes agent_id = 8;
   bool stream = 9;
 }
+
+// POST compute/v1/infer/prepare's request (§6.6's TEE path, step 2; teep-m12b-broker-relay-prepare-invoke-wire): the
+// selection's names alone, never a prompt. The broker takes the caller from its token and the provider's model id and
+// instance-list endpoint from the signed policy whose version the device names.
+message InferPrepareRequest {
+  uint64 catalog_version = 1;
+  // The canonical model name (§6.3).
+  string model = 2;
+  // The device's 16 random bytes for the call it prepares, which its ComputeInferHeader repeats.
+  bytes request_id = 3;
+  // The opaque agent id for budgets (DESIGN §5.5), empty without an agent.
+  bytes agent_id = 4;
+  // The signed policy's version the device admitted the selection under; the broker refuses another.
+  uint64 policy_version = 5;
+}
+
+// Whose challenge the evidence a device verifies for a prepared instance answers (§5.6).
+enum InferNonceAuthority {
+  INFER_NONCE_AUTHORITY_UNSPECIFIED = 0;
+  // The device's own evidence read, through its own TLS: prepare relays no evidence.
+  INFER_NONCE_AUTHORITY_DEVICE = 1;
+  // A beacon round the broker fetched evidence for besides the device's own read (teep-m12b-beacon-nonces).
+  INFER_NONCE_AUTHORITY_BEACON = 2;
+}
+
+// POST compute/v1/infer/prepare's answer: every instance the provider's authenticated instance list gave, unchosen,
+// each with its key and the one-use nonces the broker granted the caller for this request.
+message InferPrepareAnswer {
+  repeated InferPreparedInstance instances = 1;
+  // How long, from this answer, the broker takes the nonces: the earlier of the provider's lifetime and the admission's.
+  uint64 nonce_lifetime_ms = 2;
+  InferNonceAuthority nonce_authority = 3;
+}
+
+// One prepared instance (§6.6's step 2), as ComputeInstanceKey holds it.
+message InferPreparedInstance {
+  string instance_id = 1;
+  // The instance's E2E public key, which the device checks its own evidence binds.
+  bytes e2e_public_key = 2;
+  // One-use nonces for calls to this instance, each granted to this caller and request alone.
+  repeated string nonces = 3;
+  // The provider's own load figure, higher meaning busier, which nothing signs, in thousandths, rounded and capped at
+  // the field's largest value; 0 where it gives none.
+  uint32 load_hint_milli = 4;
+}
+
+// POST compute/v1/infer's body for a TEE call: the clear header the broker reads and the sealed envelope it relays
+// unread, byte for byte, to the signed invoke route.
+message InferInvokeRequest {
+  ComputeInferHeader header = 1;
+  bytes envelope = 2;
+}
+
+// The data of the ur_usage event that ends a TEE call's stream, unpadded base64url: the charge the broker booked from the
+// provider's clear usage once its ledgers confirmed it, which the device compares with the usage sealed inside the
+// ciphertext (§6.7).
+message InferInvokeUsage {
+  // The call's request id, as its header named it.
+  bytes request_id = 1;
+  // The charge's id, the call's operation key, which a dispute names.
+  bytes charge_id = 2;
+  // The provider's usage the charge was made from.
+  InferSettleUsage usage = 3;
+  int64 charge_nano_usd = 4;
+  // The catalog version whose prices the charge took.
+  uint64 catalog_version = 5;
+}
