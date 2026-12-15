@@ -295,6 +295,16 @@ message VaultEntry {               // vault/<h>/<entry_id>, one key slot each (1
   uint64 created = 11;             // ms since the epoch
   uint64 updated = 12;             // ms since the epoch
   VaultEntryState state = 13;
+  VaultPasskey passkey = 14;       // the site's one passkey (15.8), the vault's own: a Put never sets it
+}
+
+message VaultPasskey {             // a WebAuthn ES256 credential (COSE -7), sealed in its site's entry; never logged
+  bytes credential_id = 1;         // 16 random bytes
+  string rp_id = 2;                // the relying party's id, a host name the entry's site holds
+  bytes user_handle = 3;           // the relying party's user.id, 1 to 64 B
+  string user_name = 4;            // the relying party's user.name
+  bytes private_key = 5;           // the P-256 scalar, 32 B big-endian; never leaves the core
+  uint64 created = 6;              // ms since the epoch
 }
 
 message VaultTotp {                // RFC 6238; a writer sets every field, so no default hides here
