@@ -382,7 +382,8 @@ type harnessQuestions struct {
 
 // Starts a broker with the run's question store and access to safety inputs.
 func newHarnessQuestions(harness *Harness, openRuns HarnessOpenRuns, safety func() (*SafetyInputs, error)) *harnessQuestions {
-	return &harnessQuestions{harness: harness, journal: newHarnessQuestionJournal(openRuns), safety: safety, active: map[Id]*harnessQuestionWait{}}
+	return &harnessQuestions{harness: harness, journal: newHarnessQuestionJournal(openRuns, harness.settings), safety: safety,
+		active: map[Id]*harnessQuestionWait{}}
 }
 
 // Returns a detached copy of the question currently waiting on this exact run.

@@ -312,10 +312,12 @@ func (self *harnessSessionJournal) questionStopAt(ctx context.Context, runId Id,
 }
 
 // The device's sealed store keeps questions between the call and its ordinary
-// session tool result. A prompt document bounds every update to five calls.
+// session tool result. A prompt document holds at most the calls the larger
+// mode cap admits, in at most QuestionRecordByteCount bytes for each.
 // A per-run operation lock covers read, decide and commit.
 type harnessQuestionJournal struct {
 	open      *harnessStoreOpenRuns
+	settings  *HarnessSettings
 	stateLock sync.Mutex
 	memory    map[Id]map[string][]byte
 }
@@ -341,9 +343,20 @@ type harnessQuestionRecord struct {
 }
 
 // Uses the device's sealed registry when available and memory for other Harness hosts.
-func newHarnessQuestionJournal(openRuns HarnessOpenRuns) *harnessQuestionJournal {
+func newHarnessQuestionJournal(openRuns HarnessOpenRuns, settings *HarnessSettings) *harnessQuestionJournal {
 	open, _ := openRuns.(*harnessStoreOpenRuns)
-	return &harnessQuestionJournal{open: open, memory: map[Id]map[string][]byte{}}
+	return &harnessQuestionJournal{open: open, settings: settings, memory: map[Id]map[string][]byte{}}
+}
+
+// The most calls one prompt document holds: the larger of the two modes' caps, so a prompt
+// asked in either mode reads back.
+func (self *harnessQuestionJournal) recordCount() int {
+	return max(self.settings.QuestionGuidedCallCount, self.settings.QuestionLeanCallCount)
+}
+
+// The most bytes one prompt document takes, written or read.
+func (self *harnessQuestionJournal) byteCount() int {
+	return self.recordCount() * self.settings.QuestionRecordByteCount
 }
 
 // Opens the sealed question directory under the run registry.
@@ -396,9 +409,8 @@ func (self *harnessQuestionJournal) read(runId Id, name string) (*harnessQuestio
 			return nil, err
 		}
 		defer reader.Close()
-		const maxBytes = 1024 * 1024
-		encoded, err = io.ReadAll(io.LimitReader(reader, maxBytes+1))
-		if err != nil || len(encoded) > maxBytes || len(encoded) == 0 {
+		encoded, err = io.ReadAll(io.LimitReader(reader, int64(max(self.byteCount(), 0))+1))
+		if err != nil {
 			return nil, errors.Join(ErrHarnessQuestionInvalid, err)
 		}
 	} else {
@@ -409,12 +421,16 @@ func (self *harnessQuestionJournal) read(runId Id, name string) (*harnessQuestio
 			return nil, ErrSidecarStoreAbsent
 		}
 	}
+	if len(encoded) == 0 || len(encoded) > self.byteCount() {
+		return nil, ErrHarnessQuestionInvalid
+	}
 	var document harnessQuestionPrompt
 	if err := json.Unmarshal(encoded, &document); err != nil {
 		return nil, err
 	}
 	if document.Version != harnessQuestionJournalVersion || !document.Prompt.Entry.valid() || document.Prompt.Order == 0 ||
-		name != harnessQuestionPromptName(runId, document.Prompt) || len(document.Records) == 0 || len(document.Records) > 5 {
+		name != harnessQuestionPromptName(runId, document.Prompt) || len(document.Records) == 0 ||
+		len(document.Records) > self.recordCount() {
 		return nil, ErrHarnessQuestionInvalid
 	}
 	for _, record := range document.Records {
@@ -452,11 +468,15 @@ func (self *harnessQuestionRecord) validResolution() bool {
 	}
 }
 
-// Commits a complete replacement of the prompt's question document.
+// Commits a complete replacement of the prompt's question document. A document
+// that read would refuse is refused here, so the stored one stays readable.
 func (self *harnessQuestionJournal) save(runId Id, document *harnessQuestionPrompt) error {
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		return err
+	}
+	if len(document.Records) > self.recordCount() || len(encoded) > self.byteCount() {
+		return ErrHarnessQuestionInvalid
 	}
 	if self.open == nil {
 		self.stateLock.Lock()
@@ -491,7 +511,7 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	busy := self.active[runId] != nil
 	self.stateLock.Unlock()
 	identity := harnessQuestionEntryOf(ctx, self.harness.journal, runId, turn.id)
-	if busy || !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > 512 {
+	if busy || !identity.valid() || call.ToolCallId() == "" || len(call.ToolCallId()) > self.harness.settings.QuestionCallIdByteCount {
 		return nil, nil, ErrHarnessQuestionInvalid
 	}
 	prompt, err := self.journal.load(runId, turn.prompt)

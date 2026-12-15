@@ -156,7 +156,7 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	if words := restoredSafety.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{winner}) {
 		t.Fatalf("restored person words: %q", words)
 	}
-	durable, err := newHarnessQuestionJournal(newOpenRuns).load(agent.Run().Id(), agent.(*harnessAgent).questionPrompt)
+	durable, err := newHarnessQuestionJournal(newOpenRuns, DefaultHarnessSettings()).load(agent.Run().Id(), agent.(*harnessAgent).questionPrompt)
 	if err != nil || len(durable.Records) != 1 || durable.Records[0].Resolution.Id != request.Id ||
 		*durable.Records[0].Resolution.Answers[0].Other != winner {
 		t.Fatalf("the sealed journal changed the winner: %+v, %v", durable, err)
@@ -419,7 +419,7 @@ func TestHarnessAskPersonFailedTimeoutCommitLeavesDurableWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := agent.(*harnessAgent).questionPrompt
-	durable, err := newHarnessQuestionJournal(openRuns).load(agent.Run().Id(), prompt)
+	durable, err := newHarnessQuestionJournal(openRuns, settings).load(agent.Run().Id(), prompt)
 	if err != nil || len(durable.Records) != 1 || durable.Records[0].Resolution != nil ||
 		len(world.harness.PendingQuestions(agent.Id(), agent.Run().Id())) != 1 || len(world.router.made()) != 1 {
 		t.Fatalf("failed timeout write settled the wait: %+v, %v", durable, err)
@@ -1078,7 +1078,7 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 		return localStore.Directory("harness", "harness")
 	}}
-	broker := newHarnessQuestions(&Harness{journal: journal}, openRuns, nil)
+	broker := newHarnessQuestions(&Harness{journal: journal, settings: DefaultHarnessSettings()}, openRuns, nil)
 	questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
 	if err != nil {
 		t.Fatal(err)
@@ -1142,7 +1142,7 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 		for _, node := range nodes {
 			keyNodes[node.Entry.Id()] = node
 		}
-		restoredBroker := newHarnessQuestions(&Harness{journal: restored}, openRuns, nil)
+		restoredBroker := newHarnessQuestions(&Harness{journal: restored, settings: DefaultHarnessSettings()}, openRuns, nil)
 		return restored, restored.Reopened(restoredBroker.reopenContext(ctx, agent, keyNodes), runId, nodes)
 	}
 	readNodes := func(view *SessionRunView) []*HarnessJournalNode {
@@ -1590,5 +1590,199 @@ func TestHarnessAskPersonAbortPreservesStopAfterSealFailure(t *testing.T) {
 	reopened, err := restarted.Reopen(ctx)
 	if len(reopened) != 1 || err != nil || reopened[0].Running() || len(world.router.made()) != 1 {
 		t.Fatalf("an explicitly stopped turn restarted: %d, %v", len(reopened), err)
+	}
+}
+
+// Opens a question journal on a fresh device's sealed run registry.
+func testHarnessQuestionStoreJournal(t *testing.T, settings *HarnessSettings) *harnessQuestionJournal {
+	t.Helper()
+	backend, _ := newTestOsBackend(t)
+	instance, _, _ := newTestRunStoreOn(t, backend)
+	return newHarnessQuestionJournal(&harnessStoreOpenRuns{store: func() (SidecarStore, error) {
+		return instance.Store(&testNetworkId).Directory("harness", "harness")
+	}}, settings)
+}
+
+// A checked identity for the test's signed entries, distinct per name.
+func testHarnessQuestionIdentity(name string) harnessQuestionEntryIdentity {
+	return harnessQuestionEntryIdentity{Key: name, NodeId: NewId(), ItemSha256: sha256.Sum256([]byte("item " + name)),
+		ChainSha256: sha256.Sum256([]byte("chain " + name))}
+}
+
+// One stored call per name: the small question of testHarnessAskArguments, or the largest call §33.5 allows, every
+// character one JSON writes as six bytes and each question answered with the longest Other text, from a call id as
+// long as the settings allow.
+func testHarnessQuestionRecords(t *testing.T, settings *HarnessSettings, runId Id, largest bool, names ...string) []harnessQuestionRecord {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC)
+	escaped := func(byteCount int, last string) string {
+		return strings.Repeat("<", byteCount-len(last)) + last
+	}
+	agentId := NewId()
+	records := make([]harnessQuestionRecord, 0, len(names))
+	for i, name := range names {
+		questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
+		if err != nil {
+			t.Fatal(err)
+		}
+		callId := name
+		if largest {
+			recommended := 0
+			questions = make([]HarnessQuestion, 4)
+			for j := range questions {
+				options := make([]HarnessQuestionOption, 4)
+				for k := range options {
+					options[k] = HarnessQuestionOption{Label: escaped(60, string(rune('a'+k))), Description: escaped(200, ""),
+						Preview: escaped(2*1024, "")}
+				}
+				questions[j] = HarnessQuestion{Question: escaped(300, ""), Header: escaped(12, ""), Options: options,
+					MultiSelect: true, Recommended: &recommended}
+			}
+			callId = escaped(settings.QuestionCallIdByteCount, name)
+		}
+		if err := validateHarnessQuestions(questions); err != nil {
+			t.Fatal(err)
+		}
+		request := HarnessQuestionRequest{Id: NewId(), AgentId: agentId, RunId: runId, Questions: questions, AskedAt: now,
+			Attended: true, Tainted: true}
+		resolution := request.resolution(now, HarnessQuestionPerson)
+		for j := range questions {
+			other := "Mine."
+			if largest {
+				other = escaped(HarnessQuestionOtherByteCount, "")
+			}
+			resolution.Answers = append(resolution.Answers, HarnessQuestionAnswer{Question: j, Other: &other})
+		}
+		records = append(records, harnessQuestionRecord{Turn: testHarnessQuestionIdentity("turn " + name), TurnCount: i + 1,
+			CallId: callId, Request: request, Resolution: resolution})
+	}
+	return records
+}
+
+// The stored document as JSON, to compare what was saved with what reads back.
+func testHarnessQuestionDocumentJson(t *testing.T, document *harnessQuestionPrompt) string {
+	t.Helper()
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// A prompt holds as many of the largest calls §33.5 allows as the larger mode cap admits, in the device's sealed
+// store and in memory, and reads every one back, with the default caps and with a lean cap the bench raised.
+func TestHarnessAskPersonLargestPromptReadsBack(t *testing.T) {
+	benchSettings := DefaultHarnessSettings()
+	benchSettings.QuestionLeanCallCount = 7
+	for _, settings := range []*HarnessSettings{DefaultHarnessSettings(), benchSettings} {
+		for _, journal := range []*harnessQuestionJournal{newHarnessQuestionJournal(nil, settings), testHarnessQuestionStoreJournal(t, settings)} {
+			names := make([]string, journal.recordCount())
+			for i := range names {
+				names[i] = "call " + string(rune('a'+i))
+			}
+			runId := NewId()
+			document := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion,
+				Prompt:  harnessQuestionPromptPosition{Entry: testHarnessQuestionIdentity("prompt"), Order: 1},
+				Records: testHarnessQuestionRecords(t, settings, runId, true, names...)}
+			if encoded, err := json.Marshal(document.Records[0]); err != nil || len(encoded) > settings.QuestionRecordByteCount {
+				t.Fatalf("the largest call takes %d bytes, past its %d: %v", len(encoded), settings.QuestionRecordByteCount, err)
+			}
+			if err := journal.save(runId, document); err != nil {
+				t.Fatalf("%d of the largest calls (store %t) did not save: %v", len(names), journal.open != nil, err)
+			}
+			loaded, err := journal.load(runId, document.Prompt)
+			if err != nil || testHarnessQuestionDocumentJson(t, loaded) != testHarnessQuestionDocumentJson(t, document) {
+				t.Fatalf("%d of the largest calls (store %t) did not read back: %v", len(names), journal.open != nil, err)
+			}
+		}
+	}
+}
+
+// The journal refuses, before writing, a document it could not read back: one call past the larger mode cap, or
+// calls past their bytes. The document it had stays. A stored document past the bound reads as invalid.
+func TestHarnessAskPersonJournalRefusesWhatItCouldNotReadBack(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.QuestionRecordByteCount = 32 * 1024
+	for _, journal := range []*harnessQuestionJournal{newHarnessQuestionJournal(nil, settings), testHarnessQuestionStoreJournal(t, settings)} {
+		runId := NewId()
+		position := harnessQuestionPromptPosition{Entry: testHarnessQuestionIdentity("prompt"), Order: 1}
+		kept := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: position,
+			Records: testHarnessQuestionRecords(t, settings, runId, false, "kept")}
+		if err := journal.save(runId, kept); err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, journal.recordCount()+1)
+		for i := range names {
+			names[i] = "small " + string(rune('a'+i))
+		}
+		pastCap := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: position,
+			Records: testHarnessQuestionRecords(t, settings, runId, false, names...)}
+		pastBytes := &harnessQuestionPrompt{Version: harnessQuestionJournalVersion, Prompt: position,
+			Records: append(slices.Clone(kept.Records), testHarnessQuestionRecords(t, settings, runId, true, "large")...)}
+		for _, refused := range []*harnessQuestionPrompt{pastCap, pastBytes} {
+			if err := journal.save(runId, refused); !errors.Is(err, ErrHarnessQuestionInvalid) {
+				t.Fatalf("saved %d calls (store %t): %v", len(refused.Records), journal.open != nil, err)
+			}
+			loaded, err := journal.load(runId, position)
+			if err != nil || testHarnessQuestionDocumentJson(t, loaded) != testHarnessQuestionDocumentJson(t, kept) {
+				t.Fatalf("a refused save (store %t) changed the stored calls: %v", journal.open != nil, err)
+			}
+		}
+
+		encoded := []byte(testHarnessQuestionDocumentJson(t, pastBytes))
+		name := harnessQuestionPromptName(runId, position)
+		if journal.open == nil {
+			journal.memory[runId][name] = encoded
+		} else {
+			store, err := journal.store()
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer, err := store.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writer.Write(encoded); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			writer.Close()
+		}
+		if _, err := journal.load(runId, position); !errors.Is(err, ErrHarnessQuestionInvalid) {
+			t.Fatalf("read %d stored bytes past the %d bound (store %t): %v", len(encoded), journal.byteCount(), journal.open != nil, err)
+		}
+	}
+}
+
+// A model call id longer than QuestionCallIdByteCount is refused before anything is asked or stored, through the
+// normal tool dispatch; one within it asks.
+func TestHarnessAskPersonCallIdFollowsItsBound(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.QuestionCallIdByteCount = len("ask-within")
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"ask-past-the-bound", HarnessToolAskPerson, testHarnessAskArguments}))
+	world.router.script(harnessToolsCall([3]string{"ask-within", HarnessToolAskPerson, testHarnessAskArguments}))
+	world.router.script(harnessTextCall("Done."))
+	if err := agent.Prompt(t.Context(), "Draft the report.", nil); err != nil {
+		t.Fatal(err)
+	}
+	var questions int
+	refused := map[string]bool{}
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		switch event.Type {
+		case HarnessEventQuestion:
+			questions++
+		case HarnessEventToolExecutionEnd:
+			var callId string
+			event.Decode("toolCallId", &callId)
+			refused[callId] = strings.Contains(string(event.Field("result")), ErrHarnessQuestionInvalid.Error())
+		}
+	}
+	if questions != 1 || len(refused) != 2 || !refused["ask-past-the-bound"] || refused["ask-within"] {
+		t.Fatalf("questions=%d, refused by call id %v", questions, refused)
 	}
 }

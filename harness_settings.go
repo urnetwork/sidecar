@@ -81,6 +81,12 @@ type HarnessSettings struct {
 	QuestionGuidedCallCount int
 	// The same in lean mode: 5.
 	QuestionLeanCallCount int
+	// The most bytes one ask_person call and its outcome take in the prompt's sealed question file: 512 KiB, room for
+	// the largest call §33.5 allows with every character escaped. A prompt's file is read up to this for each call the
+	// larger cap admits, and a call or answer that would pass that is refused before anything is written.
+	QuestionRecordByteCount int
+	// The longest model tool call id a question record keeps: 512 bytes. A call with a longer id is refused.
+	QuestionCallIdByteCount int
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -215,6 +221,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolCallSlowAfter:       10 * time.Second,
 		QuestionGuidedCallCount: 3,
 		QuestionLeanCallCount:   5,
+		QuestionRecordByteCount: 512 * 1024,
+		QuestionCallIdByteCount: 512,
 		Work:                    DefaultAgentWorkSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 
