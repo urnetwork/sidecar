@@ -1116,7 +1116,7 @@ func (self *ProgramStore) standingView(ctx context.Context, programId Id) (*prog
 	if current, err := self.readableVault(); err != nil || current != vaultId {
 		return nil, ErrProgramVaultUnavailable
 	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, nil)
+	history, complete, err := self.readProgramHistory(ctx, vaultId, nil, nil)
 	if err != nil {
 		return nil, err
 	}
