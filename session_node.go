@@ -115,6 +115,10 @@ type SessionNode struct {
 	// The stubs the caller put in Item already, a harness's copies of web search results the gateway's recorder
 	// replaced (§24.9, CTXH-M13-01), counted in the node's stubs beside the journal's own.
 	Stubs int
+	// The run's program on its root alone (DESIGN-COMPUTE §24.4, §29.5; SessionEntryBody.program_id): a native root or
+	// a continuation's first node, never another node and never an item a harness's request carried, since an
+	// external harness's agents belong to no program.
+	ProgramId *Id
 }
 
 var (
@@ -140,6 +144,8 @@ func (self *SessionNode) check() error {
 		return fmt.Errorf("%w: a parent in its run and in another", ErrSessionNodeRefused)
 	case (self.ParentRunId == nil) != (self.ParentNodeId == nil) || (self.ParentNodeId != nil && len(self.ParentChainSha256) != 32):
 		return fmt.Errorf("%w: another run's parent without its node or chain hash", ErrSessionNodeRefused)
+	case self.ProgramId != nil && (*self.ProgramId == (Id{}) || self.ParentKey != "" || self.FromHarness):
+		return fmt.Errorf("%w: a program on a node that is not a native run's root", ErrSessionNodeRefused)
 	}
 	return nil
 }
@@ -158,7 +164,8 @@ func SessionNodeOfHarness(node *HarnessJournalNode, tool *SessionToolResult) (*S
 	}
 	agentId := node.AgentId
 	run := &SessionRun{RunId: node.RunId, AgentId: &agentId, Tainted: node.Tainted || node.Untrusted, Marks: uint32(node.Marks)}
-	sessionNode := &SessionNode{Key: node.Entry.Id(), Type: SessionNodeTypeOfPi(node.Entry.Type()), Item: item, Tool: tool}
+	sessionNode := &SessionNode{Key: node.Entry.Id(), Type: SessionNodeTypeOfPi(node.Entry.Type()), Item: item, Tool: tool,
+		ProgramId: node.ProgramId}
 	if parentId, ok := node.Entry.ParentId(); ok && node.ParentRunId == nil {
 		sessionNode.ParentKey = parentId
 	}

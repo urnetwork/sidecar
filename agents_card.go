@@ -5,7 +5,7 @@
 //
 //	{"v": 1, "name": "limiter-fix", "agent_id": "<32 hex>", "sidecar_id": "<32 hex>", "host": "...", "harness": "...",
 //	 "model": "...", "agent_repo": "<32 hex>" | "", "started": "<RFC 3339, UTC>", "parent": "<name>" | null,
-//	 "retired": "<RFC 3339, UTC>"}
+//	 "retired": "<RFC 3339, UTC>", "program": "<32 hex>" | ""}
 //
 //	me        the person's own agent's card names the member in place of a sidecar and an agent (D-SKILL-9):
 //	          "member": "<32 hex>", with no agent_id or sidecar_id, since any untagged consented device of the member
@@ -66,6 +66,8 @@ type AgentCard struct {
 	Parent AgentName
 	// When the card was retired, zero while it stands.
 	Retired time.Time
+	// The session's program for grouping, zero for none. Only the signed run establishes membership.
+	Program Id
 }
 
 // Whether the card is the person's me card, naming a member in place of a sidecar.
@@ -85,18 +87,44 @@ func AgentCardPath(name AgentName) string {
 
 // The card as its file's bytes, in §20.5's field order.
 type agentCardWire struct {
-	V         int     `json:"v"`
-	Name      string  `json:"name"`
-	AgentId   string  `json:"agent_id,omitempty"`
-	SidecarId string  `json:"sidecar_id,omitempty"`
-	Member    string  `json:"member,omitempty"`
-	Host      string  `json:"host"`
-	Harness   string  `json:"harness"`
-	Model     string  `json:"model"`
-	AgentRepo string  `json:"agent_repo"`
-	Started   string  `json:"started"`
-	Parent    *string `json:"parent"`
-	Retired   string  `json:"retired,omitempty"`
+	V         int                  `json:"v"`
+	Name      string               `json:"name"`
+	AgentId   string               `json:"agent_id,omitempty"`
+	SidecarId string               `json:"sidecar_id,omitempty"`
+	Member    string               `json:"member,omitempty"`
+	Host      string               `json:"host"`
+	Harness   string               `json:"harness"`
+	Model     string               `json:"model"`
+	AgentRepo string               `json:"agent_repo"`
+	Started   string               `json:"started"`
+	Parent    *string              `json:"parent"`
+	Retired   string               `json:"retired,omitempty"`
+	Program   agentCardProgramWire `json:"program"`
+}
+
+// Legacy cards omit the member. A new card must give a string exactly once, including "" for none.
+type agentCardProgramWire struct {
+	id      Id
+	present bool
+}
+
+// Keeps the same lowercase hex spelling as the other ids on a card.
+func (self agentCardProgramWire) MarshalJSON() ([]byte, error) {
+	return json.Marshal(agentCardIdText(self.id))
+}
+
+// Rejects duplicate associations and explicit null, which a plain string field would silently accept.
+func (self *agentCardProgramWire) UnmarshalJSON(data []byte) error {
+	var text *string
+	if self.present || json.Unmarshal(data, &text) != nil || text == nil {
+		return fmt.Errorf("%w: program must be a single string", ErrAgentCardInvalid)
+	}
+	id, err := parseAgentCardId(*text, "program", true)
+	if err != nil {
+		return err
+	}
+	self.id, self.present = id, true
+	return nil
 }
 
 // An id as a card writes it: 32 lowercase hex digits, "" for zero.
@@ -167,6 +195,7 @@ func EncodeAgentCard(card *AgentCard, settings *SkillSettings) ([]byte, error) {
 		Model:     card.Model,
 		AgentRepo: agentCardIdText(card.AgentRepo),
 		Started:   agentCardTimeText(card.Started),
+		Program:   agentCardProgramWire{id: card.Program},
 	}
 	if card.Parent != "" {
 		parent := string(card.Parent)
@@ -196,6 +225,9 @@ func ParseAgentCard(data []byte, settings *SkillSettings) (*AgentCard, error) {
 	wire := &agentCardWire{}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(wire); err != nil {
+		if errors.Is(err, ErrAgentCardInvalid) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: not one JSON object", ErrAgentCardInvalid)
 	}
 	if decoder.More() {
@@ -221,6 +253,10 @@ func ParseAgentCard(data []byte, settings *SkillSettings) (*AgentCard, error) {
 	}
 	if person && (card.AgentId != (Id{}) || card.SidecarId != (Id{})) {
 		return nil, fmt.Errorf("%w: a me card names a sidecar or an agent", ErrAgentCardInvalid)
+	}
+	card.Program = wire.Program.id
+	if person && card.Program != (Id{}) {
+		return nil, fmt.Errorf("%w: a me card names a program", ErrAgentCardInvalid)
 	}
 	if card.AgentRepo, err = parseAgentCardId(wire.AgentRepo, "agent_repo", true); err != nil {
 		return nil, err
@@ -262,5 +298,5 @@ func agentCardRetiredOnly(card *AgentCard, next *AgentCard) bool {
 	retired.Retired = time.Time{}
 	return agentCardSameAgent(card, &retired) && card.Host == retired.Host && card.Harness == retired.Harness &&
 		card.Model == retired.Model && card.AgentRepo == retired.AgentRepo && card.Started.Equal(retired.Started) &&
-		card.Parent == retired.Parent
+		card.Parent == retired.Parent && card.Program == retired.Program
 }
