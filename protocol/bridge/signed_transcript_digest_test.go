@@ -74,6 +74,37 @@ func TestSignedBytesSha256PreservesOriginalTranscript(t *testing.T) {
 	}
 }
 
+// Hashes a body in place: a statement's id costs no copy of its body, where building the whole transcript first
+// allocated the body's size again on every call (§11.15's working set). The bound is the plan's 4 KiB per call,
+// far under the 4 MiB body a copy would show.
+func TestSignedBytesSha256CopiesNoBody(t *testing.T) {
+	body := make([]byte, 4*1024*1024)
+	body[0], body[len(body)-1] = 0x10, 0xff
+	const purpose = SignedPurposeAuthority
+	const signedType = SignedType_SIGNED_PROJECTION_HEADER
+	want := sha256.Sum256(signedTranscriptDigestOracle(purpose, signedType, body))
+	runCount := 8
+	maxByteCountPerRun := uint64(4096)
+
+	var digest [sha256.Size]byte
+	var before runtime.MemStats
+	var after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range runCount {
+		digest = SignedBytesSha256(purpose, signedType, body)
+	}
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(body)
+
+	if digest != want {
+		t.Fatalf("digest %x, want %x", digest, want)
+	}
+	if byteCountPerRun := (after.TotalAlloc - before.TotalAlloc) / uint64(runCount); maxByteCountPerRun < byteCountPerRun {
+		t.Fatalf("hashing a %d-byte body allocated %d bytes a call, over %d", len(body), byteCountPerRun, maxByteCountPerRun)
+	}
+}
+
 // Measures the digest's allocations with original message storage owned by its caller.
 func BenchmarkSignedBytesSha256Memory(b *testing.B) {
 	for _, size := range []struct {
