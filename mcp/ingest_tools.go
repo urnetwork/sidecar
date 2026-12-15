@@ -140,10 +140,13 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 }
 
 // The payload's input and output of a tool event: Claude Code's, Codex's and Gemini CLI's (hook_gemini.go's reading)
-// tool_input and tool_response, Cursor's tool_input, command and output, each as JSON or text.
+// tool_input and tool_response, Copilot CLI's toolArgs and toolResult (hook_copilot.go's reading), Cursor's
+// tool_input, command and output, each as JSON or text.
 func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
 	raw := json.RawMessage(payload)
 	switch event.Harness {
+	case copilotHookHarness:
+		return ingestValueText(hookObjectRaw(raw, "toolArgs")), ingestValueText(hookObjectRaw(raw, "toolResult"))
 	case grokHookHarness:
 		input := hookObjectRaw(raw, "tool_input")
 		if input == nil {

@@ -1,0 +1,71 @@
+[
+  {
+    "file": "01-sessionStart.json",
+    "kind": "session_start",
+    "harness_event": "sessionStart",
+    "session_id": "conf-copilot-0001",
+    "start": "fresh",
+    "cwd": "/work/project"
+  },
+  {
+    "file": "02-userPromptSubmitted.json",
+    "kind": "user_prompt",
+    "harness_event": "userPromptSubmitted",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project"
+  },
+  {
+    "file": "03-preToolUse-dns_set.json",
+    "kind": "pre_tool_use",
+    "harness_event": "preToolUse",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project",
+    "tool_kind": "mcp",
+    "tool_name": "dns_set",
+    "tool_server": "ur",
+    "input_hashed": true
+  },
+  {
+    "file": "04-permissionRequest-dns_set.json",
+    "kind": "permission_request",
+    "harness_event": "permissionRequest",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project",
+    "tool_kind": "mcp",
+    "tool_name": "dns_set",
+    "tool_server": "ur",
+    "input_hashed": true
+  },
+  {
+    "file": "05-postToolUse-dns_set.json",
+    "kind": "post_tool_use",
+    "harness_event": "postToolUse",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project",
+    "tool_kind": "mcp",
+    "tool_name": "dns_set",
+    "tool_server": "ur",
+    "input_hashed": true
+  },
+  {
+    "file": "06-notification.json",
+    "kind": "notification",
+    "harness_event": "notification",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project"
+  },
+  {
+    "file": "07-agentStop.json",
+    "kind": "stop",
+    "harness_event": "agentStop",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project"
+  },
+  {
+    "file": "08-sessionEnd.json",
+    "kind": "session_end",
+    "harness_event": "sessionEnd",
+    "session_id": "conf-copilot-0001",
+    "cwd": "/work/project"
+  }
+]

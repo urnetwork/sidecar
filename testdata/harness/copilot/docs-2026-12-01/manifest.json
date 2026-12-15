@@ -1,0 +1,18 @@
+{
+  "harness": "copilot",
+  "version": "docs-2026-12-01",
+  "pinned": "no Copilot CLI release named: the names DESIGN.md §16.7 gives Copilot CLI's hooks and the lane's reading of them (QD-1592, QD-1824), until a live run at a pinned release",
+  "schema": "DESIGN.md §16.7, Copilot CLI's row and paragraph; DESIGN-COMPUTE.md §7.12",
+  "read": "2026-12-01",
+  "recorded": "design",
+  "cwd": "/work/project",
+  "files": {
+    "src/main.go": "package main\n\nfunc main() {\n\tprintln(\"before\")\n}\n"
+  },
+  "gaps": [
+    "missed_event",
+    "no_tool_id"
+  ],
+  "coverage": true,
+  "home": "/work/home"
+}

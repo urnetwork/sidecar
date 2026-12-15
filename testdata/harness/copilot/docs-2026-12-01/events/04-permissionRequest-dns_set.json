@@ -1,0 +1,1 @@
+{"sessionId":"conf-copilot-0001","cwd":"/work/project","timestamp":1798761600000,"hookEventName":"permissionRequest","toolName":"mcp__ur__dns_set","toolArgs":{"name":"build.example.test","type":"TXT","value":"the build passed"}}

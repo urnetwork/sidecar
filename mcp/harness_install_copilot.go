@@ -1,97 +1,98 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
+// Copilot CLI's install (§16.7's table; owner decision 819; the lane's reading of §16.7's names, QD-1592 and
+// QD-1824), dark until a live conformance run passes (QD-1589):
+// Ingest.InstallHarnesses does not hold copilot, so PlanHarnessInstall refuses it as not in this release, and a run
+// with a release list that holds it (the live conformance run's) writes:
+//
+//	MCP entry  mcpServers.ur in ~/.copilot/mcp-config.json, as `copilot mcp add` writes it, with the tools member
+//	           §16.7 requires: {"command": <ur>, "args": ["mcp", "--harness", "copilot", ...], "tools": ["*"]}. The
+//	           entry names its harness (DESIGN-COMPUTE §7.12's `ur mcp --harness <binary>`), so the relay's hello
+//	           names Copilot CLI. tools is ["*"] always: one daemon-enforced mcp_mail switch keeps mail and calendars
+//	           from every harness (QD-1658, S-REACH-4), so no install leaves a mail tool out
+//	ask        no rule in a file: preToolUse answers ask for ur's outward tools, from the catalog built into the ur
+//	           binary (CopilotHookAnswer), so the hook entry is the ask
+//	hooks      ~/.copilot/hooks/ur.json, a file of ur's whole at version 1, in the shape §16.7's `version: 1`
+//	           points at (the reading): {"version": 1, "hooks": {<event>: [{"type": "command", "bash": <ur hook
+//	           copilot>}]}} for each of §16.7's eight events, no timeout, since ur hook exits within
+//	           Ingest.HookExitTimeout. Sealed as a whole file by its bytes, as the gateway's own files are: any edit to
+//	           it reads changed, and the install writes ur's rendering over whatever stands
+//	fail-closed Copilot CLI documents no fail-closed setting, so under record_required --required's exit 2 is the
+//	           form, blocking a preToolUse only while the hook runs, as Codex's (§16.7); `ur status` says so
+//	skills     the plain skill files under ~/.agents/skills, which Copilot CLI reads (harness_install_skill.go).
+//	           Organization settings may turn its skills off or require consent for them: the server instructions are
+//	           the backstop, and the install says nothing more
+//	--project  refused, naming the user form, until §16.7 names Copilot CLI's project files (QD-1594)
+//	exporter   none: §16.7 names no exporter of Copilot CLI's, so no telemetry pair is drawn for it and its model
+//	           calls are not recorded (harness_telemetry.go)
+//
+// What the seal hashes: mcpServers.ur as mcp-config.json holds it, and hooks/ur.json's bytes. A member a person adds
+// inside ur's entry, a narrowed tools list among them, changes the first; any edit to ur.json the second. Another's
+// entry in mcp-config.json, or an edit elsewhere in it, changes nothing. Neither file holds another's hook that could
+// answer for a ur tool, and §16.7 names no project settings file of Copilot CLI's, so no entry counts as competing; a
+// hooks file of the person's own beside ur.json is not one of ur's files, and is not read (a reading, until §16.7
+// names how Copilot CLI combines its hooks files).
+
 package mcp
 
 import (
 	"fmt"
 	"path/filepath"
 	"slices"
-
-	"github.com/urnetwork/sidecar"
+	"strings"
 )
 
-// The user-scoped design projection (DESIGN §16.7, QD-1594). The MCP entry and plain skills have file plans.
-// The dedicated hook file will require an exact byte hash once its command schema is available (QD-1592).
-type copilotInstallProjection struct {
-	mcpEntry          *HarnessFilePlan
-	skills            []*HarnessFilePlan
-	hooksPath         string
-	hookConfigVersion int
-	hookArgs          []string
-	hookEvents        []string
+// Copilot CLI's install.
+type copilotInstallAdapter struct{}
+
+// The directory Copilot CLI's user files sit in under home, and the hooks file of ur's in it.
+const (
+	copilotConfigDirectoryName = ".copilot"
+	copilotMcpConfigFileName   = "mcp-config.json"
+	copilotHooksDirectoryName  = "hooks"
+	copilotHooksFileName       = "ur.json"
+)
+
+// The user's MCP config and ur's hooks file under home.
+func (self *copilotInstallAdapter) files(home string, projectDirectory string) []*harnessFile {
+	directory := filepath.Join(home, copilotConfigDirectoryName)
+	return []*harnessFile{
+		{path: filepath.Join(directory, copilotMcpConfigFileName), mode: harnessFileMode(""), kind: &copilotMcpEntryFile{}},
+		{path: filepath.Join(directory, copilotHooksDirectoryName, copilotHooksFileName), mode: harnessFileMode(""), kind: newCopilotHooksFile()},
+	}
 }
 
-// Previews the documented user files. The hook command is represented as arguments pending a file schema.
-func projectCopilotInstall(args *HarnessInstallArgs) (*copilotInstallProjection, error) {
-	if args == nil || args.Harness != copilotHookHarness {
-		return nil, harnessConfigError("a Copilot CLI projection requires Copilot CLI install arguments")
-	}
-	if args.ProjectDirectory != "" {
-		return nil, harnessConfigError("Copilot CLI --project is unavailable. The design specifies the user form")
-	}
-	if !filepath.IsAbs(args.Home) || !filepath.IsAbs(args.UrPath) {
-		return nil, harnessConfigError("the home directory and ur's path must be absolute")
-	}
-	if args.Ingest == nil || args.CloudKeyFile != "" || args.Telemetry != nil || args.Gateway != nil {
-		return nil, harnessConfigError("the Copilot CLI projection requires ingest settings and a plain user install")
-	}
-	if args.Agent != "" {
-		if _, err := sidecar.ParseSidecarAgent(args.Agent); err != nil {
-			return nil, err
-		}
-	}
-	template := newHarnessTemplate(copilotHookHarness, args.UrPath, args.Agent, args.Instance, nil, args.Ingest)
-	template.skillEnclave = args.Enclave
-	template.supportSkill = args.SupportSkill
-
-	configDirectory := filepath.Join(args.Home, ".copilot")
-	mcpFile := &harnessFile{
-		path: filepath.Join(configDirectory, "mcp-config.json"),
-		mode: harnessFileMode(""),
-		kind: &copilotMcpEntryFile{},
-	}
-	mcpEntry, err := planHarnessFile(mcpFile, template, args.Ingest)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", mcpFile.path, err)
-	}
-	hookArgs := []string{template.urPath, "hook", copilotHookHarness}
-	if template.instance != "" {
-		hookArgs = append(hookArgs, "--instance", template.instance)
-	}
-	if args.RecordRequired {
-		hookArgs = append(hookArgs, HarnessHookRequiredFlag)
-	}
-	projection := &copilotInstallProjection{
-		mcpEntry:          mcpEntry,
-		hooksPath:         filepath.Join(configDirectory, "hooks", "ur.json"),
-		hookConfigVersion: copilotHookConfigVersion,
-		hookArgs:          hookArgs,
-		hookEvents:        slices.Clone(copilotHookEvents),
-	}
-	for _, file := range harnessSkillFiles(harnessAgentsSkillDirectory(args.Home, ""), "", template) {
-		plan, err := planHarnessFile(file, template, args.Ingest)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file.path, err)
-		}
-		projection.skills = append(projection.skills, plan)
-	}
-	return projection, nil
+// Copilot CLI reads Agent Skills under ~/.agents/skills (§16.7's skills paragraph).
+func (self *copilotInstallAdapter) skillDirectory(home string, projectDirectory string) string {
+	return harnessAgentsSkillDirectory(home, projectDirectory)
 }
 
-// Copilot CLI requires a tools declaration. The daemon's mcp_mail switch enforces mail access (QD-1658).
+// §16.7 names no project settings file of Copilot CLI's, so a session's working directory adds none.
+func (self *copilotInstallAdapter) projectSettingsFiles(cwd string) []*harnessFile {
+	return nil
+}
+
+// --project is refused until §16.7 names Copilot CLI's project files (QD-1594).
+func (self *copilotInstallAdapter) projectRefusal() error {
+	return fmt.Errorf("%w: Copilot CLI takes a user install only, `ur install copilot` without --project: §16.7 names no "+
+		"project files of Copilot CLI's yet", ErrHarnessProjectUnsupported)
+}
+
+// Copilot CLI requires a tools declaration. The daemon's mcp_mail switch governs mail access (QD-1658).
 type copilotMcpEntry struct {
 	Command string   `json:"command"`
 	Args    []string `json:"args"`
 	Tools   []string `json:"tools"`
 }
 
+// Copilot CLI's mcp-config.json: mcpServers.ur alone.
 type copilotMcpEntryFile struct {
 	harnessMcpEntryFile
 }
 
+// The entry: ur mcp naming its harness, then its agent and instance, every tool declared.
 func (self *copilotMcpEntryFile) entry(template *harnessTemplate) copilotMcpEntry {
 	args := template.mcpArgs()
-	// The relay identifies Copilot CLI even when its adapter is absent from the release registry.
 	if len(args) < 2 || args[1] != "--harness" {
 		args = slices.Insert(args, 1, "--harness", copilotHookHarness)
 	}
@@ -167,3 +168,50 @@ func copilotMcpNodes(root *harnessJsonNode) (*harnessJsonNode, *harnessJsonNode,
 	}
 	return servers.value, entry.value, nil
 }
+
+// ~/.copilot/hooks/ur.json: ur's whole, its bytes the rendering's, sealed by their SHA-256 as the gateway's own files
+// are (harnessGatewayOwnFile).
+type copilotHooksFile struct {
+	harnessGatewayOwnFile
+}
+
+func newCopilotHooksFile() *copilotHooksFile {
+	return &copilotHooksFile{harnessGatewayOwnFile: harnessGatewayOwnFile{render: renderCopilotHooks}}
+}
+
+// One hook entry, as the reading writes it: a command run by bash.
+type copilotHookEntry struct {
+	Type string `json:"type"`
+	Bash string `json:"bash"`
+}
+
+// The hooks file's bytes for template: version 1, then each of §16.7's events in order, each one entry running
+// `ur hook copilot` by ur's absolute path, its instance and, in the fail-closed form, --required.
+func renderCopilotHooks(template *harnessTemplate) ([]byte, error) {
+	entry, err := harnessJsonEncode(&copilotHookEntry{Type: "command", Bash: template.hookCommand()}, "      ", "  ")
+	if err != nil {
+		return nil, err
+	}
+	text := strings.Builder{}
+	fmt.Fprintf(&text, "{\n  \"version\": %d,\n  \"hooks\": {\n", copilotHookConfigVersion)
+	for i, event := range copilotHookEvents {
+		name, err := harnessJsonEncode(event, "", "")
+		if err != nil {
+			return nil, err
+		}
+		text.WriteString("    " + name + ": [\n      " + entry + "\n    ]")
+		if i+1 < len(copilotHookEvents) {
+			text.WriteString(",")
+		}
+		text.WriteString("\n")
+	}
+	text.WriteString("  }\n}\n")
+	return []byte(text.String()), nil
+}
+
+var (
+	_ harnessInstallAdapter = (*copilotInstallAdapter)(nil)
+	_ harnessProjectRefuser = (*copilotInstallAdapter)(nil)
+	_ harnessFileKind       = (*copilotMcpEntryFile)(nil)
+	_ harnessFileKind       = (*copilotHooksFile)(nil)
+)
