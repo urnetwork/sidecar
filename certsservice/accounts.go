@@ -20,8 +20,7 @@ package certsservice
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa"
+	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -81,7 +80,8 @@ type CertsAccountSet struct {
 	cas       map[CertsCa]*certsAccountState
 }
 
-// A private key from PEM, the kinds ACME takes for an account: EC, RSA or Ed25519.
+// A private key from PEM: an account's key is ECDSA P-384 (D-TLS-17), so another kind, a P-256 or Ed25519 key
+// among them, is refused.
 func certsParsePrivateKey(text string) (crypto.Signer, error) {
 	block, _ := pem.Decode([]byte(text))
 	if block == nil {
@@ -89,21 +89,19 @@ func certsParsePrivateKey(text string) (crypto.Signer, error) {
 	}
 	testHookSecret("acme_account_key", block.Bytes)
 	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		switch signer := key.(type) {
-		case *ecdsa.PrivateKey:
-			return signer, nil
-		case *rsa.PrivateKey:
-			return signer, nil
-		case ed25519.PrivateKey:
+		if signer, ok := key.(*ecdsa.PrivateKey); ok && signer.Curve == elliptic.P384() {
 			return signer, nil
 		}
-		return nil, errors.New("a key ACME does not take")
+		return nil, errors.New("an account key that is not P-384")
 	}
 	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return key, nil
+		if key.Curve == elliptic.P384() {
+			return key, nil
+		}
+		return nil, errors.New("an account key that is not P-384")
 	}
-	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return key, nil
+	if _, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return nil, errors.New("an account key that is not P-384")
 	}
 	return nil, errors.New("not a private key")
 }

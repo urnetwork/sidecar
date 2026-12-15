@@ -507,7 +507,7 @@ func (self *GatewayFronts) checkGrantModel(ctx context.Context, grant *GatewayGr
 		return nil
 	}
 	name := request.Model
-	if catalog, err := router.Catalog(ctx); err == nil {
+	if catalog, err := inferCatalogForModel(ctx, router, request.Model); err == nil {
 		if resolution, err := catalog.Resolve(request.Model, request.Reasoning); err == nil {
 			name = resolution.Name
 		}
@@ -580,6 +580,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		base = self.ctx
 	}
 	callCtx, cancelCall := context.WithCancel(base)
+	callCtx = withInferDirectReceiptCapture(callCtx)
 	events, err := prepared.router.Infer(callCtx, prepared.request)
 	if err != nil {
 		cancelCall()

@@ -8,28 +8,10 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"sync"
+	"runtime"
+	"runtime/debug"
 	"testing"
 )
-
-// Takes buffers from pool until it hands out want, given back moments ago, putting the others back: the pool keeps
-// what this goroutine gave it close at hand, so it mostly comes back first. False where the pool dropped it.
-func sealTestTakeBack[T any](pool *sync.Pool, want *T) bool {
-	taken := []any{}
-	defer func() {
-		for _, buffer := range taken {
-			pool.Put(buffer)
-		}
-	}()
-	for range 16 {
-		got := pool.Get()
-		if buffer, ok := got.(*T); ok && buffer == want {
-			return true
-		}
-		taken = append(taken, got)
-	}
-	return false
-}
 
 // Whether every byte of buffer is zero.
 func sealTestZero(buffer []byte) bool {
@@ -53,10 +35,11 @@ func sealTestFilled(buffer []byte) bool {
 
 // A buffer taken back from its pool: zeroed, as it went back; filled with a sentinel while the test holds it, so a
 // stream that touched it would show; zeroed and given back at the end.
-func sealTestHoldBack[T any](t *testing.T, pool *sync.Pool, buffer *T, bytesOf func(*T) []byte) bool {
+func sealTestHoldBack[T any](t *testing.T, pool *sealBufferCache[T], buffer *T, bytesOf func(*T) []byte) bool {
 	t.Helper()
-	if !sealTestTakeBack(pool, buffer) {
-		t.Logf("the pool dropped a buffer, as it may: its check is skipped")
+	spare := pool.take()
+	if spare != buffer {
+		pool.give(spare)
 		return false
 	}
 	if !sealTestZero(bytesOf(buffer)) {
@@ -67,7 +50,7 @@ func sealTestHoldBack[T any](t *testing.T, pool *sync.Pool, buffer *T, bytesOf f
 	}
 	t.Cleanup(func() {
 		clear(bytesOf(buffer))
-		pool.Put(buffer)
+		pool.give(buffer)
 	})
 	return true
 }
@@ -78,6 +61,60 @@ func sealTestPlaintextBytes(buffer *sealPlaintextBuffer) []byte {
 
 func sealTestSealedBytes(buffer *sealSealedBuffer) []byte {
 	return buffer[:]
+}
+
+// Overlapping streams get their own buffers. When all streams return them,
+// the next burst borrows one previously used buffer of each size.
+func TestSealRetainsOneIdleBufferOfEachKind(t *testing.T) {
+	// One P and a gap without GC make all idle buffers in the former
+	// per-P cache visible to the second burst.
+	previousProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previousProcs)
+	previousGcPercent := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(previousGcPercent)
+
+	type buffers struct {
+		plaintext *sealPlaintextBuffer
+		sealed    *sealSealedBuffer
+	}
+	const burstSize = 4
+	take := func() [burstSize]buffers {
+		var burst [burstSize]buffers
+		for i := range burst {
+			plaintext, sealed := takeSealBuffers()
+			burst[i] = buffers{plaintext: plaintext, sealed: sealed}
+		}
+		return burst
+	}
+	give := func(burst [burstSize]buffers) {
+		for _, buffer := range burst {
+			giveSealBuffers(buffer.plaintext, buffer.sealed)
+		}
+	}
+
+	first := take()
+	give(first)
+	second := take()
+	defer give(second)
+	var plaintextReuseCount, sealedReuseCount int
+	for index, buffer := range second {
+		for _, other := range second[:index] {
+			if buffer.plaintext == other.plaintext || buffer.sealed == other.sealed {
+				t.Fatal("two simultaneous borrowers got the same scratch buffer")
+			}
+		}
+		for _, previous := range first {
+			if buffer.plaintext == previous.plaintext {
+				plaintextReuseCount++
+			}
+			if buffer.sealed == previous.sealed {
+				sealedReuseCount++
+			}
+		}
+	}
+	if plaintextReuseCount != 1 || sealedReuseCount != 1 {
+		t.Fatalf("idle scratch reused after burst: plaintext=%d sealed=%d, want one per kind", plaintextReuseCount, sealedReuseCount)
+	}
 }
 
 // A writer holds a chunk's plaintext and its sealed form until it finishes, then gives both buffers back zeroed and

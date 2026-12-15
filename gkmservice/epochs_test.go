@@ -3,6 +3,7 @@ package gkmservice
 import (
 	"bytes"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -566,5 +567,66 @@ func TestGkmAckWritesAtMostDailyAndKeepsSince(t *testing.T) {
 	fixture.clock.Advance(fixture.settings.AckTtl)
 	if len(read()) != 0 {
 		t.Errorf("the ack family outlived its 31 days")
+	}
+}
+
+// Neither a cached active repository nor the daily ack shortcut authorizes a moved source.
+func TestGkmAckRefusesAMovedSourceDespiteAnActiveCache(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ACTIVE)
+	fixture := world.fixture
+	fixture.fileForm(world.repoId, "meta-2", 1, world.groupId)
+	if _, err := fixture.engine.repos.read(fixture.ctx, fixture.cluster("meta-2"), world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	path := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/ack"
+	body := fixture.marshal(&protocol.GkmAckRequest{Epoch: 1})
+	if status := fixture.serve(http.MethodPost, path, world.token, body).Code; status != http.StatusOK {
+		t.Fatalf("active ack: %d", status)
+	}
+	key := GkmAckRedisKey(world.groupId)
+	for _, state := range []protocol.EvsRepoState{
+		protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED,
+		protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_SHREDDED,
+	} {
+		world.setRepoState(state, testId("source move"))
+		if status := fixture.serve(http.MethodPost, path, world.token, body).Code; status != http.StatusForbidden {
+			t.Fatalf("ack in %v: %d", state, status)
+		}
+		if err := fixture.host.Redis.Delete(fixture.ctx, []string{key}); err != nil {
+			t.Fatal(err)
+		}
+		if status := fixture.serve(http.MethodPost, path, world.token, body).Code; status != http.StatusForbidden {
+			t.Fatalf("ack after source cleanup in %v: %d", state, status)
+		}
+		if fields, err := fixture.host.Redis.HashGetAll(fixture.ctx, key); err != nil || len(fields) != 0 {
+			t.Fatalf("ack recreated %d fields in %v: %v", len(fields), state, err)
+		}
+	}
+}
+
+// An ack that passed admission but has not issued its HSET must observe a move while reading the body.
+func TestGkmAckRechecksTheRepoWhenTheSourceMovesAfterAdmission(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ACTIVE)
+	fixture := world.fixture
+	fixture.fileForm(world.repoId, "meta-2", 1, world.groupId)
+	raw := fixture.marshal(&protocol.GkmAckRequest{Epoch: 1})
+	body := &gkmClaimReadHook{
+		reader: bytes.NewReader(raw),
+		before: func() {
+			world.setRepoState(protocol.EvsRepoState_EVS_REPO_MOVED, testId("source move"))
+		},
+	}
+	path := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/ack"
+	request := httptest.NewRequestWithContext(fixture.ctx, http.MethodPost, path, body)
+	request.ContentLength = int64(len(raw))
+	request.Header.Set("Authorization", "Bearer "+world.token)
+	recorder := httptest.NewRecorder()
+	fixture.engine.Handler().ServeHTTP(recorder, request)
+	if body.before != nil || recorder.Code != http.StatusForbidden {
+		t.Fatalf("ack across a move: %d", recorder.Code)
+	}
+	fields, err := fixture.host.Redis.HashGetAll(fixture.ctx, GkmAckRedisKey(world.groupId))
+	if err != nil || len(fields) != 0 {
+		t.Fatalf("ack wrote %d fields after a move: %v", len(fields), err)
 	}
 }

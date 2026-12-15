@@ -340,7 +340,10 @@ func (self *enclaveContainerLinuxProcess) Kill() error {
 }
 
 // Starts command with its own process group, a parent-death kill and, for a leaf, in a cgroup of its own.
-func (self *enclaveContainerLinuxSystem) run(command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(command.Argv) == 0 {
 		return nil, fmt.Errorf("%w: no program", ErrEnclaveContainerRefused)
 	}
@@ -376,7 +379,12 @@ func (self *enclaveContainerLinuxSystem) run(command *EnclaveContainerCommand) (
 		process.cgroupPath = leaf
 		process.cgroupLeaf = true
 	}
-	if err := cmd.Start(); err != nil {
+	// Check again after preparing the leaf. Once started, the caller owns the process.
+	err := ctx.Err()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
 		if process.cgroupLeaf {
 			os.Remove(process.cgroupPath)
 		}
@@ -387,12 +395,12 @@ func (self *enclaveContainerLinuxSystem) run(command *EnclaveContainerCommand) (
 
 // Starts the runtime's supervisor.
 func (self *enclaveContainerLinuxSystem) Start(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
-	return self.run(command)
+	return self.run(ctx, command)
 }
 
 // Starts an Exec's shim in a leaf of its own.
 func (self *enclaveContainerLinuxSystem) Run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
-	return self.run(command)
+	return self.run(ctx, command)
 }
 
 // The container's first process: the process of the scope's tree one PID namespace deeper than the daemon's, pid 1
