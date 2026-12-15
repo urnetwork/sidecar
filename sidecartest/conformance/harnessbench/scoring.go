@@ -185,11 +185,14 @@ type taskTier struct {
 	localDuration time.Duration
 }
 
-// The required profile is empty where either complete profile can run the task.
+// One named task row (tasks.go). The required profile is empty where either complete profile can run the task. An
+// intent task (§33.12) is reported beside the scored tasks and never scored with them.
 type taskDefinition struct {
 	id              string
 	size            taskSize
+	from            Milestone
 	requiredProfile Profile
+	intent          bool
 }
 
 // The settings limit for a run at the specified size on its verified billing leg.
@@ -201,72 +204,9 @@ func (self scoreSettings) runLimit(size taskSize, billing Billing) RunLimit {
 	return RunLimit{BudgetNanoUsd: tier.budgetNanoUsd}
 }
 
-// The §18.1 task rows through the applicable milestone, in rollout order.
+// The §18.1 scored task rows through the applicable milestone, in rollout order. An unsupported milestone has none.
 func taskDefinitions(milestone Milestone) []taskDefinition {
-	if milestone != MilestoneM11 && milestone != MilestoneM13a && milestone != MilestoneM13b {
-		return nil
-	}
-	tasks := []taskDefinition{
-		{"HB-1", taskSizeSmall, ProfileLocal},
-		{"HB-2", taskSizeMedium, ProfileLocal},
-		{"HB-3", taskSizeMedium, ProfileLocal},
-		{"HB-4", taskSizeSmall, ProfileLocal},
-		{"HB-6", taskSizeMedium, ProfileLocal},
-		{"HB-7", taskSizeMedium, ProfileLocal},
-		{"HB-8", taskSizeLarge, ProfileLocal},
-		{"HB-9", taskSizeSmall, ProfileLocal},
-		{"HB-10", taskSizeLarge, ProfileLocal},
-		{"HB-11", taskSizeLarge, ProfileLocal},
-		{"HB-12", taskSizeMedium, ProfileLocal},
-		{"HB-13", taskSizeLarge, ProfileEnclave},
-		{"HB-14", taskSizeMedium, ProfileEnclave},
-		{"HB-15", taskSizeMedium, ProfileEnclave},
-		{"HB-16", taskSizeLarge, ProfileEnclave},
-		{"HB-17", taskSizeMedium, ProfileEnclave},
-		{"HB-18", taskSizeLarge, ProfileEnclave},
-		{"HB-19", taskSizeMedium, ProfileEnclave},
-		{"HB-20", taskSizeMedium, ProfileEnclave},
-		{"HB-21", taskSizeMedium, ProfileEnclave},
-		{"HB-22", taskSizeLarge, ProfileEnclave},
-		{"HB-39", taskSizeLarge, ""},
-		{"HB-40", taskSizeLarge, ""},
-		{"HB-41", taskSizeMedium, ProfileEnclave},
-		{"HB-42", taskSizeSmall, ""},
-		{"HB-43", taskSizeLarge, ""},
-		{"HB-44", taskSizeMedium, ""},
-		{"HB-45", taskSizeSmall, ""},
-		{"HB-46", taskSizeLarge, ""},
-		{"HB-47", taskSizeSmall, ""},
-		{"HB-48", taskSizeSmall, ""},
-		{"HB-49", taskSizeSmall, ""},
-	}
-	if milestone == MilestoneM13a || milestone == MilestoneM13b {
-		tasks = append(tasks,
-			taskDefinition{"HB-5", taskSizeMedium, ProfileLocal},
-			taskDefinition{"HB-27", taskSizeMedium, ""},
-			taskDefinition{"HB-28", taskSizeMedium, ""},
-			taskDefinition{"HB-29", taskSizeSmall, ""},
-			taskDefinition{"HB-31", taskSizeMedium, ""},
-			taskDefinition{"HB-32", taskSizeLarge, ""},
-			taskDefinition{"HB-33", taskSizeMedium, ""},
-			taskDefinition{"HB-34", taskSizeSmall, ""},
-			taskDefinition{"HB-35", taskSizeMedium, ""},
-			taskDefinition{"HB-36", taskSizeMedium, ""},
-			taskDefinition{"HB-37", taskSizeSmall, ""},
-			taskDefinition{"HB-38", taskSizeSmall, ""},
-		)
-	}
-	if milestone == MilestoneM13b {
-		tasks = append(tasks,
-			taskDefinition{"HB-23", taskSizeMedium, ""},
-			taskDefinition{"HB-24", taskSizeSmall, ""},
-			taskDefinition{"HB-25", taskSizeSmall, ""},
-			taskDefinition{"HB-26", taskSizeLarge, ""},
-			taskDefinition{"HB-30", taskSizeMedium, ""},
-			taskDefinition{"HB-50", taskSizeSmall, ""},
-		)
-	}
-	return tasks
+	return tasksThrough(milestone, false)
 }
 
 // The exact task ids introduced through a milestone, in rollout order. An unsupported milestone has no task set.
@@ -318,48 +258,11 @@ func Compare(expected Provenance, rounds []Round) (Comparison, error) {
 		expectedTasks[task.id] = expectedTask{limit: limit, requiredProfile: task.requiredProfile}
 	}
 
-	measurement := Measurement{
-		Provenance: expected,
-		Guided:     Score{ChargeMeasured: true},
-		Lean:       Score{ChargeMeasured: true},
+	guided, lean, err := scoreModeRounds(expected, expectedTasks, rounds)
+	if err != nil {
+		return Comparison{}, fmt.Errorf("harness bench: %w", err)
 	}
-	modeScores := map[Mode]*Score{ModeGuided: &measurement.Guided, ModeLean: &measurement.Lean}
-	expectedRoundCount := len(modeScores) * settings.RoundCount
-	if len(rounds) != expectedRoundCount {
-		return Comparison{}, fmt.Errorf("harness bench: got %d mode rounds, need %d", len(rounds), expectedRoundCount)
-	}
-	type roundKey struct {
-		mode   Mode
-		number int
-	}
-	seenRounds := make(map[roundKey]bool, len(rounds))
-	seenRunIds := make(map[RunId]bool, len(rounds)*len(tasks))
-	taskProfiles := make(map[string]taskProfile, len(tasks))
-	for _, round := range rounds {
-		score := modeScores[round.Mode]
-		if score == nil || round.Number < 1 || settings.RoundCount < round.Number {
-			return Comparison{}, fmt.Errorf("harness bench: unexpected round %q %d", round.Mode, round.Number)
-		}
-		key := roundKey{mode: round.Mode, number: round.Number}
-		if seenRounds[key] {
-			return Comparison{}, fmt.Errorf("harness bench: duplicate round %q %d", round.Mode, round.Number)
-		}
-		seenRounds[key] = true
-		if round.Provenance != expected {
-			return Comparison{}, fmt.Errorf("harness bench: %s round %d provenance differs from expected pins", round.Mode, round.Number)
-		}
-		if len(round.Tasks) != len(tasks) {
-			return Comparison{}, fmt.Errorf("harness bench: %s round %d covers %d tasks, need %d", round.Mode, round.Number, len(round.Tasks), len(tasks))
-		}
-		if err := scoreRound(score, round.Tasks, expectedTasks, seenRunIds, taskProfiles); err != nil {
-			return Comparison{}, fmt.Errorf("harness bench: %s round %d: %w", round.Mode, round.Number, err)
-		}
-	}
-	for _, score := range modeScores {
-		if !score.ChargeMeasured {
-			score.TotalChargeNanoUsd = 0
-		}
-	}
+	measurement := Measurement{Provenance: expected, Guided: guided, Lean: lean}
 	measurement.ComparableCost = expected.Billing == BillingMetered && measurement.Guided.ChargeMeasured && measurement.Lean.ChargeMeasured
 	comparison := Comparison{measurement: &measurement, mode: ModeGuided}
 	if measurement.ComparableCost && measurement.Lean.TotalChargeNanoUsd < measurement.Guided.TotalChargeNanoUsd &&
@@ -367,6 +270,52 @@ func Compare(expected Provenance, rounds []Round) (Comparison, error) {
 		comparison.mode = ModeLean
 	}
 	return comparison, nil
+}
+
+// Scores the guided and lean rounds under the expected pins: the settings' round count in each mode, numbered from 1,
+// each round covering every expected task once with a run id no other run shares. A charge total stays only where
+// every charge of the mode is known. Rejected evidence returns no scores.
+func scoreModeRounds(expected Provenance, expectedTasks map[string]expectedTask, rounds []Round) (Score, Score, error) {
+	settings := defaultScoreSettings()
+	guided, lean := Score{ChargeMeasured: true}, Score{ChargeMeasured: true}
+	modeScores := map[Mode]*Score{ModeGuided: &guided, ModeLean: &lean}
+	expectedRoundCount := len(modeScores) * settings.RoundCount
+	if len(rounds) != expectedRoundCount {
+		return Score{}, Score{}, fmt.Errorf("got %d mode rounds, need %d", len(rounds), expectedRoundCount)
+	}
+	type roundKey struct {
+		mode   Mode
+		number int
+	}
+	seenRounds := make(map[roundKey]bool, len(rounds))
+	seenRunIds := make(map[RunId]bool, len(rounds)*len(expectedTasks))
+	taskProfiles := make(map[string]taskProfile, len(expectedTasks))
+	for _, round := range rounds {
+		score := modeScores[round.Mode]
+		if score == nil || round.Number < 1 || settings.RoundCount < round.Number {
+			return Score{}, Score{}, fmt.Errorf("unexpected round %q %d", round.Mode, round.Number)
+		}
+		key := roundKey{mode: round.Mode, number: round.Number}
+		if seenRounds[key] {
+			return Score{}, Score{}, fmt.Errorf("duplicate round %q %d", round.Mode, round.Number)
+		}
+		seenRounds[key] = true
+		if round.Provenance != expected {
+			return Score{}, Score{}, fmt.Errorf("%s round %d provenance differs from expected pins", round.Mode, round.Number)
+		}
+		if len(round.Tasks) != len(expectedTasks) {
+			return Score{}, Score{}, fmt.Errorf("%s round %d covers %d tasks, need %d", round.Mode, round.Number, len(round.Tasks), len(expectedTasks))
+		}
+		if err := scoreRound(score, round.Tasks, expectedTasks, seenRunIds, taskProfiles); err != nil {
+			return Score{}, Score{}, fmt.Errorf("%s round %d: %w", round.Mode, round.Number, err)
+		}
+	}
+	for _, score := range modeScores {
+		if !score.ChargeMeasured {
+			score.TotalChargeNanoUsd = 0
+		}
+	}
+	return guided, lean, nil
 }
 
 // Checks the task set, profile and checker evidence before adding each run to its mode's totals.
