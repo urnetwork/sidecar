@@ -460,8 +460,9 @@ type mcpApprovalRowOut struct {
 	UsedCount  int      `json:"used_count"`
 	Uses       uint32   `json:"uses"`
 	Channels   []string `json:"channels"`
-	Approvers  []string `json:"approver_member_ids"`
-	NotAfter   string   `json:"not_after,omitempty"`
+	// Each approving decision's approver beside its channel; empty for an auto channel's, the device's check's.
+	Approvers []string `json:"approver_member_ids"`
+	NotAfter  string   `json:"not_after,omitempty"`
 	// from this daemon's ledger, else from a log it reads
 	Ledger bool `json:"ledger"`
 }
@@ -737,7 +738,13 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 			for _, channel := range row.Channels {
 				rowOut.Channels = append(rowOut.Channels, mcpChannelName(channel))
 			}
-			for _, approverId := range row.ApproverMemberIds {
+			for i, approverId := range row.ApproverMemberIds {
+				// an automatic decision is the device's check's, never the person's (DESIGN-COMPUTE §27.9): its channel
+				// says auto and it names no approver
+				if i < len(row.Channels) && row.Channels[i] == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO {
+					rowOut.Approvers = append(rowOut.Approvers, "")
+					continue
+				}
 				rowOut.Approvers = append(rowOut.Approvers, mcpRecordHex(approverId.Bytes()))
 			}
 			if !row.Ledger {

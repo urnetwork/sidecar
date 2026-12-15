@@ -541,7 +541,20 @@ func (self *HarnessMailTools) Read(ctx context.Context, env *HarnessMailEnv, raw
 	}
 	reference := &harnessMailReferenceOut{RepoId: repoHex, MessageIds: []string{out.Id}, Start: in.Start, MaxChars: maxChars,
 		SignInWithheld: withheld}
-	return harnessMailResult(out, untrusted, &harnessMailDetails{Kind: HarnessToolMailRead, MailReference: reference})
+	// for the UI, and the summary card (harness_mail_summary.go): the message as a list names it, its sender, subject,
+	// time and trust, but no flag or label, which a read leaves out
+	read := &harnessMailListed{Id: out.Id, Repo: out.Repo, TimeMillis: out.TimeMillis, Labels: []string{}, Trust: out.Trust,
+		TlsLabel: out.TlsLabel, SignIn: out.SignIn}
+	for _, header := range out.Headers {
+		switch {
+		case strings.EqualFold(header.Name, "From") && read.From == "":
+			read.From = header.Value
+		case strings.EqualFold(header.Name, "Subject") && read.Subject == "":
+			read.Subject = header.Value
+		}
+	}
+	return harnessMailResult(out, untrusted, &harnessMailDetails{Kind: HarnessToolMailRead, MailReference: reference,
+		Messages: []*harnessMailListed{read}})
 }
 
 // The message a mail_read names, by id or by hit: its month and id, and for a hit the repo the hit names.
