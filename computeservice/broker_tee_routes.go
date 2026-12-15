@@ -1,0 +1,287 @@
+// POST compute/v1/infer/prepare and POST compute/v1/infer for TEE calls (DESIGN-COMPUTE §6.6's TEE path, steps 2 and
+// 5; §14.3; R-INFER-3, R-INFER-5, compute-1; teep-m12b-broker-relay, the former INFER-M15-02): the registered entries
+// to the broker's TEE path (broker_tee_prepare.go and broker_tee_settle.go), on the wire
+// teep-m12b-broker-relay-prepare-invoke-wire recommends (protocol/infer.proto).
+//
+// prepare, after the guard:
+//
+//  1. the request whole: a canonical name, a positive catalog and policy version, a 16-byte request id and an agent id
+//     empty or of 16 bytes (invalid, reason request);
+//  2. the signed policy version the device admitted the selection under, the broker's newest verified one (catalog_stale,
+//     reason policy), asked again once the grants are committed;
+//  3. computeTeeBroker.prepare: the caller's admission of that exact selection, the provider's authenticated instance
+//     list read through the pinned adapter within the earliest live authority, and every instance's nonces committed as
+//     grants to this caller and request, all or none. A refusal is capacity with the account's retry time: nothing was
+//     granted, and the broker does not say which authority refused;
+//  4. the answer: every instance, unchosen, its key, its granted nonces and its load hint, the grants' lifetime from now
+//     rounded down, and the device's own nonce authority (a beacon fetch is teep-m12b-beacon-nonces').
+//
+// invoke, after the guard:
+//
+//  1. the body read whole under the route's bound before anything is answered (readComputeInferRequest), which also
+//     refuses a host writer that cannot bound a frame's write and flush (unavailable);
+//  2. the call's ComputeInferHeader from its one Ur-Compute-Infer request header, unpadded base64url of the header's
+//     deterministic encoding within HeaderMaxByteCount, asking for a stream with prepare's fields, and the
+//     InferInvokeRequest body with a non-empty envelope (invalid, reason request): a missing, repeated, padded,
+//     non-canonical or oversized header refuses before it is decoded; only the streaming codec has a bounded relay;
+//  3. the caller's admission of the header's exact selection, asked once before the stream opens, so a refusal is an
+//     ordinary answer (capacity);
+//  4. the stream: computeTeeBroker.invoke spends the one grant the header names, holds, sends the envelope unread to the
+//     signed invoke route alone, relays the provider's frames byte for byte and settles from the provider's
+//     authenticated usage; then, and only then, the one ur_usage event with the booked charge (computeInferUsageData).
+//
+// A failure once the stream is open ends it with no ur_usage: invoke has released the call where nothing was sent, or
+// left its operation for reconciliation (§9.7), and the device's sealed answer decides what the person sees, with no
+// charge shown. No failure sends the call to another instance, route, model or provider (R-INFER-3).
+//
+// Until a deployment installs the broker's dependencies (the billing authority, the provider adapter and the durable
+// operation store), which none does yet, both routes answer 503 not_built, as they did unregistered: nothing is
+// granted, held or sent. The service log line carries the call's operation key once invoke booked one, and nothing the
+// header or the envelope holds (compute-1, IC-13).
+//
+// Safe for concurrent use, as the broker is.
+
+package computeservice
+
+import (
+	"bytes"
+	"encoding/base64"
+	"math"
+	"net/http"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The refusal reasons the TEE routes add: identifiers.
+const (
+	// invalid: the request or its header is not whole.
+	ComputeTeeInvalidRequest = "request"
+	// catalog_stale: the device admitted the selection under another signed policy version than the broker's newest.
+	ComputeTeeStalePolicy = "policy"
+)
+
+// The wire's unit for a load hint: thousandths (InferPreparedInstance.load_hint_milli).
+const computeTeeLoadHintMilli = 1000
+
+// The request header that carries a TEE call's ComputeInferHeader: unpadded base64url of its deterministic encoding.
+const ComputeInferHeaderName = "Ur-Compute-Infer"
+
+// Registers the routes.
+func init() {
+	registerComputeRoutes(map[string]ComputeHandler{
+		ComputeRouteInferPrepare: serveComputeInferPrepare,
+		ComputeRouteInfer:        serveComputeInferTee,
+	})
+}
+
+// The TEE broker the routes serve through: a test's, whose every dependency is installed; nil while a deployment
+// installs none, as none does yet.
+func (self *ComputeEngine) teeRouteBroker() *computeTeeBroker {
+	broker := self.deps.testTee
+	if broker == nil || !broker.ready() {
+		return nil
+	}
+	return broker
+}
+
+// The selection the caller names, its identity from its token: false for a name that is not canonical, a zero catalog
+// version, a request id that is not 16 bytes or an agent id neither empty nor 16 bytes.
+func computeTeeRequestOf(caller *ComputeCaller, model string, catalogVersion uint64, requestId []byte, agentId []byte) (computeTeeRequest, bool) {
+	var refused computeTeeRequest
+	if caller == nil || catalogVersion == 0 {
+		return refused, false
+	}
+	name, err := sidecar.InferParseModelName(model, sidecar.DefaultInferSettings())
+	if err != nil || name.IsAlias() {
+		return refused, false
+	}
+	request := computeTeeRequest{networkId: caller.NetworkId, sidecarId: caller.SidecarId, model: model, catalogVersion: catalogVersion}
+	if request.requestId, err = sidecar.IdFromBytes(requestId); err != nil {
+		return refused, false
+	}
+	if len(agentId) != 0 {
+		if request.agentId, err = sidecar.IdFromBytes(agentId); err != nil {
+			return refused, false
+		}
+	}
+	return request, true
+}
+
+// The broker's capacity refusal, with the account's retry time.
+func (self *computeTeeBroker) capacity() *ComputeRefusal {
+	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: self.account.settings.CapacityRetryAfter}
+}
+
+// Whether the broker's newest verified policy is the version the device names.
+func (self *computeTeeBroker) policyIs(version uint64) bool {
+	policy := self.account.policy()
+	return policy != nil && policy.Version != 0 && policy.Version == version
+}
+
+// POST /v1/infer/prepare. See the file header.
+func serveComputeInferPrepare(request *ComputeRequest) {
+	caller := request.Caller
+	if caller == nil {
+		request.Unavailable()
+		return
+	}
+	broker := request.Engine().teeRouteBroker()
+	if broker == nil {
+		request.RefuseCode(ComputeRefusalNotBuilt)
+		return
+	}
+	parsed := &protocol.InferPrepareRequest{}
+	if !request.ReadMessage(parsed) {
+		return
+	}
+	tee, ok := computeTeeRequestOf(caller, parsed.GetModel(), parsed.GetCatalogVersion(), parsed.GetRequestId(), parsed.GetAgentId())
+	if !ok || parsed.GetPolicyVersion() == 0 {
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeTeeInvalidRequest})
+		return
+	}
+	stale := &ComputeRefusal{Code: ComputeRefusalCatalogStale, Reason: ComputeTeeStalePolicy}
+	if !broker.policyIs(parsed.GetPolicyVersion()) {
+		request.Refuse(stale)
+		return
+	}
+	prepared, err := broker.prepare(request.Ctx, tee)
+	if err != nil {
+		request.Refuse(broker.capacity())
+		return
+	}
+	// a policy that rotated while the grants were committed: they lapse unanswered
+	if prepared.policyVersion != parsed.GetPolicyVersion() || !broker.policyIs(prepared.policyVersion) {
+		request.Refuse(stale)
+		return
+	}
+	lifetime := prepared.expires.Sub(broker.now())
+	if lifetime < time.Millisecond {
+		request.Refuse(broker.capacity())
+		return
+	}
+	answer := &protocol.InferPrepareAnswer{
+		NonceLifetimeMs: uint64(lifetime / time.Millisecond),
+		NonceAuthority:  protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE,
+	}
+	for _, instance := range prepared.instances {
+		answer.Instances = append(answer.Instances, &protocol.InferPreparedInstance{
+			InstanceId:    instance.InstanceId,
+			E2EPublicKey:  instance.E2ePublicKey,
+			Nonces:        instance.Nonces,
+			LoadHintMilli: computeTeeLoadHintToMilli(instance.LoadHint),
+		})
+	}
+	request.Reply(answer)
+}
+
+// A checked load hint (finite, not negative) in the wire's thousandths, rounded, the field's largest value past it.
+func computeTeeLoadHintToMilli(loadHint float64) uint32 {
+	milli := math.Round(loadHint * computeTeeLoadHintMilli)
+	if !(0 < milli) {
+		return 0
+	}
+	if math.MaxUint32 <= milli {
+		return math.MaxUint32
+	}
+	return uint32(milli)
+}
+
+// POST /v1/infer for a TEE call. See the file header.
+func serveComputeInferTee(request *ComputeRequest) {
+	caller := request.Caller
+	if caller == nil {
+		request.Unavailable()
+		return
+	}
+	broker := request.Engine().teeRouteBroker()
+	if broker == nil {
+		request.RefuseCode(ComputeRefusalNotBuilt)
+		return
+	}
+	body, downstream := readComputeInferRequest(request)
+	if downstream == nil {
+		return
+	}
+	invalid := &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeTeeInvalidRequest}
+	header, ok := computeInferHeaderOf(request.Http.Header, broker.settings.HeaderMaxByteCount)
+	parsed := &protocol.InferInvokeRequest{}
+	if !ok || proto.Unmarshal(body, parsed) != nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 {
+		request.Refuse(invalid)
+		return
+	}
+	tee, ok := computeTeeRequestOf(caller, header.GetModel(), header.GetCatalogVersion(), header.GetRequestId(), header.GetAgentId())
+	if !ok || !tee.matches(header) {
+		request.Refuse(invalid)
+		return
+	}
+	if _, ok := broker.authorized(request.Ctx, tee); !ok {
+		request.Refuse(broker.capacity())
+		return
+	}
+	var charge *computeTeeCharge
+	err := downstream.serve(func(stream *ComputeStream) error {
+		var err error
+		charge, err = broker.invoke(request.Ctx, tee, header, parsed.GetEnvelope(), stream)
+		if err != nil {
+			return err
+		}
+		data, err := computeInferUsageData(tee, charge)
+		if err != nil {
+			return err
+		}
+		return stream.Send(computeInferUsageEvent, data)
+	})
+	if charge != nil {
+		request.NoteRowIds(charge.opKey)
+	}
+	if err != nil {
+		request.Engine().log.V(1).Info("[compute] a TEE call ended without its charge")
+	}
+}
+
+// The call's header from its one Ur-Compute-Infer value: false for none or more than one, a value past maxByteCount,
+// text that is not canonical unpadded base64url, and bytes that are not the header's own deterministic encoding.
+func computeInferHeaderOf(httpHeader http.Header, maxByteCount int) (*protocol.ComputeInferHeader, bool) {
+	values := httpHeader.Values(ComputeInferHeaderName)
+	if len(values) != 1 || len(values[0]) == 0 || maxByteCount < len(values[0]) {
+		return nil, false
+	}
+	encoded, err := base64.RawURLEncoding.Strict().DecodeString(values[0])
+	if err != nil {
+		return nil, false
+	}
+	header := &protocol.ComputeInferHeader{}
+	if proto.Unmarshal(encoded, header) != nil {
+		return nil, false
+	}
+	canonical, err := proto.MarshalOptions{Deterministic: true}.Marshal(header)
+	if err != nil || !bytes.Equal(canonical, encoded) {
+		return nil, false
+	}
+	return header, true
+}
+
+// The ur_usage event's data for a booked charge: unpadded base64url of deterministic InferInvokeUsage.
+func computeInferUsageData(tee computeTeeRequest, charge *computeTeeCharge) ([]byte, error) {
+	usage := &protocol.InferInvokeUsage{
+		RequestId: tee.requestId[:],
+		ChargeId:  charge.opKey[:],
+		Usage: &protocol.InferSettleUsage{
+			InputTokens:     charge.usage.InputTokens,
+			OutputTokens:    charge.usage.OutputTokens,
+			CachedTokens:    charge.usage.CachedInputTokens,
+			ReasoningTokens: charge.usage.ReasoningTokens,
+		},
+		ChargeNanoUsd:  charge.chargeNanoUsd,
+		CatalogVersion: tee.catalogVersion,
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(usage)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(base64.RawURLEncoding.EncodeToString(encoded)), nil
+}

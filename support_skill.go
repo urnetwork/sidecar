@@ -19,12 +19,16 @@ var supportSkillText string
 // The skill's name, as its front matter and its directory give it.
 const SupportSkillName = "sidecar-support"
 
-// The skill's SKILL.md, whole.
-func SupportSkillText() string {
-	return supportSkillText
-}
+// The front matter existing Harness and installer callers used for support before the integration skill set.
+const legacySupportSkillFrontMatter = `---
+name: sidecar-support
+description: Talk with URnetwork's support team for your person: report a problem with sidecar, ur, the Harness
+  or the apps, ask a question, follow up, and read support's replies. Use it when something of URnetwork's fails
+  or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.
+---`
 
-// The skill's word count, which §28.4 bounds at 600: what its test holds.
-func supportSkillWordCount() int {
-	return len(strings.Fields(supportSkillText))
+// Renders the legacy support text for existing Harness and installer callers.
+func SupportSkillText() string {
+	_, body, _ := strings.Cut(supportSkillText, "\n---\n")
+	return legacySupportSkillFrontMatter + "\n" + body
 }

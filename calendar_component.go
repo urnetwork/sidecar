@@ -122,16 +122,19 @@ type CalendarComponentArgs struct {
 	Clock Clock
 	// Nil logs nothing.
 	Log Logger
+	// Optional support log for the dispatch's saved write outcomes.
+	SupportLog SupportLogWriter
 }
 
 // See the file header.
 type CalendarComponent struct {
-	settings  *CalendarSettings
-	links     func() (CalendarToolLinks, error)
-	transport func() (*CalendarTransport, error)
-	ledger    func() (*ApprovalLedger, error)
-	clock     Clock
-	log       Logger
+	settings   *CalendarSettings
+	links      func() (CalendarToolLinks, error)
+	transport  func() (*CalendarTransport, error)
+	ledger     func() (*ApprovalLedger, error)
+	clock      Clock
+	log        Logger
+	supportLog SupportLogWriter
 
 	stateLock sync.Mutex
 	// one dispatch a use at a time, by its action id; a lock is dropped once no dispatch holds or waits on it
@@ -161,13 +164,14 @@ func NewCalendarComponent(args *CalendarComponentArgs) (*CalendarComponent, erro
 		log = NewNoopLogger()
 	}
 	return &CalendarComponent{
-		settings:  settings,
-		links:     args.Links,
-		transport: args.Transport,
-		ledger:    args.Ledger,
-		clock:     clockOrReal(args.Clock),
-		log:       log,
-		useLocks:  map[[32]byte]*calendarUseLock{},
+		settings:   settings,
+		links:      args.Links,
+		transport:  args.Transport,
+		ledger:     args.Ledger,
+		clock:      clockOrReal(args.Clock),
+		log:        log,
+		supportLog: SupportLogOrNone(args.SupportLog),
+		useLocks:   map[[32]byte]*calendarUseLock{},
 	}, nil
 }
 
@@ -183,17 +187,20 @@ func init() {
 // The component over sidecar's links, transport and approval ledger, kind 25's Lookup registered on its gate.
 func newSidecarCalendarComponent(sidecar *Sidecar) (*CalendarComponent, error) {
 	var settings *CalendarSettings
+	var supportLog SupportLogWriter
 	if sidecar.settings != nil {
 		settings = sidecar.settings.Calendar
+		supportLog = sidecar.settings.SupportLog
 	}
 	component, err := NewCalendarComponent(&CalendarComponentArgs{
 		Settings: settings,
 		Links: func() (CalendarToolLinks, error) {
 			return sidecar.CalendarLinkStore()
 		},
-		Transport: sidecar.CalendarTransport,
-		Ledger:    sidecar.ApprovalLedger,
-		Clock:     sidecar.clock,
+		Transport:  sidecar.CalendarTransport,
+		Ledger:     sidecar.ApprovalLedger,
+		Clock:      sidecar.clock,
+		SupportLog: supportLog,
 	})
 	if err != nil {
 		return nil, err
@@ -580,16 +587,26 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 			if changed != "" {
 				// a read from another destination would settle nothing: the person checks it
 				receipts[index], err = self.result(ledger, use, index, event, CalendarReceiptUncertain, "", nil, receipt.Answer)
-				if err != nil {
-					return nil, err
-				}
-				continue
+			} else {
+				receipts[index], err = self.settle(ctx, ledger, use, index, event, call, receipt)
 			}
-			receipts[index], err = self.settle(ctx, ledger, use, index, event, call, receipt)
 			if err != nil {
 				return nil, err
 			}
 			stopped = receipts[index].State == CalendarReceiptSending
+		default:
+			continue
+		}
+		// A pending reply waits for settlement. Only a newly saved outcome about a dispatched write reaches here.
+		switch receipts[index].State {
+		case CalendarReceiptDone:
+			self.supportLog.Event(SupportLogCodeCalendarWriteDone)
+		case CalendarReceiptNotDone:
+			self.supportLog.Event(SupportLogCodeCalendarWriteNotDone)
+		case CalendarReceiptConflict:
+			self.supportLog.Event(SupportLogCodeCalendarWriteConflict)
+		case CalendarReceiptUncertain:
+			self.supportLog.Event(SupportLogCodeCalendarWriteUncertain)
 		}
 	}
 	return receipts, nil

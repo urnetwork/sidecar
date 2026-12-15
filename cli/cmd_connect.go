@@ -4,6 +4,10 @@
 // finds none spawns, and --replace takes restored state as this machine's (plan-CORE-cli-ui-missing #4). --token-file
 // names a file holding the key instead, read once and removed, and no key in ur's environment enrolls anything
 // (cmd_connect_cloud.go; QD-041).
+//
+// The same registration carries DESIGN-COMPUTE §15.1's connected-services forms (compute-plan-ur-connect-collision,
+// QD-1381's option 1): one ur connect, its usages told apart by their arguments, the enrollment's unchanged. A
+// service's form on a device that is not enrolled is refused naming ur connect --token (cmd_connections_connect.go).
 
 package main
 
@@ -13,16 +17,28 @@ import (
 	"github.com/docopt/docopt-go"
 )
 
+// ur connect's forms: the enrollment's first, then §15.1's.
+const urConnectUsage = "  ur connect (--token=<key> | --token-file=<path>) [--ephemeral] [--replace] [--network=<name>]\n" +
+	"  ur connect <service> [--feature=<feature>...] [--label=<label>] [--network=<name>]\n" +
+	"  ur connect <label> --add=<feature> [--network=<name>]\n" +
+	"  ur connect <label> --here [--network=<name>]\n" +
+	"  ur connect <label> --egress=<mode> [--network=<name>]\n" +
+	"  ur connect --issuer=<url> --client-id=<id> --api-host=<host>... --scope=<scope>... [--label=<label>] [--network=<name>]"
+
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "connect",
-		usage:   "  ur connect (--token=<key> | --token-file=<path>) [--ephemeral] [--replace] [--network=<name>]",
-		summary: "enroll this device's sidecar with an auth key",
+		usage:   urConnectUsage,
+		summary: "enroll this device's sidecar with an auth key, or connect a service an agent's tools then call",
 		run:     runUrConnect,
 	})
 }
 
+// The form the arguments name: an enrollment where a key or its file is given, even empty, else a connected service's.
 func runUrConnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if options["--token"] == nil && options["--token-file"] == nil {
+		return runUrConnectService(ctx, cli, options)
+	}
 	token, _ := options.String("--token")
 	tokenFile, _ := options.String("--token-file")
 	authKey, err := urConnectAuthKey(token, tokenFile)

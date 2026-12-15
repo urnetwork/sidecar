@@ -529,7 +529,7 @@ func TestComputePolicyHarnessModeRefusesMalformedValues(t *testing.T) {
 }
 
 // Cached broker rows take their modes from the current verified policy on every join. A new pin needs its own
-// measurement, and an older catalog snapshot keeps the modes it resolved.
+// measurement, and an older catalog snapshot keeps the modes it resolved. A TEE row outside the policy is absent.
 func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
 	world := newTestAttestGateWorld(t, false)
 	settings := DefaultInferSettings()
@@ -565,8 +565,8 @@ func TestRemoteCatalogHarnessModeUsesCurrentVerifiedPolicy(t *testing.T) {
 				t.Fatalf("%s should resolve in %s mode, got %+v, %v", model.name, model.mode, resolved, err)
 			}
 		}
-		if _, err := catalog.Resolve("teetest-uncovered-model-high", ""); !errors.Is(err, ErrInferModelUnavailable) {
-			t.Fatalf("an uncovered model resolved: %v", err)
+		if _, err := catalog.Resolve("teetest-uncovered-model-high", ""); !errors.Is(err, ErrInferModelUnknown) {
+			t.Fatalf("an uncovered TEE model was present: %v", err)
 		}
 	}
 	snapshot := func(teeMode HarnessMode, directMode HarnessMode) *InferCatalog {

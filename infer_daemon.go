@@ -10,10 +10,13 @@
 //	                  models.pull.progress notifications and answers once it ends (ur models pull), else the call
 //	                  answers its state at once, which an app polls (Models().Pull); a pull that ended is answered once
 //	models.remove     a local model's files, every state of them
-//	models.settings   the person's models key, as this device reads it (§16.4; InferModelsSettings)
+//	models.settings   the person's models key, as this device reads it (§16.4; InferModelsSettings); a control-mode
+//	                  egress preview also identifies the network the daemon resolved for those settings (§30.8)
 //	models.set        a change to the models key: a Confirm method, the person's act on /dev/tty or in an app's UI,
 //	                  refused to a caller with a harness process among its ancestors (DESIGN §5.8), written through
-//	                  CACL's writer (Sidecar.SetModelsKey) and never through MCP
+//	                  CACL's writer (Sidecar.SetModelsKey) and never through MCP; egress writes require the explicit id
+//	models.egresses   what this device may choose for where its remote model calls leave, each choice with what the
+//	                  company would see and why a refused one is refused (§30.8; Sidecar.ModelEgresses), a read
 //	infer.run         one prompt through the router in a run the daemon opens for it, its events streamed as
 //	                  infer.event notifications, its call recorded as a model_call through InferModelCall (R-INFER-6),
 //	                  so ur infer's calls are recorded outside the Harness too
@@ -37,6 +40,7 @@ const (
 	DaemonMethodModelsRemove   = "models.remove"
 	DaemonMethodModelsSettings = "models.settings"
 	DaemonMethodModelsSet      = "models.set"
+	DaemonMethodModelsEgresses = "models.egresses"
 	DaemonMethodInferRun       = "infer.run"
 
 	DaemonNotifyModelsPullProgress = "models.pull.progress"
@@ -82,10 +86,27 @@ type DaemonModelsParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// The settings lookup, with an optional egress preview for a control caller.
+type DaemonModelsSettingsParams struct {
+	DaemonModelsParams
+	EgressPreview bool `json:"egress_preview,omitempty"`
+}
+
+// The settings and the daemon-resolved network they came from.
+type DaemonModelsEgressPreview struct {
+	NetworkId Id `json:"network_id"`
+	InferModelsSettings
+}
+
 // models.set's params: the change.
 type DaemonModelsSetParams struct {
 	Network string `json:"network,omitempty"`
 	InferModelsChange
+}
+
+// models.egresses's reply: the choices Sidecar.ModelEgresses lists on the call's network.
+type DaemonModelsEgressesReply struct {
+	Choices []ModelEgressChoice `json:"choices"`
 }
 
 // infer.run's params.
@@ -134,6 +155,9 @@ var errDaemonModelsSetUnderHarness = errors.New("the models key is the person's 
 
 // models.set without the person's confirmation.
 var errDaemonModelsSetUnconfirmed = errors.New("models.set is a person's act, confirmed on /dev/tty or in an app")
+
+// An egress change whose explicit network is absent or differs from the call's resolved network.
+var errDaemonModelsEgressNetwork = errors.New("model egress changes require the resolved network id")
 
 // models.pull on pulls, nil where the daemon pulls nothing: name's pull joined or started; with follow, its news
 // streamed as notifications until it ends and the end answered, else its status now. A caller that leaves leaves the
@@ -342,10 +366,18 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 			Name:    DaemonMethodModelsSettings,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if err := open(call, &DaemonModelsParams{}); err != nil {
+				params := &DaemonModelsSettingsParams{}
+				if err := open(call, params); err != nil {
 					return nil, err
 				}
-				return call.Sidecar.InferModelsSettings(ctx)
+				if params.EgressPreview && (call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.NetworkId == (Id{})) {
+					return nil, errDaemonModelsEgressNetwork
+				}
+				settings, err := call.Sidecar.InferModelsSettings(ctx)
+				if err != nil || !params.EgressPreview {
+					return settings, err
+				}
+				return &DaemonModelsEgressPreview{NetworkId: call.NetworkId, InferModelsSettings: *settings}, nil
 			},
 		},
 		{
@@ -360,10 +392,31 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 				if err := open(call, params); err != nil {
 					return nil, err
 				}
+				if params.Egress != nil {
+					networkId, err := ParseId(params.Network)
+					if err != nil || networkId == (Id{}) || networkId != call.NetworkId {
+						return nil, errDaemonModelsEgressNetwork
+					}
+				}
 				if daemonInferUnderHarness(ctx, call) {
 					return nil, errDaemonModelsSetUnderHarness
 				}
 				return call.Sidecar.InferSetModels(ctx, &params.InferModelsChange)
+			},
+		},
+		{
+			Name:    DaemonMethodModelsEgresses,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonModelsParams{}
+				if err := open(call, params); err != nil {
+					return nil, err
+				}
+				choices, err := call.Sidecar.ModelEgresses()
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonModelsEgressesReply{Choices: choices}, nil
 			},
 		},
 		{
