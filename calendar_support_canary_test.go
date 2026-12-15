@@ -4,8 +4,8 @@
 // support/registry/calendar.yml; MAILCAL-M13-10): the corpus's strings ride an event's title, description and place, and
 // a canary attendee, through each of the four codes, write_done, write_not_done (a provider's refusal), write_conflict
 // (a 412) and write_uncertain (a lost answer the read could not settle), into the ring the corpus test then scans
-// (support_log_canary_test.go), registered through calendar_support_canary_export_test.go since its fixture is
-// computetest's FakeCalendarServer. Synthetic values only.
+// (support_log_canary_test.go), registered through the support log's test bridge (program_standing_export_test.go's
+// RegisterSupportLogCanaryDriverForTest) since its fixture is computetest's FakeCalendarServer. Synthetic values only.
 
 package sidecar_test
 
