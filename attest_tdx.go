@@ -29,7 +29,8 @@
 //	measurement    MRTD and RTMR0-2 equal to one of the provider's tdx profiles
 //	xfam           XFAM as that profile says, where it says
 //	replay         RTMR3 equal to the profile's where it gives one, every register it replays equal to its replay
-//	               (attest_rtmr.go), RTMR3's with the scheme's tail events after the profile's
+//	               (attest_rtmr.go), RTMR3's with the scheme's tail events after the profile's; a profile that
+//	               neither gives nor replays RTMR3 refused
 //	profile_*      the profile neither expired nor revoked
 //	binding        the scheme's check of REPORTDATA, MRCONFIGID, MROWNER and MROWNERCONFIG (§5.5), ATTEST-M14-05's
 //
@@ -276,6 +277,10 @@ func attestVerifyTdx(ctx context.Context, args *attestTdxArgs) (*AttestTdxClaims
 		}
 		if 0 < len(args.Rtmr3TailEvents) && !replaysRtmr3 {
 			return refuse(AttestTeeCheckReplay, "the scheme binds events into RTMR3, which profile %s does not replay", profile.Id)
+		}
+		if profile.Rtmr3 == "" && !replaysRtmr3 {
+			// the policy's parser refuses such a profile; one that reaches here past it would leave RTMR3 unchecked
+			return refuse(AttestTeeCheckReplay, "profile %s neither gives RTMR3 nor replays it", profile.Id)
 		}
 		return attestTeeProfileCurrent(ComputePolicyCpuTdx, policy, profile, now)
 	}

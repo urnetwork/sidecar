@@ -724,7 +724,7 @@ func pageOverlayLink(compiled *BridgeCompiled, sidecarId Id, address netip.Addr)
 func pageOverlaySameLink(one *bridge.BridgeRuleLink, other *bridge.BridgeRuleLink) bool {
 	return bytes.Equal(one.GetTargetClientId(), other.GetTargetClientId()) &&
 		bytes.Equal(one.GetTargetSidecarId(), other.GetTargetSidecarId()) &&
-		bytes.Equal(one.GetTargetIdentityPublicKey(), other.GetTargetIdentityPublicKey()) &&
+		bytes.Equal(one.GetTargetIdentityKeySha256(), other.GetTargetIdentityKeySha256()) &&
 		bytes.Equal(one.GetTargetClientPublicKey(), other.GetTargetClientPublicKey())
 }
 

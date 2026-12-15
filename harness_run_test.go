@@ -29,7 +29,7 @@ func newHarnessTestRun(t *testing.T, runs *RunStore, args *HarnessRunArgs) *Harn
 	return run
 }
 
-// A Harness run is a run store run of harness ur-harness with no harness process, starting untainted and unmarked,
+// A Harness run is a run store run of harness ur with no harness process, starting untainted and unmarked,
 // or with the taint and marks it is given, written before it returns.
 func TestHarnessRunIsRunStoreRun(t *testing.T) {
 	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
@@ -38,7 +38,7 @@ func TestHarnessRunIsRunStoreRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Harness != HarnessRunHarnessName || file.ProcessId != 0 || file.Tainted || len(file.Marks) != 0 {
+	if file.Harness != "ur" || !file.NativeHarness || file.ProcessId != 0 || file.Tainted || len(file.Marks) != 0 {
 		t.Fatalf("run file: %+v", file)
 	}
 	if run.Tainted() {
@@ -56,6 +56,24 @@ func TestHarnessRunIsRunStoreRun(t *testing.T) {
 	}
 	if names, err := reopened.Marks(child.Id()); err != nil || !slices.Equal(names, []string{"private"}) {
 		t.Fatalf("a run started marked reads %v, %v after a restart", names, err)
+	}
+}
+
+// A reopened run reads the prior run file and keeps its name and marks.
+func TestHarnessRunReopensEarlierRunFile(t *testing.T) {
+	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	runId := NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: "ur-harness", Marks: []string{"private"}}); err != nil {
+		t.Fatal(err)
+	}
+	reopened := reopenTestRunStore(t, instance, clock)
+	run := newHarnessTestRun(t, reopened, &HarnessRunArgs{RunId: runId})
+	file, err := reopened.Get(run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Harness != "ur-harness" || file.NativeHarness || !slices.Equal(file.Marks, []string{"private"}) {
+		t.Fatalf("reopened run file: %+v", file)
 	}
 }
 

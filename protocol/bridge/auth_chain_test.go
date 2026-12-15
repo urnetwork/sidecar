@@ -5,7 +5,6 @@ package bridge
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -182,8 +181,8 @@ func TestAuthEntryVectorsAreByteEqual(t *testing.T) {
 // a repeat, and the stricter reading is the closed one.
 func TestGenesisChainHashesTheBytesAsReceived(t *testing.T) {
 	body := []byte("a genesis body")
-	seed := bytes.Repeat([]byte{0x5A}, ed25519.SeedSize)
-	signature := ed25519.Sign(ed25519.NewKeyFromSeed(seed), SignedBytes(SignedPurposeAuthority, SignedType_SIGNED_GENESIS, body))
+	seed := bytes.Repeat([]byte{0x5A}, SigningSeedByteCount)
+	signature := testSeamKey(seed).Sign(SignedPurposeAuthority, SignedType_SIGNED_GENESIS, body)
 	encoded, err := proto.Marshal(&Signed{Body: body, Signature: signature, Type: uint32(SignedType_SIGNED_GENESIS)})
 	if err != nil {
 		t.Fatal(err)

@@ -31,11 +31,6 @@ import (
 	"time"
 )
 
-// An export of a run in the pi format (the file header).
-func init() {
-	recordExportPi = sessionExportPi
-}
-
 // What `ur harness export` asks.
 type SessionPiExportArgs struct {
 	RunId Id

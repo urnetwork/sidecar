@@ -226,3 +226,40 @@ func TestUrSocketDialRefusalReachesStderr(t *testing.T) {
 		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
 	}
 }
+
+// ur socket listeners prints each verified listener, an evs/store holder's mark and Genesis hash among them, says how
+// many entries did not verify and that a listing is a hint, and sends the address and its <net>.
+func TestSocketListenersPrintsVerifiedListeners(t *testing.T) {
+	daemon := &testUrSocketDaemon{}
+	sidecarId := sidecar.NewId()
+	clientId := sidecar.NewId()
+	cli, out, _ := startTestUrSocketCli(t, daemon.method(sidecar.DaemonMethodSocketListeners, func(params json.RawMessage) (any, error) {
+		return &sidecar.SocketListeners{
+			Listeners: []*sidecar.SocketListenerInfo{{
+				SidecarId:        sidecarId,
+				ListenerClientId: clientId,
+				Protocol:         sidecar.SocketStoreProtocol,
+				Version:          sidecar.SocketStoreProtocolVersion,
+				AppMode:          sidecar.SocketStoreAppModeNetwork,
+				StoreGenesis:     []byte{0xab, 0xcd},
+				Serving:          true,
+			}},
+			DroppedCount: 2,
+			Complete:     true,
+		}, nil
+	}))
+	if code := cli.main(context.Background(), []string{"ur", "socket", "listeners", "acme:evs/store"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	want := "sidecar " + sidecarId.String() + "  client " + clientId.String() + "  network  genesis abcd  evs-store v1\n" +
+		"2 entries did not verify against their listeners' bindings and are not shown\n" +
+		"a listing is a hint: compare safety numbers before trusting a listener\n"
+	if out.String() != want {
+		t.Errorf("stdout %q", out.String())
+	}
+	params := &sidecar.DaemonSocketListenersParams{}
+	daemon.lastParams(t, params)
+	if params.Network != "acme" || params.Address != "acme:evs/store" {
+		t.Errorf("params %+v", params)
+	}
+}

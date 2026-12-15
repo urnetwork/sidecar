@@ -62,6 +62,18 @@ func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
 	if answer.Limits == nil {
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
+	// a grace's kind is lapse or chosen, and an end names its kind (§20.7)
+	switch answer.GraceKind {
+	case "", "lapse", "chosen":
+	default:
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+	}
+	if answer.GraceEndTime != nil && answer.GraceKind == "" {
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+	}
+	if answer.StoredByteCount < 0 {
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+	}
 	for limitKey, limit := range answer.Limits {
 		if !isSidecarApiCode(limitKey) || limit < -1 {
 			return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)

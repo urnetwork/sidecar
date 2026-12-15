@@ -23,15 +23,15 @@ import (
 
 func TestSignWindowDelegationSignsWhatAHostVerifies(t *testing.T) {
 	seed := sha256.Sum256([]byte("bridge sign identity"))
-	identityKey := ed25519.NewKeyFromSeed(seed[:])
+	identityKey := bridgeTestSeamKey(seed[:])
 	identity := &SidecarIdentity{
 		NetworkId: testConfigId("sign network"), SidecarId: testConfigId("sign sidecar"),
-		IdentityPublicKey: identityKey.Public().(ed25519.PublicKey),
+		IdentityPublicKey: identityKey.PublicKey(),
 	}
 	sign := func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body: body, SignerId: identity.SidecarId.Bytes(), Type: uint32(signedType),
-			Signature: ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: identityKey.Sign(purpose, signedType, body),
 		}, nil
 	}
 	target := testConfigId("sign target")
@@ -155,7 +155,7 @@ func TestAShareLinkIsSignedByItsShareSigner(t *testing.T) {
 			TargetSidecarId: target.Bytes(), NowMs: keys.clock.Now().UnixMilli(),
 			IdentityKey: func(sidecarId []byte) ([]byte, bool) { return nil, false },
 			Share: func(got []byte) (*bridge.WindowDelegationShare, bool) {
-				return &bridge.WindowDelegationShare{SharePublicKey: sharePublicKey, Generation: ratchet}, bytes.Equal(got, shareId.Bytes())
+				return &bridge.WindowDelegationShare{ShareKeySha256: testSigningKeyHash(sharePublicKey), Generation: ratchet}, bytes.Equal(got, shareId.Bytes())
 			},
 		})
 	}

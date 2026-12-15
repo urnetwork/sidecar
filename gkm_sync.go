@@ -313,18 +313,16 @@ func (self *GkmGroupClient) hintedReformOf(ctx context.Context, repoId Id, group
 	if err != nil {
 		return Id{}, false
 	}
-	reply, err := self.args.Api.Forms(ctx, repoId)
+	newest, err := self.serviceForm(ctx, repoId, Id{})
 	if err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[gkm]%s the forms a hinted group was looked for in did not read: %v", repoId, err)
 		}
 		return Id{}, false
 	}
-	signedForms := reply.GetForms()
-	if len(signedForms) == 0 {
+	if newest == nil {
 		return Id{}, false
 	}
-	newest := signedForms[len(signedForms)-1]
 	body := &protocol.GroupForm{}
 	if err := proto.Unmarshal(newest.GetBody(), body); err != nil {
 		return Id{}, false

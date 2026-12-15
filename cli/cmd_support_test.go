@@ -4,14 +4,18 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A daemon with its support log under directory, and the stop the daemon would run at its end.
@@ -84,6 +88,152 @@ func TestUrSupportLogsRefusesASentBundleItDoesNotKeep(t *testing.T) {
 	if !strings.Contains(stderr.String(), "100171") {
 		t.Fatalf("stderr %q", stderr.String())
 	}
+}
+
+// Selects the network's retained bundle even when another hosted network holds the same reference.
+func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	world := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(world.Close)
+	settings := sidecar.DefaultSupportSettings()
+	log, err := sidecar.OpenSupportLog(&sidecar.SupportLogArgs{
+		Directory: t.TempDir(), Settings: settings, Clock: world.Clock(), Deferred: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	const commonRef = "01010101010101010101010101010101"
+	const firstOnlyRef = "02020202020202020202020202020202"
+	first, second := sidecar.Id{0x42}, sidecar.Id{0x43}
+	// Host the actual enrolled Sidecars without serving a daemon socket.
+	daemon := &sidecar.Daemon{}
+	var secondSidecar *sidecar.Sidecar
+	for _, held := range []struct {
+		network sidecar.Id
+		version string
+		refs    []string
+	}{
+		{network: first, version: "99.88.10", refs: []string{commonRef, firstOnlyRef}},
+		{network: second, version: "99.88.20", refs: []string{commonRef}},
+	} {
+		deviceSettings := sidecar.DefaultSidecarSettings()
+		deviceSettings.UserRoot = "support.example"
+		device, err := world.AddSidecarIn(held.version, held.network, deviceSettings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.AddSidecar(held.network, device.Sidecar()); err != nil {
+			t.Fatal(err)
+		}
+		if held.network == second {
+			secondSidecar = device.Sidecar()
+		}
+		bundle, err := log.Bundle(&sidecar.SupportLogBundleArgs{Host: &sidecar.SupportLogBundleHost{Version: held.version}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range held.refs {
+			keepTestUrSupportSentBundle(t, device.Sidecar(), ref, world.Clock().Now().UnixMilli(), bundle)
+		}
+	}
+
+	methods := urSupportMethods(daemon, log, settings, world.Clock())
+	index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == "support.logs" })
+	if index < 0 || methods[index].Network || methods[index].Confirm {
+		t.Fatal("expected the unconfirmed support.logs handler with a network-free preview")
+	}
+	read := func(params urSupportLogsParams) (*urSupportLogsReply, error) {
+		t.Helper()
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := methods[index].Handler(ctx, &sidecar.DaemonCall{
+			Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: int64(os.Getpid())}, Params: encoded,
+		})
+		if err != nil {
+			return nil, err
+		}
+		reply, ok := answer.(*urSupportLogsReply)
+		if !ok || reply == nil || reply.Document == nil || reply.Document.Header == nil {
+			t.Fatalf("support.logs answered an incomplete bundle: %+v", answer)
+		}
+		return reply, nil
+	}
+	for _, test := range []struct {
+		params  urSupportLogsParams
+		version string
+	}{
+		{params: urSupportLogsParams{Network: first.String(), Sent: commonRef}, version: "99.88.10"},
+		{params: urSupportLogsParams{Network: second.String(), Sent: commonRef}, version: "99.88.20"},
+		{params: urSupportLogsParams{Sent: firstOnlyRef}, version: "99.88.10"},
+	} {
+		reply, err := read(test.params)
+		if err != nil {
+			t.Fatalf("support.logs(%+v): %v", test.params, err)
+		}
+		if reply.Manifest != nil || reply.Document.Header.Version != test.version {
+			t.Fatalf("support.logs(%+v) bundle version %q, want %q", test.params, reply.Document.Header.Version, test.version)
+		}
+	}
+	if reply, err := read(urSupportLogsParams{Network: second.String(), Sent: firstOnlyRef}); reply != nil || err == nil || !strings.Contains(err.Error(), "no bundle sent") {
+		t.Fatalf("the selected network lacks this bundle: got %+v, %v", reply, err)
+	}
+	preview, err := read(urSupportLogsParams{Network: second.String()})
+	if err != nil || preview.Manifest == nil || preview.Document.Format != sidecar.SupportLogBundleFormat {
+		t.Fatalf("the daemon preview answered %+v, %v", preview, err)
+	}
+	// A stale registration can point at a Sidecar whose current enrollment serves a different network.
+	daemon.RemoveSidecar(first)
+	if err := daemon.AddSidecar(first, secondSidecar); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := read(urSupportLogsParams{Network: first.String(), Sent: commonRef}); reply != nil || !errors.Is(err, sidecar.ErrSupportUnavailable) {
+		t.Fatalf("a stale network registration returned %+v, %v", reply, err)
+	}
+}
+
+// Seeds a prior send in the enrolled Sidecar's normal sealed Support store.
+func keepTestUrSupportSentBundle(t *testing.T, running *sidecar.Sidecar, ref string, createdMillis int64, bundle *sidecar.SupportLogBundle) {
+	t.Helper()
+	store, err := running.LocalStore().Directory("support", "support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(&sidecar.SupportBody{
+		V: 1, Product: sidecar.SupportProductUrnetwork, ClientRef: ref, Tier: sidecar.SupportTierHuman,
+		Text: "Synthetic support fixture.", Sender: &sidecar.SupportBodySender{Person: true},
+		Bundle: &sidecar.SupportBodyAttachment{Sha256: hex.EncodeToString(bundle.Manifest.Sha256), Bytes: bundle.Manifest.ByteCount},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(map[string]any{
+		"client_ref": ref, "body": body, "entry": "100171", "seq": 1, "tier": sidecar.SupportTierHuman,
+		"state": "posted", "logs": true, "manifest": bundle.Manifest, "created_ms": createdMillis,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(suffix string, data []byte) {
+		t.Helper()
+		writer, err := store.Create("outbox/" + ref + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		if _, err := writer.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".0", bundle.Bytes)
+	write(".json", record)
 }
 
 // A caller the daemon cannot name is taken as under a harness, so no bundle reaches it.

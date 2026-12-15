@@ -1,10 +1,14 @@
 package evsservice
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
@@ -52,6 +56,11 @@ func (self *migrateFixture) putRepoObject(object *protocol.EvsRepoObject) {
 // The repo arriving under the fixture's migration, as the destination's place row leaves it.
 func (self *migrateFixture) arriving() {
 	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: self.migrationId.Bytes()})
+}
+
+// A whole move's reserved destination before its frozen source is bound.
+func (self *migrateFixture) wholeArriving() {
+	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, MigrationId: self.migrationId.Bytes()})
 }
 
 // One POST .../migrate of body under the admin's token.
@@ -168,80 +177,141 @@ func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	}
 }
 
+// 5c's recheck of a migration's take: the attempt goes on only while repo/ is still the open arrival that admitted
+// it, under the same valid migration id. A replacement arrival, an arrival with no valid migration id on either side,
+// and an arrival activated or completed under the attempt are refused 503 UNAVAILABLE, recording nothing, and the
+// retry meets the route's own answer (404 for an active repo, 409 MOVED naming the mode for a moved one). A recovery's
+// re-seed of an active repo is unaffected.
 func TestMigrationReseedRepoRecheckRequiresTheSameArrival(t *testing.T) {
-	migrationId := testId("first migration")
 	arrival := &protocol.EvsRepoObject{
 		Format:      sidecar.EvsRepoFormat1,
 		State:       protocol.EvsRepoState_EVS_REPO_ARRIVING,
-		MigrationId: migrationId.Bytes(),
+		MigrationId: testId("first migration").Bytes(),
 	}
 	attempt := &pushAttempt{reseed: &reseedAttempt{arrival: arrival}}
 	view := &PushView{Repo: cloneEvsRepoObject(arrival), InstanceFormat: sidecar.EvsRepoFormat1}
 	if refusal := attempt.checkReseedRepo(view); refusal != nil {
 		t.Fatalf("the admitted arrival was refused: %v", refusal)
 	}
+	requireRefusedUnrecorded := func(refusal *EvsCheckRefusal, what string) {
+		t.Helper()
+		if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE || refusal.Fate != EvsRefusalNothing {
+			t.Fatalf("%s must be refused 503 without a recorded outcome: %v", what, refusal)
+		}
+	}
 	for _, invalidId := range [][]byte{nil, {1}, make([]byte, len(sidecar.Id{}))} {
 		invalid := cloneEvsRepoObject(arrival)
 		invalid.MigrationId = invalidId
 		for _, pair := range [][2]*protocol.EvsRepoObject{{arrival, invalid}, {invalid, arrival}, {invalid, invalid}} {
 			check := &pushAttempt{reseed: &reseedAttempt{arrival: pair[0]}}
-			invalidView := &PushView{Repo: pair[1], InstanceFormat: sidecar.EvsRepoFormat1}
-			refusal := check.checkReseedRepo(invalidView)
-			if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE || refusal.Fate != EvsRefusalNothing {
-				t.Fatalf("an arrival with invalid migration id bytes of length %d must be refused without recording: %v", len(invalidId), refusal)
-			}
+			refusal := check.checkReseedRepo(&PushView{Repo: pair[1], InstanceFormat: sidecar.EvsRepoFormat1})
+			requireRefusedUnrecorded(refusal, fmt.Sprintf("an arrival with migration id bytes of length %d", len(invalidId)))
 		}
 	}
 
 	view.Repo.MigrationId = testId("next migration").Bytes()
-	refusal := attempt.checkReseedRepo(view)
-	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE || refusal.Fate != EvsRefusalNothing {
-		t.Fatalf("the replacement arrival must be refused without a recorded outcome: %v", refusal)
-	}
+	requireRefusedUnrecorded(attempt.checkReseedRepo(view), "a replacement arrival")
 
 	view.Repo.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
 	view.Repo.MigrationId = nil
-	refusal = attempt.checkReseedRepo(view)
-	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND || refusal.Fate != EvsRefusalFinal {
-		t.Fatalf("the active repo must answer NOT_FOUND without recording: %v", refusal)
-	}
-	if status, ok := sidecar.EvsRefusalStatus(refusal.Reply(sidecar.Id{}).GetCode()); !ok || status != http.StatusNotFound {
-		t.Fatalf("the active repo's refusal maps to HTTP %d, want 404", status)
-	}
+	requireRefusedUnrecorded(attempt.checkReseedRepo(view), "an arrival activated under the attempt")
 	recovery := &pushAttempt{reseed: &reseedAttempt{}}
 	if refusal := recovery.checkReseedRepo(view); refusal != nil {
 		t.Fatalf("an ordinary recovery of the active repo was refused: %v", refusal)
 	}
 
 	view.Repo.State = protocol.EvsRepoState_EVS_REPO_MOVED
+	view.Repo.MigrationId = arrival.GetMigrationId()
 	view.Repo.MovedTo = protocol.EvsStoreMode_EVS_STORE_ISLAND
-	refusal = attempt.checkReseedRepo(view)
-	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || refusal.MovedTo != view.Repo.MovedTo {
-		t.Fatalf("the moved repo must still name its destination: %v", refusal)
-	}
+	requireRefusedUnrecorded(attempt.checkReseedRepo(view), "an arrival completed under the attempt")
 }
 
+// The take row's gate refuses an arrival whose repo/ names no valid migration id, which the place row never writes:
+// a store's fault, 503 UNAVAILABLE before the call's body is judged, nothing recorded and nothing committed, a
+// well-formed push included.
 func TestMigrateRefusesAnArrivalWithNoValidMigrationId(t *testing.T) {
 	fixture := newMigrateFixture(t)
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	body := fixture.reseedBody(plan)
 	for _, invalidId := range [][]byte{nil, make([]byte, len(sidecar.Id{}))} {
-		fixture.putRepoObject(&protocol.EvsRepoObject{
-			State:       protocol.EvsRepoState_EVS_REPO_ARRIVING,
-			MigrationId: invalidId,
-		})
-		response := fixture.migrate(&protocol.EvsReseedRequest{})
-		requireRefusal(t, response, http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
-		if refusalOf(t, response).GetRecorded() {
-			t.Fatal("an arrival with no valid migration id was recorded")
+		fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: invalidId})
+		for _, call := range []*protocol.EvsReseedRequest{{}, body} {
+			recorder := fixture.migrate(call)
+			requireRefusal(t, recorder, http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+			if refusalOf(t, recorder).GetRecorded() {
+				t.Fatalf("an arrival with migration id bytes of length %d was recorded", len(invalidId))
+			}
 		}
 	}
+	if head := fixture.head(); !head.Absent() {
+		t.Fatalf("an arrival with no valid migration id took version %d", head.Version())
+	}
+	// the same push commits once the arrival names its migration
+	fixture.arriving()
+	fixture.requireCommitted(fixture.migrate(body), 1)
 }
 
-// A merge's EvsMoved is not built here: the call fails closed, 400 refusing nothing, and writes nothing.
-func TestMigrateRefusesAMergesEvsMovedClosed(t *testing.T) {
+func TestMigrateFilesAndServesTheSignedBoundary(t *testing.T) {
 	fixture := newMigrateFixture(t)
 	fixture.arriving()
-	recorder := fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: []byte("a signed EvsMoved")})
-	requireRefusal(t, recorder, http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	check := fixture.check
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	fixture.requireCommitted(fixture.migrate(fixture.reseedBody(plan)), 1)
+	head := fixture.head()
+	genesis := sha256.Sum256([]byte("source Genesis"))
+	args := sidecar.EvsMovedArgs{
+		RepoId: check.repoId, RefId: check.refId, Version: head.Version(), Chain: [sha256.Size]byte(head.Head.GetChain()),
+		MigrationId: fixture.migrationId, SourceGenesisSha256: genesis[:],
+	}
+	sign := func(args *sidecar.EvsMovedArgs) []byte {
+		signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(check.otherKey, check.otherId)), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	post := func(body *protocol.EvsMigrateRequest) *httptest.ResponseRecorder {
+		return fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/migrate", body)
+	}
+	invalid := protocol.EvsRefusalCode_EVS_REFUSAL_INVALID
+	boundary := sign(&args)
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: []byte("invalid")}), http.StatusBadRequest, invalid)
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: boundary}), http.StatusBadRequest, invalid)
+	fixture.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, check.otherId)
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: boundary, Slot: []byte("slot")}), http.StatusBadRequest, invalid)
+	wrongMigration := args
+	wrongMigration.MigrationId = testId("another migration")
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: sign(&wrongMigration)}), http.StatusBadRequest, invalid)
+	wrongHead := args
+	wrongHead.Version++
+	stale := protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: sign(&wrongHead)}), http.StatusConflict, stale)
+	if stored := fixture.engine.readReseedStatement(fixture.ctx, fixture.cluster, check.repoId, check.refId); len(stored) != 0 {
+		t.Fatal("a refused boundary was stored")
+	}
+
+	// An equivalent signed body can arrive in different envelope bytes. Keep the original envelope in the store.
+	retry := protowire.AppendTag(bytes.Clone(boundary), 100, protowire.VarintType)
+	retry = protowire.AppendVarint(retry, 1)
+	for _, signed := range [][]byte{boundary, boundary, retry} {
+		fixture.requireCommitted(post(&protocol.EvsMigrateRequest{Moved: signed}), head.Version())
+	}
+	otherGenesis := sha256.Sum256([]byte("another source Genesis"))
+	otherBoundary := args
+	otherBoundary.SourceGenesisSha256 = otherGenesis[:]
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: sign(&otherBoundary)}), http.StatusConflict, stale)
+
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	for _, pin := range []uint64{0, head.Version()} {
+		request := &protocol.EvsReadRequest{RefId: check.refId.Bytes(), PinVersion: pin, Fresh: true}
+		reply := fixture.read(fixture.token(check.signerId), request)
+		if len(reply.objects) != 1 || reply.objects[0].GetKind() != protocol.EvsReadObjectKind_EVS_READ_OBJECT_RESEED ||
+			!bytes.Equal(reply.objects[0].GetBody(), boundary) {
+			t.Fatalf("pin %d: the read did not carry the signed boundary", pin)
+		}
+	}
 }
 
 // The place row: PUT ?migration= places the repo arriving under the migration, its retry answering 200; a second

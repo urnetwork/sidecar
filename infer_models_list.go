@@ -154,10 +154,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			return nil, fmt.Errorf("models_list's arguments do not read: %w", err)
 		}
 	}
-	var runId, agentId *Id
+	request := InferRequest{}
 	if call, ok := HarnessCallFromContext(ctx); ok && call.Run() != nil {
-		run, agent := call.Run().Id(), call.Run().AgentId()
-		runId, agentId = &run, &agent
+		call.Run().bindInferRequest(&request)
 	}
 	catalog, err := self.router.Catalog(ctx)
 	if err != nil {
@@ -178,7 +177,9 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			DisclosureAcknowledged: true,
 		}
 		for _, effort := range entry.Efforts {
-			err := self.router.Check(listing, &InferRequest{Model: entry.Name(effort), RunId: runId, AgentId: agentId})
+			check := request
+			check.Model = entry.Name(effort)
+			err := self.router.Check(listing, &check)
 			switch InferErrorCodeOf(err) {
 			case "":
 				if err != nil {

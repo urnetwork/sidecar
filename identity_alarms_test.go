@@ -164,7 +164,7 @@ func TestRecoveryRebindAlarm(t *testing.T) {
 	world := newAlarmTestWorld(t)
 	rebind := func(signer Id) *SidecarAuthorityEffect {
 		keyHash := sha256.Sum256(signer.Bytes())
-		body, err := proto.Marshal(&protocol.RecoveryRebind{MemberId: world.memberId.Bytes(), Ed25519PublicKeySha256: keyHash[:]})
+		body, err := proto.Marshal(&protocol.RecoveryRebind{MemberId: world.memberId.Bytes(), SigningKeySha256: keyHash[:]})
 		if err != nil {
 			t.Fatal(err)
 		}

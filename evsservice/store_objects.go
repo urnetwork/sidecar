@@ -34,9 +34,6 @@ const (
 	evsStoreObjectKeyPathValue   = "key"
 )
 
-// A stored key's bound, as the backends' (§11.8's key rule).
-const evsStoreObjectKeyMaxByteCount = 1024
-
 // The store routes.
 func (self *EvsEngine) storeObjectRoutes() []*EvsRoute {
 	return []*EvsRoute{
@@ -82,9 +79,10 @@ func (self *EvsEngine) storeReaderAdmits(request *EvsRequest) bool {
 	return false
 }
 
-// A stored key a route may name: non-empty, bounded, no empty, dot or dot-dot segment and no leading slash.
-func evsStoreObjectKeyValid(key string) bool {
-	if key == "" || evsStoreObjectKeyMaxByteCount < len(key) {
+// A stored key a route may name: non-empty, at most maxByteCount (EvsSettings.StoreObjectKeyMaxByteCount, the backends'
+// key rule), no empty, dot or dot-dot segment and no leading slash.
+func evsStoreObjectKeyValid(key string, maxByteCount int) bool {
+	if key == "" || maxByteCount < len(key) {
 		return false
 	}
 	for _, segment := range strings.Split(key, "/") {
@@ -101,7 +99,7 @@ func (self *EvsEngine) serveStoreObjects(request *EvsRequest) {
 		return
 	}
 	after := request.Http.URL.Query().Get("after")
-	if after != "" && !evsStoreObjectKeyValid(after) {
+	if after != "" && !evsStoreObjectKeyValid(after, self.settings.StoreObjectKeyMaxByteCount) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
@@ -120,7 +118,7 @@ func (self *EvsEngine) serveStoreObjects(request *EvsRequest) {
 
 // One page of the store's keys after after, merged across clusters by key.
 func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.BlobCluster, after string) (*protocol.EvsStoreObjectsReply, error) {
-	pageCount := min(self.settings.ObjectListPageCount, evsObjectListMaxCount)
+	pageCount := min(self.settings.ObjectListPageCount, self.settings.ObjectListMaxCount)
 	type listed struct {
 		info    *sidecar.BlobInfo
 		cluster sidecar.BlobCluster
@@ -128,7 +126,7 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 	candidates := []listed{}
 	more := false
 	for _, cluster := range clusters {
-		infos, clusterMore, err := cluster.List(ctx, "", after, pageCount)
+		infos, clusterMore, err := listExportableStoreObjects(ctx, cluster, after, pageCount)
 		if err != nil {
 			return nil, err
 		}
@@ -160,13 +158,41 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 	return reply, nil
 }
 
+// A continuation advances over private migration staging internally. Only exported keys may become page cursors.
+func listExportableStoreObjects(ctx context.Context, cluster sidecar.BlobCluster, after string, count int) ([]*sidecar.BlobInfo, bool, error) {
+	visible := []*sidecar.BlobInfo{}
+	for len(visible) < count {
+		infos, more, err := cluster.List(ctx, "", after, count-len(visible))
+		if err != nil {
+			return nil, false, err
+		}
+		for _, info := range infos {
+			if info.Key <= after {
+				return nil, false, ErrEvsRepoBusy
+			}
+			after = info.Key
+			if sidecar.EvsStoreObjectExportable(info.Key) {
+				visible = append(visible, info)
+			}
+		}
+		if !more || len(infos) == 0 {
+			return visible, false, nil
+		}
+	}
+	return visible, true, nil
+}
+
 // GET /evs/v1/store/object/<key>: see the file header.
 func (self *EvsEngine) serveStoreObject(request *EvsRequest) {
 	if !self.storeReaderAdmits(request) {
 		return
 	}
 	key := request.Http.PathValue(evsStoreObjectKeyPathValue)
-	if !evsStoreObjectKeyValid(key) {
+	if !sidecar.EvsStoreObjectExportable(key) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		return
+	}
+	if !evsStoreObjectKeyValid(key, self.settings.StoreObjectKeyMaxByteCount) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}

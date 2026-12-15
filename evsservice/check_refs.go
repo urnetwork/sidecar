@@ -58,6 +58,14 @@ func CheckRefs(view *PushView) *EvsCheckRefusal {
 	if refusal := checkFormat2Gate(view); refusal != nil {
 		return refusal
 	}
+	if view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		if err := sidecar.EvsCheckListenersRepoRef(view.Statement.Push); err != nil {
+			return newEvsCheckRefusal(EvsCheckReasonRefRule, "a listeners repo needs ordinary shared file-mode pushes")
+		}
+		if refusal := checkListenersRepoChanges(view); refusal != nil {
+			return refusal
+		}
+	}
 	if refusal := checkRefTable(view); refusal != nil {
 		return refusal
 	}
@@ -344,6 +352,20 @@ func checkRemovalsOnly(view *PushView, detail string) *EvsCheckRefusal {
 	return refusal
 }
 
+// Whether the push is a mail deposit (QuotaPush.MailDeposit): to a DEPOSIT ref in a repo the newest verified state
+// projects as a MAILBOX, or as a general repo whose inbox is GROUP or ADMIN (D-MAIL-21). A repo the state does not
+// hold, or a view with no state, is no mail, which a grace refuses (fails closed).
+func checkMailDeposit(view *PushView) bool {
+	if view.Statement == nil || view.Auth == nil {
+		return false
+	}
+	row := view.Auth.Repo(view.RepoId)
+	if row == nil {
+		return false
+	}
+	return QuotaMailDeposit(view.Statement.Push.GetRefKind(), row.GetKind(), row.GetInbox())
+}
+
 // §11.13's storage limit through the quota gate, which classifies the push as payload or maintenance (QuotaPush):
 // a refusal is recorded, and a quota's rate refuses nothing. The network's own QuotaRefusal comes first, as for an
 // upload; then, while the repo's cluster stands at its cohort limit, what the storage limit refuses answers 507
@@ -356,6 +378,7 @@ func checkStorageLimit(view *PushView) *EvsCheckRefusal {
 		NetworkId:     connect.Id(view.NetworkId),
 		Flags:         view.Statement.Push.GetFlags(),
 		Authorization: view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_CONFIG || view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG,
+		MailDeposit:   checkMailDeposit(view),
 	}
 	for _, object := range view.Payload.NewObjects {
 		switch object.Kind {

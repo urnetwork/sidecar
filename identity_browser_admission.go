@@ -151,7 +151,7 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 	if err != nil {
 		return nil, "", err
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityPublicKey)
+	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityKeySha256())
 	if err != nil {
 		return nil, "", err
 	}
@@ -214,7 +214,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 	if existing != nil {
 		if existing.Row == nil || existing.Row.GetRevokedAt() != 0 || existing.MemberId != request.MemberId ||
 			len(existing.TagIds) != 0 || existing.Row.GetCapabilities() != request.Capabilities || existing.Row.GetNotAfter() != terms.NotAfterMs ||
-			!bytes.Equal(existing.Row.GetIdentityPublicKey(), request.IdentityPublicKey) {
+			!bytes.Equal(existing.IdentityKey, request.IdentityPublicKey) {
 			return ErrSidecarApprovalAuthority
 		}
 		if terms.Mode == BrowserAdmissionBurner {
@@ -303,7 +303,7 @@ func (self *Sidecar) admitBrowserBurner(ctx context.Context, request *SidecarAdm
 	terms := request.browser
 	act.browserTarget = &request.SidecarId
 	if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{NetworkId: act.identity.NetworkId.Bytes(),
-		SidecarId: request.SidecarId.Bytes(), IdentityPublicKey: request.IdentityPublicKey, IdentityAlg: configIdentityAlgEd25519,
+		SidecarId: request.SidecarId.Bytes(), IdentityPublicKey: request.IdentityPublicKey, IdentityAlg: configIdentityAlgDouble,
 		MemberId: request.MemberId.Bytes(), Ephemeral: true, NotAfter: terms.NotAfterMs}); err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func (self *SidecarApi) browserAdmissionBinding(ctx context.Context, networkId, 
 	if err != nil {
 		return nil, err
 	}
-	if reply.BrowserAdmission != mode || reply.SidecarId == nil || *reply.SidecarId != target || reply.Status != "active" || reply.IdentityAlg != configIdentityAlgEd25519 {
+	if reply.BrowserAdmission != mode || reply.SidecarId == nil || *reply.SidecarId != target || reply.Status != "active" || reply.IdentityAlg != configIdentityAlgDouble {
 		return nil, ErrSidecarApiReply
 	}
 	binding, err := VerifySidecarIdentityBinding(reply.Binding)

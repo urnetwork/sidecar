@@ -17,6 +17,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"net/http"
 
 	"github.com/urnetwork/sidecar"
@@ -24,7 +25,10 @@ import (
 )
 
 // The route's template.
-const evsMoveRouteTemplate = "POST /evs/v1/repos/{repo_id}/move"
+const (
+	evsMoveRouteTemplate          = "POST /evs/v1/repos/{repo_id}/move"
+	evsProtectedMoveRouteTemplate = "POST /evs/v1/repos/{repo_id}/move/migration"
+)
 
 // EvsMoveRequest's bound: two short fields.
 const evsMoveRequestMaxByteCount = 256
@@ -43,11 +47,26 @@ func (self *EvsEngine) moveRoutes() []*EvsRoute {
 			Placed:         true,
 			Serve:          self.serveMove,
 		},
+		{
+			Method: http.MethodPost, Pattern: evsRoutePrefix + "repos/{" + evsRepoIdPathValue + "}/move/migration",
+			Name: evsProtectedMoveRouteTemplate, Rights: sidecar.AclEvsAdmin, Write: true, NeedsSureClock: true, Placed: true,
+			Serve: self.serveProtectedMove,
+		},
 	}
 }
 
 // See the file header.
 func (self *EvsEngine) serveMove(request *EvsRequest) {
+	self.moveSource(request, false)
+}
+
+// The cross-log source's cut has a holder-issued identity for its eventual release.
+func (self *EvsEngine) serveProtectedMove(request *EvsRequest) {
+	self.moveSource(request, true)
+}
+
+// Handles the shared lifecycle validation, CAS and shred scheduling.
+func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 	body := &protocol.EvsMoveRequest{}
 	if !request.ReadMessage(body, evsMoveRequestMaxByteCount) {
 		return
@@ -75,8 +94,26 @@ func (self *EvsEngine) serveMove(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
+	var cut sidecar.Id
+	if protected {
+		query := request.Http.URL.Query()
+		if query.Has("cut") {
+			cut, err = parseEvsHexId(query.Get("cut"))
+			if err != nil || cut == (sidecar.Id{}) || len(query["cut"]) != 1 {
+				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+				return
+			}
+		}
+		if cut == (sidecar.Id{}) && body.GetTo() != protocol.EvsRepoState_EVS_REPO_MOVING {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+	}
+	decide := decideMove(migrationId, body.GetTo(), movedTo, request.Now())
 	read, err := transitionRepo(request.Ctx, request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
-		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), decideMove(migrationId, body.GetTo(), movedTo, request.Now()))
+		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), func(current *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			return decideSourceCut(current, decide, body, migrationId, cut, protected)
+		})
 	if !self.answerTransition(request, err) {
 		return
 	}
@@ -84,5 +121,43 @@ func (self *EvsEngine) serveMove(request *EvsRequest) {
 		// the frees, once-keyed by repo and migration, so a retried completion queues nothing twice
 		self.queueShred(request.Ctx, request.RepoId, read.Object)
 	}
-	request.Reply(nil)
+	if protected {
+		request.Reply(read.Object)
+	} else {
+		request.Reply(nil)
+	}
+}
+
+// A source cut changes on every new entry into MOVING, even when the migration ID is reused.
+func decideSourceCut(current *EvsRepoRead, decide repoDecide, body *protocol.EvsMoveRequest, migrationId sidecar.Id, cut sidecar.Id, protected bool) (*protocol.EvsRepoObject, error) {
+	held := current.Object
+	heldCut := held.GetMigrationSourceCut()
+	refused := func() (*protocol.EvsRepoObject, error) {
+		return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "the source cut differs")
+	}
+	if !protected {
+		if len(heldCut) != 0 {
+			return refused()
+		}
+		return decide(current)
+	}
+	if cut != (sidecar.Id{}) {
+		if body.GetTo() == protocol.EvsRepoState_EVS_REPO_ACTIVE && held.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			return nil, nil
+		}
+		if !bytes.Equal(heldCut, cut.Bytes()) || !bytes.Equal(held.GetMigrationId(), migrationId.Bytes()) {
+			return refused()
+		}
+		if held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && body.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVED &&
+			held.GetMovedTo() != body.GetMovedTo() {
+			return refused()
+		}
+	} else if held.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE && len(heldCut) == 0 {
+		return refused()
+	}
+	next, err := decide(current)
+	if next != nil && body.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVING {
+		next.MigrationSourceCut = sidecar.NewId().Bytes()
+	}
+	return next, err
 }
