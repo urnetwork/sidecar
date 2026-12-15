@@ -16,6 +16,22 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
+// Keep the CLI on a disposable home and a deliberately unavailable daemon, with one preview and terminal log.
+func newTestPlainInstallCli(t *testing.T, home, state string, answers ...string) (*urCli, *testTty) {
+	t.Helper()
+	executable, homeDirectory := urHarnessExecutable, urHarnessHome
+	t.Cleanup(func() { urHarnessExecutable, urHarnessHome = executable, homeDirectory })
+	urHarnessExecutable = func() (string, error) { return "/opt/ur/bin/ur", nil }
+	urHarnessHome = func() (string, error) { return home, nil }
+	cli, _, _ := newTestUrCli("")
+	cli.socketPath = func(string) (string, error) { return "", os.ErrNotExist }
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	tty := &testTty{lines: answers}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	cli.stdout = tty
+	return cli, tty
+}
+
 // Stock Codex installs distinguish config metadata from shown file edits and only write on terminal confirmation.
 func TestInstallHarnessPlainSkillConsent(t *testing.T) {
 	home, state := t.TempDir(), t.TempDir()
@@ -39,7 +55,7 @@ func TestInstallHarnessPlainSkillConsent(t *testing.T) {
 	}
 	run := func(answer string) string {
 		t.Helper()
-		cli, tty := newTestInstallHarnessCli(t, home, state, answer)
+		cli, tty := newTestPlainInstallCli(t, home, state, answer)
 		if code := cli.main(t.Context(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
 			t.Fatalf("install exited %d: %s", code, cli.stderr)
 		}
@@ -116,4 +132,80 @@ func TestInstallHarnessPlainSkillConsent(t *testing.T) {
 	assertBytes(sealPath, canonical)
 	assertBytes(configPath, config)
 	assertBytes(hooksPath, hooks)
+}
+
+// The real command shows every selected file before accepting any write. A feature going away is a separate preview.
+func TestInstallHarnessReleaseInventoryConsent(t *testing.T) {
+	settings := sidecar.DefaultSidecarSettings()
+	defaults := urHarnessSkillSettings
+	t.Cleanup(func() { urHarnessSkillSettings = defaults })
+	urHarnessSkillSettings = func() *sidecar.SidecarSettings { return settings }
+	for _, project := range []bool{false, true} {
+		home, state := t.TempDir(), t.TempDir()
+		base := home
+		command := []string{"ur", "install-harness", "codex"}
+		if project {
+			command = append(command, "--project")
+			base = t.TempDir()
+		}
+		path := func(name string) string { return filepath.Join(base, ".agents", "skills", name, "SKILL.md") }
+		run := func(answer string) string {
+			t.Helper()
+			cli, tty := newTestPlainInstallCli(t, home, state, answer)
+			cli.cwd = func() (string, error) { return base, nil }
+			if code := cli.main(t.Context(), command); code != urExitOk {
+				t.Fatalf("install exit %d: %s", code, cli.stderr)
+			}
+			return tty.written.String()
+		}
+		settings.Skill = sidecar.DefaultSkillSettings()
+		settings.Support.ServiceEnabled = false
+		log := run("n")
+		for _, name := range []string{sidecar.SkillName, sidecar.SkillGitName} {
+			at := strings.Index(log, "+++ b"+filepath.ToSlash(path(name)))
+			if at < 0 || at > strings.Index(log, "[y/N]") {
+				t.Fatalf("missing preview of %s before consent", name)
+			}
+		}
+		for _, dir := range []string{home, state, base} {
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("refused install wrote to %s: %v %v", dir, entries, err)
+			}
+		}
+		settings.Skill.Installed = append(settings.Skill.Installed, sidecar.SupportSkillName)
+		if log := run("y"); strings.Contains(log, filepath.ToSlash(path(sidecar.SupportSkillName))) || strings.Count(log, "[y/N]") != 1 {
+			t.Fatal("disabled Support was offered or extra consent requested")
+		}
+		if _, err := os.Stat(path(sidecar.SkillGitName)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path(sidecar.SupportSkillName)); !os.IsNotExist(err) {
+			t.Fatal("disabled support written")
+		}
+		settings.Support.ServiceEnabled = true
+		if log := run("y"); !strings.Contains(log, "+++ b"+filepath.ToSlash(path(sidecar.SupportSkillName))) {
+			t.Fatal("Support missing from diff")
+		}
+		if core, err := os.ReadFile(path(sidecar.SkillName)); err != nil || !bytes.Contains(core, []byte(sidecar.SupportSkillName)) {
+			t.Fatalf("no Support in Core: %v", err)
+		}
+		settings.Support.ServiceEnabled = false
+		for _, answer := range []string{"n", "y"} {
+			log := run(answer)
+			if !strings.Contains(log, "--- a"+filepath.ToSlash(path(sidecar.SupportSkillName))+"\n+++ /dev/null") || strings.Count(log, "[y/N]") != 1 {
+				t.Fatal("missing removal before confirmation")
+			}
+			if _, err := os.Stat(path(sidecar.SupportSkillName)); answer == "n" && err != nil || answer == "y" && !os.IsNotExist(err) {
+				t.Fatalf("removal for answer %s: %v", answer, err)
+			}
+		}
+		if log := run("n"); !strings.Contains(log, "nothing to change") || strings.Contains(log, "[y/N]") {
+			t.Fatal("repeat install requested another write")
+		}
+		if project {
+			if _, err := os.Stat(filepath.Join(home, ".agents")); !os.IsNotExist(err) {
+				t.Fatal("project install changed the home")
+			}
+		}
+	}
 }
