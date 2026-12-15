@@ -328,7 +328,7 @@ func newTestTeeRelay(t *testing.T) *testTeeRelay {
 	}
 	self.policy.Providers[0].Transport = &sidecar.ComputePolicyTeeTransport{
 		InstanceList: sidecar.ComputePolicyTeeEndpoint{Host: route.instances.Host, Path: "/instances/{model}"},
-		Invoke: route.invoke, Envelope: route.envelope, BindingScheme: sidecar.ComputePolicySchemeChutesE2e,
+		Invoke:       route.invoke, Envelope: route.envelope, BindingScheme: sidecar.ComputePolicySchemeChutesE2e,
 		InvokeHeaders: []string{"x-chute-id", "x-instance-id", "x-e2e-nonce", "x-e2e-stream"},
 	}
 	self.operations.now = func() time.Time { return self.now }
