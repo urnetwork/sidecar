@@ -7,8 +7,8 @@
 //
 //	writer   the owner's device may edit the rules: it saves an endpoint's routes through the core and its invites
 //	         through tls.set_invites, each the person's confirmed act and each a head the network's next base names;
-//	         an MCP call and the same routes again save nothing; and once its follower installs the head, the state
-//	         and tls.sign_in_state read both back from the local policy
+//	         an MCP call, a call naming another network and the same routes again save nothing; and once its follower
+//	         installs the head, the state and tls.sign_in_state read both back from the local policy
 //	member   a member's device is no config writer: the state says it may not edit the rules, and its confirmed
 //	         writes answer not_config_writer with no error and save no head
 //
@@ -99,14 +99,26 @@ func TestTlsPublishRulesOnAConfigWriterInUrDaemonsShape(t *testing.T) {
 	defer cancel()
 	// an MCP call is refused before anything is read, on a writer as anywhere
 	version := network.Heads().Version()
-	if _, err := running.SetTlsRoutes(ctx, testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActMcp); !errors.Is(err, sidecar.ErrSidecarActMode) {
+	if _, err := running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActMcp); !errors.Is(err, sidecar.ErrSidecarActMode) {
 		t.Fatalf("an MCP call: %v", err)
 	}
 	if network.Heads().Version() != version {
 		t.Fatal("an MCP call saved a head")
 	}
+	// a confirmed call naming a network the Sidecar does not act on, the apps' read of a network it has left, is
+	// refused, saving nothing
+	elsewhere := sidecar.NewId()
+	if _, err := running.SetTlsRoutes(ctx, elsewhere, testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrTlsSignInWrongNetwork) {
+		t.Fatalf("routes in another network: %v", err)
+	}
+	if _, err := running.SetTlsInvites(ctx, elsewhere, testTlsRulesFollowName, []string{"ada@example.com"}, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrTlsSignInWrongNetwork) {
+		t.Fatalf("invites in another network: %v", err)
+	}
+	if network.Heads().Version() != version {
+		t.Fatal("a call naming another network saved a head")
+	}
 	// the routes, confirmed, save a head; no grant gives the name open routes, so the answer says one is needed
-	result, err := running.SetTlsRoutes(ctx, testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
+	result, err := running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
 	if err != nil || result.Rules != sidecar.TlsSignInRulesSaved || !result.GrantNeeded {
 		t.Fatalf("the routes: %+v, %v", result, err)
 	}
@@ -127,7 +139,7 @@ func TestTlsPublishRulesOnAConfigWriterInUrDaemonsShape(t *testing.T) {
 	world.standing(running, network)
 	// the same routes again save nothing
 	saved := network.Heads().Version()
-	result, err = running.SetTlsRoutes(ctx, testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
+	result, err = running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
 	if err != nil || result.Rules != sidecar.TlsSignInRulesUnchanged {
 		t.Fatalf("the same routes again: %+v, %v", result, err)
 	}
@@ -187,7 +199,7 @@ func TestTlsPublishRulesOnAMembersDeviceInUrDaemonsShape(t *testing.T) {
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
 	version := network.Heads().Version()
-	result, err := running.SetTlsRoutes(ctx, testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
+	result, err := running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
 	if err != nil || result.Rules != sidecar.TlsSignInRulesNotConfigWriter || result.GrantNeeded {
 		t.Fatalf("the routes: %+v, %v", result, err)
 	}

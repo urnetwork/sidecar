@@ -83,10 +83,17 @@ func testProgramRunChangeItem(t *testing.T, body *protocol.SessionEntryBody, poi
 func testSealProgramRun(t *testing.T, hand *testRecordHandChain, runId sidecar.Id, body *protocol.SessionEntryBody,
 	source sidecar.RecordSource, tainted bool) *sidecar.RecordSealedEntry {
 	t.Helper()
+	return testSealProgramRunForAgent(t, hand, runId, runId, body, source, tainted)
+}
+
+// Signs the run and agent independently so a valid writer can supply inconsistent session headers.
+func testSealProgramRunForAgent(t *testing.T, hand *testRecordHandChain, runId sidecar.Id, agentId sidecar.Id,
+	body *protocol.SessionEntryBody, source sidecar.RecordSource, tainted bool) *sidecar.RecordSealedEntry {
+	t.Helper()
 	world := hand.device.world
 	sealed, err := sidecar.RecordSeal(hand.env, &sidecar.RecordSealArgs{
 		LogId: world.vaultId, Kind: sidecar.RecordKindSessionEntry, Source: source, RunId: &runId,
-		AgentId: &runId, AgentSource: sidecar.RecordAgentSourceAsserted,
+		AgentId: &agentId, AgentSource: sidecar.RecordAgentSourceAsserted,
 		TimeMillis: world.clock.Now().UnixMilli(), Tainted: tainted, PolicyVersion: world.auth.Tip().Pin().GetVersion(),
 		Body: body,
 	})
@@ -95,6 +102,48 @@ func testSealProgramRun(t *testing.T, hand *testRecordHandChain, runId sidecar.I
 	}
 	t.Cleanup(sealed.Clear)
 	return sealed
+}
+
+// The run id and writer alone cannot bind a different agent's node or a gateway input to the native program.
+func TestProgramOfRunChecksSessionAgent(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		otherAgent bool
+		source     sidecar.RecordSource
+	}{
+		{name: "own model change", source: sidecar.RecordSourceObserved},
+		{name: "different agent", otherAgent: true, source: sidecar.RecordSourceObserved},
+		{name: "hook input", source: sidecar.RecordSourceHook},
+	} {
+		world := newTestSessionJournalWorld(t, nil, nil)
+		hand := world.device.handChain()
+		runId, agentId, programId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+		entry := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), "", world.world.clock.Now(),
+			testSessionRebuildSystem("Read the example."))
+		body := testProgramRunPiBody(t, entry, sidecar.SessionNodeMessage, &programId)
+		root := testSealProgramRunForAgent(t, hand, runId, agentId, body, sidecar.RecordSourceObserved, false)
+		_, change := testProgramRunModelChange(t, world, entry.Id(), body)
+		nextAgent := agentId
+		if test.otherAgent {
+			nextAgent = sidecar.NewId()
+		}
+		next := testSealProgramRunForAgent(t, hand, runId, nextAgent, change, test.source, false)
+		world.device.pushSessionHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{root, next}, nil, nil, nil)
+		store := testOpenProgramStore(t, world.record)
+		for range 2 {
+			got, err := store.ProgramOfRun(t.Context(), runId)
+			if test.otherAgent || test.source == sidecar.RecordSourceHook {
+				if got != nil || !errors.Is(err, sidecar.ErrProgramRunUnavailable) {
+					t.Errorf("%s: mismatched session returned %v, %v", test.name, got, err)
+				}
+				if reads := world.world.streams.BodyReadCount(world.device.sidecarId); reads != 1 {
+					t.Errorf("%s: read %d bodies, want only the root", test.name, reads)
+				}
+			} else if err != nil || got == nil || *got != programId {
+				t.Errorf("%s: matching session returned %v, %v", test.name, got, err)
+			}
+		}
+	}
 }
 
 func TestProgramOfRunReadsOwnedRoot(t *testing.T) {

@@ -12,16 +12,16 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// NVIDIA's collateral service allowed independently of the provider allowlist.
+const computeTunnelNrasAuthority = "nras.attestation.nvidia.com:443"
+
 // The tunnel's tunables.
 type ComputeTunnelSettings struct {
 	// The tunnel's wire, which the device reads at the same defaults: TunnelMessageMaxByteCount, the longest message
 	// the broker reads from the device and writes to it. nil: sidecar.DefaultAttestSettings.
 	Attest *sidecar.AttestSettings
-	// The providers' evidence hosts a sidecar may open a tunnel to, each host:port as sidecar.ParseAttestTunnelTarget
-	// writes it: api.chutes.ai:443 first (§5.7), and NVIDIA's NRAS, which the device posts GPU evidence to and reads
-	// NRAS's keys from (ATTEST-M15-01, Q-ATTEST-2 (a)), so NVIDIA sees URnetwork's address. Hosts are settings, not code;
-	// the root's AttestSettings name the same hosts' urls. An enclave's setup address is never listed here:
-	// ComputeTunnelAllowlist gives those.
+	// Enables NVIDIA's fixed NRAS authority, where the device sends GPU evidence and reads NRAS's keys (Q-ATTEST-2).
+	// TEE provider hosts come from the verified policy.
 	EvidenceHosts []string
 	// §5.7's bound: at most OpenMaxCount tunnels opened for one sidecar in any OpenWindow, 20 a minute, enough to check
 	// each instance of a model, so no one device spends the rest's share of a provider's limit for URnetwork's
@@ -44,8 +44,7 @@ type ComputeTunnelSettings struct {
 	// The most bytes one read of the far end takes, each sent to the device as one message: 16 KiB, a reading, a TLS
 	// record's most, under the message bound.
 	ReadByteCount int
-	// How often a tunnel to an enclave's setup address asks the allowlist again, closing once its entry no longer
-	// stands, its incarnation past attesting: 10 s, a reading.
+	// How often an open enclave setup or provider evidence tunnel rechecks its authorization: 10 s.
 	SetupRecheckInterval time.Duration
 	// The histograms' buckets: bytes one tunnel carried each way, and its seconds open.
 	ByteCountBuckets []float64
@@ -56,7 +55,7 @@ type ComputeTunnelSettings struct {
 func DefaultComputeTunnelSettings() *ComputeTunnelSettings {
 	return &ComputeTunnelSettings{
 		Attest:               sidecar.DefaultAttestSettings(),
-		EvidenceHosts:        []string{"api.chutes.ai:443", "nras.attestation.nvidia.com:443"},
+		EvidenceHosts:        []string{computeTunnelNrasAuthority},
 		OpenWindow:           time.Minute,
 		OpenMaxCount:         20,
 		ConcurrentMaxCount:   4096,
