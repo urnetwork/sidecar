@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if test "$#" -ne 3; then
-    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION' >&2
+if test "$#" -ne 3 && test "$#" -ne 4; then
+    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION [debian|ubuntu]' >&2
     exit 2
 fi
 case "$1:$2" in
@@ -17,9 +17,22 @@ input=$1
 output=$2
 version=$3
 recipe=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Debian 13 by default. AWS lists no Debian release for SEV-SNP, so its enclave image is the same recipe on
+# Ubuntu 24.04 LTS (DESIGN-COMPUTE.md §11.5, D-ENC-22): ubuntu/ holds that distribution's mkosi.conf for
+# each role and its snapshot. Every other file is this recipe's own.
+snapshot="$recipe/snapshot.conf"
+configs="$recipe"
+case "${4:-debian}" in
+    debian) ;;
+    ubuntu)
+        snapshot="$recipe/ubuntu/snapshot.conf"
+        configs="$recipe/ubuntu"
+        ;;
+    *) echo 'the distribution is debian or ubuntu' >&2; exit 2 ;;
+esac
 export LC_ALL=C
 # The pinned snapshot's timestamp, shared with mkosi.
-SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$recipe/snapshot.conf")
+SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")
 case "$SOURCE_DATE_EPOCH" in
     ''|*[!0-9]*) echo 'missing snapshot build epoch' >&2; exit 1 ;;
 esac
@@ -77,7 +90,7 @@ for role in container guest; do
     done
     # Snapshot Release files can be old. APT still verifies their signatures and package hashes.
     echo 'Acquire::Check-Valid-Until "false";' > "$profile/mkosi.pkgmngr/etc/apt/apt.conf.d/99snapshot"
-    cat "$recipe/$role/mkosi.conf" "$recipe/snapshot.conf" > "$profile/mkosi.conf"
+    cat "$configs/$role/mkosi.conf" "$snapshot" > "$profile/mkosi.conf"
     {
         echo '[Output]'
         printf 'ImageVersion=%s\n' "$version"
