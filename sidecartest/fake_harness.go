@@ -122,6 +122,8 @@ func NewFakeHarness(table *FakeProcessTable, parentPid int, harness string, cwd 
 		FakeHarnessCodex:      "codex",
 		FakeHarnessGrok:       "grok",
 		FakeHarnessGemini:     "gemini",
+		FakeHarnessAgy:        "agy",
+		FakeHarnessCopilot:    "copilot",
 	}[harness]
 	return &FakeHarness{harness: harness, table: table, cwd: cwd, sink: sink, process: table.Spawn(parentPid, name)}
 }
@@ -186,7 +188,9 @@ func (self *FakeHarness) hookHello(process *sidecar.ProcessInfo) *sidecar.Daemon
 }
 
 // The harness's payload for an event of sessionId, with fields beside its common ones. Claude Code and Codex share a
-// shape; Cursor's names its session conversation_id and its directory workspace_roots.
+// shape; Cursor's names its session conversation_id and its directory workspace_roots; Antigravity's is camelCase,
+// its event hookEventName (fake_harness_agy.go); Copilot CLI's spells its session sessionId and its event
+// hookEventName.
 func (self *FakeHarness) Payload(sessionId string, event string, fields map[string]any) []byte {
 	payload := map[string]any{}
 	switch self.harness {
@@ -197,13 +201,24 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 		payload["transcript_path"] = nil
 	case FakeHarnessGemini:
 		fakeGeminiPayload(payload, sessionId, self.cwd)
+	case FakeHarnessAgy:
+		fakeAgyPayload(payload, sessionId, self.cwd, event)
+	case FakeHarnessCopilot:
+		fakeCopilotPayload(payload, sessionId, self.cwd)
 	default:
 		payload["session_id"] = sessionId
 		payload["cwd"] = self.cwd
 		payload["transcript_path"] = self.cwd + "/.transcripts/" + sessionId + ".jsonl"
 		payload["permission_mode"] = "default"
 	}
-	payload["hook_event_name"] = event
+	switch self.harness {
+	case FakeHarnessAgy:
+		// its event is fakeAgyPayload's hookEventName
+	case FakeHarnessCopilot:
+		payload["hookEventName"] = event
+	default:
+		payload["hook_event_name"] = event
+	}
 	for name, value := range fields {
 		payload[name] = value
 	}
@@ -214,11 +229,14 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 	return encoded
 }
 
-// A SessionStart of source: startup, resume, clear or compact. Claude Code's, and Gemini CLI's, which names no model;
-// the others report none.
+// A SessionStart of source: startup, resume, clear or compact. Claude Code's, Gemini CLI's and Copilot CLI's
+// sessionStart, which name no model, and Antigravity's, whose model is in every payload; the others report none.
 func (self *FakeHarness) SessionStart(sessionId string, source string) error {
-	if self.harness == FakeHarnessGemini {
+	if self.harness == FakeHarnessGemini || self.harness == FakeHarnessAgy {
 		return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source}))
+	}
+	if self.harness == FakeHarnessCopilot {
+		return self.Hook(self.Payload(sessionId, "sessionStart", map[string]any{"source": source}))
 	}
 	return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source, "model": "test-model"}))
 }
@@ -227,6 +245,9 @@ func (self *FakeHarness) SessionStart(sessionId string, source string) error {
 func (self *FakeHarness) SessionEnd(sessionId string, reason string) error {
 	if self.harness == FakeHarnessGrok {
 		return self.Hook(self.Payload(sessionId, "stop", map[string]any{"status": reason}))
+	}
+	if self.harness == FakeHarnessCopilot {
+		return self.Hook(self.Payload(sessionId, "sessionEnd", map[string]any{"reason": reason}))
 	}
 	return self.Hook(self.Payload(sessionId, "SessionEnd", map[string]any{"reason": reason}))
 }
@@ -241,6 +262,14 @@ func (self *FakeHarness) ToolCall(sessionId string, pre bool, toolName string, t
 func (self *FakeHarness) ToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) []byte {
 	if self.harness == FakeHarnessGemini {
 		event, fields := fakeGeminiToolPayload(pre, toolName, toolInput)
+		return self.Payload(sessionId, event, fields)
+	}
+	if self.harness == FakeHarnessAgy {
+		event, fields := fakeAgyToolPayload(pre, toolName, toolInput)
+		return self.Payload(sessionId, event, fields)
+	}
+	if self.harness == FakeHarnessCopilot {
+		event, fields := fakeCopilotToolPayload(pre, toolName, toolInput)
 		return self.Payload(sessionId, event, fields)
 	}
 	if self.harness != FakeHarnessGrok {
