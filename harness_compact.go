@@ -227,6 +227,13 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 			return "", fmt.Errorf("the compaction's cache salt did not journal: %w", err)
 		}
 		systemNodeId, inputNodeId = patch.Id(), patch.Id()
+	} else if last.needsToolsLoadPatch {
+		// the system in force at the branch's node, which a later tools_load patch is not on the path to
+		patch := newHarnessToolsLoadBranchPatch(inputNodeId, self.harness.clock.Now())
+		if err := journal(patch); err != nil {
+			return "", fmt.Errorf("the compaction's system did not journal: %w", err)
+		}
+		systemNodeId, inputNodeId = patch.Id(), patch.Id()
 	}
 	model := selection.Name
 	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,

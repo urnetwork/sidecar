@@ -10,7 +10,9 @@
 // change of mode alone, a policy refresh's, is a model_change of the same name by policy. Where the mode changes the
 // Harness journals a system message after it that gives the mode's skill section and adds the mode's tools, those past
 // HarnessSettings.SystemToolByteCount in the system messages right after it, as a run's start does, so each stays
-// within the session record's item. A custom entry before a mode-changing selection names the last system message
+// within the session record's item; as at a start, every one of them is checked against that item before any of the
+// change is written, so a declaration that cannot fit even on its own refuses the change whole (model_refused) and the
+// run keeps its model and mode. A custom entry before a mode-changing selection names the last system message
 // so Reopen can recover the previous path after an interruption. A later system message cannot take a tool back, so
 // the run keeps declaring the tools it had. A genuine model change checks the declared tools and the skill against
 // the new model's tool budget and tool support first, and refuses the change where they do not fit. Reopen reads the
@@ -24,6 +26,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -136,7 +139,8 @@ func (self *harnessAgent) alignSelection(ctx context.Context, selection *InferCa
 // Moves the agent to selection, previous being the model it ran on, as the file header says: checks that the
 // declarations the run keeps fit selection, then journals the model_change and, where the mode changes, the system
 // message of the new mode, then the system messages adding the tools past HarnessSettings.SystemToolByteCount. Answers
-// model_refused where they do not fit, with nothing journaled, and a journal's error, which ends the run.
+// model_refused where they do not fit the model or one of those system messages does not fit the session record's item,
+// with nothing journaled, and a journal's error, which ends the run.
 func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferCatalogResolution, previous string, changedBy string) error {
 	settings := self.harness.settings
 	mode := self.harness.selectionMode(selection)
@@ -201,6 +205,14 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	change := newHarnessModeChangeEntry(transitionId, now, modelChange, mode)
 	toolRuns := harnessPiToolRuns(added, settings.SystemToolByteCount)
 	patches := harnessPiSystemEntries(change.Id(), sections, toolRuns, now)
+	// every system message before any entry of the change, as journalStart checks a start's: a declaration the session
+	// record refuses even on its own leaves no transition, model_change or partial chain behind
+	if err := self.checkSystemEntries(patches, false); err != nil {
+		if errors.Is(err, ErrSessionNodeRefused) {
+			return harnessSelectionRefusal(selection, "the %s mode's system messages do not fit the session record: %v", mode, err)
+		}
+		return err
+	}
 	systemNodeId := patches[len(patches)-1].Id()
 	tail, _ := json.Marshal(systemNodeId)
 	transition := NewHarnessPiCustomEntry(transitionId, leaf, now, harnessModeTransitionCustomType, tail)
