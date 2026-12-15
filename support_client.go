@@ -112,16 +112,16 @@ type SupportSendArgs struct {
 	SecretConfirmed bool
 }
 
-// What Send answers.
+// What Send answers, under the JSON names every other answer uses (AN-40).
 type SupportSendResult struct {
 	// queued or approval_pending.
-	Outcome    string
-	ClientRef  string
-	ApprovalId *Id
+	Outcome    string `json:"outcome"`
+	ClientRef  string `json:"client_ref"`
+	ApprovalId *Id    `json:"approval_id,omitempty"`
 	// The entry the message continues, or once the service has acknowledged it, the one it opened.
-	Entry string
+	Entry string `json:"entry,omitempty"`
 	// The bundle's manifest, where the message carries one: what an agent learns of it (§28.7).
-	Manifest *SupportLogManifest
+	Manifest *SupportLogManifest `json:"manifest,omitempty"`
 }
 
 // Send's outcomes.
@@ -217,8 +217,18 @@ type SupportClient struct {
 	// Advance when an endpoint or credential observation changes while a view could be reading its sources.
 	stateObservationRevision uint64
 
+	// the state watch (support_state_watch.go): a mark asks it to read again, and stateChange holds what it read
+	stateMarks     chan struct{}
+	stateChange    *MonitorValue[*SupportStateChange]
+	stateWatchDone chan struct{}
+	// one read and its publication at a time; taken before sourcesLock and storeLock, never inside them
+	stateWatchLock sync.Mutex
+
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
+	// the current original person's store opening, used by the paged reading and the read mark
+	readingLock  sync.Mutex
+	readingEpoch supportReadingEpoch
 	// held from a message's limits check until it is in the outbox, so two sends at once cannot both pass a limit one
 	// of them reaches; taken before storeLock, never inside it
 	sendLock sync.Mutex
@@ -268,11 +278,19 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		passes:     NewMonitorValue(supportPasses{}),
 		sources:    supportClientSources{SupportSources: sources},
 		listeners:  map[int]func(update *SupportUpdate){},
+		// one mark held, so the marks that come while the watch reads make one read more
+		stateMarks:     make(chan struct{}, 1),
+		stateChange:    NewMonitorValue(&SupportStateChange{}),
+		stateWatchDone: make(chan struct{}),
 	}
 	self.unregisterLookup = args.Host.RegisterEffectLookup(SidecarActionSupportSend, self.lookup)
 	if args.manual {
+		// a manual client's test drives its passes and its state watch (publishState), so what the test changes in its
+		// sources is read on the test's goroutine alone
 		close(self.runDone)
+		close(self.stateWatchDone)
 	} else {
+		go self.watchState()
 		go self.run()
 	}
 	return self, nil
@@ -297,6 +315,7 @@ func (self *SupportClient) SetSources(sources *SupportSources) {
 	self.reach = supportReach{}
 	self.credential = supportCredentialObservation{}
 	self.poke()
+	self.markState()
 }
 
 // The sources as SetSources last set them.
@@ -314,11 +333,16 @@ func (self *SupportClient) poke() {
 	}
 }
 
-// Stops the run loop and removes kind 27's lookup. What waits stays in the outbox for the next start.
+// Stops the run loop and the state watch, whose last change marks the client closed, and removes kind 27's lookup. What
+// waits stays in the outbox for the next start.
 func (self *SupportClient) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
 		<-self.runDone
+		if self.stateWatchDone != nil {
+			<-self.stateWatchDone
+			self.endStateWatch()
+		}
 		if self.unregisterLookup != nil {
 			self.unregisterLookup()
 		}
@@ -366,12 +390,14 @@ func (self *SupportClient) PersonKey() (*SupportPersonKey, error) {
 }
 
 // Writes the person's support key: only from their own act, in an app's UI or confirmed on /dev/tty with no harness
-// process among its caller's ancestors, which the surface checks before it calls.
+// process among its caller's ancestors, which the surface checks before it calls. The state watch reads it again.
 func (self *SupportClient) SetPersonKey(key *SupportPersonKey) error {
-	return self.changeState(func(state *supportState) error {
+	err := self.changeState(func(state *supportState) error {
 		state.PersonKey = &SupportPersonKey{Agents: key.Agents, AgentLogs: key.AgentLogs}
 		return nil
 	})
+	self.markState()
+	return err
 }
 
 // A refusal of an agent's or the person's message, recorded in the support log by its code and never its text.
@@ -407,6 +433,10 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 	if !self.settings.ServiceEnabled {
 		return nil, ErrSupportUnavailable
+	}
+	owner, err := self.captureSupportWriteOwner(ctx)
+	if err != nil {
+		return nil, err
 	}
 	sources := self.currentSources()
 
@@ -505,7 +535,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	// limits, before a person is asked about a message that could not go
 	self.sendLock.Lock()
 	defer self.sendLock.Unlock()
-	state, err := self.loadState()
+	state, err := self.loadStateFor(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +644,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 
 	if !outward {
-		if err := self.enqueue(item, attachments, bundle); err != nil {
+		if err := self.enqueue(ctx, owner, item, attachments, bundle); err != nil {
 			return nil, err
 		}
 		self.logQueued(args, item, SupportLogDeciderNone)
@@ -647,7 +677,10 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		runId := run.RunId
 		item.RunId = &runId
 	}
-	if err := self.storeOutboxItem(item, attachments, bundle); err != nil {
+	if err := self.storeOutboxItem(ctx, owner, item, attachments, bundle); err != nil {
+		return nil, err
+	}
+	if err := owner.current(ctx); err != nil {
 		return nil, err
 	}
 	approvalId, err := self.authorize(ctx, item)
@@ -955,6 +988,7 @@ func (self *SupportClient) hostAndTokenFrom(ctx context.Context, sources support
 			self.credential.attempt < attempt {
 			if self.credential.host != host || self.credential.unavailable != unavailable {
 				self.stateObservationRevision += 1
+				self.markState()
 			}
 			self.credential = supportCredentialObservation{host: host, attempt: attempt, unavailable: unavailable}
 		}
@@ -1036,12 +1070,18 @@ func (self *SupportClient) Wake(ctx context.Context) error {
 	}
 }
 
-// One pass of the loop: nil once it read the member's events, else why it did not.
+// One pass of the loop: nil once it read the member's events, else why it did not. Its end marks the state watch, which
+// so reads at each pass what tells the client nothing: a newly verified policy, or the network's block.
 func (self *SupportClient) pass() error {
+	defer self.markState()
 	if !self.settings.ServiceEnabled {
 		return ErrSupportUnavailable
 	}
-	items, err := self.outboxItems()
+	owner, err := self.captureSupportWriteOwner(self.ctx)
+	if err != nil {
+		return err
+	}
+	items, err := self.outboxItemsFrom(owner.store)
 	if err != nil {
 		return err
 	}
@@ -1050,11 +1090,17 @@ func (self *SupportClient) pass() error {
 		if self.ctx.Err() != nil {
 			return self.ctx.Err()
 		}
+		if !owner.accepts(item.supportDataAuthor) {
+			continue
+		}
+		if err := owner.current(self.ctx); err != nil {
+			return err
+		}
 		switch item.State {
 		case supportOutboxAwaiting:
 			if self.settings.RetryWindow <= now.Sub(time.UnixMilli(item.CreatedMillis)) {
 				// no decision in the window: not sent, and never sent again but by the person (§16.3)
-				self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.State = supportOutboxGivenUp })
+				self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.State = supportOutboxGivenUp })
 				self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(item.Attempts)),
 					SupportLogFieldWaited(now.Sub(time.UnixMilli(item.CreatedMillis))), SupportLogFieldEntry([]byte(item.Entry)))
 				continue
@@ -1066,38 +1112,48 @@ func (self *SupportClient) pass() error {
 			if now.UnixMilli() < item.NextMillis {
 				continue
 			}
-			self.post(item)
+			self.post(owner, item)
 		case supportOutboxPosted:
 			// a given-up message stays, shown as not sent until the person removes it
 			if self.settings.SentBundleRetention < now.Sub(time.UnixMilli(item.CreatedMillis)) {
-				self.removeOutboxItem(item.ClientRef)
+				self.removeOutboxItemFrom(owner.store, item.ClientRef)
 			}
 		}
 	}
-	return self.readEvents()
+	return self.readEvents(owner)
 }
 
 // Posts one message, its attachments after it, and records what came of it: posted, retried later, or given up.
-func (self *SupportClient) post(item *supportOutboxItem) {
+func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem) {
 	now := self.clock.Now()
 	waited := now.Sub(time.UnixMilli(item.CreatedMillis))
+	records, _ := self.host.supportRecords()
 	host, token, err := self.hostAndToken(self.ctx)
+	if owner.current(self.ctx) != nil {
+		return
+	}
 	var answer *supportEntryAnswer
 	if err == nil {
 		// the vault's entry as the message first leaves (§28.6's outbox row, §28.12): its entry the item it continues or
 		// none and its seq 0, until the service's acknowledgment, which its client_ref joins
-		self.recordLeaving(item)
+		self.recordLeaving(owner, records, item)
+		if owner.current(self.ctx) != nil {
+			return
+		}
 		answer, err = self.service.postMessage(self.ctx, host, token, item.ClientRef, item.Entry, item.Body, item.Tier, item.approved())
 	}
 	if err == nil {
-		err = self.postAttachments(host, token, answer.Id, item)
+		err = self.postAttachments(owner, host, token, answer.Id, item)
+	}
+	if owner.current(self.ctx) != nil {
+		return
 	}
 	if err != nil {
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
 		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= waited
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
-		self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) {
+		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Attempts = attempts
 			if givenUp {
 				stored.State = supportOutboxGivenUp
@@ -1112,9 +1168,13 @@ func (self *SupportClient) post(item *supportOutboxItem) {
 				}
 			}
 			stored.NextMillis = now.Add(backoff).UnixMilli()
-		})
+		}); err != nil {
+			return
+		}
 		if givenUp {
-			self.dropWaiting(item.ClientRef)
+			if err := self.dropWaitingFor(self.ctx, owner, item.ClientRef); err != nil || owner.current(self.ctx) != nil {
+				return
+			}
 			self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(attempts)), SupportLogFieldWaited(waited),
 				SupportLogFieldEntry([]byte(item.Entry)))
 			self.noteItem(&SupportUpdate{Product: SupportProductUrnetwork, Entry: item.Entry, Type: "not_sent"}, nil)
@@ -1127,22 +1187,26 @@ func (self *SupportClient) post(item *supportOutboxItem) {
 	}
 	self.log.Event(SupportLogCodeSupportMessagePosted, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(item.Attempts+1)),
 		SupportLogFieldWaited(waited), SupportLogFieldEntry([]byte(answer.Id)))
-	self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) {
+	if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 		stored.State = supportOutboxPosted
 		stored.Entry = answer.Id
 		stored.Seq = answer.Seq
-	})
-	self.dropWaiting(item.ClientRef)
-	self.noteSent(item, answer)
+	}); err != nil {
+		return
+	}
+	if err := self.dropWaitingFor(self.ctx, owner, item.ClientRef); err != nil {
+		return
+	}
+	self.noteSent(owner, records, item, answer)
 }
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
-func (self *SupportClient) postAttachments(host string, token string, entry string, item *supportOutboxItem) error {
+func (self *SupportClient) postAttachments(owner supportWriteOwner, host string, token string, entry string, item *supportOutboxItem) error {
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
 		}
-		data, err := self.outboxAttachment(item.ClientRef, index)
+		data, err := self.readOutboxAttachment(item.ClientRef, index, owner.store.Open)
 		if err != nil {
 			return err
 		}
@@ -1153,6 +1217,9 @@ func (self *SupportClient) postAttachments(host string, token string, entry stri
 			}[item.FileTypes[index-1]]
 		}
 		key := fmt.Sprintf("%s-%d", item.ClientRef, index)
+		if err := owner.current(self.ctx); err != nil {
+			return err
+		}
 		if err := self.service.postAttachment(self.ctx, host, token, entry, key, contentType, data); err != nil {
 			return err
 		}
@@ -1162,13 +1229,17 @@ func (self *SupportClient) postAttachments(host string, token string, entry stri
 
 // Reads the member's events from the cursor, each into the conversation's view, a kind-30 entry and a notice: nil once
 // the read answered, else why it did not, the events it took before a failure applied either way.
-func (self *SupportClient) readEvents() error {
+func (self *SupportClient) readEvents(owner supportWriteOwner) error {
+	if err := owner.current(self.ctx); err != nil {
+		return err
+	}
 	sources := self.currentSources()
+	records, _ := self.host.supportRecords()
 	host, token, err := self.hostAndTokenFrom(self.ctx, sources)
 	if err != nil {
 		return err
 	}
-	state, err := self.loadState()
+	state, err := self.loadStateFor(self.ctx, owner)
 	if err != nil {
 		return err
 	}
@@ -1176,16 +1247,21 @@ func (self *SupportClient) readEvents() error {
 	cursor, err := self.service.events(self.ctx, host, token, state.Cursor, func(event *SupportServiceEvent) {
 		events = append(events, event)
 	})
+	if scopeErr := owner.current(self.ctx); scopeErr != nil {
+		return scopeErr
+	}
 	self.recordSupportReach(sources.generation, host, err == nil)
 	if err != nil {
 		self.log.Event(SupportLogCodeSupportStreamChanged, SupportLogFieldStreamState(SupportLogStreamStateFailed),
 			SupportLogFieldPostResult(supportServiceResultOf(err)))
 	}
 	for _, event := range events {
-		self.receive(event)
+		if err := self.receive(owner, records, event); err != nil {
+			return err
+		}
 	}
 	if cursor != state.Cursor {
-		if changeErr := self.changeState(func(state *supportState) error {
+		if changeErr := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 			state.Cursor = cursor
 			return nil
 		}); changeErr != nil && err == nil {
@@ -1197,22 +1273,29 @@ func (self *SupportClient) readEvents() error {
 
 // One event received: the view takes it, unless it holds its entry and seq already, as a second device's copy would;
 // the vault records it; the listeners hear its enumerated fields.
-func (self *SupportClient) receive(event *SupportServiceEvent) {
+func (self *SupportClient) receive(owner supportWriteOwner, records RecordWriter, event *SupportServiceEvent) error {
 	var item *supportItem
 	fresh := false
-	self.changeState(func(state *supportState) error {
+	err := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 		item, fresh = state.apply(event, self.clock.Now(), self.settings.ConversationMaxItemCount)
 		return nil
 	})
-	if !fresh {
-		return
+	if err != nil || !fresh {
+		return err
+	}
+	if err := owner.current(self.ctx); err != nil {
+		return err
 	}
 	self.log.Event(SupportLogCodeSupportEventReceived, SupportLogFieldEntry([]byte(event.Entry)))
-	self.recordReceived(event)
+	self.recordReceived(records, event)
+	if err := owner.current(self.ctx); err != nil {
+		return err
+	}
 	self.noteItem(&SupportUpdate{
 		Product: SupportProductUrnetwork, Entry: event.Entry, Seq: event.Seq, Type: event.Type, Status: item.Status,
 		FixedIn: item.FixedIn, Final: item.Final,
 	}, item)
+	return nil
 }
 
 // Tells the listeners of update, naming the agents of item's messages.
@@ -1225,17 +1308,19 @@ func (self *SupportClient) noteItem(update *SupportUpdate, item *supportItem) {
 
 // A message the service acknowledged: its place in the view and, where the view did not hold it already, the vault's
 // entry of the acknowledgment, after the message's own entry where that was not written as it left.
-func (self *SupportClient) noteSent(item *supportOutboxItem, answer *supportEntryAnswer) {
+func (self *SupportClient) noteSent(owner supportWriteOwner, records RecordWriter, item *supportOutboxItem, answer *supportEntryAnswer) {
 	body := supportOutboxBody(item)
 	fresh := false
-	self.changeState(func(state *supportState) error {
+	if err := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 		fresh = state.applySent(answer, item, body, self.clock.Now(), self.settings.ConversationMaxItemCount)
 		state.prune(self.clock.Now(), self.settings)
 		return nil
-	})
-	self.recordLeaving(item)
-	if fresh {
-		self.recordAcknowledged(item, answer)
+	}); err != nil {
+		return
+	}
+	self.recordLeaving(owner, records, item)
+	if fresh && owner.current(self.ctx) == nil {
+		self.recordAcknowledged(records, item, answer)
 	}
 }
 
@@ -1244,19 +1329,15 @@ func (self *SupportClient) noteSent(item *supportOutboxItem, answer *supportEntr
 // holding none of them. Written once: the outbox item keeps that it was, so a retry writes none again. One that cannot
 // be written is tried again at the next post and once the service acknowledges the message; a crash between the write
 // and its mark writes it twice, which its client_ref joins as one.
-func (self *SupportClient) recordLeaving(item *supportOutboxItem) {
-	if item.Recorded {
-		return
-	}
-	records, err := self.host.supportRecords()
-	if err != nil {
+func (self *SupportClient) recordLeaving(owner supportWriteOwner, records RecordWriter, item *supportOutboxItem) {
+	if item.Recorded || records == nil || owner.current(self.ctx) != nil {
 		return
 	}
 	if _, err := records.Append(supportLeavingDraft(item, supportOutboxBody(item))); err != nil {
 		return
 	}
 	item.Recorded = true
-	self.changeOutboxItem(item.ClientRef, func(stored *supportOutboxItem) { stored.Recorded = true })
+	self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.Recorded = true })
 }
 
 // An outbox message's body as the view and the vault read it: an enumerated report, which holds no text, read as its
@@ -1320,9 +1401,8 @@ func supportLeavingDraft(item *supportOutboxItem, body *SupportBody) *RecordDraf
 // The vault's kind-30 entry of the service's acknowledgment of a message this device sent: direction received, the
 // entry and seq it was given and its status, joined to the message's own entry by its client_ref, whose text that one
 // holds.
-func (self *SupportClient) recordAcknowledged(item *supportOutboxItem, answer *supportEntryAnswer) {
-	records, err := self.host.supportRecords()
-	if err != nil {
+func (self *SupportClient) recordAcknowledged(records RecordWriter, item *supportOutboxItem, answer *supportEntryAnswer) {
+	if records == nil {
 		return
 	}
 	settings := DefaultRecordBodySettings()
@@ -1347,9 +1427,8 @@ func (self *SupportClient) recordAcknowledged(item *supportOutboxItem, answer *s
 
 // The vault's kind-30 entry of an event received: a label past its bound cut at a character's edge and a fixed_in past
 // its bound left out, so the service cannot keep an event off the record by its size.
-func (self *SupportClient) recordReceived(event *SupportServiceEvent) {
-	records, err := self.host.supportRecords()
-	if err != nil {
+func (self *SupportClient) recordReceived(records RecordWriter, event *SupportServiceEvent) {
+	if records == nil {
 		return
 	}
 	settings := DefaultRecordBodySettings()

@@ -205,7 +205,7 @@ func newTestBridgeToolEnv(t *testing.T) *testBridgeToolEnv {
 	if err := env.claude.SessionStart("bridge session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	env.runId = env.runOf("claude-code", "bridge session")
+	env.runId = env.runOf("claude", "bridge session")
 	return env
 }
 

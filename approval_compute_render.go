@@ -123,7 +123,8 @@ type ApprovalComputeRenderArgs struct {
 	// What its sealed_detail opened to on this device (Sidecar.OpenActionDetail5): nil for an action that carries none,
 	// or one that did not open, which then takes no approval.
 	Detail *protocol.CanonicalActionDetail5
-	// Kind 19's disclosure line's source; nil renders none, and a kind-19 card takes no approval.
+	// Kind 19's disclosure line's source, and kind 29's for each disclosure its standing approval acknowledges; nil
+	// renders none, and a kind-19 card, or a kind-29 card acknowledging one, takes no approval.
 	Disclosures ApprovalComputeDisclosureLines
 	// Nil reads DefaultApprovalComputeRenderSettings().
 	Settings *ApprovalComputeRenderSettings
@@ -181,6 +182,9 @@ type approvalComputeRenderer struct {
 	compute  *ApprovalComputeRender
 	// the fields by path, for the meaning
 	shown map[string]string
+	// kinds 29's and 28's bodies as renderDeviceActionCard read them back, nil where none did
+	programStanding *ProgramStandingApproval
+	programShare    *ProgramShareApproval
 }
 
 // Adds a reason the action takes no approval here.
@@ -427,6 +431,9 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
+	case SidecarActionProgramShare, SidecarActionProgramSchedule:
+		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
+		self.renderDeviceActionCard(disclosures)
 	}
 }
 
@@ -517,8 +524,14 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		return meaning
 	case SidecarActionProgramShare:
+		if meaning, ok := self.deviceActionMeaning(); ok {
+			return meaning
+		}
 		return "Share a program"
 	case SidecarActionProgramSchedule:
+		if meaning, ok := self.deviceActionMeaning(); ok {
+			return meaning
+		}
 		return "Give a program schedule standing approval"
 	}
 	return ""
