@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -14,18 +15,24 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// Local resource limits. Only the provider can establish the validity window of its one-use nonces.
+// Local resource limits, which ComputeEngineSettings.TeeBroker carries. Only the provider can establish the validity
+// window of its one-use nonces.
 type ComputeTeeBrokerSettings struct {
-	Instances      computePrepareInstanceLimits
+	// The provider's instance list as prepare takes it: its instances, their ids, keys and nonces, and their bytes.
+	Instances computePrepareInstanceLimits
+	// The longest contract id, billing scope or provider request id the broker keeps.
 	IdMaxByteCount int
 	// The longest Ur-Compute-Infer request header a TEE call may carry, its base64url text (broker_tee_routes.go).
-	HeaderMaxByteCount   int
+	HeaderMaxByteCount int
+	// The longest sealed envelope a TEE call may send, refused before its stream opens.
 	EnvelopeMaxByteCount int
-	FrameMaxByteCount    int
-	AnswerMaxByteCount   int64
-	PrepareTimeout       time.Duration
-	InvokeTimeout        time.Duration
-	SettleTimeout        time.Duration
+	// The longest event the relay passes on, and the most of the provider's answer it reads.
+	FrameMaxByteCount  int
+	AnswerMaxByteCount int64
+	// How long a prepare, an invoke and a settlement may each take.
+	PrepareTimeout time.Duration
+	InvokeTimeout  time.Duration
+	SettleTimeout  time.Duration
 }
 
 // Conservative ceilings for an inert broker. None supplies a missing provider deadline or authority.
@@ -48,6 +55,30 @@ func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 		InvokeTimeout:        5 * time.Minute,
 		SettleTimeout:        10 * time.Second,
 	}
+}
+
+// An error for settings no broker could serve under: an instance limit, a byte bound or a timeout that is not
+// positive.
+func (self *ComputeTeeBrokerSettings) Validate() error {
+	if _, err := copyComputePrepareInstances(nil, self.Instances); err != nil {
+		return fmt.Errorf("compute TEE broker: %w", err)
+	}
+	switch {
+	case self.IdMaxByteCount <= 0 || self.HeaderMaxByteCount <= 0 || self.EnvelopeMaxByteCount <= 0 ||
+		self.FrameMaxByteCount <= 0 || self.AnswerMaxByteCount <= 0:
+		return fmt.Errorf("compute TEE broker: a byte bound is not positive")
+	case self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0:
+		return fmt.Errorf("compute TEE broker: a timeout is not positive")
+	}
+	return nil
+}
+
+// The TEE broker's settings, the defaults where none are set.
+func (self *ComputeEngine) teeBrokerSettings() *ComputeTeeBrokerSettings {
+	if self.settings == nil || self.settings.TeeBroker == nil {
+		return DefaultComputeTeeBrokerSettings()
+	}
+	return self.settings.TeeBroker
 }
 
 var (
@@ -187,9 +218,9 @@ type computeTeeBroker struct {
 	operations computeTeeOperations
 }
 
-// The private construction path installs no route and uses the engine's actual account.
-func (self *ComputeEngine) teeBroker(settings ComputeTeeBrokerSettings, authority computeTeeAuthority,
-	adapter computeTeeAdapter, operations computeTeeOperations) (*computeTeeBroker, error) {
+// The private construction path installs no route and uses the engine's actual account and TEE settings.
+func (self *ComputeEngine) teeBroker(authority computeTeeAuthority, adapter computeTeeAdapter,
+	operations computeTeeOperations) (*computeTeeBroker, error) {
 	if self == nil || self.deps == nil || self.clock == nil {
 		return nil, errComputeTeeRefused
 	}
@@ -197,7 +228,7 @@ func (self *ComputeEngine) teeBroker(settings ComputeTeeBrokerSettings, authorit
 	if err != nil {
 		return nil, errComputeTeeRefused
 	}
-	broker := &computeTeeBroker{settings: settings, now: self.clock.Now, account: account,
+	broker := &computeTeeBroker{settings: *self.teeBrokerSettings(), now: self.clock.Now, account: account,
 		authority: authority, adapter: adapter, operations: operations}
 	if !broker.ready() {
 		return nil, errComputeTeeRefused
@@ -215,10 +246,7 @@ func (self *computeTeeBroker) ready() bool {
 	if _, ok := self.account.store.(computeTeeAccountHistory); !ok {
 		return false
 	}
-	s := self.settings
-	_, err := copyComputePrepareInstances(nil, s.Instances)
-	return err == nil && s.IdMaxByteCount > 0 && s.HeaderMaxByteCount > 0 && s.EnvelopeMaxByteCount > 0 && s.FrameMaxByteCount > 0 &&
-		s.AnswerMaxByteCount > 0 && s.PrepareTimeout > 0 && s.InvokeTimeout > 0 && s.SettleTimeout > 0
+	return self.settings.Validate() == nil
 }
 
 // Compare with the account's newest verified policy, including during a policy rotation. A
