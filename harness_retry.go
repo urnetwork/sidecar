@@ -61,11 +61,15 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 	retries := 0
 	heldRetries := 0
 	compacted := false
+	// one rebuild where the selection changed before admission, on the same model (harness_mode_dispatch.go)
+	reselected := false
+	keepModel := false
 	for {
 		if !self.foreground() {
 			return nil, &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 		}
-		message, failure, fatal := self.callOnce(ctx)
+		message, failure, fatal := self.call(ctx, !keepModel)
+		keepModel = false
 		if fatal != nil {
 			if ctx.Err() != nil {
 				return nil, self.aborted()
@@ -82,6 +86,12 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			return nil, self.aborted()
 		}
 		switch {
+		case failure.Code == InferErrorModelRefused && failure.Reason == inferRefusedRuleSelectionChanged && !reselected:
+			// nothing was sent: the context is built again once from the model's current verified record, a model
+			// change asked since staying queued for the next call
+			reselected = true
+			keepModel = true
+			continue
 		case harnessRetryable(failure.Code) && retries < self.harness.settings.RetryCount:
 			retries += 1
 			now := self.harness.clock.Now()
@@ -135,6 +145,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			retries = 0
 			heldRetries = 0
 			compacted = false
+			reselected = false
 			continue
 		}
 	}

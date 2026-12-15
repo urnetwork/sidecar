@@ -96,6 +96,8 @@ type ServiceComponent struct {
 	clock       Clock
 	log         Logger
 	rates       *serviceRates
+	// connection_request's cards waiting for the person and each run's requests (oauth_request.go)
+	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
 	unregisterLookup func()
 }
@@ -136,6 +138,7 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 		clock:       clock,
 		log:         log,
 		rates:       newServiceRates(settings, clock),
+		requests:    newConnectionRequests(settings, clock),
 	}, nil
 }
 
