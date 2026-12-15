@@ -4,43 +4,130 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// Only an ordinary control call can read the selected member's Favorites, and the write method is absent.
+// Every program method runs from a local control session alone, decodes only its own params, and acts on a network the
+// daemon hosts; a person's act from a caller the daemon cannot name is refused unless ur confirmed it.
 func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	t.Cleanup(daemon.cancel)
 	methods := ProgramDaemonMethods(daemon)
-	if len(methods) != 1 || methods[0].Name != DaemonMethodProgramList || methods[0].Network || methods[0].Confirm {
-		t.Fatalf("program methods = %+v", methods)
+	names := []string{}
+	for _, method := range methods {
+		if method.Network || method.Confirm {
+			t.Fatalf("program method %s resolves through dispatch: %+v", method.Name, method)
+		}
+		names = append(names, method.Name)
+		if err := daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := daemon.RegisterMethod(methods[0]); err != nil {
-		t.Fatal(err)
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite, DaemonMethodProgramStop}) {
+		t.Fatalf("program methods = %v", names)
 	}
+	program := NewId().String()
 	for _, row := range []struct {
-		mode   string
-		method string
-		params string
-		code   int
-		text   string
+		mode    string
+		method  string
+		params  string
+		confirm bool
+		code    int
+		text    string
 	}{
 		{mode: DaemonModeHook, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
-		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "local control session"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":false}`, code: DaemonRpcFailed, text: "takes favorites=true"},
-		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"member":"other"}`, code: DaemonRpcFailed, text: "takes favorites=true"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramShow, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeHook, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"part":"running"}`, code: DaemonRpcFailed, text: "favorites=true alone"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"member":"other"}`, code: DaemonRpcFailed, text: "do not decode"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"part":"other"}`, code: DaemonRpcFailed, text: "a part is"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true}`, code: DaemonRpcFailed, text: "no network"},
-		{mode: DaemonModeControl, method: "program.favorite", params: `{}`, code: daemonRpcMethodNotFound, text: "method not found"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{}`, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramShow, params: `{"program":"synthetic"}`, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "takes a program and favorite"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 	} {
-		line := `{"jsonrpc":"2.0","id":1,"method":"` + row.method + `","params":` + row.params + `}`
-		response := dispatchTest(daemon, row.mode, line)
+		line := `{"jsonrpc":"2.0","id":1,"method":"` + row.method + `","params":` + row.params
+		if row.confirm {
+			line += `,"ur_confirmed":true`
+		}
+		response := dispatchTest(daemon, row.mode, line+`}`)
 		if response == nil || response.Error == nil || response.Error.Code != row.code ||
 			!strings.Contains(response.Error.Message, row.text) || len(response.Result) != 0 {
 			t.Fatalf("%s %s %s returned %+v, want error %d with %q", row.mode, row.method, row.params, response, row.code, row.text)
 		}
+	}
+}
+
+// The person's acts: refused to an unconfirmed caller under a harness process, before the list is reached; taken from
+// one under none, and from one ur confirmed on /dev/tty. The reads take neither rule.
+func TestProgramFavoriteIsPersonsAct(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Starred", "entry")
+	world.local = []*ProgramLocalAgent{{AgentId: NewId(), Name: "entry", Program: program.Id, Running: true, Abort: func() {}}}
+	underHarness, reached := true, 0
+	daemon := newDispatchTestDaemon(t)
+	t.Cleanup(daemon.cancel)
+	for _, method := range programDaemonMethods(daemon, &programDaemonSource{
+		list: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) {
+			reached += 1
+			return world.list(t), nil
+		},
+		underHarness: func(ctx context.Context, call *DaemonCall) bool { return underHarness },
+	}) {
+		if err := daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(method string, params string, confirmed bool) *daemonRpcResponse {
+		line := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params
+		if confirmed {
+			line += `,"ur_confirmed":true`
+		}
+		return dispatchTest(daemon, DaemonModeControl, line+`}`)
+	}
+	favorite := `{"program":"` + program.Id.String() + `","favorite":true}`
+	stop := `{"program":"` + program.Id.String() + `"}`
+	for _, params := range []struct{ method, params string }{
+		{method: DaemonMethodProgramFavorite, params: favorite}, {method: DaemonMethodProgramStop, params: stop},
+	} {
+		response := call(params.method, params.params, false)
+		if response.Error == nil || response.Error.Message != ErrProgramPersonAct.Error() || reached != 0 || 0 < len(world.puts) {
+			t.Fatalf("%s under a harness, unconfirmed: %+v, reached %d", params.method, response, reached)
+		}
+	}
+	for _, read := range []struct{ method, params string }{
+		{method: DaemonMethodProgramList, params: `{}`}, {method: DaemonMethodProgramShow, params: stop},
+	} {
+		if response := call(read.method, read.params, false); response.Error != nil {
+			t.Fatalf("%s under a harness: %+v", read.method, response.Error)
+		}
+	}
+	response := call(DaemonMethodProgramFavorite, favorite, true)
+	reply := &DaemonProgramFavoriteReply{}
+	if response.Error != nil || json.Unmarshal(response.Result, reply) != nil || !reply.Favorite || !reply.Changed || len(world.puts) != 1 {
+		t.Fatalf("a confirmed star under a harness: %+v", response)
+	}
+	underHarness = false
+	world.versions[0].Program = world.puts[0].Program
+	response = call(DaemonMethodProgramFavorite, favorite, false)
+	if response.Error != nil || json.Unmarshal(response.Result, reply) != nil || reply.Changed || len(world.puts) != 1 {
+		t.Fatalf("a star already standing, from a terminal under no harness: %+v", response)
+	}
+	response = call(DaemonMethodProgramStop, stop, false)
+	result := &ProgramStopResult{}
+	if response.Error != nil || json.Unmarshal(response.Result, result) != nil || !slices.Equal(result.Stopped, []string{"entry"}) {
+		t.Fatalf("a stop from a terminal under no harness: %+v", response)
 	}
 }
 

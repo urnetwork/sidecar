@@ -69,6 +69,9 @@ type ProgramPutArgs struct {
 	Source      RecordSource
 	Confirmed   bool
 	FirstPrompt string
+	// Refuses the write while this writer's journal holds a version of the program not yet published, so an edit on
+	// the published newest, such as a star, cannot drop it.
+	NoPending bool
 }
 
 // The member's program view over their verified vault record.
@@ -179,6 +182,11 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 		return nil, errors.Join(fmt.Errorf("%w: the writer's journal does not extend the verified vault history",
 			ErrProgramVersionConflict), syncErr)
 	}
+	if args.NoPending && slices.ContainsFunc(pending.entries, func(link programJournalEntry) bool {
+		return link.isProgram && (link.program == nil || link.program.version == nil || link.program.version.Program.Id == program.Id)
+	}) {
+		return nil, fmt.Errorf("%w: a version of the program is not yet published", ErrProgramVersionConflict)
+	}
 	refs, err := writer.appendAtHead(&RecordDraft{
 		Kind: RecordKindProgram, Source: args.Source, NoSession: true, Body: body, LogId: &vaultId, Content: content,
 	}, &pending.head)
@@ -195,7 +203,9 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 type programJournalEntry struct {
 	head     RecordChainHead
 	previous [sha256.Size]byte
-	program  *programHistoryEntry
+	// A program record, whether or not its definition reads.
+	isProgram bool
+	program   *programHistoryEntry
 }
 
 // The writer's head and pending links captured before syncing the vault.
@@ -246,7 +256,8 @@ func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 			head:     RecordChainHead{Seq: sealed.Seq, Leaf: sealed.Leaf},
 			previous: [sha256.Size]byte(header.Header.GetPrevSha256()),
 		}
-		if header.Kind() == RecordKindProgram {
+		link.isProgram = header.Kind() == RecordKindProgram
+		if link.isProgram {
 			body, err := RecordOpen(header, sealed.SealedBody, sealed.Key, sealed.Salt)
 			if err != nil {
 				return nil, fmt.Errorf("%w: a program journal entry's body", ErrRecordChainCorrupt)
