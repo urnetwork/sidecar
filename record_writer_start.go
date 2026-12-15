@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -131,42 +132,38 @@ func (self *recordWriter) settleRestoredEntries(ctx context.Context, logId Id, t
 	if len(waiting) == 0 {
 		return nil
 	}
-	versions, err := self.boundStreams().ReadStream(ctx, logId, self.sidecarId, 0)
-	if err != nil {
+	// Repeat the fresh read. No entry is acknowledged until that complete read succeeds and still belongs
+	// to the selected source. Keep only matches against this writer's waiting journal.
+	found := map[uint64]bool{}
+	var mismatch error
+	read := &recordWriterStreamRead{logId: logId, writerSidecarId: self.sidecarId, identityKey: self.identityPublicKey}
+	read.restored = func(seq uint64, leaf [sha256.Size]byte, storedBytes []byte) {
+		if mismatch != nil {
+			return
+		}
+		if through < seq {
+			mismatch = fmt.Errorf("%w: record stream advanced from sequence %d to %d during journal recovery", ErrRecordStreamsUnavailable, through, seq)
+			return
+		}
+		entry := waiting[seq]
+		if entry == nil {
+			return
+		}
+		if leaf != entry.Leaf {
+			mismatch = fmt.Errorf("%w: restored sequence %d", ErrRecordChainForked, seq)
+			return
+		}
+		// A separately journaled body still needs to go. Only byte-identical inline entries settle here.
+		signed, body, err := recordEntrySplit(storedBytes)
+		if err == nil && entry.bodyFile == nil && bytes.Equal(signed, entry.Signed) && bytes.Equal(body, entry.SealedBody) {
+			found[seq] = true
+		}
+	}
+	if err := read.read(ctx, self.boundStreams()); err != nil {
 		return err
 	}
-	defer CloseRecordStreamVersions(versions)
-	found := map[uint64]bool{}
-	for _, version := range versions {
-		for _, stored := range version.Entries {
-			// a small entry, parsed: read whole here, one at a time (record_seam.go's file header)
-			storedBytes, err := RecordStreamBytes(stored.Entry)
-			if err != nil {
-				return err
-			}
-			seq, leaf, verified := recordStreamEntryOf(storedBytes, logId, self.sidecarId, self.identityPublicKey)
-			if !verified {
-				continue
-			}
-			if through < seq {
-				// This read already saw a newer signed entry. Repeat the complete writer read before any
-				// acknowledgement or fresh signature uses its earlier head and counter.
-				return fmt.Errorf("%w: record stream advanced from sequence %d to %d during journal recovery", ErrRecordStreamsUnavailable, through, seq)
-			}
-			entry := waiting[seq]
-			if entry == nil {
-				continue
-			}
-			if leaf != entry.Leaf {
-				return fmt.Errorf("%w: restored sequence %d", ErrRecordChainForked, seq)
-			}
-			// a sealed body in its journal-body file is a body-apart entry's, whose stream entry holds none to match,
-			// as an inline one's never matches either: both go again
-			signed, body, err := recordEntrySplit(storedBytes)
-			if err == nil && entry.bodyFile == nil && bytes.Equal(signed, entry.Signed) && bytes.Equal(body, entry.SealedBody) {
-				found[seq] = true
-			}
-		}
+	if mismatch != nil {
+		return mismatch
 	}
 	// The surviving stream may not hold every journaled entry. An unknown outcome still replays its original bytes.
 	seqs := make([]uint64, 0, len(found))
@@ -192,11 +189,25 @@ func (self *recordWriter) settleRestoredEntries(ctx context.Context, logId Id, t
 
 // A record over args. Nothing is read until the first Append or Run.
 func NewSidecarRecord(args *SidecarRecordArgs) (*SidecarRecord, error) {
+	return newSidecarRecord(args, newResidentRecordReader)
+}
+
+// A factory constructs one fresh reader. On failure it retains responsibility
+// for any resources it acquired. No consumer sees an unsuccessful result.
+type recordReaderFactory func(*RecordReaderArgs) (*RecordReader, error)
+
+func newResidentRecordReader(args *RecordReaderArgs) (*RecordReader, error) {
+	return NewRecordReader(args), nil
+}
+
+// Construct the reader once, after validating args and before giving it
+// to any consumer. The writer owns the current streams and auth bindings.
+func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*SidecarRecord, error) {
 	if args == nil || args.Store == nil || args.Sign == nil || args.Settings == nil {
 		return nil, fmt.Errorf("%w: a record needs a store, a signer and settings", ErrRecordDraftInvalid)
 	}
 	writer := newRecordWriter(args)
-	reader := NewRecordReader(&RecordReaderArgs{
+	reader, err := newReader(&RecordReaderArgs{
 		SidecarId:    args.SidecarId,
 		Store:        args.Store,
 		Streams:      writer.boundStreams,
@@ -207,6 +218,9 @@ func NewSidecarRecord(args *SidecarRecordArgs) (*SidecarRecord, error) {
 		Log:          args.Log,
 		AgentSubkeys: args.AgentSubkeys,
 	})
+	if err != nil {
+		return nil, err
+	}
 	self := &SidecarRecord{
 		writer:     writer,
 		reader:     reader,
@@ -220,6 +234,9 @@ func NewSidecarRecord(args *SidecarRecordArgs) (*SidecarRecord, error) {
 	self.log = newRecordLog(self, args.Witness)
 	reader.addSyncHook(self.log.monitor)
 	self.export = newRecordExport(self)
+	if binding, ok := args.Streams.(recordQueueBinding); ok {
+		binding.bindRecordQueue(writer)
+	}
 	return self, nil
 }
 
@@ -228,6 +245,14 @@ func NewSidecarRecord(args *SidecarRecordArgs) (*SidecarRecord, error) {
 // until then every draft spools, as an unrouted one does. ErrSidecarStoreLocked before enrollment, and
 // ErrSidecarNoIdentity before an identity. The record component (record_component.go) runs its push loop.
 func (self *Sidecar) Record() (*SidecarRecord, error) {
+	return self.enrolledRecord(newResidentRecordReader)
+}
+
+// The follower and public accessors share the enrollment cache. Only the
+// first construction invokes the factory, under the records lock. It must
+// not call back into the host or use the live binding before publication.
+func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarRecord, error) {
+	enrollment := self.recordEnrollment()
 	networkId := self.knownNetworkId()
 	if self.instance == nil || networkId == nil {
 		return nil, ErrSidecarStoreLocked
@@ -250,6 +275,18 @@ func (self *Sidecar) Record() (*SidecarRecord, error) {
 	runs, runsErr := self.Runs()
 	self.records.stateLock.Lock()
 	defer self.records.stateLock.Unlock()
+	// The store may have been opened just as logout detached this enrollment.
+	if self.done != nil && recordPinsOnDisk(store) && (enrollment == nil || self.recordEnrollment() != enrollment) {
+		return nil, ErrSidecarClosed
+	}
+	if self.records.recordAttempt != nil {
+		return nil, errRecordPayloadMode
+	}
+	// A private enrollment owns the only reader. It never publishes a
+	// concrete record through this cache, even while it is retiring.
+	if owner, ok := self.records.pinSession.(interface{ ownsRecordPayload() bool }); ok && owner.ownsRecordPayload() {
+		return nil, errRecordPayloadMode
+	}
 	self.records.forNetworkWithLock(*networkId)
 	if self.records.record != nil {
 		return self.records.record, nil
@@ -281,7 +318,19 @@ func (self *Sidecar) Record() (*SidecarRecord, error) {
 			}
 		}
 	}
-	record, err := NewSidecarRecord(args)
+	// Enrollment and the cache were checked under records.stateLock.
+	// Install the host's pin session before sharing this reader.
+	record, err := newSidecarRecord(args, func(readerArgs *RecordReaderArgs) (*RecordReader, error) {
+		reader, err := newReader(readerArgs)
+		if err != nil {
+			return nil, err
+		}
+		if self.records.pinSession == nil {
+			self.records.pinSession = newRecordPinSession(self, *networkId, readerArgs.Store)
+		}
+		reader.pinSession = self.records.pinSession
+		return reader, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -299,6 +348,7 @@ func (self *Sidecar) Record() (*SidecarRecord, error) {
 			}
 		})
 	}
+	self.records.recordPublished = true
 	self.records.record = record
 	return record, nil
 }

@@ -49,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -167,10 +168,18 @@ type RecordRetentionExpireArgs struct {
 	Hold func(entry *RecordReadEntry) bool
 }
 
+// Only the first sync of a day's work can use this private archive
+// slot. Expiry, BASE and Set still require a full ordinary reader.
+type recordRetentionStart struct {
+	logId   Id
+	refresh func(context.Context, time.Time) (time.Time, error)
+}
+
 // A record's retention.
 type RecordRetention struct {
 	record   *SidecarRecord
 	settings *RecordRetentionSettings
+	start    *recordRetentionStart
 
 	// one pass, BASE or tick at a time
 	passLock sync.Mutex
@@ -185,6 +194,21 @@ type RecordRetention struct {
 	alarmedEntryIds map[Id]bool
 }
 
+// Install the timer once, before the record escapes or under its state
+// lock. The caller installs the corresponding archive observer.
+func (self *SidecarRecord) installRetention(start *recordRetentionStart) *RecordRetention {
+	retention := &RecordRetention{
+		record:          self,
+		settings:        DefaultRecordRetentionSettings(),
+		start:           start,
+		logDueTimes:     map[Id]time.Time{},
+		alarmedEntryIds: map[Id]bool{},
+	}
+	self.retention = retention
+	self.tendHooks = append(self.tendHooks, retention.Tick)
+	return retention
+}
+
 // The record's retention, made at the first call: from then every sync of a log marks its archived entries, and the
 // loop runs the daily expiry of each log this sidecar administers.
 func (self *SidecarRecord) Retention() *RecordRetention {
@@ -192,14 +216,7 @@ func (self *SidecarRecord) Retention() *RecordRetention {
 	retention, _ := self.retention.(*RecordRetention)
 	made := retention == nil
 	if made {
-		retention = &RecordRetention{
-			record:          self,
-			settings:        DefaultRecordRetentionSettings(),
-			logDueTimes:     map[Id]time.Time{},
-			alarmedEntryIds: map[Id]bool{},
-		}
-		self.retention = retention
-		self.tendHooks = append(self.tendHooks, retention.Tick)
+		retention = self.installRetention(nil)
 	}
 	self.stateLock.Unlock()
 	if made {
@@ -383,12 +400,134 @@ func RecordRetentionGoverning(auth RecordAuthView, logId Id, entries []*RecordRe
 	return policies, ignored
 }
 
+// Snapshot just the inputs RecordRetentionGoverning reads. Keep every
+// policy row in read order, including absent and invalid bodies. As in
+// EntriesOfKinds, the verified header is shared and inline bytes are
+// detached. Only the first copy's pin is used, even when it is absent.
+func (self *RecordReader) retentionPolicyEntries(logId Id) []*RecordReadEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return recordRetentionResidentRows(self.logs[logId])
+}
+
+// The reader state lock protects this snapshot.
+func recordRetentionResidentRows(log *recordReadLog) []*RecordReadEntry {
+	if log == nil {
+		return nil
+	}
+	entries := []*RecordReadEntry{}
+	for _, entry := range log.ordered {
+		if entry.Kind() != RecordKindRetention {
+			continue
+		}
+		entries = append(entries, recordRetentionRow(entry, bytes.Clone(entry.Body)))
+	}
+	return entries
+}
+
+func recordRetentionRow(entry *RecordReadEntry, body []byte) *RecordReadEntry {
+	row := &RecordReadEntry{
+		EntryId: entry.EntryId, Header: entry.Header, PushTimeMillis: entry.PushTimeMillis,
+		State: entry.State, BodyInvalid: entry.BodyInvalid, Body: body,
+	}
+	if len(entry.Copies) != 0 {
+		first := &RecordEntryCopy{}
+		if pin := entry.Copies[0].AuthPin; pin != nil {
+			first.AuthPin = &bridge.AuthPin{Version: pin.GetVersion(), Chain: bytes.Clone(pin.GetChain())}
+		}
+		row.Copies = []*RecordEntryCopy{first}
+	}
+	return row
+}
+
+// The shared sync observer. A resident record supplies its live writer
+// binding and alarm history. An exclusive payload owner can supply the
+// same inputs after a fallible read, without constructing another record.
+type recordArchiveObserver struct {
+	reader          *RecordReader
+	auth            func() RecordAuthView
+	clock           Clock
+	recordSettings  *SidecarRecordSettings
+	settings        *RecordRetentionSettings
+	stateLock       *sync.Mutex
+	alarmedEntryIds map[Id]bool
+}
+
+func (self *RecordRetention) observer() recordArchiveObserver {
+	writer := self.record.writer
+	return recordArchiveObserver{
+		reader: self.record.reader, auth: writer.auth, clock: writer.clock,
+		recordSettings: writer.settings, settings: self.settings,
+		stateLock: &self.stateLock, alarmedEntryIds: self.alarmedEntryIds,
+	}
+}
+
+// A post-Sync operation takes its own snapshot. Never substitute the
+// resident fields of a reserved log. The owner leases its published view
+// outside the reader lock and releases it before any authority callback.
+func (self *RecordReader) readRetentionEntries(ctx context.Context, logId Id) ([]*RecordReadEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	log := self.logs[logId]
+	if log != nil && log.payloadReserved {
+		read := log.readPolicies
+		self.stateLock.Unlock()
+		if read == nil {
+			return nil, errRecordPayloadMode
+		}
+		return read(ctx)
+	}
+	defer self.stateLock.Unlock()
+	return recordRetentionResidentRows(log), nil
+}
+
+// A backend may name a private path in its error. Keep the cause local.
+type recordPolicyReadError struct {
+	cause error
+}
+
+func (self *recordPolicyReadError) Error() string {
+	return "record retention could not read the current policies"
+}
+
+func (self *recordPolicyReadError) Unwrap() error {
+	return self.cause
+}
+
+// All rows own their inline bytes, including on a partial preparation.
+func clearRecordRetentionRows(entries []*RecordReadEntry) {
+	for _, entry := range entries {
+		clear(entry.Body)
+	}
+}
+
+// Always judge the current binding. A read error must precede authority
+// lookups, alarms, defaults and any decision about expiry or shortening.
+func (self recordArchiveObserver) readGoverning(ctx context.Context, logId Id) (map[RecordClass]*RecordRetentionPolicy, error) {
+	entries, err := self.reader.readRetentionEntries(ctx, logId)
+	defer clearRecordRetentionRows(entries)
+	if err != nil {
+		if err == context.Canceled || err == context.DeadlineExceeded {
+			return nil, err
+		}
+		return nil, &recordPolicyReadError{cause: err}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return self.governing(logId, entries), nil
+}
+
 // The log's policies as this device last read the log, by class, raising bad_entry once for each entry below the
 // team record's floor.
 func (self *RecordRetention) governing(logId Id) map[RecordClass]*RecordRetentionPolicy {
-	writer := self.record.writer
-	entries, _ := self.record.reader.EntriesOfKinds(logId, 0, RecordKindRetention)
-	policies, ignored := RecordRetentionGoverning(writer.auth(), logId, entries, writer.settings, self.settings)
+	return self.observer().governing(logId, self.record.reader.retentionPolicyEntries(logId))
+}
+
+func (self recordArchiveObserver) governing(logId Id, entries []*RecordReadEntry) map[RecordClass]*RecordRetentionPolicy {
+	policies, ignored := RecordRetentionGoverning(self.auth(), logId, entries, self.recordSettings, self.settings)
 	for _, entry := range ignored {
 		if !entry.Floor {
 			continue
@@ -404,7 +543,7 @@ func (self *RecordRetention) governing(logId Id) map[RecordClass]*RecordRetentio
 		}()
 		if raise {
 			writerId := entry.WriterSidecarId
-			self.record.reader.raise(SidecarRecordAlarmBadEntry, logId, &writerId)
+			self.reader.raise(SidecarRecordAlarmBadEntry, logId, &writerId)
 		}
 	}
 	return policies
@@ -418,7 +557,23 @@ func (self *RecordRetention) Policy(logId Id, class RecordClass) *RecordRetentio
 
 // Every class's policy for a log, classes 1 to 6 and 8 in order: what `ur record retention show` prints.
 func (self *RecordRetention) Policies(logId Id) []*RecordRetentionPolicy {
-	governing := self.governing(logId)
+	return orderedRetentionPolicies(self.governing(logId))
+}
+
+// Reads the same ordered policies from one snapshot without syncing.
+// A failed read has no result, including no default policies.
+func (self *RecordRetention) ReadPolicies(ctx context.Context, logId Id) ([]*RecordRetentionPolicy, error) {
+	if self.start != nil && self.start.logId != logId {
+		return nil, errRecordPayloadMode
+	}
+	governing, err := self.observer().readGoverning(ctx, logId)
+	if err != nil {
+		return nil, err
+	}
+	return orderedRetentionPolicies(governing), nil
+}
+
+func orderedRetentionPolicies(governing map[RecordClass]*RecordRetentionPolicy) []*RecordRetentionPolicy {
 	policies := []*RecordRetentionPolicy{}
 	for _, class := range recordRetentionClasses {
 		policies = append(policies, governing[class])
@@ -436,11 +591,11 @@ func (self *RecordRetention) SearchableDays(logId Id, class RecordClass) uint32 
 }
 
 // Whether an entry pushed at pushTimeMillis is past days at now; never for 0 days.
-func (self *RecordRetention) past(pushTimeMillis int64, days uint32, now time.Time) bool {
+func (self *RecordRetentionSettings) past(pushTimeMillis int64, days uint32, now time.Time) bool {
 	if days == 0 {
 		return false
 	}
-	return !now.Before(time.UnixMilli(pushTimeMillis).Add(time.Duration(days) * self.settings.Day))
+	return !now.Before(time.UnixMilli(pushTimeMillis).Add(time.Duration(days) * self.Day))
 }
 
 // Whether §16.10 masks an entry's documents from search now: past its class's searchable_days by its push time.
@@ -448,39 +603,59 @@ func (self *RecordRetention) SearchMasked(entry *RecordReadEntry) bool {
 	if entry == nil || entry.Kind().Class() == RecordClassLog {
 		return false
 	}
-	return self.past(entry.PushTimeMillis, self.SearchableDays(entry.LogId, entry.Kind().Class()), self.record.writer.clock.Now())
+	return self.settings.past(entry.PushTimeMillis, self.SearchableDays(entry.LogId, entry.Kind().Class()), self.record.writer.clock.Now())
 }
 
-// The log's entries past their class's keep_days now, as last read: those an archiving policy keeps, and those that
-// expire. Class 7 is in neither, and an entry whose key is gone already is in neither.
-func (self *RecordRetention) due(logId Id, hold func(entry *RecordReadEntry) bool) (archived []Id, expired []Id) {
-	policies := self.governing(logId)
-	now := self.record.writer.clock.Now()
-	for _, entry := range self.record.reader.Entries(logId) {
-		class := entry.Kind().Class()
-		policy := policies[class]
-		if class == RecordClassLog || policy == nil || entry.State.KeyGone() || entry.State == RecordEntryLost {
-			continue
+// The ids past keep_days in read order, for the archive mark or the expiry pass. Marking at every sync needs
+// only metadata. An expiry hold still sees copies from one snapshot and runs outside the reader's lock.
+func (self recordArchiveObserver) due(logId Id, archive bool, hold func(entry *RecordReadEntry) bool, policies map[RecordClass]*RecordRetentionPolicy) []Id {
+	now := self.clock.Now()
+	var ids []Id
+	var candidates []*RecordReadEntry
+	reader := self.reader
+	func() {
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		log := reader.logs[logId]
+		if log == nil {
+			return
 		}
-		if !self.past(entry.PushTimeMillis, policy.KeepDays, now) {
-			continue
+		for _, entry := range log.ordered {
+			class := entry.Kind().Class()
+			policy := policies[class]
+			if class == RecordClassLog || policy == nil || policy.Archive != archive || entry.State.KeyGone() || entry.State == RecordEntryLost {
+				continue
+			}
+			if !self.settings.past(entry.PushTimeMillis, policy.KeepDays, now) {
+				continue
+			}
+			if hold == nil {
+				ids = append(ids, entry.EntryId)
+			} else {
+				candidates = append(candidates, entry.clone())
+			}
 		}
-		if policy.Archive {
-			archived = append(archived, entry.EntryId)
-			continue
+	}()
+	for _, entry := range candidates {
+		if !hold(entry) {
+			ids = append(ids, entry.EntryId)
 		}
-		if hold != nil && hold(entry) {
-			continue
-		}
-		expired = append(expired, entry.EntryId)
 	}
-	return archived, expired
+	return ids
 }
 
 // Marks the log's archived entries in this device's reader, from the policies it reads: every reader's, at each sync.
 func (self *RecordRetention) mark(logId Id) []Id {
-	archived, _ := self.due(logId, nil)
-	self.record.reader.setArchived(logId, archived)
+	return self.observer().mark(logId, self.record.reader.retentionPolicyEntries(logId))
+}
+
+func (self recordArchiveObserver) mark(logId Id, entries []*RecordReadEntry) []Id {
+	return self.applyMark(logId, self.governing(logId, entries))
+}
+
+func (self recordArchiveObserver) applyMark(logId Id, policies map[RecordClass]*RecordRetentionPolicy) []Id {
+	archived := self.due(logId, true, nil, policies)
+	self.reader.setArchived(logId, archived)
 	return archived
 }
 
@@ -489,6 +664,9 @@ func (self *RecordRetention) mark(logId Id) []Id {
 func (self *RecordRetention) Expire(ctx context.Context, args *RecordRetentionExpireArgs) (*RecordRetentionPass, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no log", ErrRecordRetentionInvalid)
+	}
+	if self.start != nil {
+		return nil, errRecordPayloadMode
 	}
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
@@ -519,7 +697,13 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 			}
 		}
 	}
-	_, expired := self.due(args.LogId, hold)
+	// A hold factory can change the binding or the visible log.
+	observer := self.observer()
+	policies, err := observer.readGoverning(ctx, args.LogId)
+	if err != nil {
+		return nil, fmt.Errorf("record retention: expiry policies: %w", err)
+	}
+	expired := observer.due(args.LogId, false, hold, policies)
 	eraser := self.record.Eraser()
 	batchCount := min(self.settings.ExpiryEntryCount, eraser.settings.EntryCount)
 	if batchCount <= 0 {
@@ -535,7 +719,13 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 		pass.Erasures = append(pass.Erasures, result)
 		pass.Expired = append(pass.Expired, result.Erased...)
 	}
-	pass.Archived = self.mark(args.LogId)
+	// Each batch can sync again. Keep completed erasures and existing
+	// archive marks if the final snapshot fails.
+	policies, err = observer.readGoverning(ctx, args.LogId)
+	if err != nil {
+		return pass, fmt.Errorf("record retention: final archive policies: %w", err)
+	}
+	pass.Archived = observer.applyMark(args.LogId, policies)
 	return pass, nil
 }
 
@@ -641,9 +831,20 @@ func (self *RecordRetention) Tick(ctx context.Context) {
 	}
 }
 
+// No callbacks under this lock. A private owner also holds its own
+// lock here so shutdown and the first due time have a single order.
+func (self *RecordRetention) setDue(logId Id, due time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.logDueTimes[logId] = due
+}
+
 // One log's part of a tick: its expiry pass of the day once its delay has run, and its BASE once a week. The caller
 // holds passLock.
 func (self *RecordRetention) tickLog(ctx context.Context, logId Id) error {
+	if self.start != nil && self.start.logId != logId {
+		return errRecordPayloadMode
+	}
 	writer := self.record.writer
 	mark, err := self.readMark(logId)
 	if err != nil {
@@ -660,15 +861,18 @@ func (self *RecordRetention) tickLog(ctx context.Context, logId Id) error {
 		}()
 		if !ok {
 			// the first sync of the day's work: the delay runs from here
-			if err := self.record.reader.Sync(ctx, logId); err != nil {
-				return err
+			if self.start != nil {
+				due, err = self.start.refresh(ctx, now)
+				if err != nil {
+					return err
+				}
+			} else {
+				if err := self.record.reader.Sync(ctx, logId); err != nil {
+					return err
+				}
+				due = now.Add(self.delay())
+				self.setDue(logId, due)
 			}
-			due = now.Add(self.delay())
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				self.logDueTimes[logId] = due
-			}()
 		}
 		if now.Before(due) {
 			return nil
@@ -704,6 +908,9 @@ func (self *RecordRetention) tickLog(ctx context.Context, logId Id) error {
 // the entry. A class 7 entry is never among them. Answers how many files went. ErrRecordRetentionBaseUnbound with
 // nothing removed while no BASE is bound.
 func (self *RecordRetention) Base(ctx context.Context, logId Id) (int, error) {
+	if self.start != nil {
+		return 0, errRecordPayloadMode
+	}
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	return self.rebase(ctx, logId)
@@ -740,26 +947,48 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 			pending[entryId] = true
 		}
 	}
-	streamPaths := map[Id][]string{}
-	for _, entry := range self.record.reader.Entries(logId) {
+	paths := self.record.reader.retentionBasePaths(logId, pending)
+	return paths.apply(ctx, logId, base)
+}
+
+// One set of distinct, nonempty file names per stream. The keys are
+// immutable strings and value IDs. No entry, copy or payload is retained.
+type recordRetentionBasePaths map[Id]map[string]struct{}
+
+func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	streams := recordRetentionBasePaths{}
+	for _, entry := range log.ordered {
 		if !entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
 			continue
 		}
 		for _, entryCopy := range entry.Copies {
-			if entryCopy.Path != "" && !slices.Contains(streamPaths[entryCopy.StreamSidecarId], entryCopy.Path) {
-				streamPaths[entryCopy.StreamSidecarId] = append(streamPaths[entryCopy.StreamSidecarId], entryCopy.Path)
+			if entryCopy.Path == "" {
+				continue
 			}
+			paths := streams[entryCopy.StreamSidecarId]
+			if paths == nil {
+				paths = map[string]struct{}{}
+				streams[entryCopy.StreamSidecarId] = paths
+			}
+			paths[entryCopy.Path] = struct{}{}
 		}
 	}
-	streamIds := []Id{}
-	for streamId := range streamPaths {
-		streamIds = append(streamIds, streamId)
-	}
-	slices.SortFunc(streamIds, Id.Cmp)
+	return streams
+}
+
+// Sort and hand off each stream's own path slice after releasing the reader.
+// A change during BASE first appears in the next pass.
+func (streams recordRetentionBasePaths) apply(ctx context.Context, logId Id, base RecordRetentionBaseFunction) (int, error) {
 	removed := 0
-	for _, streamId := range streamIds {
-		paths := streamPaths[streamId]
-		slices.Sort(paths)
+	for _, streamId := range slices.SortedFunc(maps.Keys(streams), Id.Cmp) {
+		paths := slices.Sorted(maps.Keys(streams[streamId]))
+		delete(streams, streamId)
 		testHookBarrier("record.retention.base.before", recordChainIdText(logId))
 		count, err := base(ctx, logId, streamId, paths)
 		if err != nil {
@@ -805,11 +1034,31 @@ func (self *RecordRetention) Shortens(args *RecordRetentionSetArgs) bool {
 	return recordRetentionShortens(self.Policy(args.LogId, args.Class), args.KeepDays, args.Archive)
 }
 
+// Reports the current policy and whether the change shortens its life,
+// using one snapshot of the last read. Set checks again after its own Sync.
+func (self *RecordRetention) Plan(ctx context.Context, args *RecordRetentionSetArgs) (*RecordRetentionPolicy, bool, error) {
+	if args == nil {
+		return nil, false, fmt.Errorf("%w: no policy", ErrRecordRetentionInvalid)
+	}
+	if self.start != nil && self.start.logId != args.LogId {
+		return nil, false, errRecordPayloadMode
+	}
+	policies, err := self.observer().readGoverning(ctx, args.LogId)
+	if err != nil {
+		return nil, false, err
+	}
+	current := policies[args.Class]
+	return current, recordRetentionShortens(current, args.KeepDays, args.Archive), nil
+}
+
 // Signs a RetentionPolicy and writes its retention entry to the log it governs: see the file header's set row. It
 // takes effect at each admin's next expiry pass, on existing entries too.
 func (self *RecordRetention) Set(ctx context.Context, args *RecordRetentionSetArgs) (*RecordEntryRef, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no policy", ErrRecordRetentionInvalid)
+	}
+	if self.start != nil {
+		return nil, errRecordPayloadMode
 	}
 	if args.HarnessAncestor {
 		return nil, fmt.Errorf("%w: a retention policy is set by a person, not under a harness", ErrRecordRetentionUnconfirmed)
@@ -830,7 +1079,11 @@ func (self *RecordRetention) Set(ctx context.Context, args *RecordRetentionSetAr
 	if err := self.record.reader.Sync(ctx, args.LogId); err != nil {
 		return nil, err
 	}
-	if self.Shortens(args) && !args.Confirmed {
+	_, shortens, err := self.Plan(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	if shortens && !args.Confirmed {
 		return nil, fmt.Errorf("%w: it shortens the life of class %s", ErrRecordRetentionUnconfirmed, args.Class)
 	}
 	policyBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.RetentionPolicy{

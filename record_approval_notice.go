@@ -226,11 +226,11 @@ func approvalNoticeNames(notice *protocol.ApprovalNotice, want *protocol.Approva
 
 // One request of the log, as the notices judge it.
 type approvalNoticeRequest struct {
-	entry   *RecordReadEntry
-	request *StoredApprovalRequest
-	// its entry's writer and chain seq, which its notice names
-	requesterId Id
-	entrySeq    uint64
+	approvalId     Id
+	requesterId    Id // the verified header's writer
+	entrySeq       uint64
+	notAfterMillis int64
+	kind           uint32
 	// a decision of it in the log, and a cancel
 	decided   bool
 	cancelled bool
@@ -238,49 +238,79 @@ type approvalNoticeRequest struct {
 
 // The notice this request has, in state.
 func (self *approvalNoticeRequest) notice(state ApprovalNoticeState) *protocol.ApprovalNotice {
-	return approvalNoticeOf(self.request.Request, self.requesterId, self.entrySeq, self.request.Action.Action.GetKind(), state)
+	fields := &protocol.ApprovalRequest{ApprovalId: self.approvalId[:], NotAfterMillis: self.notAfterMillis}
+	return approvalNoticeOf(fields, self.requesterId, self.entrySeq, self.kind, state)
 }
 
-// Every approval request in a log's entries, by approval id, with what answers it: the first request entry of each
-// approval id, one that does not parse left out.
-func approvalNoticeRequests(entries []*RecordReadEntry) map[Id]*approvalNoticeRequest {
+// A reader without its private notice source cannot read a reserved
+// vault. Check lists before syncing, so refuse before the listing.
+func (self *RecordReader) approvalNoticesSupported(logId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	return log == nil || !log.payloadReserved
+}
+
+// Two passes over one snapshot. Keep the first request that fully parses
+// for each id and count answers even when read earlier. Neither parser
+// calls out or reads storage. Only values needed by notices escape the lock.
+func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoticeRequest, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	requests := map[Id]*approvalNoticeRequest{}
+	log := self.logs[logId]
+	if log == nil {
+		return requests, nil
+	}
+	if log.payloadReserved {
+		return nil, errRecordPayloadMode
+	}
+	entries := log.ordered
 	for _, entry := range entries {
-		if entry.Kind() != RecordKindApproval || entry.Body == nil {
-			continue
-		}
-		request, err := ParseStoredApprovalRequest(entry.Body)
-		if err != nil {
-			continue
-		}
-		approvalId := request.ApprovalId()
-		if _, ok := requests[approvalId]; ok {
-			continue
-		}
-		requests[approvalId] = &approvalNoticeRequest{
-			entry:       entry,
-			request:     request,
-			requesterId: recordIdOf(entry.Header.Header.GetWriterSidecarId()),
-			entrySeq:    entry.Header.Header.GetSeq(),
-		}
+		approvalNoticeTakeRequest(requests, entry)
 	}
 	for _, entry := range entries {
-		approvalId, ok := recordAnswerApprovalId(entry)
-		if !ok {
-			continue
-		}
-		request := requests[approvalId]
-		if request == nil {
-			continue
-		}
-		switch entry.Kind() {
-		case RecordKindApprovalDecision:
-			request.decided = true
-		case RecordKindApprovalCancel:
-			request.cancelled = true
-		}
+		approvalNoticeTakeAnswer(requests, entry)
 	}
-	return requests
+	return requests, nil
+}
+
+func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
+	if entry.Kind() != RecordKindApproval || entry.Body == nil {
+		return
+	}
+	request, err := ParseStoredApprovalRequest(entry.Body)
+	if err != nil {
+		return
+	}
+	approvalId := request.ApprovalId()
+	if _, ok := requests[approvalId]; ok {
+		return
+	}
+	requests[approvalId] = &approvalNoticeRequest{
+		approvalId:     approvalId,
+		requesterId:    recordIdOf(entry.Header.Header.GetWriterSidecarId()),
+		entrySeq:       entry.Header.Header.GetSeq(),
+		notAfterMillis: request.Request.GetNotAfterMillis(),
+		kind:           request.Action.Action.GetKind(),
+	}
+}
+
+func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
+	approvalId, ok := recordAnswerApprovalId(entry)
+	if !ok {
+		return
+	}
+	request := requests[approvalId]
+	if request == nil {
+		return
+	}
+	switch entry.Kind() {
+	case RecordKindApprovalDecision:
+		request.decided = true
+	case RecordKindApprovalCancel:
+		request.cancelled = true
+	}
 }
 
 // Whether the rules take file as request's notice (the file header's rules row), and the notice it holds.
@@ -347,6 +377,7 @@ type ApprovalNoticesChecked struct {
 // A vault's notices on this device: see the file header.
 type ApprovalNotices struct {
 	approvals *RecordApprovals
+	source    *approvalNoticeSource
 
 	// one pass, repair or check at a time
 	passLock sync.Mutex
@@ -362,9 +393,58 @@ type ApprovalNotices struct {
 	alarmed map[string]uint64
 }
 
+// Installed once on an unpublished record. Its own vault and reader
+// cannot be replaced by rebinding the notice files.
+type approvalNoticeSource struct {
+	reader     *RecordReader
+	logId      Id
+	beforeList func() error
+	snapshot   func(context.Context) (map[Id]*approvalNoticeRequest, error)
+}
+
+func (self *approvalNoticeSource) matches(reader *RecordReader, logId Id) bool {
+	return self.reader == reader && self.logId == logId
+}
+
+// Refuse other private vaults before invoking the handle factory. Keep
+// the resident path's unbound error ahead of its reservation check.
+func (self *ApprovalNotices) scanVault(logId Id) (ApprovalNoticeVault, error) {
+	if source := self.source; source != nil {
+		if !source.matches(self.approvals.reader, logId) {
+			return nil, errRecordPayloadMode
+		}
+		return self.vaultOf(logId)
+	}
+	vault, err := self.vaultOf(logId)
+	if err != nil {
+		return nil, err
+	}
+	if !self.approvals.reader.approvalNoticesSupported(logId) {
+		return nil, errRecordPayloadMode
+	}
+	return vault, nil
+}
+
+func (self *ApprovalNotices) requests(ctx context.Context, logId Id) (map[Id]*approvalNoticeRequest, error) {
+	if source := self.source; source != nil {
+		if !source.matches(self.approvals.reader, logId) {
+			return nil, errRecordPayloadMode
+		}
+		return source.snapshot(ctx)
+	}
+	if err := self.approvals.reader.Sync(ctx, logId); err != nil {
+		return nil, err
+	}
+	return self.approvals.reader.approvalNoticeRequests(logId)
+}
+
 // The record's notices part, made at the first call: from then its loop writes what the approval family's filings owe
 // and runs the repair. The record component calls it.
 func (self *SidecarRecord) ApprovalNotices() *ApprovalNotices {
+	return self.approvalNotices(nil)
+}
+
+func (self *SidecarRecord) approvalNotices(source *approvalNoticeSource) *ApprovalNotices {
 	if notices := self.approvals.noticesPart(); notices != nil {
 		return notices
 	}
@@ -375,6 +455,7 @@ func (self *SidecarRecord) ApprovalNotices() *ApprovalNotices {
 	}
 	notices := &ApprovalNotices{
 		approvals: self.approvals,
+		source:    source,
 		settings:  DefaultApprovalNoticeSettings(),
 		owed:      map[Id]*approvalNoticeOwed{},
 		alarmed:   map[string]uint64{},
@@ -655,14 +736,14 @@ func (self *ApprovalNotices) repair(ctx context.Context, settings *ApprovalNotic
 		// nothing of this device's own to repair: a tagged sidecar files its requests by deposit
 		return repaired, nil
 	}
-	vault, err := self.vaultOf(route.logId)
+	vault, err := self.scanVault(route.logId)
 	if err != nil {
 		return repaired, err
 	}
-	if err := self.approvals.reader.Sync(ctx, route.logId); err != nil {
+	requests, err := self.requests(ctx, route.logId)
+	if err != nil {
 		return repaired, err
 	}
-	requests := approvalNoticeRequests(self.approvals.reader.Entries(route.logId))
 	files, err := vault.ListNotices(ctx, settings.ReadCount, settings.NoticeByteCount)
 	if err != nil {
 		return repaired, err
@@ -692,7 +773,7 @@ func (self *ApprovalNotices) repair(ctx context.Context, settings *ApprovalNotic
 		if request == nil {
 			continue
 		}
-		pastGrace := request.request.Request.GetNotAfterMillis()+graceMillis < nowMillis
+		pastGrace := request.notAfterMillis+graceMillis < nowMillis
 		cancelledOwn := request.cancelled && request.requesterId == selfId
 		if !pastGrace && !cancelledOwn {
 			continue
@@ -707,7 +788,7 @@ func (self *ApprovalNotices) repair(ctx context.Context, settings *ApprovalNotic
 	// takes
 	for _, approvalId := range slices.SortedFunc(maps.Keys(requests), Id.Cmp) {
 		request := requests[approvalId]
-		if request.requesterId != selfId || request.decided || request.cancelled || request.request.Request.GetNotAfterMillis() < nowMillis {
+		if request.requesterId != selfId || request.decided || request.cancelled || request.notAfterMillis < nowMillis {
 			continue
 		}
 		path := approvalNoticePath(approvalId)
@@ -747,18 +828,23 @@ func (self *ApprovalNotices) Check(ctx context.Context, vaultId Id) (*ApprovalNo
 	self.passLock.Lock()
 	defer self.passLock.Unlock()
 	settings := self.currentSettings()
-	vault, err := self.vaultOf(vaultId)
+	vault, err := self.scanVault(vaultId)
 	if err != nil {
 		return nil, err
+	}
+	if self.source != nil {
+		if err := self.source.beforeList(); err != nil {
+			return nil, err
+		}
 	}
 	files, err := vault.ListNotices(ctx, settings.ReadCount, settings.NoticeByteCount)
 	if err != nil {
 		return nil, err
 	}
-	if err := self.approvals.reader.Sync(ctx, vaultId); err != nil {
+	requests, err := self.requests(ctx, vaultId)
+	if err != nil {
 		return nil, err
 	}
-	requests := approvalNoticeRequests(self.approvals.reader.Entries(vaultId))
 	checked := &ApprovalNoticesChecked{Read: len(files)}
 	for _, file := range files {
 		approvalId, ok := approvalNoticeIdOf(file.Path)
