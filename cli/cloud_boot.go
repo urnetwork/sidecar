@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -112,8 +113,10 @@ func (self *cloudBootMetadataInvite) writeCloudBootConsole(ctx context.Context, 
 		}
 	}
 	identity := target.Identity()
+	// the key's hash takes any bytes, so its length is checked here (bridge.SigningKeyHash)
 	if identity == nil || identity.Generation != record.Generation || identity.SidecarId != record.SidecarId ||
-		identity.NetworkId != record.NetworkId || identity.ClientId != record.ClientId {
+		identity.NetworkId != record.NetworkId || identity.ClientId != record.ClientId ||
+		len(identity.IdentityPublicKey) != bridge.SigningPublicKeySize {
 		return errCloudBootConsoleIdentity
 	}
 	pin := self.credential.Anchor
@@ -124,7 +127,8 @@ func (self *cloudBootMetadataInvite) writeCloudBootConsole(ctx context.Context, 
 		!bytes.Equal(anchor.Head.GetChain(), pin.HeadChain) {
 		return errCloudBootConsoleIdentity
 	}
-	safety, err := sidecar.SafetyNumber(anchor.GenesisSha256, identity.IdentityPublicKey)
+	// The wizard's admitter hashes the binding's key the same way (OpenCloudIndexerAdmission).
+	safety, err := sidecar.SafetyNumber(anchor.GenesisSha256, bridge.SigningKeyHash(identity.IdentityPublicKey))
 	if err != nil {
 		return errCloudBootConsoleIdentity
 	}

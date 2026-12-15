@@ -15,6 +15,10 @@ import (
 // Keep the production target checked on every CLI test host.
 var _ cloudBootConsoleTarget = (*sidecar.Sidecar)(nil)
 
+// The fixture's safety number: genesis bytes 1 to 32 and the hash of a double identity key, bridge.SigningPublicKeySize
+// bytes counting up from 33 and wrapping.
+const cloudBootConsoleTestSafety = "181321389010923712580488528855425669171074755597313532579892"
+
 // A committed first client, with a hook to deliver the adoption event during a status read.
 type cloudBootConsoleFixture struct {
 	invite   *cloudBootMetadataInvite
@@ -31,9 +35,11 @@ type cloudBootConsoleFixture struct {
 func newCloudBootConsoleFixture(t *testing.T) *cloudBootConsoleFixture {
 	t.Helper()
 	bundle := cloudBootMetadataTestBundle(nil)
-	key := make([]byte, 32)
-	for i := range key {
+	for i := range bundle.GenesisSha256 {
 		bundle.GenesisSha256[i] = byte(i + 1)
+	}
+	key := make([]byte, bridge.SigningPublicKeySize)
+	for i := range key {
 		key[i] = byte(i + 33)
 	}
 	text := cloudBootMetadataTestText(t, cloudBootMetadataTestKey(5), bundle)
@@ -119,12 +125,16 @@ func TestCloudBootConsolePublishesFirstBindingOnce(t *testing.T) {
 	settings := defaultCloudBootConsoleSettings()
 	settings.DevicePath = "/dev/fixture"
 	calls := 0
+	// the core's number over the identity key's hash (QD-1731), which the wizard's admitter compares
+	number, err := sidecar.SafetyNumber(f.anchor.GenesisSha256, bridge.SigningKeyHash(f.identity.IdentityPublicKey))
+	if err != nil || number != cloudBootConsoleTestSafety {
+		t.Fatalf("the fixture's safety number is %s", number)
+	}
 	write := func(device string, line []byte) (int, error) {
 		calls++
-		const want = "ur-cloud-v1 boot sidecar_id=0123456789abcdef0123456789abcdef safety=" +
-			"565625921663244531324035006436199424699255817544032889870537\n"
+		const want = "ur-cloud-v1 boot sidecar_id=0123456789abcdef0123456789abcdef safety=" + cloudBootConsoleTestSafety + "\n"
 		if device != "/dev/fixture" || string(line) != want {
-			t.Fatal("unexpected device or serial record")
+			t.Fatalf("unexpected device or serial record: %s %q", device, line)
 		}
 		return len(line), nil
 	}
@@ -158,6 +168,7 @@ func TestCloudBootConsoleRefusesUnmatchedEnrollment(t *testing.T) {
 		{name: "other client", change: func(f *cloudBootConsoleFixture) { f.identity.ClientId[0]++ }},
 		{name: "other network", change: func(f *cloudBootConsoleFixture) { f.identity.NetworkId[0]++ }},
 		{name: "short key", change: func(f *cloudBootConsoleFixture) { f.identity.IdentityPublicKey = nil }},
+		{name: "classical key", change: func(f *cloudBootConsoleFixture) { f.identity.IdentityPublicKey = f.identity.IdentityPublicKey[:32] }},
 		{name: "no anchor", change: func(f *cloudBootConsoleFixture) { f.anchor = nil }},
 		{name: "first use", change: func(f *cloudBootConsoleFixture) { f.anchor.Source = sidecar.SidecarAnchorFirstUse }},
 		{name: "other genesis", change: func(f *cloudBootConsoleFixture) { f.anchor.GenesisSha256[0]++ }},
