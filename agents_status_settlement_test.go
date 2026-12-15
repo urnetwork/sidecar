@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // A native Harness publishes idle only after its last queued turn settles.
 package sidecar

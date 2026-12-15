@@ -80,47 +80,9 @@ func (self *testBridgeCompileNet) pairedCheck(answers ...*BridgePairedPeer) []*B
 	return island.check(bridgePairedCandidates(state, acl, taken, t))
 }
 
-// sidecarId's i-th derivation in the network's derived block, as 32 bits.
-func testBridgePairedIpv4(t testing.TB, networkId Id, sidecarId Id, i int) uint32 {
-	t.Helper()
-	hostBits, err := CommunityBridgeAddress(networkId, sidecarId, i)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return CommunityBridgeBlock(networkId).GetAddress() | hostBits
-}
-
-// sidecarId's reach answer at its i-th derivation, naming routes.
-func testBridgePairedAnswer(t testing.TB, networkId Id, sidecarId Id, i int, routes ...string) *BridgePairedPeer {
-	t.Helper()
-	return &BridgePairedPeer{SidecarId: sidecarId, Address: bridgeAddressOf(testBridgePairedIpv4(t, networkId, sidecarId, i)).String(), Derivation: i, Routes: routes}
-}
-
 // A /32 as the wire carries it.
 func testBridgePairedHost(ipv4 uint32) *bridge.BridgeIpv4Prefix {
 	return &bridge.BridgeIpv4Prefix{Address: ipv4, Length: 32}
-}
-
-// A prefix in text as the wire carries it.
-func testBridgePairedWire(t testing.TB, text string) *bridge.BridgeIpv4Prefix {
-	t.Helper()
-	prefix, err := bridgePrefixWire(netip.MustParsePrefix(text))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return prefix
-}
-
-// The link targets of an entry, in order; nil for no entry.
-func testBridgePairedTargets(entry *bridge.BridgeRuleEntry) []Id {
-	if entry == nil {
-		return nil
-	}
-	targets := []Id{}
-	for _, link := range entry.GetLinks() {
-		targets = append(targets, Id(link.GetTargetSidecarId()))
-	}
-	return targets
 }
 
 // The most specific entry that holds ipv4, nil for none.
@@ -136,13 +98,6 @@ func testBridgePairedCovering(rules *bridge.BridgeRules, ipv4 uint32) *bridge.Br
 		}
 	}
 	return covering
-}
-
-// Whether any entry links target.
-func testBridgePairedLinked(rules *bridge.BridgeRules, target Id) bool {
-	return slices.ContainsFunc(rules.GetEntries(), func(entry *bridge.BridgeRuleEntry) bool {
-		return slices.Contains(testBridgePairedTargets(entry), target)
-	})
 }
 
 // Whether the compile raised an alarm for a reason about a sidecar.
@@ -168,18 +123,6 @@ func testBridgePairedDrops(route *BridgePairedRoute) []string {
 		drops = append(drops, dropped.Prefix+"="+string(dropped.Reason))
 	}
 	return drops
-}
-
-// The first label of form, numbered from 0, whose id accept takes: a search that runs the same on every run.
-func testBridgePairedLabel(t testing.TB, form string, accept func(sidecarId Id) bool) string {
-	t.Helper()
-	for n := range 4_000_000 {
-		if label := fmt.Sprintf(form, n); accept(testConfigId(label)) {
-			return label
-		}
-	}
-	t.Fatalf("no label of %q", form)
-	return ""
 }
 
 // Route row: a paired device is linked at its derived address, and through each route its answer gives, to its own
