@@ -3,8 +3,9 @@
 // Sign-in at the TLS edge's rules (tls_publish_rules.go; owner decisions 811 to 813; D-CORE-13) on a scripted backend
 // whose saves edit one source with the tls block's real edits: the state joins the grants, this device's publishes and
 // the block; routes and invites are written only on the person's confirmation, every other origin refused before
-// anything is read; a device that is no config writer answers not_config_writer and its publish goes on; a publish's
-// open_routes comes from the routes given, or the table, and never under an audience that signs no one in.
+// anything is read, and on a Sidecar only in the network the call names; a device that is no config writer answers
+// not_config_writer and its publish goes on; a publish's open_routes comes from the routes given, or the table, and
+// never under an audience that signs no one in.
 
 package sidecar
 
@@ -196,12 +197,44 @@ func TestTlsPublishRulesOnlyConfirmed(t *testing.T) {
 			t.Errorf("%d saves from %d", backend.saves, origin)
 		}
 	}
-	// on a running Sidecar too, before any state is read
-	if _, err := newTestSidecar(t).SetTlsRoutes(t.Context(), "tls/443/blog", testTlsSignInRoutes, SidecarActMcp); !errors.Is(err, ErrSidecarActMode) {
+	// on a running Sidecar too, before any state is read or the network named is checked
+	if _, err := newTestSidecar(t).SetTlsRoutes(t.Context(), NewId(), "tls/443/blog", testTlsSignInRoutes, SidecarActMcp); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("a Sidecar's routes from MCP: %v", err)
 	}
-	if _, err := newTestSidecar(t).SetTlsInvites(t.Context(), "tls/443/blog", nil, SidecarActHook); !errors.Is(err, ErrSidecarActMode) {
+	if _, err := newTestSidecar(t).SetTlsInvites(t.Context(), NewId(), "tls/443/blog", nil, SidecarActHook); !errors.Is(err, ErrSidecarActMode) {
 		t.Errorf("a Sidecar's invites from a hook: %v", err)
+	}
+}
+
+// A Sidecar's confirmed routes and invites are saved in the network the call names alone: one enrolled in none, or in
+// another, answers ErrTlsSignInWrongNetwork before its config is read, where its own network goes on to the save.
+func TestTlsPublishRulesOnlyInTheNetworkNamed(t *testing.T) {
+	sidecar := newTestSidecar(t)
+	networkId, elsewhere := NewId(), NewId()
+	// a save that names no network, as the daemon's calls run it, takes whichever the Sidecar acts on, here none, and
+	// goes on to find no config
+	if _, err := sidecar.SaveTlsBlock(t.Context(), func(source []byte) ([]byte, error) { return source, nil }, SidecarActConfirmed); !errors.Is(err, ErrAgentPlanNoState) {
+		t.Errorf("a save naming no network: %v", err)
+	}
+	for _, label := range []string{"enrolled in no network", "enrolled in another network"} {
+		if _, err := sidecar.SetTlsRoutes(t.Context(), elsewhere, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrTlsSignInWrongNetwork) {
+			t.Errorf("routes %s: %v", label, err)
+		}
+		if _, err := sidecar.SetTlsInvites(t.Context(), elsewhere, "tls/443/blog", []string{"ada@example.com"}, SidecarActConfirmed); !errors.Is(err, ErrTlsSignInWrongNetwork) {
+			t.Errorf("invites %s: %v", label, err)
+		}
+		func() {
+			sidecar.stateLock.Lock()
+			defer sidecar.stateLock.Unlock()
+			sidecar.networkId = &networkId
+		}()
+	}
+	// its own network passes to the save, which finds no config here
+	if _, err := sidecar.SetTlsRoutes(t.Context(), networkId, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrAgentPlanNoState) {
+		t.Errorf("routes in its own network: %v", err)
+	}
+	if _, err := sidecar.SetTlsInvites(t.Context(), networkId, "tls/443/blog", []string{"ada@example.com"}, SidecarActConfirmed); !errors.Is(err, ErrAgentPlanNoState) {
+		t.Errorf("invites in its own network: %v", err)
 	}
 }
 
@@ -459,7 +492,14 @@ func TestTlsPublishRulesOnASidecarWithNoConfig(t *testing.T) {
 	if (&sidecarTlsSignInBackend{sidecar: sidecar}).mayEditRules() {
 		t.Error("a Sidecar with no config writes rules")
 	}
-	if _, err := sidecar.SetTlsRoutes(t.Context(), "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrAgentPlanNoState) {
+	// in the network it is enrolled in, so the network passes and the missing state answers
+	networkId := NewId()
+	func() {
+		sidecar.stateLock.Lock()
+		defer sidecar.stateLock.Unlock()
+		sidecar.networkId = &networkId
+	}()
+	if _, err := sidecar.SetTlsRoutes(t.Context(), networkId, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrAgentPlanNoState) {
 		t.Errorf("routes: %v", err)
 	}
 	for _, settings := range []*TlsSignInPublishSettings{
