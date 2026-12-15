@@ -110,15 +110,15 @@ func checkCloudAwsTemplateTestDocument(encoded []byte) error {
 		field  string
 		target string
 	}{
-		{"Subnet", "VpcId", "VPC"},
-		{"VPCGatewayAttachment", "VpcId", "VPC"},
-		{"VPCGatewayAttachment", "InternetGatewayId", "InternetGateway"},
-		{"RouteTable", "VpcId", "VPC"},
-		{"Route", "RouteTableId", "RouteTable"},
-		{"Route", "GatewayId", "InternetGateway"},
-		{"SubnetRouteTableAssociation", "RouteTableId", "RouteTable"},
-		{"SubnetRouteTableAssociation", "SubnetId", "Subnet"},
-		{"SecurityGroup", "VpcId", "VPC"},
+		{source: "Subnet", field: "VpcId", target: "VPC"},
+		{source: "VPCGatewayAttachment", field: "VpcId", target: "VPC"},
+		{source: "VPCGatewayAttachment", field: "InternetGatewayId", target: "InternetGateway"},
+		{source: "RouteTable", field: "VpcId", target: "VPC"},
+		{source: "Route", field: "RouteTableId", target: "RouteTable"},
+		{source: "Route", field: "GatewayId", target: "InternetGateway"},
+		{source: "SubnetRouteTableAssociation", field: "RouteTableId", target: "RouteTable"},
+		{source: "SubnetRouteTableAssociation", field: "SubnetId", target: "Subnet"},
+		{source: "SecurityGroup", field: "VpcId", target: "VPC"},
 	} {
 		if !cloudAwsTemplateTestRef(properties(binding.source)[binding.field], name(binding.target)) {
 			return fmt.Errorf("%s.%s must refer to the stack's %s", binding.source, binding.field, binding.target)
@@ -610,36 +610,36 @@ func TestCloudAwsTemplateStructuralContractFixtures(t *testing.T) {
 		after       string
 		wantMessage string
 	}{
-		{"inline ingress", `"SecurityGroupIngress": []`, `"SecurityGroupIngress": [{"IpProtocol":"-1","CidrIp":"0.0.0.0/0"}]`, "declares ingress"},
-		{"separate ingress", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "Ingress":{"Type":"AWS::EC2::SecurityGroupIngress"},`, "declares an ingress rule"},
-		{"NAT gateway", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "Nat":{"Type":"AWS::EC2::NatGateway"},`, "declares a NAT gateway"},
-		{"separate network interface", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "ExtraInterface":{"Type":"AWS::EC2::NetworkInterface","Properties":{"GroupSet":["sg-synthetic"]}},`, "bind network interfaces directly"},
-		{"separate network interface attachment", `"Network": {"Type": "AWS::EC2::VPC"},`, `"Network": {"Type": "AWS::EC2::VPC"}, "ExtraInterface":{"Type":"AWS::EC2::NetworkInterfaceAttachment","Properties":{"NetworkInterfaceId":"eni-synthetic","InstanceId":{"Ref":"Vm"}}},`, "bind network interfaces directly"},
-		{"external security group", `"SecurityGroupIds": [{"Ref": "EgressOnly"}]`, `"SecurityGroupIds": ["sg-synthetic"]`, "egress-only group"},
-		{"external launch binding", `"LaunchTemplateId": {"Ref": "Launch"}`, `"LaunchTemplateId": "lt-synthetic"`, "stack's launch template and its latest version"},
-		{"unbound launch version", `"Fn::GetAtt": ["Launch", "LatestVersionNumber"]`, `"Fn::GetAtt": ["Launch", "DefaultVersionNumber"]`, "stack's launch template and its latest version"},
-		{"launch template network override", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"SecurityGroupIds": ["sg-synthetic"],`, "leave the checked network binding"},
-		{"external route", `"GatewayId": {"Ref": "Gateway"}`, `"GatewayId": {"Ref": "OtherGateway"}`, "Route.GatewayId"},
-		{"IMDSv1 allowed", `"HttpTokens": "required"`, `"HttpTokens": "optional"`, "require IMDSv2"},
-		{"VM metadata disabled", `"HttpTokens": "required"`, `"HttpTokens": "required", "HttpEndpoint": "disabled"`, "require IMDSv2"},
-		{"conflicting token settings", `"HttpTokens": "required"`, `"HttpTokens": "optional", "HttpTokens": "required"`, "duplicate CloudFormation field"},
-		{"SEV-SNP disabled on enclaves", `{"Ref": "AWS::NoValue"}, "enabled"`, `{"Ref": "AWS::NoValue"}, "disabled"`, "enclaves must enable SEV-SNP"},
-		{"SEV-SNP enabled on a plain indexer", `{"Ref": "AWS::NoValue"}, "enabled"`, `"enabled", "enabled"`, "ordinary EC2 CPU options"},
-		{"unsupported direct CPU option", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"AmdSevSnp":"enabled"},`, "instance CPU override must use supported properties"},
-		{"missing direct CPU core count", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"ThreadsPerCore": 1},`, "requires CoreCount and ThreadsPerCore together"},
-		{"missing direct CPU thread count", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1},`, "requires CoreCount and ThreadsPerCore together"},
-		{"conditional omission of direct CPU thread count", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, 1]}},`, "requires CoreCount and ThreadsPerCore together"},
-		{"direct CPU override for enclaves", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 1},`, "must preserve the launch template settings"},
-		{"wrong plain user data", `["Plain", {"Ref": "Invite"}, "fixture enclave data"]`, `["Plain", {"Ref": "Nonce"}, "fixture enclave data"]`, "raw invite"},
-		{"conditional instance", `"Vm": {"Type": "AWS::EC2::Instance",`, `"Vm": {"Type": "AWS::EC2::Instance", "Condition": "Plain",`, "AWS::EC2::Instance must exist for every Kind"},
-		{"conditional launch template", `"Launch": {"Type": "AWS::EC2::LaunchTemplate",`, `"Launch": {"Type": "AWS::EC2::LaunchTemplate", "Condition": "Plain",`, "AWS::EC2::LaunchTemplate must exist for every Kind"},
-		{"conditional data attachment", `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment",`, `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment", "Condition": "Plain",`, "AWS::EC2::VolumeAttachment must exist for every Kind"},
-		{"transitive conditional prerequisite", `"Vm": {"Type": "AWS::EC2::Instance",`, `"Vm": {"Type": "AWS::EC2::Instance", "DependsOn": "NeedsPlainProfile",`, "every Kind that requires PlainProfile"},
-		{"conditional Ref prerequisite", `"MetadataOptions": {"HttpTokens": "required"},`, `"MetadataOptions": {"HttpTokens": "required"}, "IamInstanceProfile": {"Ref": "PlainProfile"},`, "every Kind that requires PlainProfile"},
-		{"conditional GetAtt prerequisite", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::GetAtt":["PlainProfile","Arn"]}},`, "every Kind that requires PlainProfile"},
-		{"conditional Sub prerequisite", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::Sub":"${PlainProfile.Arn}"}},`, "every Kind that requires PlainProfile"},
-		{"conditional Sub variable prerequisite", `"LaunchTemplateData": {`, `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::Sub":["${Profile}",{"Profile":{"Ref":"PlainProfile"}}]}},`, "every Kind that requires PlainProfile"},
-		{"VM and data disk wiring", `"VolumeId": {"Ref": "Data"}`, `"VolumeId": {"Ref": "SomeOtherVolume"}`, "VolumeAttachment must attach"},
+		{name: "inline ingress", before: `"SecurityGroupIngress": []`, after: `"SecurityGroupIngress": [{"IpProtocol":"-1","CidrIp":"0.0.0.0/0"}]`, wantMessage: "declares ingress"},
+		{name: "separate ingress", before: `"Network": {"Type": "AWS::EC2::VPC"},`, after: `"Network": {"Type": "AWS::EC2::VPC"}, "Ingress":{"Type":"AWS::EC2::SecurityGroupIngress"},`, wantMessage: "declares an ingress rule"},
+		{name: "NAT gateway", before: `"Network": {"Type": "AWS::EC2::VPC"},`, after: `"Network": {"Type": "AWS::EC2::VPC"}, "Nat":{"Type":"AWS::EC2::NatGateway"},`, wantMessage: "declares a NAT gateway"},
+		{name: "separate network interface", before: `"Network": {"Type": "AWS::EC2::VPC"},`, after: `"Network": {"Type": "AWS::EC2::VPC"}, "ExtraInterface":{"Type":"AWS::EC2::NetworkInterface","Properties":{"GroupSet":["sg-synthetic"]}},`, wantMessage: "bind network interfaces directly"},
+		{name: "separate network interface attachment", before: `"Network": {"Type": "AWS::EC2::VPC"},`, after: `"Network": {"Type": "AWS::EC2::VPC"}, "ExtraInterface":{"Type":"AWS::EC2::NetworkInterfaceAttachment","Properties":{"NetworkInterfaceId":"eni-synthetic","InstanceId":{"Ref":"Vm"}}},`, wantMessage: "bind network interfaces directly"},
+		{name: "external security group", before: `"SecurityGroupIds": [{"Ref": "EgressOnly"}]`, after: `"SecurityGroupIds": ["sg-synthetic"]`, wantMessage: "egress-only group"},
+		{name: "external launch binding", before: `"LaunchTemplateId": {"Ref": "Launch"}`, after: `"LaunchTemplateId": "lt-synthetic"`, wantMessage: "stack's launch template and its latest version"},
+		{name: "unbound launch version", before: `"Fn::GetAtt": ["Launch", "LatestVersionNumber"]`, after: `"Fn::GetAtt": ["Launch", "DefaultVersionNumber"]`, wantMessage: "stack's launch template and its latest version"},
+		{name: "launch template network override", before: `"LaunchTemplateData": {`, after: `"LaunchTemplateData": {"SecurityGroupIds": ["sg-synthetic"],`, wantMessage: "leave the checked network binding"},
+		{name: "external route", before: `"GatewayId": {"Ref": "Gateway"}`, after: `"GatewayId": {"Ref": "OtherGateway"}`, wantMessage: "Route.GatewayId"},
+		{name: "IMDSv1 allowed", before: `"HttpTokens": "required"`, after: `"HttpTokens": "optional"`, wantMessage: "require IMDSv2"},
+		{name: "VM metadata disabled", before: `"HttpTokens": "required"`, after: `"HttpTokens": "required", "HttpEndpoint": "disabled"`, wantMessage: "require IMDSv2"},
+		{name: "conflicting token settings", before: `"HttpTokens": "required"`, after: `"HttpTokens": "optional", "HttpTokens": "required"`, wantMessage: "duplicate CloudFormation field"},
+		{name: "SEV-SNP disabled on enclaves", before: `{"Ref": "AWS::NoValue"}, "enabled"`, after: `{"Ref": "AWS::NoValue"}, "disabled"`, wantMessage: "enclaves must enable SEV-SNP"},
+		{name: "SEV-SNP enabled on a plain indexer", before: `{"Ref": "AWS::NoValue"}, "enabled"`, after: `"enabled", "enabled"`, wantMessage: "ordinary EC2 CPU options"},
+		{name: "unsupported direct CPU option", before: `"MetadataOptions": {"HttpTokens": "required"},`, after: `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"AmdSevSnp":"enabled"},`, wantMessage: "instance CPU override must use supported properties"},
+		{name: "missing direct CPU core count", before: `"MetadataOptions": {"HttpTokens": "required"},`, after: `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"ThreadsPerCore": 1},`, wantMessage: "requires CoreCount and ThreadsPerCore together"},
+		{name: "missing direct CPU thread count", before: `"MetadataOptions": {"HttpTokens": "required"},`, after: `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1},`, wantMessage: "requires CoreCount and ThreadsPerCore together"},
+		{name: "conditional omission of direct CPU thread count", before: `"MetadataOptions": {"HttpTokens": "required"},`, after: `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, 1]}},`, wantMessage: "requires CoreCount and ThreadsPerCore together"},
+		{name: "direct CPU override for enclaves", before: `"MetadataOptions": {"HttpTokens": "required"},`, after: `"MetadataOptions": {"HttpTokens": "required"}, "CpuOptions": {"CoreCount": 1, "ThreadsPerCore": 1},`, wantMessage: "must preserve the launch template settings"},
+		{name: "wrong plain user data", before: `["Plain", {"Ref": "Invite"}, "fixture enclave data"]`, after: `["Plain", {"Ref": "Nonce"}, "fixture enclave data"]`, wantMessage: "raw invite"},
+		{name: "conditional instance", before: `"Vm": {"Type": "AWS::EC2::Instance",`, after: `"Vm": {"Type": "AWS::EC2::Instance", "Condition": "Plain",`, wantMessage: "AWS::EC2::Instance must exist for every Kind"},
+		{name: "conditional launch template", before: `"Launch": {"Type": "AWS::EC2::LaunchTemplate",`, after: `"Launch": {"Type": "AWS::EC2::LaunchTemplate", "Condition": "Plain",`, wantMessage: "AWS::EC2::LaunchTemplate must exist for every Kind"},
+		{name: "conditional data attachment", before: `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment",`, after: `"DataAttachment": {"Type": "AWS::EC2::VolumeAttachment", "Condition": "Plain",`, wantMessage: "AWS::EC2::VolumeAttachment must exist for every Kind"},
+		{name: "transitive conditional prerequisite", before: `"Vm": {"Type": "AWS::EC2::Instance",`, after: `"Vm": {"Type": "AWS::EC2::Instance", "DependsOn": "NeedsPlainProfile",`, wantMessage: "every Kind that requires PlainProfile"},
+		{name: "conditional Ref prerequisite", before: `"MetadataOptions": {"HttpTokens": "required"},`, after: `"MetadataOptions": {"HttpTokens": "required"}, "IamInstanceProfile": {"Ref": "PlainProfile"},`, wantMessage: "every Kind that requires PlainProfile"},
+		{name: "conditional GetAtt prerequisite", before: `"LaunchTemplateData": {`, after: `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::GetAtt":["PlainProfile","Arn"]}},`, wantMessage: "every Kind that requires PlainProfile"},
+		{name: "conditional Sub prerequisite", before: `"LaunchTemplateData": {`, after: `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::Sub":"${PlainProfile.Arn}"}},`, wantMessage: "every Kind that requires PlainProfile"},
+		{name: "conditional Sub variable prerequisite", before: `"LaunchTemplateData": {`, after: `"LaunchTemplateData": {"IamInstanceProfile": {"Arn":{"Fn::Sub":["${Profile}",{"Profile":{"Ref":"PlainProfile"}}]}},`, wantMessage: "every Kind that requires PlainProfile"},
+		{name: "VM and data disk wiring", before: `"VolumeId": {"Ref": "Data"}`, after: `"VolumeId": {"Ref": "SomeOtherVolume"}`, wantMessage: "VolumeAttachment must attach"},
 	} {
 		encoded := strings.Replace(cloudAwsTemplateTestFixture, test.before, test.after, 1)
 		if encoded == cloudAwsTemplateTestFixture {
@@ -648,5 +648,361 @@ func TestCloudAwsTemplateStructuralContractFixtures(t *testing.T) {
 		if err := checkCloudAwsTemplateTestDocument([]byte(encoded)); err == nil || !strings.Contains(err.Error(), test.wantMessage) {
 			t.Fatalf("%s: expected %q, got %v", test.name, test.wantMessage, err)
 		}
+	}
+}
+
+// The embedded template, decoded, after checking it is the file the release pipeline publishes.
+func cloudAwsTestTemplate(t *testing.T) map[string]any {
+	t.Helper()
+	onDisk, err := os.ReadFile("cloud_aws_stack.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(onDisk, cloudAwsStackTemplate) {
+		t.Fatal("the embedded template is not cloud_aws_stack.json")
+	}
+	template := map[string]any{}
+	if err := json.Unmarshal(cloudAwsStackTemplate, &template); err != nil {
+		t.Fatal(err)
+	}
+	return template
+}
+
+// value with each Fn::If taken by conditions and each AWS::NoValue dropped, as CloudFormation resolves them. A
+// condition the caller did not name fails the test.
+func cloudAwsTestResolve(t *testing.T, value any, conditions map[string]bool) any {
+	t.Helper()
+	switch typed := value.(type) {
+	case map[string]any:
+		if branches, found := typed["Fn::If"].([]any); found && len(typed) == 1 && len(branches) == 3 {
+			name, _ := branches[0].(string)
+			taken, known := conditions[name]
+			if !known {
+				t.Fatalf("condition %q is not resolved by this test", name)
+			}
+			if taken {
+				return cloudAwsTestResolve(t, branches[1], conditions)
+			}
+			return cloudAwsTestResolve(t, branches[2], conditions)
+		}
+		resolved := map[string]any{}
+		for key, child := range typed {
+			if child := cloudAwsTestResolve(t, child, conditions); !cloudAwsTemplateTestRef(child, "AWS::NoValue") {
+				resolved[key] = child
+			}
+		}
+		return resolved
+	case []any:
+		resolved := []any{}
+		for _, child := range typed {
+			if child := cloudAwsTestResolve(t, child, conditions); !cloudAwsTemplateTestRef(child, "AWS::NoValue") {
+				resolved = append(resolved, child)
+			}
+		}
+		return resolved
+	}
+	return value
+}
+
+// The stack id as the template computes it from the stack's name, ur-<id>: what follows ur-, which no id's hex holds.
+var cloudAwsTestStackIdExpression = map[string]any{"Fn::Select": []any{float64(1),
+	map[string]any{"Fn::Split": []any{"ur-", map[string]any{"Ref": "AWS::StackName"}}}}}
+
+// A resource's properties, resolved under conditions.
+func cloudAwsTestProperties(t *testing.T, template map[string]any, name string, conditions map[string]bool) map[string]any {
+	t.Helper()
+	resource, found := template["Resources"].(map[string]any)[name].(map[string]any)
+	if !found {
+		t.Fatalf("the template has no %s", name)
+	}
+	properties, _ := cloudAwsTestResolve(t, resource["Properties"], conditions).(map[string]any)
+	return properties
+}
+
+func TestCloudAwsTemplateNoIngress(t *testing.T) {
+	template := cloudAwsTestTemplate(t)
+	if err := checkCloudAwsTemplateTestDocument(cloudAwsStackTemplate); err != nil {
+		t.Fatalf("the release template fails the structural contract: %v", err)
+	}
+	allowed := []string{"AWS::EC2::VPC", "AWS::EC2::Subnet", "AWS::EC2::InternetGateway", "AWS::EC2::VPCGatewayAttachment",
+		"AWS::EC2::RouteTable", "AWS::EC2::Route", "AWS::EC2::SubnetRouteTableAssociation", "AWS::EC2::SecurityGroup",
+		"AWS::EC2::LaunchTemplate", "AWS::EC2::Instance", "AWS::EC2::Volume", "AWS::EC2::VolumeAttachment",
+		"AWS::IAM::Role", "AWS::RolesAnywhere::TrustAnchor", "AWS::RolesAnywhere::Profile"}
+	for name, resource := range template["Resources"].(map[string]any) {
+		if kind := resource.(map[string]any)["Type"].(string); !slices.Contains(allowed, kind) {
+			t.Errorf("%s is a %s, which the stack does not make", name, kind)
+		}
+	}
+	for _, kind := range []string{"indexer", "indexer_enclave", "agents_enclave"} {
+		conditions := map[string]bool{"Plain": kind == "indexer", "Attributes": true, "AnchorsByTag": true}
+		group := cloudAwsTestProperties(t, template, "EgressOnly", conditions)
+		if ingress := group["SecurityGroupIngress"].([]any); len(ingress) != 0 {
+			t.Errorf("%s: the security group admits %v", kind, ingress)
+		}
+		egress := group["SecurityGroupEgress"].([]any)
+		if len(egress) != 1 || egress[0].(map[string]any)["IpProtocol"] != "-1" {
+			t.Errorf("%s: egress %v", kind, egress)
+		}
+		// no instance profile, so no AWS credential reaches the VM (FI-35)
+		for _, name := range []string{"Vm", "Launch"} {
+			if strings.Contains(fmt.Sprint(cloudAwsTestProperties(t, template, name, conditions)), "IamInstanceProfile") {
+				t.Errorf("%s: %s gives the VM an instance profile", kind, name)
+			}
+		}
+	}
+	// the data disk outlives the VM and the stack (EPC-10)
+	data := template["Resources"].(map[string]any)["Data"].(map[string]any)
+	if data["DeletionPolicy"] != "Retain" || data["UpdateReplacePolicy"] != "Retain" {
+		t.Errorf("the data disk's policies %v and %v", data["DeletionPolicy"], data["UpdateReplacePolicy"])
+	}
+}
+
+// One statement of the role's policy as the test compares it: its actions, resource and condition.
+type cloudAwsTestStatement struct {
+	actions   []string
+	resource  any
+	condition any
+}
+
+func TestCloudAwsTemplateScopeMatchesDesign(t *testing.T) {
+	template := cloudAwsTestTemplate(t)
+	instances := map[string]any{"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"}
+	volumes := map[string]any{"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"}
+	anchors := map[string]any{"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:trust-anchor/*"}
+	tagged := map[string]any{"StringEquals": map[string]any{"aws:ResourceTag/ur:stack": cloudAwsTestStackIdExpression}}
+	types := []any{"m6a.large", "m6a.xlarge", "m6a.2xlarge"}
+	for _, attributes := range []bool{true, false} {
+		for _, anchorsByTag := range []bool{true, false} {
+			conditions := map[string]bool{"Plain": true, "Attributes": attributes, "AnchorsByTag": anchorsByTag}
+			role := cloudAwsTestProperties(t, template, "Role", conditions)
+
+			// §11.3: the role trusts rolesanywhere.amazonaws.com on aws:SourceAccount and the issuer's OU
+			trust := role["AssumeRolePolicyDocument"].(map[string]any)["Statement"].([]any)
+			wantTrust := map[string]any{
+				"Effect":    "Allow",
+				"Principal": map[string]any{"Service": "rolesanywhere.amazonaws.com"},
+				"Action":    []any{"sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"},
+				"Condition": map[string]any{"StringEquals": map[string]any{
+					"aws:SourceAccount":              map[string]any{"Ref": "AWS::AccountId"},
+					"aws:PrincipalTag/x509Issuer/OU": cloudAwsTestStackIdExpression,
+				}},
+			}
+			if len(trust) != 1 || !reflect.DeepEqual(trust[0], wantTrust) {
+				t.Errorf("the role's trust: %v", trust)
+			}
+
+			policies := role["Policies"].([]any)
+			if len(policies) != 1 || role["ManagedPolicyArns"] != nil || role["PermissionsBoundary"] != nil {
+				t.Fatalf("the role has more than its one inline policy")
+			}
+			got := []cloudAwsTestStatement{}
+			for _, statement := range policies[0].(map[string]any)["PolicyDocument"].(map[string]any)["Statement"].([]any) {
+				statement := statement.(map[string]any)
+				if statement["Effect"] != "Allow" || statement["NotAction"] != nil || statement["NotResource"] != nil {
+					t.Fatalf("an unexpected statement form: %v", statement)
+				}
+				actions := []string{}
+				for _, action := range statement["Action"].([]any) {
+					actions = append(actions, action.(string))
+				}
+				got = append(got, cloudAwsTestStatement{actions: actions, resource: statement["Resource"],
+					condition: statement["Condition"]})
+			}
+
+			// §11.3's scope, exactly, with QD-1542's user data for a restart's invite
+			want := []cloudAwsTestStatement{{
+				actions:  []string{"ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances", "ec2:GetConsoleOutput"},
+				resource: instances, condition: tagged,
+			}}
+			if attributes {
+				want = append(want, cloudAwsTestStatement{
+					actions: []string{"ec2:ModifyInstanceAttribute"}, resource: instances,
+					condition: map[string]any{"StringEquals": map[string]any{
+						"aws:ResourceTag/ur:stack":   cloudAwsTestStackIdExpression,
+						"ec2:Attribute/InstanceType": types,
+					}},
+				}, cloudAwsTestStatement{
+					actions: []string{"ec2:ModifyInstanceAttribute"}, resource: instances,
+					condition: map[string]any{
+						"StringEquals": map[string]any{"aws:ResourceTag/ur:stack": cloudAwsTestStackIdExpression},
+						"Null":         map[string]any{"ec2:Attribute/UserData": "false"},
+					},
+				})
+			}
+			want = append(want,
+				cloudAwsTestStatement{actions: []string{"ec2:ModifyVolume", "ec2:DeleteVolume"}, resource: volumes,
+					condition: tagged},
+				cloudAwsTestStatement{actions: []string{"ec2:Describe*"}, resource: "*"},
+				cloudAwsTestStatement{actions: []string{"cloudformation:DescribeStacks"}, resource: map[string]any{
+					"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"}},
+			)
+			anchorActions := []string{"rolesanywhere:GetTrustAnchor", "rolesanywhere:UpdateTrustAnchor",
+				"rolesanywhere:DisableTrustAnchor", "rolesanywhere:DeleteTrustAnchor"}
+			if anchorsByTag {
+				want = append(want, cloudAwsTestStatement{
+					actions: []string{"rolesanywhere:CreateTrustAnchor"}, resource: anchors,
+					condition: map[string]any{
+						"StringEquals":              map[string]any{"aws:RequestTag/ur:stack": cloudAwsTestStackIdExpression},
+						"ForAllValues:StringEquals": map[string]any{"aws:TagKeys": []any{"ur:stack"}},
+					},
+				}, cloudAwsTestStatement{actions: anchorActions, resource: anchors, condition: tagged})
+			} else {
+				// the fallback: every trust anchor in the account's region, which the wizard says
+				want = append(want,
+					cloudAwsTestStatement{actions: []string{"rolesanywhere:CreateTrustAnchor"}, resource: anchors},
+					cloudAwsTestStatement{actions: anchorActions, resource: anchors})
+			}
+			want = append(want, cloudAwsTestStatement{actions: []string{"rolesanywhere:ListTrustAnchors"}, resource: "*"})
+			if len(got) != len(want) {
+				t.Fatalf("attributes %v, anchors by tag %v: %d statements, want %d", attributes, anchorsByTag, len(got),
+					len(want))
+			}
+			for i := range want {
+				if !reflect.DeepEqual(got[i], want[i]) {
+					t.Errorf("attributes %v, anchors by tag %v, statement %d:\n got %+v\nwant %+v", attributes,
+						anchorsByTag, i, got[i], want[i])
+				}
+			}
+		}
+	}
+
+	// the device's identity: its CA as the anchor's one certificate, a 900 s profile for the role alone
+	conditions := map[string]bool{"Plain": true, "Attributes": true, "AnchorsByTag": true}
+	anchor := cloudAwsTestProperties(t, template, "Anchor", conditions)
+	wantSource := map[string]any{"SourceType": "CERTIFICATE_BUNDLE", "SourceData": map[string]any{
+		"X509CertificateData": map[string]any{"Fn::Join": []any{"", []any{"-----BEGIN CERTIFICATE-----\n",
+			map[string]any{"Ref": "DeviceCa"}, "\n-----END CERTIFICATE-----\n"}}}}}
+	if !reflect.DeepEqual(anchor["Source"], wantSource) || anchor["Enabled"] != true {
+		t.Errorf("the trust anchor: %v", anchor)
+	}
+	profile := cloudAwsTestProperties(t, template, "Profile", conditions)
+	if profile["DurationSeconds"] != DefaultCloudAwsSettings().SessionDuration.Seconds() ||
+		!reflect.DeepEqual(profile["RoleArns"], []any{map[string]any{"Fn::GetAtt": []any{"Role", "Arn"}}}) ||
+		profile["ManagedPolicyArns"] != nil || profile["SessionPolicy"] != nil {
+		t.Errorf("the profile: %v", profile)
+	}
+	for _, name := range []string{"Role", "Anchor", "Profile", "Vm", "Data", "Network"} {
+		tags := cloudAwsTestProperties(t, template, name, conditions)["Tags"].([]any)
+		if !slices.ContainsFunc(tags, func(tag any) bool {
+			return reflect.DeepEqual(tag, map[string]any{"Key": cloudAwsStackTag, "Value": cloudAwsTestStackIdExpression})
+		}) {
+			t.Errorf("%s carries no ur:stack tag", name)
+		}
+	}
+}
+
+func TestCloudAwsTemplateImdsV2AndSevSnp(t *testing.T) {
+	template := cloudAwsTestTemplate(t)
+	settings := DefaultCloudAwsSettings()
+	for _, kind := range []string{"indexer", "indexer_enclave", "agents_enclave"} {
+		conditions := map[string]bool{"Plain": kind == "indexer", "Attributes": true, "AnchorsByTag": true}
+		launch := cloudAwsTestProperties(t, template, "Launch", conditions)["LaunchTemplateData"].(map[string]any)
+		wantMetadata := map[string]any{"HttpTokens": "required", "HttpEndpoint": "enabled",
+			"HttpPutResponseHopLimit": float64(1), "InstanceMetadataTags": "disabled"}
+		if !reflect.DeepEqual(launch["MetadataOptions"], wantMetadata) {
+			t.Errorf("%s: metadata %v", kind, launch["MetadataOptions"])
+		}
+		cpu, _ := launch["CpuOptions"].(map[string]any)
+		if kind == "indexer" && len(cpu) != 0 || kind != "indexer" && !reflect.DeepEqual(cpu, map[string]any{"AmdSevSnp": "enabled"}) {
+			t.Errorf("%s: cpu options %v", kind, cpu)
+		}
+		userData := launch["UserData"].(map[string]any)["Fn::Base64"]
+		wantUserData := any(map[string]any{"Ref": "Invite"})
+		if kind != "indexer" {
+			wantUserData = map[string]any{"Fn::Join": []any{"", []any{"ur-bootstrap=", map[string]any{"Ref": "Bootstrap"},
+				"\nur-nonce=", map[string]any{"Ref": "Nonce"}, "\nur-invite=", map[string]any{"Ref": "Invite"}, "\n"}}}
+		}
+		if !reflect.DeepEqual(userData, wantUserData) {
+			t.Errorf("%s: user data %v", kind, userData)
+		}
+		if vm := cloudAwsTestProperties(t, template, "Vm", conditions); vm["UserData"] != nil || vm["CpuOptions"] != nil {
+			t.Errorf("%s: the instance overrides its launch template", kind)
+		}
+	}
+
+	// the machine types the template allows are the settings' shapes', and the invite never echoes
+	parameters := template["Parameters"].(map[string]any)
+	allowed := []string{}
+	for _, value := range parameters["InstanceType"].(map[string]any)["AllowedValues"].([]any) {
+		allowed = append(allowed, value.(string))
+	}
+	shapes := []string{}
+	for _, instanceType := range settings.ShapeInstanceTypes {
+		shapes = append(shapes, instanceType)
+	}
+	slices.Sort(allowed)
+	slices.Sort(shapes)
+	if !slices.Equal(allowed, shapes) {
+		t.Errorf("the template allows %q, the settings offer %q", allowed, shapes)
+	}
+	if parameters["Invite"].(map[string]any)["NoEcho"] != true {
+		t.Error("the console would show the invite")
+	}
+	if parameters["DataDiskGiB"].(map[string]any)["MaxValue"] != float64(settings.DataDiskMaxGiB) {
+		t.Error("the template's largest disk is not the settings'")
+	}
+}
+
+// The source names no image: every image comes from the Images mapping, which the release fills per region.
+func TestCloudAwsTemplateImagesFromTheRelease(t *testing.T) {
+	template := cloudAwsTestTemplate(t)
+	if bytes.Contains(cloudAwsStackTemplate, []byte("ami-")) {
+		t.Error("the source template names an image")
+	}
+	for region := range template["Mappings"].(map[string]any)["Images"].(map[string]any) {
+		if cloudAwsRegionPattern.MatchString(region) {
+			t.Errorf("the source template maps an image in %s", region)
+		}
+	}
+	for _, plain := range []bool{true, false} {
+		conditions := map[string]bool{"Plain": plain, "Attributes": true, "AnchorsByTag": true}
+		launch := cloudAwsTestProperties(t, template, "Launch", conditions)["LaunchTemplateData"].(map[string]any)
+		image := "enclave"
+		if plain {
+			image = "indexer"
+		}
+		want := map[string]any{"Fn::FindInMap": []any{"Images", map[string]any{"Ref": "AWS::Region"}, image}}
+		if !reflect.DeepEqual(launch["ImageId"], want) {
+			t.Errorf("plain %v: image %v", plain, launch["ImageId"])
+		}
+	}
+	names, err := cloudAwsTemplateParameterNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if strings.Contains(strings.ToLower(name), "image") || strings.Contains(strings.ToLower(name), "ami") {
+			t.Errorf("a link could choose the image through %s", name)
+		}
+	}
+}
+
+func TestCloudAwsReturnUrlMatchesTemplate(t *testing.T) {
+	template := cloudAwsTestTemplate(t)
+	settings := DefaultCloudAwsSettings()
+	output := template["Outputs"].(map[string]any)["ReturnToApp"].(map[string]any)["Value"].(map[string]any)["Fn::Sub"].(string)
+	if !strings.HasPrefix(output, settings.ReturnUrl+"#") {
+		t.Fatalf("the template returns to %q", output)
+	}
+	// rendered as CloudFormation would for a synthetic stack, the output is a link the device takes
+	stackName := cloudAwsStackName(NewId())
+	rendered := strings.NewReplacer(
+		"${AWS::AccountId}", "123456789012",
+		"${AWS::Region}", "eu-west-1",
+		"${AWS::StackName}", stackName,
+		"${Anchor.TrustAnchorArn}", "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/0f0e0d0c-0b0a-4909-8807-060504030201",
+		"${Profile.ProfileArn}", "arn:aws:rolesanywhere:eu-west-1:123456789012:profile/01020304-0506-4708-8900-0a0b0c0d0e0f",
+		"${Role.Arn}", "arn:aws:iam::123456789012:role/"+stackName+"-devices",
+	).Replace(output)
+	returned, err := cloudAwsParseReturnLink(settings, rendered, stackName)
+	if err != nil {
+		t.Fatalf("the template's own output is refused: %v (%s)", err, rendered)
+	}
+	if returned.region != "eu-west-1" || returned.account != "123456789012" {
+		t.Errorf("returned %+v", returned)
+	}
+	role := cloudAwsTestProperties(t, template, "Role", map[string]bool{"Plain": true, "Attributes": true, "AnchorsByTag": true})
+	if !reflect.DeepEqual(role["RoleName"], map[string]any{"Fn::Sub": "${AWS::StackName}-devices"}) {
+		t.Errorf("the role's name %v is not the one the return link checks", role["RoleName"])
 	}
 }
