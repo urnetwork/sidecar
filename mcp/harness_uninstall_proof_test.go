@@ -467,8 +467,8 @@ func TestCodexWholeUninstallInferredPeerSkill(t *testing.T) {
 		source := filepath.Join(install.Home, ".agents", "skills")
 		skill := filepath.Join(source, "sidecar", "SKILL.md")
 		peerHome := t.TempDir()
-		peer := testInstallHarness(t, testHarnessArgs(cursorHookHarness, peerHome, install.StateDirectory))
-		target := filepath.Join(peerHome, ".cursor", "skills")
+		peer := testInstallHarness(t, testHarnessArgs(claudeHookHarness, peerHome, install.StateDirectory))
+		target := filepath.Join(peerHome, ".claude", "skills")
 		// The current installer refuses links. Simulate a later directory or file alias after a normal install.
 		if err := os.Remove(filepath.Join(target, "sidecar", "SKILL.md")); err != nil {
 			t.Fatal(err)

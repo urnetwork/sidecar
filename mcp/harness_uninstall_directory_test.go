@@ -229,14 +229,14 @@ func TestCodexOrdinarySkillDirectoryAuthority(t *testing.T) {
 func TestCodexOrdinaryAlreadyUnlinkedSharedDirectory(t *testing.T) {
 	install, remove, git := testCodexRelease(t)
 	testInstallHarness(t, install)
-	peer := testHarnessArgs(cursorHookHarness, install.Home, install.StateDirectory)
+	peer := testHarnessArgs(claudeHookHarness, install.Home, install.StateDirectory)
 	peer.SetSkills(nil)
 	testInstallHarness(t, peer)
 	dir := filepath.Dir(git)
 	if err := os.Remove(git); err != nil {
 		t.Fatal(err)
 	}
-	alias := filepath.Join(install.Home, ".cursor", harnessSkillsDirectoryName, filepath.Base(dir))
+	alias := filepath.Join(install.Home, ".claude", harnessSkillsDirectoryName, filepath.Base(dir))
 	if err := os.Rename(alias, alias+".original"); err != nil {
 		t.Fatal(err)
 	}

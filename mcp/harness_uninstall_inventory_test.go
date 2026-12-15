@@ -148,11 +148,11 @@ func TestUninstallReleaseKeepsSharedGit(t *testing.T) {
 	install, remove, path := testCodexRelease(t)
 	testInstallHarness(t, install)
 	preview := testCodexUninstallPlan(t, remove)
-	peer := testHarnessArgs(cursorHookHarness, install.Home, install.StateDirectory)
+	peer := testHarnessArgs(claudeHookHarness, install.Home, install.StateDirectory)
 	peer.SetSkills(nil)
 	other := testInstallHarness(t, peer)
-	// The earlier Cursor adapter has its own skills directory. Simulate a later shared file.
-	shared := filepath.Join(install.Home, ".cursor", harnessSkillsDirectoryName, sidecar.SkillGitName, harnessSkillFileName)
+	// Claude Code's adapter has its own skills directory. Simulate a later shared file.
+	shared := filepath.Join(install.Home, ".claude", harnessSkillsDirectoryName, sidecar.SkillGitName, harnessSkillFileName)
 	if err := os.Remove(shared); err != nil {
 		t.Fatal(err)
 	}
