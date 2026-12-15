@@ -50,6 +50,10 @@ func testInferChutesAEAD(t *testing.T, secret []byte, ciphertext []byte, info st
 	return aead
 }
 
+// Chutes' reader's container depth, the root included: the default the settings carry.
+const testInferChutesJsonDepth = 1024
+
+// A deterministic ML-KEM-768 key from a repeated seed byte.
 func testInferChutesKey(t *testing.T, seed byte) *mlkem.DecapsulationKey768 {
 	t.Helper()
 	key, err := mlkem.NewDecapsulationKey768(bytes.Repeat([]byte{seed}, 64))
@@ -59,6 +63,7 @@ func testInferChutesKey(t *testing.T, seed byte) *mlkem.DecapsulationKey768 {
 	return key
 }
 
+// body as one gzip member holding one stored DEFLATE block.
 func testInferChutesGzip(t *testing.T, body []byte) []byte {
 	t.Helper()
 	if len(body) > 65535 {
@@ -73,6 +78,7 @@ func testInferChutesGzip(t *testing.T, body []byte) []byte {
 	return binary.LittleEndian.AppendUint32(compressed, uint32(len(body)))
 }
 
+// A buffered response frame sealing compressed to publicKey under info, from fixed coins and a fixed AEAD nonce.
 func testInferChutesResponse(t *testing.T, publicKey *mlkem.EncapsulationKey768, compressed []byte, info string) []byte {
 	t.Helper()
 	secret, ciphertext, err := mlkemtest.Encapsulate768(publicKey, bytes.Repeat([]byte{0x3c}, 32))
@@ -86,7 +92,7 @@ func testInferChutesResponse(t *testing.T, publicKey *mlkem.EncapsulationKey768,
 }
 
 func TestInferChutesRequestFraming(t *testing.T) {
-	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth}
 	instance := testInferChutesKey(t, 0x21)
 	request := []byte("\n { " + `"messages":[{"role":"user","content":"hello"}],"seed":9007199254740993,"stream":false` + " }\n")
 	frame, opener, err := inferSealChutesRequest(instance.EncapsulationKey().Bytes(), request, limits)
@@ -163,7 +169,7 @@ func TestInferChutesRequestFraming(t *testing.T) {
 }
 
 func TestInferChutesRejectsAmbiguousRequests(t *testing.T) {
-	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth}
 	instance := testInferChutesKey(t, 0x21).EncapsulationKey().Bytes()
 	for _, body := range []string{
 		"", `null`, `[]`, `{"stream":false} {}`, `{"stream":false,"stream":true}`,
@@ -181,10 +187,10 @@ func TestInferChutesRejectsAmbiguousRequests(t *testing.T) {
 		t.Fatal("sealed request to a noncanonical ML-KEM key")
 	}
 	for _, small := range []inferChutesEnvelopeLimits{
-		{PlaintextMaxByteCount: 1, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192},
-		{PlaintextMaxByteCount: 64, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192},
-		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 19, WireMaxByteCount: 8192},
-		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 1116 + 19},
+		{PlaintextMaxByteCount: 1, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth},
+		{PlaintextMaxByteCount: 64, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth},
+		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 19, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth},
+		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 1116 + 19, JsonDepthMaxCount: testInferChutesJsonDepth},
 	} {
 		if _, _, err := inferSealChutesRequest(instance, []byte(`{}`), small); !errors.Is(err, errInferChutesEnvelopeSize) {
 			t.Fatalf("request limit %+v yielded %v", small, err)
@@ -193,7 +199,7 @@ func TestInferChutesRejectsAmbiguousRequests(t *testing.T) {
 }
 
 func TestInferChutesBufferedRequestMode(t *testing.T) {
-	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth}
 	instance := testInferChutesKey(t, 0x21).EncapsulationKey().Bytes()
 	for _, body := range []string{`{}`, `{"stream":false}`, `{"metadata":{"stream":true}}`} {
 		frame, opener, err := inferSealChutesRequest(instance, []byte(body), limits)
@@ -220,21 +226,21 @@ func TestInferChutesJSONWireLimits(t *testing.T) {
 	for _, body := range []string{
 		`{"value":"\uD83D\ude00"}`, `{"\ud83d\ude00":"\ufffd"}`, `{"value":"\\ud800"}`, nested(1024),
 	} {
-		if err := inferChutesCheckJSONObject([]byte(body), true); err != nil {
+		if err := inferChutesCheckJSONObject([]byte(body), true, testInferChutesJsonDepth); err != nil {
 			t.Fatalf("valid Chutes JSON rejected: %v", err)
 		}
 	}
 	for _, body := range []string{
 		`{"value":"\ud800"}`, `{"value":"\udc00"}`, `{"value":"\ud800\ud800"}`, `{"\ud800":"value"}`, nested(1025),
 	} {
-		if err := inferChutesCheckJSONObject([]byte(body), true); err == nil {
+		if err := inferChutesCheckJSONObject([]byte(body), true, testInferChutesJsonDepth); err == nil {
 			t.Fatal("accepted JSON outside the Chutes reader's input limits")
 		}
 	}
 }
 
 func TestInferChutesBufferedResponseChecks(t *testing.T) {
-	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth}
 	key := testInferChutesKey(t, 0x51)
 	publicKey := key.EncapsulationKey()
 	plain := []byte(`{"usage":{"prompt_tokens":4,"completion_tokens":1}}`)
@@ -265,20 +271,18 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 		{"concatenated gzip", testInferChutesResponse(t, publicKey, withSecondMember, "e2e-resp-v1")},
 		{"duplicate usage", testInferChutesResponse(t, publicKey, testInferChutesGzip(t, []byte(`{"usage":{},"usage":{}}`)), "e2e-resp-v1")},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			opener := newInferChutesResponseKey(key)
-			if got, err := opener.openBuffered(bytes.NewReader(test.frame), limits); got != nil || err == nil {
-				t.Fatal("accepted an invalid response")
-			}
-			if got, err := opener.openBuffered(bytes.NewReader(sealed), limits); got != nil || err == nil {
-				t.Fatal("failed open left a reusable key")
-			}
-		})
+		opener := newInferChutesResponseKey(key)
+		if got, err := opener.openBuffered(bytes.NewReader(test.frame), limits); got != nil || err == nil {
+			t.Fatalf("%s: accepted an invalid response", test.name)
+		}
+		if got, err := opener.openBuffered(bytes.NewReader(sealed), limits); got != nil || err == nil {
+			t.Fatalf("%s: failed open left a reusable key", test.name)
+		}
 	}
 	for _, small := range []inferChutesEnvelopeLimits{
-		{PlaintextMaxByteCount: len(plain) - 1, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192},
-		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: len(compressed) - 1, WireMaxByteCount: 8192},
-		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: len(sealed) - 1},
+		{PlaintextMaxByteCount: len(plain) - 1, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth},
+		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: len(compressed) - 1, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth},
+		{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: len(sealed) - 1, JsonDepthMaxCount: testInferChutesJsonDepth},
 	} {
 		opener := newInferChutesResponseKey(key)
 		if got, err := opener.openBuffered(bytes.NewReader(sealed), small); got != nil || !errors.Is(err, errInferChutesEnvelopeSize) {
@@ -287,7 +291,7 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 	}
 
 	// Equality at each configured bound still permits a complete frame.
-	exact := inferChutesEnvelopeLimits{PlaintextMaxByteCount: len(plain), CompressedMaxByteCount: len(compressed), WireMaxByteCount: len(sealed)}
+	exact := inferChutesEnvelopeLimits{PlaintextMaxByteCount: len(plain), CompressedMaxByteCount: len(compressed), WireMaxByteCount: len(sealed), JsonDepthMaxCount: testInferChutesJsonDepth}
 	opener := newInferChutesResponseKey(key)
 	got, err := opener.openBuffered(bytes.NewReader(sealed), exact)
 	if err != nil || !bytes.Equal(got, plain) {
@@ -296,7 +300,7 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 }
 
 func TestInferChutesResponseReaderError(t *testing.T) {
-	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth}
 	key := testInferChutesKey(t, 0x51)
 	response := testInferChutesResponse(t, key.EncapsulationKey(), testInferChutesGzip(t, []byte(`{}`)), "e2e-resp-v1")
 	reader := io.MultiReader(bytes.NewReader(response[:1115]), iotest.ErrReader(errors.New("synthetic response reader diagnostic canary")))
@@ -310,7 +314,7 @@ func TestInferChutesResponseReaderError(t *testing.T) {
 }
 
 func TestInferChutesResponseKeyOneUse(t *testing.T) {
-	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192}
+	limits := inferChutesEnvelopeLimits{PlaintextMaxByteCount: 4096, CompressedMaxByteCount: 4096, WireMaxByteCount: 8192, JsonDepthMaxCount: testInferChutesJsonDepth}
 	key := testInferChutesKey(t, 0x51)
 	response := testInferChutesResponse(t, key.EncapsulationKey(), testInferChutesGzip(t, []byte(`{}`)), "e2e-resp-v1")
 	opener := newInferChutesResponseKey(key)

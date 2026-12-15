@@ -29,15 +29,14 @@ import (
 // The invocation nonce goes in the broker's HTTP header. This frame carries a
 // separate random AEAD nonce. The TEE path owns routing and root admission.
 // Streaming needs its own checks for authenticated completion and ordering
-// before it can serve a call.
+// before it can serve a call. These are identifiers and cryptographic sizes of
+// the format; its limits are InferChutesSettings' (QD-702).
 const (
 	inferChutesRequestInfo      = "e2e-req-v1"
 	inferChutesResponseInfo     = "e2e-resp-v1"
 	inferChutesResponseKeyField = "e2e_response_pk"
 	inferChutesFramePrefixSize  = mlkem.CiphertextSize768 + chacha20poly1305.NonceSize
 	inferChutesFrameOverhead    = inferChutesFramePrefixSize + chacha20poly1305.Overhead
-	// The orjson yyjson reader permits 1024 JSON containers, including the root.
-	inferChutesJSONDepthLimit = 1024
 )
 
 var (
@@ -47,16 +46,19 @@ var (
 
 // The path supplies independent limits for the JSON, its compressed form, and
 // the complete frame. The plaintext limit includes the inserted response key.
+// JsonDepthMaxCount bounds the JSON's containers, the root included.
 type inferChutesEnvelopeLimits struct {
 	PlaintextMaxByteCount  int
 	CompressedMaxByteCount int
 	WireMaxByteCount       int
+	JsonDepthMaxCount      int
 }
 
+// Whether every limit is positive and the wire limit leaves room past the frame's overhead.
 func (self inferChutesEnvelopeLimits) valid() bool {
 	return 0 < self.PlaintextMaxByteCount && int64(self.PlaintextMaxByteCount) < math.MaxInt64 &&
 		0 < self.CompressedMaxByteCount && inferChutesFrameOverhead < self.WireMaxByteCount &&
-		int64(self.WireMaxByteCount) < math.MaxInt64
+		int64(self.WireMaxByteCount) < math.MaxInt64 && 0 < self.JsonDepthMaxCount
 }
 
 // The device holds one response key per request. Only the peer that opens the
@@ -68,12 +70,14 @@ type inferChutesResponseKey struct {
 	slot *atomic.Pointer[mlkem.DecapsulationKey768]
 }
 
+// A handle that owns key until its first open or its discard.
 func newInferChutesResponseKey(key *mlkem.DecapsulationKey768) *inferChutesResponseKey {
 	slot := new(atomic.Pointer[mlkem.DecapsulationKey768])
 	slot.Store(key)
 	return &inferChutesResponseKey{slot: slot}
 }
 
+// Drops the private key unopened, for every copy of the handle.
 func (self *inferChutesResponseKey) discard() {
 	if self != nil && self.slot != nil {
 		self.slot.Store(nil)
@@ -87,7 +91,7 @@ func inferSealChutesRequest(instanceKey []byte, body []byte, limits inferChutesE
 	if !limits.valid() || limits.PlaintextMaxByteCount < len(body) {
 		return nil, nil, errInferChutesEnvelopeSize
 	}
-	if err := inferChutesCheckJSONObject(body, true); err != nil {
+	if err := inferChutesCheckJSONObject(body, true, limits.JsonDepthMaxCount); err != nil {
 		return nil, nil, fmt.Errorf("chutes E2E request: %w", err)
 	}
 	instance, err := mlkem.NewEncapsulationKey768(instanceKey)
@@ -210,13 +214,15 @@ func (self *inferChutesResponseKey) openBuffered(relayed io.Reader, limits infer
 		clear(body)
 		return nil, errors.New("trailing bytes after chutes E2E gzip member")
 	}
-	if err := inferChutesCheckJSONObject(body, false); err != nil {
+	if err := inferChutesCheckJSONObject(body, false, limits.JsonDepthMaxCount); err != nil {
 		clear(body)
 		return nil, fmt.Errorf("chutes E2E response: %w", err)
 	}
 	return body, nil
 }
 
+// The frame's ChaCha20-Poly1305 for one direction: HKDF-SHA256 of the KEM's shared secret, salted by the
+// ciphertext's first 16 bytes, under the direction's info label.
 func inferChutesFrameAEAD(secret []byte, kemCiphertext []byte, info string) (cipher.AEAD, error) {
 	key, err := hkdf.Key(sha256.New, secret, kemCiphertext[:16], info, chacha20poly1305.KeySize)
 	if err != nil {
@@ -232,6 +238,7 @@ type inferChutesCompressedBuffer struct {
 	maxByteCount int
 }
 
+// See io.Writer: refused once data would pass the buffer's limit.
 func (self *inferChutesCompressedBuffer) Write(data []byte) (int, error) {
 	if self.maxByteCount-self.Len() < len(data) {
 		return 0, errInferChutesEnvelopeSize
@@ -239,7 +246,10 @@ func (self *inferChutesCompressedBuffer) Write(data []byte) (int, error) {
 	return self.Buffer.Write(data)
 }
 
-func inferChutesCheckJSONObject(document []byte, bufferedRequest bool) error {
+// Holds document to one JSON object Chutes' reader takes the same way: valid UTF-8, paired surrogates, no
+// duplicate field, at most depthMaxCount containers deep, and for a buffered request no stream but false and no
+// response key of the caller's.
+func inferChutesCheckJSONObject(document []byte, bufferedRequest bool, depthMaxCount int) error {
 	if !utf8.Valid(document) || !json.Valid(document) {
 		return errors.New("invalid JSON")
 	}
@@ -252,7 +262,7 @@ func inferChutesCheckJSONObject(document []byte, bufferedRequest bool) error {
 	if err != nil || opening != json.Delim('{') {
 		return errors.New("expected a JSON object")
 	}
-	return inferChutesCheckJSONFields(decoder, '{', 1, bufferedRequest)
+	return inferChutesCheckJSONFields(decoder, '{', 1, depthMaxCount, bufferedRequest)
 }
 
 // JSON validity has already established that each backslash starts an escape
@@ -280,6 +290,7 @@ func inferChutesPairedJSONSurrogates(document []byte) bool {
 	}
 }
 
+// The UTF-16 unit of the backslash-u escape at position, 0 where none starts there.
 func inferChutesJSONEscapeUnit(position []byte) rune {
 	if len(position) < 6 || position[0] != '\\' || position[1] != 'u' {
 		return 0
@@ -293,8 +304,8 @@ func inferChutesJSONEscapeUnit(position []byte) rune {
 
 // json.Valid has already checked the complete document and its nesting limit.
 // Check field names before passing the original bytes to either JSON consumer.
-func inferChutesCheckJSONFields(decoder *json.Decoder, opening json.Delim, depth int, bufferedRequest bool) error {
-	if inferChutesJSONDepthLimit < depth {
+func inferChutesCheckJSONFields(decoder *json.Decoder, opening json.Delim, depth int, depthMaxCount int, bufferedRequest bool) error {
+	if depthMaxCount < depth {
 		return errors.New("JSON exceeds chutes E2E nesting limit")
 	}
 	var names map[string]struct{}
@@ -329,7 +340,7 @@ func inferChutesCheckJSONFields(decoder *json.Decoder, opening json.Delim, depth
 			return errors.New("buffered mode requires stream to be false")
 		}
 		if nested, ok := value.(json.Delim); ok {
-			if err := inferChutesCheckJSONFields(decoder, nested, depth+1, false); err != nil {
+			if err := inferChutesCheckJSONFields(decoder, nested, depth+1, depthMaxCount, false); err != nil {
 				return err
 			}
 		}
