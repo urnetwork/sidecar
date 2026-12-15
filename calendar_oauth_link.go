@@ -156,6 +156,14 @@ func (self *calendarClientConnections) Account(ctx context.Context, repoId Id) (
 	if err != nil {
 		return nil, "", calendarRefusal(CalendarCodeUnreachable, err)
 	}
+	// the member's own secret repo, on a consented device, as a token's read holds it (ConnectionClient.Token)
+	_, memberId, err := store.member(false)
+	if err != nil {
+		return nil, "", calendarRefusal(CalendarCodeLinkRejected, err)
+	}
+	if err := store.ownRepo(repoId, memberId); err != nil {
+		return nil, "", calendarRefusal(CalendarCodeLinkRejected, err)
+	}
 	entry, err := store.Read(ctx, repoId)
 	if err != nil {
 		return nil, "", calendarOauthRefusal(err)

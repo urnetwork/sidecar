@@ -284,3 +284,20 @@ func TestCalendarGoogleReadMarksLimitedUse(t *testing.T) {
 		t.Fatalf("a person's listing that marks nothing: %+v %v", listing, err)
 	}
 }
+
+// A connection's issuer and subject, which a link's target binds, are read only from the member's own connection: the
+// work connection's answers them and its account's name; a repo the member does not own as a connection answers
+// link_rejected.
+func TestCalendarOauthAccountIsTheMembersOwn(t *testing.T) {
+	calls, repoId, connections, _ := testCalendarOauthWorld(t)
+	ctx := testConnectContext(t)
+	account, name, err := connections.Account(ctx, repoId)
+	connection := calls.testConnect.world.Connection(repoId)
+	if err != nil || account.Subject == "" || account.Subject != connection.Subject || account.Issuer != connection.Issuer.Iss ||
+		name != connection.Account.Name {
+		t.Fatalf("the work connection's account: %+v %q %v", account, name, err)
+	}
+	if _, _, err := connections.Account(ctx, sidecar.NewId()); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeLinkRejected {
+		t.Fatalf("a repo the member does not own: %v", err)
+	}
+}
