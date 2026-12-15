@@ -294,8 +294,8 @@ type SidecarStartOverResult struct {
 	OldSidecarId Id
 }
 
-// PendingStartOverNetworks gives a host the networks waiting for replacement. A host reopening a
-// Sidecar for one of them passes that network's id to Store, even though Networks no longer lists it.
+// The networks waiting for a replacement device. A host reopening a Sidecar for one of them
+// passes that network's id to Store, even though Networks no longer lists it.
 func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult {
 	var pending []SidecarStartOverResult
 	if document := self.currentDocument(); document != nil {

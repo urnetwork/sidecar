@@ -249,6 +249,7 @@ type sidecarAnchorKeychain struct {
 	opened *keychain
 }
 
+// Reads a record through the keychain held open since the receipt check.
 func (self *sidecarAnchorKeychain) Get(name string) ([]byte, error) {
 	record, err := self.view.recordName(name)
 	if err != nil {
@@ -258,6 +259,7 @@ func (self *sidecarAnchorKeychain) Get(name string) ([]byte, error) {
 	return self.opened.getRecord(record)
 }
 
+// Writes a record into the same keychain the check opened, never one resolved anew.
 func (self *sidecarAnchorKeychain) Put(name string, value []byte) error {
 	record, err := self.view.recordName(name)
 	if err != nil {
