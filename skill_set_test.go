@@ -141,12 +141,15 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		const want = "- Read `sidecar-git` for repository discovery, Git access, and file-mode storage.\n" +
+			"- Read `sidecar-approvals` for outward actions and pending approvals.\n" +
+			"- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.\n" +
 			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
 		}
 		withoutAreas, err := SkillTextForSet(profile, nil)
-		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-support`") {
+		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-approvals`") ||
+			strings.Contains(withoutAreas, "`sidecar-mail`") || strings.Contains(withoutAreas, "`sidecar-support`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
 		}
 	}
