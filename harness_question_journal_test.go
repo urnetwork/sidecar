@@ -457,7 +457,13 @@ func TestHarnessAskPersonRestoreChecksArchivedBlocks(t *testing.T) {
 		{name: "ordinary"},
 		{name: "malformed", malformed: true},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
+		func() {
+			// a failure names its fixture: Fatal ends the loop through this deferral
+			defer func() {
+				if t.Failed() {
+					t.Logf("fixture %s", fixture.name)
+				}
+			}()
 			instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 			openStore := func() (SidecarStore, error) {
 				return instance.Store(&testNetworkId).Directory("harness", "harness")
@@ -569,7 +575,7 @@ func TestHarnessAskPersonRestoreChecksArchivedBlocks(t *testing.T) {
 				len(restored.paused.remaining) != 1 || restored.paused.remaining[0].Id != callId {
 				t.Fatal("ordinary history did not restore the original pending question")
 			}
-		})
+		}()
 	}
 }
 
@@ -592,7 +598,13 @@ func TestHarnessAskPersonReopenChecksNativeParts(t *testing.T) {
 		{name: "opaque_custom", role: HarnessPiRoleCustom, partField: "details"},
 		{name: "opaque_future_role", role: "futureNotice", partField: "metadataText"},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
+		func() {
+			// a failure names its fixture: Fatal ends the loop through this deferral
+			defer func() {
+				if t.Failed() {
+					t.Logf("fixture %s", fixture.name)
+				}
+			}()
 			runId, writerId, nodeId := NewId(), NewId(), NewId()
 			now := time.UnixMilli(1)
 			content := []byte("Restored record text.")
@@ -674,7 +686,7 @@ func TestHarnessAskPersonReopenChecksNativeParts(t *testing.T) {
 			if nodes[0].recorded.workEntry != body || message.Text() != string(content) {
 				t.Fatal("the restored Work entry lost its held text")
 			}
-		})
+		}()
 	}
 }
 

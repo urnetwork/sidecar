@@ -751,14 +751,16 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 				return false, ErrRecordChainCorrupt
 			}
 			return true, nil
-		}, recorded.checkVaultNode, "session_journal.work_check.after_pending")
+		}, recorded.checkVaultNode, func() { testHookBarrier("session_journal.work_check.after_pending", runId.String()) })
 }
 
 // Checks the writer's authenticated pending entries and one complete verified
 // vault view. A negative result requires an unchanged writer and vault snapshot.
+// afterPending, where given, runs between the two reads; it holds the caller's
+// barrier, whose name stays a literal the barrier inventory reads.
 func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id,
 	pendingMatch func(*protocol.RecordHeader, *protocol.SessionEntryBody) (bool, error),
-	vaultMatch func(*SessionRunView, Id) (bool, error), pendingBarrier string) (bool, error) {
+	vaultMatch func(*SessionRunView, Id) (bool, error), afterPending func()) (bool, error) {
 	reader := self.SessionReader()
 	vaultId, err := reader.VaultId()
 	if err != nil {
@@ -803,8 +805,8 @@ func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id
 			return found, err
 		}
 	}
-	if pendingBarrier != "" {
-		testHookBarrier(pendingBarrier, runId.String())
+	if afterPending != nil {
+		afterPending()
 	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {

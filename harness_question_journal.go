@@ -249,7 +249,7 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 				return false, ErrHarnessWorkHistory
 			}
 			return false, nil
-		}, "")
+		}, nil)
 	return !found && err == nil, err
 }
 
@@ -307,7 +307,7 @@ func (self *harnessSessionJournal) questionStopAt(ctx context.Context, runId Id,
 				return false, ErrHarnessWorkHistory
 			}
 			return false, nil
-		}, "")
+		}, nil)
 	return occupied, committed, err
 }
 
