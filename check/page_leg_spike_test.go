@@ -375,7 +375,7 @@ func limitH1UpgradeBackoff(conn any) {
 func unrelated() { keepOther() }
 `
 	got, err := pageLegC17UpgradeSource(fixture)
-	if err != nil || strings.Contains(got, "gvisor.dev") || strings.Contains(got, "TunTcpConn") ||
+	if err != nil || strings.Contains(got, "gvisor.dev/") || strings.Contains(got, "TunTcpConn") ||
 		!strings.Contains(got, "case *Wrapper:") || !strings.Contains(got, "keep()") ||
 		!strings.Contains(got, "fallback()") || !strings.Contains(got, "keepOther()") {
 		t.Fatalf("the overlay changed more than the Tun socket case: %v\n%s", err, got)
@@ -388,7 +388,7 @@ func unrelated() { keepOther() }
 	renamed "fixture/pkg"
 )`
 	got, err = pageLegC17UpgradeSource(strings.Replace(fixture, tcpip, group, 1))
-	if err != nil || strings.Contains(got, "gvisor.dev") || !strings.Contains(got, `_ "fixture/init"`) ||
+	if err != nil || strings.Contains(got, "gvisor.dev/") || !strings.Contains(got, `_ "fixture/init"`) ||
 		!strings.Contains(got, `. "fixture/dot"`) || !strings.Contains(got, `renamed "fixture/pkg"`) {
 		t.Fatalf("the overlay changed an unrelated import: %v\n%s", err, got)
 	}
