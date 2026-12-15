@@ -30,7 +30,7 @@ func TestNativeHarnessStatusStaysWithItsSidecar(t *testing.T) {
 		world.consented[world.laptop], world.consented[world.phone] = true, true
 		world.timers = newHarnessTestClock()
 		client := world.client(world.laptop)
-		if _, err := client.Register(ctx, &AgentRegisterArgs{Name: name, Harness: "ur-harness"}); err != nil {
+		if _, err := client.Register(ctx, &AgentRegisterArgs{Name: name, Harness: "ur"}); err != nil {
 			t.Fatal(err)
 		}
 		core := testComputeSidecar()
