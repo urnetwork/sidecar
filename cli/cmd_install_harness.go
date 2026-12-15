@@ -89,6 +89,9 @@ var urHarnessExecutable = func() (string, error) {
 // The person's home, under which a user install's files go. A test replaces it.
 var urHarnessHome = os.UserHomeDir
 
+// The same release defaults the daemon starts from. An unavailable daemon gives no enclave or tier authority.
+var urHarnessSkillSettings = sidecar.DefaultSidecarSettings
+
 // A port the loopback interface has free now, for a telemetry pair drawn here. A test replaces it.
 var urHarnessTelemetryPort = func() (int, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -158,6 +161,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 		RecordRequired: recordRequired,
 		Ingest:         cli.ingest,
 	}
+	args.SetSkills(urHarnessSkillSettings())
 	// a Team's record_required, from a running daemon's config head (owner decision 305): asked only for a harness ur
 	// installs into, and said once the plan stands
 	requiredNote := ""
@@ -205,6 +209,9 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	cli.printf("%s", requiredNote)
 	cli.printf("%s", urInstallHarnessMailLine(harness))
 	cli.printf("%s", mcp.HarnessInstallNote(harness))
+	for _, path := range plan.KeptSkills {
+		cli.printf("leaving an edited or shared skill in place at %s\n", path)
+	}
 	changed, err := plan.Changed()
 	if err != nil {
 		return err
