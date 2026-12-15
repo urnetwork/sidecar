@@ -1,9 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // The gateway's settings in a harness's own files (DESIGN-COMPUTE §8.8, §8.4, §21.7; R-GW-2, R-CCTX-10, D-GW-6,
-// R-MCP-2; Q-GW-2; GW-M12-07): `ur install-harness <h> --gateway [--default]` renders the person's models key into the
+// R-MCP-2; Q-GW-2; GW-M12-07): `ur install <h> --gateway [--default]` renders the person's models key into the
 // harness's settings, beside ur's MCP entry, hooks and skill, which a harness set to the gateway still runs; `ur
-// uninstall-harness <h>` takes them out again.
+// uninstall <h> --gateway` takes them out again.
 //
 //	inputs     HarnessGateway: the loopback port the daemon holds for the gateway, the network its grant stands on,
 //	           the canonical name written for each of the harness's tiers (§16.4's models.harness), those models'
@@ -17,13 +17,13 @@
 //	           renders the files again with them and seals them, the port, network, agent, timeout and default kept
 //	           as the install chose. Only where the seal holds as it stands, so an edit the check reads as changed is
 //	           never written over, and only with a model for every tier that the catalog offers, so no setting names a
-//	           model the catalog lacks; anything else leaves the files as they are, for ur install-harness to render
+//	           model the catalog lacks; anything else leaves the files as they are, for ur install to render
 //	own files  the gateway's own files are ur's whole, as the skill's are: the install writes the rendering over
 //	           whatever stands, and the seal holds the SHA-256 of its bytes
 //	default    with --default the gateway also becomes the harness's own default, by exact edits to the harness's own
 //	           config (Codex's ~/.codex/config.toml); the values those edits replaced, each key's line as it stood or
 //	           that it was absent, are kept beside the gateway's state (<state>/gateway/<harness>.replaced.json) by the
-//	           first such install and kept by every later one, so ur uninstall-harness restores them byte for byte.
+//	           first such install and kept by every later one, so ur uninstall --gateway restores them byte for byte.
 //	           Without --default the person's own config is untouched byte for byte
 //	refused    a harness whose gateway settings this build does not write: Cursor, which calls custom endpoints from
 //	           its cloud, so a loopback gateway is out of its reach and publishing one would show Cursor's servers
@@ -32,8 +32,8 @@
 //	tokens     no file holds a token: the auth command names ur's absolute path and `gateway token --harness <h>`,
 //	           whose token lives an hour (§8.6)
 //	models     no setting names a model the catalog lacks: a model is written only with its catalog entry, which the
-//	           caller takes from the device's catalog (ur install-harness reads it from the daemon)
-//	uninstall  ur uninstall-harness <h> restores what --default replaced, removes the gateway's own files, and seals
+//	           caller takes from the device's catalog (ur install reads it from the daemon)
+//	uninstall  ur uninstall <h> --gateway restores what --default replaced, removes the gateway's own files, and seals
 //	           the harness's install again without the gateway; ur's MCP entry, hooks and skill stay installed
 //
 // Package-level functions are safe for concurrent use.
@@ -253,7 +253,7 @@ func checkHarnessInstallGateway(args *HarnessInstallArgs, adapter harnessInstall
 		return nil, nil, err
 	}
 	if kept != nil && !gateway.Default {
-		return nil, nil, fmt.Errorf("%w: the gateway is %s's default since an earlier --default: run ur install-harness %s --gateway --default, or ur uninstall-harness %s first",
+		return nil, nil, fmt.Errorf("%w: the gateway is %s's default since an earlier --default: run ur install %s --gateway --default, or ur uninstall %s --gateway first",
 			ErrHarnessGatewayRefused, args.Harness, args.Harness, args.Harness)
 	}
 	if !gateway.Default || kept != nil {
@@ -357,7 +357,7 @@ func RefreshHarnessGateway(ctx context.Context, args *HarnessGatewayRefreshArgs)
 	}
 	hashes := NewHarnessConfigHashes(&HarnessConfigHashesArgs{StateDirectory: args.StateDirectory, Ingest: ingest})
 	if changed, err := hashes.checkSeal(seal, adapter); changed || err != nil {
-		return false, errors.Join(fmt.Errorf("%w: %s's files changed since ur install-harness sealed them, so the models key's change is not written over them: ur install-harness %s --gateway renders it",
+		return false, errors.Join(fmt.Errorf("%w: %s's files changed since ur install sealed them, so the models key's change is not written over them: ur install %s --gateway renders it",
 			ErrHarnessConfig, args.Harness, args.Harness), err)
 	}
 	template, err := hashes.templateOf(seal)
@@ -451,7 +451,7 @@ const (
 	harnessGatewayReplacedDirectoryName = "gateway"
 )
 
-// What --default replaced in a harness's own config, for ur uninstall-harness to restore (see the file header).
+// What --default replaced in a harness's own config, for ur uninstall --gateway to restore (see the file header).
 type harnessGatewayReplaced struct {
 	Version int    `json:"version"`
 	Harness string `json:"harness"`
@@ -513,7 +513,7 @@ func writeHarnessGatewayReplaced(stateDirectory string, replaced *harnessGateway
 	return harnessWriteFile(harnessGatewayReplacedPath(stateDirectory, replaced.Harness), append(encoded, '\n'), 0o600, true)
 }
 
-// What ur uninstall-harness takes.
+// What ur uninstall --gateway takes.
 type HarnessGatewayUninstallArgs struct {
 	Harness string
 	// The person's home, absolute.
@@ -554,7 +554,7 @@ type HarnessGatewayUninstallPlan struct {
 	Gateway *HarnessGateway
 }
 
-// Plans ur uninstall-harness for a user install of args.Harness whose seal holds the gateway: what --default replaced
+// Plans ur uninstall --gateway for a user install of args.Harness whose seal holds the gateway: what --default replaced
 // restored, the gateway's own files removed, the seal again without the gateway. Writes nothing. Refused where the
 // harness's user seal holds no gateway, or names another ur.
 func PlanHarnessGatewayUninstall(args *HarnessGatewayUninstallArgs) (*HarnessGatewayUninstallPlan, error) {
@@ -697,7 +697,7 @@ func (self *HarnessGatewayUninstallPlan) Write() error {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
 		if existed != file.Existed || !bytes.Equal(now, file.Before) {
-			return fmt.Errorf("%s changed since the plan: run ur uninstall-harness again", file.Path)
+			return fmt.Errorf("%s changed since the plan: run ur uninstall %s --gateway again", file.Path, self.args.Harness)
 		}
 		if file.Remove || file.After == nil {
 			if err := os.Remove(file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {

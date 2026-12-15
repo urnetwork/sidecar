@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The skills ur install-harness writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
+// The skills ur install writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
 // SKILL-M11-06): the sidecar skill's rendering for an external harness, and the support skill's beside it once
 // G-SUP-service passes, each a SKILL.md in the skills directory the harness reads, a person's or a project's (§16.7):
 //

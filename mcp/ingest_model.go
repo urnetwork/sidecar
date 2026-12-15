@@ -4,7 +4,7 @@
 // model_call entry, source hook, in the author's vault, per call a harness reports, each harness's calls from one place
 // alone, so no call counts twice in RECORD.md 13.1's sums:
 //
-//   - Codex's PostModelRequest hook, its one source (QD-835): ur install-harness hooks it (harness_install_codex.go),
+//   - Codex's PostModelRequest hook, its one source (QD-835): ur install hooks it (harness_install_codex.go),
 //     the hook path reads it as any event (HookEventModelCall), and Ingest captures one entry per call beside it, with
 //     its request id, tokens and duration, the Coverage naming hooks. The payload's fields are the plan's names until
 //     the live conformance run in review pins them (hook_codex.go);
@@ -29,7 +29,7 @@
 // gap on the runs of its harness, or on every live run when the harness is unknown, since a lost call may hide cost.
 // A Codex record is no call here: Codex's calls come from its PostModelRequest hook alone (QD-835), which reports
 // each with its request id and tokens, while its api_request record carries no tokens and counts retries. ur
-// install-harness writes Codex no exporter settings and removes those an earlier install wrote, so a Codex record that
+// install writes Codex no exporter settings and removes those an earlier install wrote, so a Codex record that
 // reaches the receiver anyway, from an exporter a person set up by hand or an earlier install's table not yet
 // removed, is passed over, and an export holding nothing else is refused 401 as one holding no model call.
 // Off unless Ingest.ModelCalls is set: M6's capture, off by default.

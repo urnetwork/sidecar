@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// MCP-M3-16: ur install-harness's exact edits and the config hashes. Golden diffs against fixture files holding a
+// MCP-M3-16: ur install's exact edits and the config hashes. Golden diffs against fixture files holding a
 // person's settings (testdata/harness/install/), then the seal's rules: an unrelated edit keeps the hash, and a removed
 // hook, a changed ask rule, a competing hook or allow rule, a forged seal or another ur changes it.
 
