@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
@@ -126,7 +127,7 @@ func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTranspor
 		core.enrollLock.Lock()
 		defer core.enrollLock.Unlock()
 		// This fixture signs the same identity into each generation, with real fresh ClientKeys.
-		clientKeySeed, err := newSidecarKeySeed(cryptorand.Reader, "test compute spend client")
+		clientKeySeed, err := newSidecarKeySeed(cryptorand.Reader, "test compute spend client", ed25519.SeedSize)
 		if err != nil {
 			t.Fatal(err)
 		}
