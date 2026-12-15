@@ -10,6 +10,11 @@ import (
 
 // §16.4's bounds on one MCP session.
 type SidecarMcpSettings struct {
+	// Characters of the installed-skill paragraph that opens the instructions and stands alone, whole sentences
+	// within it (§16.4; DESIGN-COMPUTE §20.9): 512.
+	InstructionsHeadCharCount int
+	// Characters of the whole instructions, that paragraph and the claims text after it (§16.4): 2,048.
+	InstructionsCharCount int
 	// Calls in flight a session: 8.
 	SessionCallCount int
 	// W calls a session may start: 20 a second, and burst 20, a reading, since §16.4 states none.
@@ -49,6 +54,9 @@ type SidecarMcpSettings struct {
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
 	PresenceKeyLifetime time.Duration
+	// How long an sshsig key ur keys add-ssh registers lasts, its KeyRegister's not_after from now: 365 days, as a
+	// presence key's, a reading, since §7.9 requires a not_after and states no value. A key past it is registered again.
+	SshSigningKeyLifetime time.Duration
 	// How long a run's file stays once its Coverage entry is sealed: 30 days (§16.6's retention row),
 	// for restore (§16.7). A later Coverage starts it again.
 	RunFileRetention time.Duration
@@ -230,6 +238,11 @@ type SidecarIngestSettings struct {
 	// evidence until hook conformance (MCP-M3-28) names them. Cursor reports none: its beforeMCPExecution counts only
 	// where `ur hook cursor` answered ask, which makes Cursor prompt.
 	HarnessPromptingModes []string
+	// The harnesses `ur install` offers in this release, by the ids `ur hook` takes (QD-1589): claude, codex and grok.
+	// `ur hook` and the daemon read every registered harness; one whose install is built but whose conformance run
+	// against a pinned release has not passed, Gemini CLI's at this release, is refused as not in this release, and
+	// joins this list in the change that records its passing live run.
+	InstallHarnesses []string
 	// §16.18's filesystem capture (MCP-M6-03): file events narrow a run's scan intervals. Off by default, M6's.
 	FileEvents bool
 	// The most directories one worktree's watch holds: 4096. A worktree past it is not watched, a missed_event gap.
@@ -284,6 +297,18 @@ type SidecarRecordSettings struct {
 	DepositInterval time.Duration
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
+	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
+	// RecordReadEntry.BodyBlob, streamed through its open, its commitment and an agent signature's hash and never held
+	// whole: 1 MiB (owner decision 815's follow-up 17; D-RECORD-17; §11.15's working set).
+	ReadBodyByteCount int
+	// A body past ReadBodyByteCount of a kind whose caps no streamed check reads is read whole up to this, under §11.15's
+	// 4 MiB working set, and past it is over its kind's caps: 2 MiB, room above the 1 MiB capture bound.
+	ReadBodyWholeByteCount int
+	// A version-2 agent-signed body, whose subkey signed it whole, is read whole up to this, the blob cap and room for
+	// its AgentSignedBody: 8 MiB and 64 KiB, a named exception, since no version-2 entry is deployed (D-RECORD-17).
+	ReadAgentVersion2ByteCount int
+	// An AgentSignedBody's agent id, key id, signature or certificate past this does not read: 64 KiB.
+	ReadAgentFieldByteCount int
 	// An entry whose time_millis is past its push's time_ms by more than this reads as skewed: 10 min
 	// (section 5.3's time row). An ingester takes the same tolerance for section 5.4's right step, §16.11's
 	// 10 min between a log entry ending a depositor's right and the deposit's push.
@@ -315,6 +340,8 @@ type SidecarRecordSettings struct {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarMcpSettings() *SidecarMcpSettings {
 	return &SidecarMcpSettings{
+		InstructionsHeadCharCount:  512,
+		InstructionsCharCount:      2048,
 		SessionCallCount:           8,
 		SessionWriteRate:           SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
 		ResultByteCount:            256 * 1024,
@@ -327,6 +354,7 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 		ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
 		PresenceKeyLifetime:        365 * 24 * time.Hour,
+		SshSigningKeyLifetime:      365 * 24 * time.Hour,
 		RunFileRetention:           30 * 24 * time.Hour,
 		RunFileByteCount:           1024 * 1024,
 		SecretMatch:                DefaultSecretMatchSettings(),
@@ -404,6 +432,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HarnessEvidenceTimeout:      10 * time.Minute,
 		HarnessEvidenceEventCount:   1024,
 		HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
+		InstallHarnesses:            []string{"claude", "codex", "grok"},
 		// §16.18's v1 capture (MCP-M6-03), off until M6's rollout turns it on
 		FileEvents:              false,
 		FileEventDirectoryCount: 4096,
@@ -422,24 +451,28 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarRecordSettings() *SidecarRecordSettings {
 	return &SidecarRecordSettings{
-		PushEntryCount:           64,
-		PushCoalesce:             1 * time.Second,
-		ReachReceiptCoalesce:     5 * time.Minute,
-		CoverageIdleTimeout:      10 * time.Minute,
-		TeamRecordKeepDays:       400,
-		TeamRecordSearchableDays: 90,
-		DepositInterval:          5 * time.Minute,
-		DepositByteCount:         1024 * 1024,
-		TimeSkewTimeout:          10 * time.Minute,
-		ChainGapTimeout:          1 * time.Hour,
-		CardInterval:             5 * time.Minute,
-		ExpiryInterval:           24 * time.Hour,
-		ExpiryDelay:              10 * time.Minute,
-		BaseInterval:             7 * 24 * time.Hour,
-		CheckpointInterval:       1 * time.Hour,
-		WitnessTimeout:           60 * time.Second,
-		WitnessFreshInterval:     24 * time.Hour,
-		WitnessMissCount:         3,
-		LeafBatchCount:           32768,
+		PushEntryCount:             64,
+		PushCoalesce:               1 * time.Second,
+		ReachReceiptCoalesce:       5 * time.Minute,
+		CoverageIdleTimeout:        10 * time.Minute,
+		TeamRecordKeepDays:         400,
+		TeamRecordSearchableDays:   90,
+		DepositInterval:            5 * time.Minute,
+		DepositByteCount:           1024 * 1024,
+		ReadBodyByteCount:          1024 * 1024,
+		ReadBodyWholeByteCount:     2 * 1024 * 1024,
+		ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
+		ReadAgentFieldByteCount:    64 * 1024,
+		TimeSkewTimeout:            10 * time.Minute,
+		ChainGapTimeout:            1 * time.Hour,
+		CardInterval:               5 * time.Minute,
+		ExpiryInterval:             24 * time.Hour,
+		ExpiryDelay:                10 * time.Minute,
+		BaseInterval:               7 * 24 * time.Hour,
+		CheckpointInterval:         1 * time.Hour,
+		WitnessTimeout:             60 * time.Second,
+		WitnessFreshInterval:       24 * time.Hour,
+		WitnessMissCount:           3,
+		LeafBatchCount:             32768,
 	}
 }

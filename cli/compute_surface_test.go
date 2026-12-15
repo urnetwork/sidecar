@@ -135,6 +135,20 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "approvals --json", owner: "SAFE-M13-10"},
 	{form: "approvals mode --kind", owner: "SAFE-M13-10"},
 	{form: "approvals digest --day --json", owner: "SAFE-M13-11"},
+	// programs (§29.6 to §29.12), each subcommand registering into ur program's table from its task's own file
+	{form: "program ls --running --scheduled --favorites --json", owner: "PROG-M13-04"},
+	{form: "program show", owner: "PROG-M13-04"},
+	{form: "program run --input --enclave", owner: "PROG-M13-05"},
+	{form: "program stop", owner: "PROG-M13-04"},
+	{form: "program export --history -o", owner: "PROG-M13-08"},
+	{form: "program export --goal", owner: "PROG-M13-09"},
+	{form: "program import", owner: "PROG-M13-10"},
+	{form: "program trust", owner: "PROG-M13-10"},
+	{form: "program share --goal --history", owner: "PROG-M13-15"},
+	{form: "program unshare --all", owner: "PROG-M13-15"},
+	{form: "program favorite --off", owner: "PROG-M13-04"},
+	{form: "program schedule --runner", owner: "PROG-M13-11"},
+	{form: "program unschedule", owner: "PROG-M13-11"},
 	// the support conversation and its log (§28.4, §28.6, §28.7)
 	{form: "support --json", owner: "support-skill"},
 	{form: "support show", owner: "support-skill"},
@@ -190,6 +204,15 @@ var urComputeCommandUnbuilt = []string{
 	"approvals --json",
 	"approvals mode --kind",
 	"approvals digest --day --json",
+	"program run --input --enclave",
+	"program export --history -o",
+	"program export --goal",
+	"program import",
+	"program trust",
+	"program share --goal --history",
+	"program unshare --all",
+	"program schedule --runner",
+	"program unschedule",
 }
 
 // A command word of a usage line or a form: lowercase letters, digits and hyphens, as ur's commands are spelled.

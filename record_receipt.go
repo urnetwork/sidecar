@@ -7,7 +7,8 @@
 //
 //	entry     RecordHeader kind read, source observed, with no run, agent or action id, which are the reader's own;
 //	          tainted by section 5.3's closed rule from the request's run; ReadBody{object ids <= 64, purpose} with
-//	          read_log_id empty; one entry a deposit, within §11.12's 4 KiB
+//	          read_log_id empty; one entry a deposit, within evs's 8 KiB (§11.12's 4 KiB held no receipt of 64 ids
+//	          once its header carried the double signature; owner decision 821)
 //	audit     a Team's audit reader files a second read, to the team record, after the vault's, so admins can answer
 //	          who read what (RECORD-M6-04; RECORD.md section 16.2's reading 5): the same objects and purpose with
 //	          read_log_id the repo read, sealed and journaled once evs committed the vault's receipt and before
@@ -23,7 +24,7 @@
 //	          refused too
 //	scope     evs takes it at the deposit scope of the reader's token, repo:<id>:deposit (§7.8), on the reader's own
 //	          deposit ref; a sidecar the state does not let deposit there seals nothing, and its read is refused
-//	budget    evs's 429, past 256 a UTC day per repo or 4 KiB a deposit, refuses the read; the receipt stays as it is
+//	budget    evs's 429, past 256 a UTC day per repo or 8 KiB a deposit, refuses the read; the receipt stays as it is
 //	          and goes first next time (§11.12)
 //	offline   nothing waits for the author: its devices ingest receipts whenever they run (record_ingest.go)
 //

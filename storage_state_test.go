@@ -1,0 +1,120 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+// §5.9's storage.state (storage_state.go): the person's cap, cache choice, backup switch and last mode survive a
+// restart, sealed at net/<n>/storage/storage.state; a file that fails to open or decode reads Failed, never Absent,
+// and is never written over. Synthetic values only.
+
+import (
+	"errors"
+	"testing"
+)
+
+// A base Sidecar over instance, enrolled in testNetworkId as sidecarId.
+func newTestStorageSidecar(t *testing.T, instance *SidecarInstance, sidecarId Id) *Sidecar {
+	t.Helper()
+	sidecar := newTestSidecar(t)
+	sidecar.instance = instance
+	networkId := testNetworkId
+	sidecar.networkId = &networkId
+	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: sidecarId})
+	return sidecar
+}
+
+func TestStorageStateSurvivesARestart(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecarId := NewId()
+	first := newTestStorageSidecar(t, instance, sidecarId)
+	record, err := first.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.CapSet || record.Cache != "" || record.Backup != nil || record.LastMode != "" {
+		t.Fatalf("an absent storage.state reads %+v", record)
+	}
+	backup := false
+	if err := first.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.CapSet, record.CapByteCount = true, 5<<30
+		record.Cache, record.CacheByteCount = StorageCacheBytes, 1<<30
+		record.Backup = &backup
+		record.LastMode, record.LastHolderId, record.LastHolder = string(StorageModeIsland), &sidecarId, "desk"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// a new Sidecar over the same instance reads it from the sealed file
+	second := newTestStorageSidecar(t, instance, sidecarId)
+	reread, err := second.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultSidecarStorageSettings()
+	if reread.capByteCount(settings) != 5<<30 || reread.cacheByteCount(settings) != 1<<30 || reread.Backup == nil ||
+		*reread.Backup || reread.LastMode != "island" || reread.LastHolderId == nil || *reread.LastHolderId != sidecarId {
+		t.Fatalf("after a restart: %+v", reread)
+	}
+	// offline, with no limits yet, the mode is the last one kept
+	if mode := second.StorageMode(); mode != StorageModeIsland {
+		t.Errorf("offline mode %s", mode)
+	}
+	state := second.StorageStatus()
+	if !state.HolderThis || state.Holder != "desk" || state.CacheCapBytes != 1<<30 {
+		t.Errorf("offline state %+v", state)
+	}
+}
+
+// Choices left unmade read the settings'; none means unbounded.
+func TestStorageStateChoicesOverSettings(t *testing.T) {
+	settings := DefaultSidecarStorageSettings()
+	settings.CapByteCount, settings.CacheByteCount = 7, 9
+	record := &StorageStateRecord{}
+	if record.capByteCount(settings) != 7 || record.cacheByteCount(settings) != 9 {
+		t.Errorf("no choice: %d %d", record.capByteCount(settings), record.cacheByteCount(settings))
+	}
+	record = &StorageStateRecord{CapSet: true, Cache: StorageCacheNone}
+	if record.capByteCount(settings) != 0 || record.cacheByteCount(settings) != 0 {
+		t.Errorf("none: %d %d", record.capByteCount(settings), record.cacheByteCount(settings))
+	}
+}
+
+// A storage.state that does not decode reads Failed, and an update does not write over it.
+func TestStorageStateFailedIsNeverAbsent(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	store, _, err := sidecar.storageStateStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create(storageStateFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("not a record")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	if _, err := sidecar.storageStateRecord(); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("a bad storage.state reads %v", err)
+	}
+	if err := sidecar.SetStorageCache(StorageCacheNone, 0); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("an update over a Failed file: %v", err)
+	}
+	if _, err := readStorageStateRecord(store); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("the Failed file was written over: %v", err)
+	}
+}
+
+// With no network there is no storage.state to keep.
+func TestStorageStateNeedsANetwork(t *testing.T) {
+	sidecar := newTestSidecar(t)
+	if _, err := sidecar.storageStateRecord(); !errors.Is(err, errStorageStateNoNetwork) {
+		t.Errorf("no network: %v", err)
+	}
+	if mode := sidecar.StorageMode(); mode != StorageModeHosted {
+		t.Errorf("no network reads %s", mode)
+	}
+}

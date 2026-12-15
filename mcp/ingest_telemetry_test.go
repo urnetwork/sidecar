@@ -125,7 +125,7 @@ func TestTelemetryListenerTakesModelCallsWithItsToken(t *testing.T) {
 	if err := claude.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	gaps := testMissedEventGaps(env, runId)
 	drafts := len(env.writer.kinds())
 	export := testOtlpExport("s1", "claude-test")

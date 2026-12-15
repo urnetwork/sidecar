@@ -29,6 +29,23 @@
 //	FindRule      a rule id as the authorization log holds it for this host, read through the ledger: what the
 //	              bridge component's Lookup answers by (§16.6's step 5)
 //
+// On Community (bridge_address_policy.go; §17.4's Community addresses, D-BRIDGE-29, D-BRIDGE-30) a host's address, a
+// map's first or ClaimAddress's or AssignAddress's, is its first free derivation, `ur tun ip <ip>` taking that one
+// alone, and SetBlock refuses: the block is the network's derived one. Pro and Team are unchanged.
+//
+// On Community too, the devices this island is paired with (bridge_community_paired.go):
+//
+//	PairedRoutes          what the compile routes of the paired devices' reach answers at the newest verified state:
+//	                      each one's checked address, the routes it gives, and what is dropped or met, for ur bridge's
+//	                      listing; a read, none on Pro and Team
+//	SettleAddressMeeting  §17.4's meet row: where a paired device's derived address meets a sidecar of this island
+//	                      whose sidecar_id is the greater of the two, that sidecar's next free derivation as this
+//	                      island's admin assignment, the old address draining as a cycled block's does; a person's
+//	                      confirmed command on the island's Owner's device alone. Held: the ledger voids a second
+//	                      BridgeAddress for an addressed host and no statement drains one address, so it files nothing
+//	                      and answers the move it would file with ErrBridgeAddressMoveHeld, the meeting staying
+//	                      reported and the island's own sidecar keeping the address
+//
 // AppendOwedRoutes appends the route entries a kill left owed, for filings that have since landed (below).
 //
 // An exposure's rule id is §17.8's: under a decision SHA-256("urnetwork-sidecar-v1/bridge-rule" || effect_key) of the
@@ -111,6 +128,9 @@ var (
 	ErrBridgeFileNoState = errors.New("bridge filing has no verified state to file against")
 	// The filing may have landed: a post's answer was lost, so a retry or a restart finds it by its id.
 	ErrBridgeFileUncertain = errors.New("bridge filing uncertain")
+	// A meeting's move is not filed (SettleAddressMeeting): the ledger voids a second BridgeAddress for an addressed
+	// host, and no statement drains one address, so nothing moves and the island's own sidecar keeps the address.
+	ErrBridgeAddressMoveHeld = errors.New("an address meeting's move is not filed: the ledger takes no second address for an addressed host")
 )
 
 // RouteBody's kinds (RECORD.md's route row).
@@ -164,6 +184,9 @@ type BridgeFilerSettings struct {
 	StandingMarkerKeepTimeout time.Duration
 	// The ledger the filer opens, nil its defaults.
 	Ledger *BridgeLedgerSettings
+	// The compile's settings PairedRoutes reads paired devices' answers by, as the bridge component's compile does;
+	// nil its defaults.
+	Compile *BridgeCompileSettings
 }
 
 // The values above.
@@ -325,6 +348,8 @@ type bridgeFileView struct {
 	// is refused
 	block *bridge.BridgeBlock
 	self  Id
+	// how this device's tier takes the block and addresses: hosted, or Community's derived (bridge_address_policy.go)
+	policy bridgeAddressPolicy
 }
 
 // The view at the newest verified state. ErrBridgeFileNoState before a state, for another network's, or for a base that
@@ -341,7 +366,7 @@ func (self *BridgeFiler) view(ctx context.Context) (*bridgeFileView, error) {
 	if state.NetworkId() != identity.NetworkId {
 		return nil, fmt.Errorf("%w: the config is another network's", ErrBridgeFileNoState)
 	}
-	view := &bridgeFileView{state: state, self: identity.SidecarId}
+	view := &bridgeFileView{state: state, self: identity.SidecarId, policy: self.args.Sidecar.bridgeAddressPolicy(identity.NetworkId)}
 	if base := state.Base(); base != nil {
 		if self.args.Heads != nil {
 			head, err := self.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
@@ -1372,7 +1397,7 @@ func (self *bridgeRuleEffect) hostAddress(ctx context.Context, view *bridgeFileV
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
-		proposed, err := AllocateBridgeAddress(plan, filer.random)
+		proposed, err := view.policy.claim(plan, view.self, filer.random)
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
@@ -2113,10 +2138,10 @@ func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrig
 		if ipv4, ok = bridgeIpv4Of(address); !ok {
 			return nil, fmt.Errorf("%w: %w: an address that is no IPv4", ErrBridgeFileRefused, ErrBridgeAddressInvalid)
 		}
-		if err := ValidateBridgeAddress(plan, ipv4); err != nil {
+		if err := view.policy.mayChooseAddress(plan, sidecarId, ipv4); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
-	} else if ipv4, err = AllocateBridgeAddress(plan, self.random); err != nil {
+	} else if ipv4, err = view.policy.claim(plan, sidecarId, self.random); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
 	next, err := self.claimAddress(ctx, origin, view, sidecarId, ipv4)
@@ -2129,6 +2154,161 @@ func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrig
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, ErrBridgeAddressTaken)
 	}
 	return &BridgeFiling{Address: held, AddressFiled: true}, nil
+}
+
+// A paired device's reach answer (Sidecar.IslandPairReach) as the compile and PairedRoutes take it: its address,
+// derivation and routes, its sockets left out, every field still to check (bridge_community_paired.go). Nil for none.
+func BridgePairedPeerOf(peerId Id, reach *PairReach) *BridgePairedPeer {
+	if reach == nil {
+		return nil
+	}
+	return &BridgePairedPeer{SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes)}
+}
+
+// The compile's settings for paired devices' answers (BridgeFilerSettings.Compile).
+func (self *BridgeFiler) compileSettings() *BridgeCompileSettings {
+	if self.settings.Compile != nil {
+		return self.settings.Compile
+	}
+	return DefaultBridgeCompileSettings()
+}
+
+// What the view makes of paired devices' answers, as the compile does at its state (bridge_community_paired.go): those
+// of sidecars it admits with bit 5, standing, in pairing order. This host's own answer is none of them.
+func (self *BridgeFiler) pairedRoutes(view *bridgeFileView, peers []*BridgePairedPeer) ([]*BridgePairedRoute, error) {
+	acl, err := view.state.Acl()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
+	}
+	var local *AclLocalPolicy
+	if self.args.AclLocal != nil {
+		local = self.args.AclLocal()
+	}
+	t := view.state.TimeMs()
+	settings := self.compileSettings()
+	classifier := bridgeCompiler{acl: acl, aclLocal: local, t: t, now: time.UnixMilli(t), settings: settings}
+	answers, _ := bridgePairedAnswers(peers)
+	answers = slices.DeleteFunc(answers, func(peer *BridgePairedPeer) bool { return peer.SidecarId == view.self })
+	candidates := bridgePairedCandidates(view.state, acl, answers, t)
+	island := newBridgePairedIsland(view.state, bridgePairedBlocks(view.block, t), view.ledger, settings.PairedRouteMaxCount, classifier.ruleInForce)
+	return island.check(candidates), nil
+}
+
+// Whether this host is the island's Owner's device at the view's state: an admin's device, standing, whose member is an
+// Owner, as §17.4's meet row has the move filed.
+func (self *bridgeFileView) ownerDevice() bool {
+	row, standing := self.state.standingSidecar(self.self, self.state.TimeMs())
+	if !standing {
+		return false
+	}
+	memberId, untagged := configRowMember(row)
+	return untagged && self.state.Member(memberId).GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && self.signerAdmin()
+}
+
+// What the bridge routes of the devices this island is paired with at the newest verified state, as its compile does
+// (bridge_community_paired.go): each answer's checked address, the routes it gives, and what is dropped or met, for ur
+// bridge's listing. A read that files nothing; none on Pro and Team, where no device is paired.
+func (self *BridgeFiler) PairedRoutes(ctx context.Context, peers []*BridgePairedPeer) ([]*BridgePairedRoute, error) {
+	view, err := self.view(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !view.policy.community() {
+		return []*BridgePairedRoute{}, nil
+	}
+	return self.pairedRoutes(view, peers)
+}
+
+// A meeting's move (§17.4's meet row): the sidecar of this island whose address a paired device's derived address
+// meets, the greater sidecar_id of the two, from the derivation it holds to its next free one.
+type BridgeAddressMove struct {
+	SidecarId Id
+	// The paired device whose address it meets.
+	PeerId Id
+	// The derivation it holds, -1 for an address that is none of its derivations, and the one it moves to.
+	From int
+	To   int
+	// Its address now and the one it would hold, in the block in force.
+	FromAddress netip.Addr
+	ToAddress   netip.Addr
+}
+
+// Settles a meeting as §17.4's meet row has it (the file's SettleAddressMeeting row), peer being the paired device's
+// reach answer as the pairing route verified it: where its checked address meets a live sidecar of this island whose
+// sidecar_id is the greater, the move of that sidecar to its next derivation that the ledger leaves free, filed as the
+// island's admin assignment from its Owner's device by a person's confirmed command. Refused before any act on Pro and
+// Team, from any other origin or device, for a peer this island does not hold paired or whose answer is refused, for
+// no meeting, a meeting with a released address or another paired device, and where the peer's id is the greater, its
+// own island moving it. Held: it files nothing, and answers the move it would file with ErrBridgeAddressMoveHeld.
+func (self *BridgeFiler) SettleAddressMeeting(ctx context.Context, origin *BridgeFileOrigin, peer *BridgePairedPeer) (*BridgeAddressMove, error) {
+	if err := bridgeFileCheckOrigin(origin); err != nil {
+		return nil, err
+	}
+	if origin.Act != SidecarActConfirmed {
+		return nil, fmt.Errorf("%w: %w: an address meeting is settled by a person's confirmed command", ErrBridgeFileRefused, ErrSidecarActMode)
+	}
+	if peer == nil {
+		return nil, fmt.Errorf("%w: no paired device", ErrBridgeFileRefused)
+	}
+	view, err := self.view(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !view.policy.community():
+		return nil, fmt.Errorf("%w: an address meets a paired device's on Community alone", ErrBridgeFileRefused)
+	case !view.ownerDevice():
+		return nil, fmt.Errorf("%w: a meeting's move is the island's Owner's device's", ErrBridgeFileRefused)
+	}
+	routes, err := self.pairedRoutes(view, []*BridgePairedPeer{peer})
+	if err != nil {
+		return nil, err
+	}
+	if len(routes) != 1 {
+		return nil, fmt.Errorf("%w: not a device this island is paired with", ErrBridgeFileRefused)
+	}
+	route := routes[0]
+	meeting := route.Meeting
+	switch {
+	case route.Refused != nil:
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, route.Refused)
+	case meeting == nil:
+		return nil, fmt.Errorf("%w: the paired device's address meets no sidecar of this island", ErrBridgeFileRefused)
+	case meeting.Paired:
+		return nil, fmt.Errorf("%w: two paired devices meet: each one's own island moves it", ErrBridgeFileRefused)
+	case meeting.Released:
+		return nil, fmt.Errorf("%w: a released address moves nowhere: it frees when its tombstone runs out", ErrBridgeFileRefused)
+	case meeting.MoverId != meeting.HolderId:
+		return nil, fmt.Errorf("%w: the paired device's sidecar_id is the greater: its own island moves it", ErrBridgeFileRefused)
+	case view.block == nil:
+		return nil, fmt.Errorf("%w: the network has no block yet", ErrBridgeFileNoState)
+	}
+	held := view.ledger.Address(meeting.HolderId)
+	if held == nil {
+		return nil, fmt.Errorf("%w: the sidecar holds no address", ErrBridgeFileRefused)
+	}
+	plan, err := NewBridgeAddressPlan(view.block, view.ledger)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
+	}
+	networkId := view.state.NetworkId()
+	from, err := CommunityBridgeDerivationOf(networkId, meeting.HolderId, held.HostBits)
+	if err != nil {
+		from = -1
+	}
+	move := &BridgeAddressMove{SidecarId: meeting.HolderId, PeerId: route.SidecarId, From: from, To: -1, FromAddress: view.addressOf(meeting.HolderId)}
+	for i := from + 1; i < CommunityBridgeDerivationCount; i += 1 {
+		hostBits, err := CommunityBridgeAddress(networkId, meeting.HolderId, i)
+		if err == nil && hostBits != held.HostBits && plan.lowerHostFree(hostBits) {
+			move.To, move.ToAddress = i, bridgeAddressOf(plan.block.address|hostBits)
+			break
+		}
+	}
+	if move.To < 0 {
+		return nil, fmt.Errorf("%w: %w: no derivation of the sidecar is free past the one it holds", ErrBridgeFileRefused, ErrBridgeAddressesExhausted)
+	}
+	// the move would file here, as AssignAddress files, with the old address draining: held (the file's comment)
+	return move, fmt.Errorf("%w: %w", ErrBridgeFileRefused, ErrBridgeAddressMoveHeld)
 }
 
 // One subject's egress spec (§17.9): auto, exits through the sidecars named or tagged, or none.
@@ -2398,10 +2578,11 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 	if pending != nil {
 		return self.postPendingInOrder(ctx, pending)
 	}
-	if self.sidecarApi == nil {
-		return nil, errors.New("no api to post the statement again")
+	logClient, err := self.storeLogClient()
+	if err != nil {
+		return nil, fmt.Errorf("no log to post the statement again: %w", err)
 	}
-	pin, err := self.sidecarApi.PostConfigDelta(ctx, signedBytes)
+	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
@@ -2620,6 +2801,10 @@ func (self *BridgeFiler) SetBlock(ctx context.Context, origin *BridgeFileOrigin,
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// D-BRIDGE-30: on Community the block stays the derived one, `ur bridge block` refused (QD-1681)
+	if err := view.policy.mayChooseBlock(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
 	current := view.block.GetIpv4Prefix()
 	var prefix *bridge.BridgeIpv4Prefix

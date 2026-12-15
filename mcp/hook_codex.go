@@ -27,6 +27,16 @@ import (
 // `ur hook`'s argument for Codex.
 const codexHookHarness = "codex"
 
+// Registers Codex: its hook parser and its install.
+func init() {
+	registerMcpHarness(mcpHarness{
+		name:      "Codex",
+		hook:      &codexHookAdapter{},
+		install:   &codexInstallAdapter{},
+		ownModels: "OpenAI's models, or the provider its own settings name,",
+	})
+}
+
 // Codex's adapter, version 1.
 type codexHookAdapter struct{}
 

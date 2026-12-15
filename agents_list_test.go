@@ -34,7 +34,7 @@ func newTestAgentToolsEnv(t *testing.T) *testAgentToolsEnv {
 	env := &testAgentToolsEnv{world: world, laptop: world.client(world.laptop), phone: world.client(world.phone), cloud: world.client(world.cloud)}
 	register := func(client *AgentsClient, name string, parent string, task string, activity string, summary string) {
 		t.Helper()
-		if _, err := client.Register(world.ctx, &AgentRegisterArgs{Name: name, Harness: "ur-harness 1.0", Model: "local-gemma", Parent: parent}); err != nil {
+		if _, err := client.Register(world.ctx, &AgentRegisterArgs{Name: name, Harness: "ur 1.0", Model: "local-gemma", Parent: parent}); err != nil {
 			t.Fatal(err)
 		}
 		if err := client.WriteStatus(world.ctx, &AgentStatusWrite{Name: AgentName(name), Status: &AgentStatus{
@@ -87,7 +87,7 @@ func (self *testAgentsCaller) caller(agent string) *AgentsToolCaller {
 	return &AgentsToolCaller{
 		Agent:     agent,
 		NameFixed: agent != "",
-		Harness:   "ur-harness 1.0",
+		Harness:   "ur 1.0",
 		Model:     "local-gemma",
 		Tainted: func() bool {
 			self.stateLock.Lock()

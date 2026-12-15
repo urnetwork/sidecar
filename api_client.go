@@ -112,6 +112,12 @@ type SidecarApiError struct {
 	QuotaRefusal *QuotaRefusal
 }
 
+// The local-store-moved disposition (§7.9). The reply does not identify a verified holder or
+// authorize another origin.
+func (self *SidecarApiError) localStoreMoved() bool {
+	return self.Status == http.StatusConflict && self.Code == "local_store_moved"
+}
+
 // The route, status and code: nothing the server wrote but its code.
 func (self *SidecarApiError) Error() string {
 	if self.Code == "" {
@@ -347,6 +353,9 @@ type sidecarApiRequest struct {
 	// Reads a refusal's whole body as the route's own, when set: the error it answers stands for the refusal, and nil
 	// leaves it a *SidecarApiError. It reads only fields of known shape, never the body's text.
 	refusal func(status int, body []byte) error
+	// Reads a successful body to EOF under the existing reply limit. For routes whose HTTP refusals
+	// use the status and headers, leave their body out of the error.
+	readReply func(body io.Reader, limit int64) error
 }
 
 // Sends request and returns the body of its 2xx answer. A refusal is a *SidecarApiError, and a
@@ -457,6 +466,22 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 	defer response.Body.Close()
 	if self.isApiOrigin(request.url) {
 		self.keepApiClock(response, sentAt, receivedAt)
+	}
+
+	if request.readReply != nil {
+		if self.log.V(2).Enabled() {
+			self.log.Infof("[api]%s %d\n", request.route, response.StatusCode)
+		}
+		if response.StatusCode < 200 || 300 <= response.StatusCode {
+			return nil, newSidecarApiError(request.route, response, nil, self.apiNow)
+		}
+		if err := request.readReply(response.Body, self.settings.ApiResponseByteCount); err != nil {
+			if errors.Is(err, ErrBlobTooLarge) {
+				return nil, fmt.Errorf("sidecar api %s: %w: past %d bytes", request.route, ErrSidecarApiReply, self.settings.ApiResponseByteCount)
+			}
+			return nil, fmt.Errorf("sidecar api %s: %w", request.route, err)
+		}
+		return nil, nil
 	}
 
 	responseBody, tooLarge, err := readSidecarApiBody(response.Body, self.settings.ApiResponseByteCount)

@@ -238,3 +238,117 @@ func TestCheckEveryWayARunReachesAModel(t *testing.T) {
 		}
 	}
 }
+
+// A plan model's call as the router's disclosure check sees it (§30.7, §30.13): the check reads plan:<id>; a run its
+// person is attached to is asked and goes ahead once their acknowledgment lands; any other caller gets
+// disclosure_required naming plan:<id>, and no one is asked; a new version asks again after its grace; and on a sidecar
+// under the network's acknowledgments nothing covers it and no one is asked, whatever the network's state names. The
+// plan models themselves, and the catalog entry that names plan:<id>, are PLAN-M12-08's.
+func TestPlanCallWaitsForDisclosure(t *testing.T) {
+	const model = "chatgpt-test-model-high"
+	id := PlanDisclosureId(PlanIdChatGpt)
+	runId := NewId()
+	newCheck := func(change func(world *testInferCheckWorld)) (*testInferCheckWorld, *inferSourceChecker, *ComputePolicy) {
+		world := newTestInferCheckWorld(t, change)
+		policy := testInferCheckPolicy()
+		policy.Disclosures = append(policy.Disclosures, &ComputePolicyDisclosure{
+			Id: id, Version: 1, GraceDays: 14, SinceMs: testInferDisclosureSince.UnixMilli(),
+		})
+		return world, newInferSourceChecker(DefaultInferSettings(), world.sources, nil), policy
+	}
+	call := func(request *InferRequest) *InferCall {
+		return &InferCall{
+			Request: request,
+			Name:    model,
+			Entry:   &InferCatalogEntry{Provider: PlanIdChatGpt, Model: "test-model", Kind: InferCatalogKindDirect, Label: ComputeLabelNone},
+		}
+	}
+	wantRequired := func(err error, version uint32, reason string) *InferError {
+		t.Helper()
+		refused := testInferErrorOf(t, err, InferErrorDisclosureRequired)
+		if refused.DisclosureId != id || refused.DisclosureVersion != version || refused.Reason != reason || refused.Model != model {
+			t.Errorf("refused as %+v", refused)
+		}
+		return refused
+	}
+
+	// attached: the person is asked, naming plan:chatgpt, and the call goes ahead once their acknowledgment landed
+	world, checker, policy := newCheck(func(world *testInferCheckWorld) {
+		world.asker.attached[runId] = true
+		world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+			world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
+			return true, nil
+		}
+	})
+	if err := checker.checkDisclosureOf(t.Context(), call(testInferRunRequest(model, runId)), policy, id); err != nil {
+		t.Fatalf("the attached person's acknowledgment: %v", err)
+	}
+	if asks := world.asker.asked(); len(asks) != 1 || asks[0].DisclosureId != id || asks[0].DisclosureVersion != 1 ||
+		asks[0].RunId != runId {
+		t.Fatalf("asked %+v", asks)
+	}
+	// a new version asks again once the previous version's grace has run
+	policy.Disclosure(id).Version = 2
+	if err := checker.checkDisclosureOf(t.Context(), call(testInferRunRequest(model, runId)), policy, id); err != nil ||
+		len(world.asker.asked()) != 1 {
+		t.Fatalf("within the new version's grace: %v, %d asks", err, len(world.asker.asked()))
+	}
+	world.policy.setNow(testInferDisclosureSince.Add(14 * 24 * time.Hour))
+	if err := checker.checkDisclosureOf(t.Context(), call(testInferRunRequest(model, runId)), policy, id); err != nil {
+		t.Fatalf("the new version acknowledged: %v", err)
+	}
+	if asks := world.asker.asked(); len(asks) != 2 || asks[1].DisclosureVersion != 2 {
+		t.Fatalf("the new version was not asked: %+v", asks)
+	}
+
+	// not attached: disclosure_required, and no one is asked
+	unattended, checker, policy := newCheck(func(world *testInferCheckWorld) {
+		world.asker.attached[runId] = true
+		world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+			t.Error("an unattended caller was asked")
+			return false, nil
+		}
+	})
+	gateway := testInferRunRequest(model, runId)
+	gateway.Binding = &InferBinding{GrantId: NewId(), Handle: "codex-1"}
+	for _, request := range []*InferRequest{testInferRunRequest(model, NewId()), testInferRequest(model, ""), gateway} {
+		refused := wantRequired(checker.checkDisclosureOf(t.Context(), call(request), policy, id), 1, InferDisclosureReasonUnacknowledged)
+		if !strings.Contains(refused.Message, "ur disclosures ack "+id) {
+			t.Errorf("the fix is not named: %q", refused.Message)
+		}
+	}
+	// a listing never asks
+	wantRequired(checker.checkDisclosureOf(inferCheckWithoutAsking(t.Context()), call(testInferRunRequest(model, runId)), policy, id),
+		1, InferDisclosureReasonUnacknowledged)
+	if len(unattended.asker.asked()) != 0 {
+		t.Fatal("an unattended caller was asked")
+	}
+
+	// the network's acknowledgments never stand for a plan's, and no one is asked under them
+	_, checker, policy = newCheck(func(world *testInferCheckWorld) {
+		world.acks.scope = InferAcknowledgmentNetwork
+		world.acks.versions[id] = 1
+		world.asker.attached[runId] = true
+		world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+			t.Error("a sidecar under the network's acknowledgments asked")
+			return true, nil
+		}
+	})
+	refused := wantRequired(checker.checkDisclosureOf(t.Context(), call(testInferRunRequest(model, runId)), policy, id), 1,
+		InferDisclosureReasonUnacknowledged)
+	if strings.Contains(refused.Message, "--network") || !strings.Contains(refused.Message, "person's own devices") {
+		t.Errorf("the network's refusal: %q", refused.Message)
+	}
+	// an agents' enclave reads its sponsor's, which are the person's own
+	_, checker, policy = newCheck(func(world *testInferCheckWorld) {
+		world.acks.scope = InferAcknowledgmentSponsor
+		world.acks.versions[id] = 1
+	})
+	if err := checker.checkDisclosureOf(t.Context(), call(testInferRunRequest(model, NewId())), policy, id); err != nil {
+		t.Errorf("the sponsor's acknowledgment: %v", err)
+	}
+	// a policy that carries no plan disclosure refuses the plan's model
+	_, checker, policy = newCheck(nil)
+	policy.Disclosures = policy.Disclosures[:len(policy.Disclosures)-1]
+	testInferErrorOf(t, checker.checkDisclosureOf(t.Context(), call(testInferRunRequest(model, runId)), policy, id), InferErrorModelRefused)
+}

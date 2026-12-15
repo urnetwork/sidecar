@@ -48,7 +48,8 @@ func linkTestTarget(seed byte) device.BridgeLinkTarget {
 		ClientId:  sidecartest.BridgeFixtureClientId(seed),
 		SidecarId: connect.Id(sidecartest.BridgeFixtureSidecarId(seed)),
 	}
-	copy(target.IdentityPublicKey[:], sidecartest.BridgeFixtureIdentityKey(seed).Public().(ed25519.PublicKey))
+	// the rules pin the identity key by its hash (D-TEAM-44)
+	copy(target.IdentityKeySha256[:], sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey()))
 	return target
 }
 
@@ -63,7 +64,7 @@ func linkTestSignedBinding(t testing.TB, networkId []byte, seed byte, identityKe
 		ClientId:          clientId[:],
 		Generation:        1,
 		ClientPublicKey:   clientKey.Public().(ed25519.PublicKey),
-		IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(seed).Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey(),
 		IssuedAtMs:        linkTestTimeMs,
 	}
 	if edit != nil {
@@ -77,8 +78,7 @@ func linkTestSignedBinding(t testing.TB, networkId []byte, seed byte, identityKe
 		Body: bodyBytes,
 		ClientSignature: ed25519.Sign(clientKey,
 			bridge.SignedBytes("binding-client", bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes)),
-		IdentitySignature: ed25519.Sign(identityKey,
-			bridge.SignedBytes("binding-identity", bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes)),
+		IdentitySignature: sidecartest.SigningKeyOf(identityKey).Sign("binding-identity", bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes),
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -438,7 +438,7 @@ func TestBridgeLinkRefusesATargetWhoseBindingDoesNotVerify(t *testing.T) {
 		}},
 		{name: "a substituted identity key", binding: func(t *testing.T) []byte {
 			return linkTestSignedBinding(t, linkTestNetworkId, 4, otherIdentityKey, func(body *bridge.SidecarIdentityBinding) {
-				body.IdentityPublicKey = otherIdentityKey.Public().(ed25519.PublicKey)
+				body.IdentityPublicKey = sidecartest.SigningKeyOf(otherIdentityKey).PublicKey()
 			})
 		}},
 		{name: "an identity signature by another key", binding: func(t *testing.T) []byte {
@@ -903,9 +903,10 @@ func TestBridgeLinkToAnAppHostHoldsThePinnedClientKey(t *testing.T) {
 	if down := substituted.awaitDown(); down != substitutedLink {
 		t.Fatalf("link %d down, want %d", down, substitutedLink)
 	}
-	// the identity key in the client key's place
-	if allowed, _ := substituted.manager.DestinationAllowedForTest(substitutedLink, target.ClientId, target.IdentityPublicKey[:]); allowed {
-		t.Fatal("the identity key as the host client's was allowed")
+	// the identity key's Ed25519 half in the client key's place
+	identityKey := sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(4)).PublicKey()
+	if allowed, _ := substituted.manager.DestinationAllowedForTest(substitutedLink, target.ClientId, identityKey[:ed25519.PublicKeySize]); allowed {
+		t.Fatal("the identity key's Ed25519 half as the host client's was allowed")
 	}
 }
 

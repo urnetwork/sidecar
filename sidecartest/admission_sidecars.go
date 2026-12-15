@@ -26,7 +26,7 @@ func (self *AdmissionNet) AdmitSidecar(signer *AdmissionDevice, identity *sideca
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         identity.SidecarId.Bytes(),
 		IdentityPublicKey: identity.IdentityPublicKey,
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          memberId.Bytes(),
 		Capabilities:      capabilities,
 	}
