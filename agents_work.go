@@ -261,7 +261,7 @@ func decodeAgentWorkUpdate(name string, data []byte, settings *AgentWorkSettings
 		if err != nil {
 			return nil, err
 		}
-		intent, err := args.agentWorkIntentArgs.decode(plan.Goal)
+		intent, err := args.agentWorkIntentArgs.decode(plan.Goal, settings)
 		if err != nil {
 			return nil, err
 		}

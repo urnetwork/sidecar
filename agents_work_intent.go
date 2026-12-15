@@ -13,15 +13,11 @@ import (
 	"unicode/utf8"
 )
 
-// Field bounds and tag values in the intent note format.
+// The kinds of an also entry in the intent note format. Its bounds are
+// AgentWorkSettings' Intent fields.
 const (
-	agentWorkIntentFieldCharCount = 300
-	agentWorkIntentGoalCharCount  = 120
-	agentWorkIntentItemCharCount  = 120
-	agentWorkIntentAlsoCount      = 5
-	agentWorkIntentUnclearCount   = 3
-	agentWorkIntentDo             = "do"
-	agentWorkIntentOffer          = "offer"
+	agentWorkIntentDo    = "do"
+	agentWorkIntentOffer = "offer"
 )
 
 // An agent's account of the request. It belongs to the private run, beside
@@ -79,42 +75,42 @@ func (self agentWorkIntentArgs) present() bool {
 }
 
 // Reads optional intent without narrowing the legacy Work plan format.
-func (self agentWorkIntentArgs) decode(goal string) (*agentWorkIntent, error) {
+func (self agentWorkIntentArgs) decode(goal string, settings *AgentWorkSettings) (*agentWorkIntent, error) {
 	if !self.present() {
 		return nil, nil
 	}
-	if err := checkAgentWorkText(goal, "the goal", agentWorkIntentGoalCharCount, true); err != nil {
+	if err := checkAgentWorkText(goal, "the goal", settings.IntentGoalCharCount, true); err != nil {
 		return nil, err
 	}
-	ask, err := decodeAgentWorkIntentText(self.Ask, "ask", agentWorkIntentFieldCharCount)
+	ask, err := decodeAgentWorkIntentText(self.Ask, "ask", settings.IntentTextCharCount)
 	if err != nil {
 		return nil, err
 	}
-	done, err := decodeAgentWorkIntentText(self.Done, "done", agentWorkIntentFieldCharCount)
+	done, err := decodeAgentWorkIntentText(self.Done, "done", settings.IntentTextCharCount)
 	if err != nil {
 		return nil, err
 	}
 	intent := &agentWorkIntent{Ask: ask, Done: done}
 	if len(self.Also) != 0 {
-		intent.Also, err = decodeAgentWorkArray[agentWorkIntentAlso](self.Also, agentWorkIntentAlsoCount, "also")
+		intent.Also, err = decodeAgentWorkArray[agentWorkIntentAlso](self.Also, settings.IntentAlsoCount, "also")
 		if err != nil {
 			return nil, err
 		}
 		for i, item := range intent.Also {
-			if strings.TrimSpace(item.Text) == "" || agentWorkIntentItemCharCount < utf8.RuneCountInString(item.Text) ||
+			if strings.TrimSpace(item.Text) == "" || settings.IntentItemCharCount < utf8.RuneCountInString(item.Text) ||
 				(item.Kind != agentWorkIntentDo && item.Kind != agentWorkIntentOffer) {
 				return nil, fmt.Errorf("%w: also entry %d needs text of at most %d characters and a do or offer kind",
-					ErrAgentToolArguments, i+1, agentWorkIntentItemCharCount)
+					ErrAgentToolArguments, i+1, settings.IntentItemCharCount)
 			}
 		}
 	}
 	if len(self.Unclear) != 0 {
-		entries, err := decodeAgentWorkArray[agentWorkIntentUnclearArgs](self.Unclear, agentWorkIntentUnclearCount, "unclear")
+		entries, err := decodeAgentWorkArray[agentWorkIntentUnclearArgs](self.Unclear, settings.IntentUnclearCount, "unclear")
 		if err != nil {
 			return nil, err
 		}
 		for i, entry := range entries {
-			item, err := entry.decode()
+			item, err := entry.decode(settings.IntentItemCharCount)
 			if err != nil {
 				return nil, fmt.Errorf("unclear entry %d: %w", i+1, err)
 			}
@@ -139,8 +135,8 @@ func decodeAgentWorkIntentText(raw jsontext.Value, field string, maxCharCount in
 	return text, nil
 }
 
-// Requires one disposition per issue and bounds the whole item.
-func (self agentWorkIntentUnclearArgs) decode() (agentWorkIntentUnclear, error) {
+// Requires one disposition per issue and bounds the whole item to maxCharCount.
+func (self agentWorkIntentUnclearArgs) decode(maxCharCount int) (agentWorkIntentUnclear, error) {
 	hasDefault, hasQuestion := len(self.Default) != 0, len(self.Question) != 0
 	if hasDefault == hasQuestion || strings.TrimSpace(self.Text) == "" {
 		return agentWorkIntentUnclear{}, fmt.Errorf("%w: name an issue and give exactly one default or question", ErrAgentToolArguments)
@@ -151,20 +147,20 @@ func (self agentWorkIntentUnclearArgs) decode() (agentWorkIntentUnclear, error) 
 	if hasQuestion {
 		answer, field, raw = &item.Question, "question", self.Question
 	}
-	value, err := decodeAgentWorkIntentText(raw, field, agentWorkIntentItemCharCount)
+	value, err := decodeAgentWorkIntentText(raw, field, maxCharCount)
 	if err != nil {
 		return agentWorkIntentUnclear{}, err
 	}
-	if strings.TrimSpace(value) == "" || agentWorkIntentItemCharCount < utf8.RuneCountInString(self.Text)+utf8.RuneCountInString(value) {
+	if strings.TrimSpace(value) == "" || maxCharCount < utf8.RuneCountInString(self.Text)+utf8.RuneCountInString(value) {
 		return agentWorkIntentUnclear{}, fmt.Errorf("%w: the issue and its nonempty %s must total at most %d characters",
-			ErrAgentToolArguments, field, agentWorkIntentItemCharCount)
+			ErrAgentToolArguments, field, maxCharCount)
 	}
 	*answer = value
 	return item, nil
 }
 
 // The optional model-facing members, with the same item limits as the decoder.
-func agentWorkIntentSchema() string {
+func agentWorkIntentSchema(settings *AgentWorkSettings) string {
 	return fmt.Sprintf(`"ask":{"type":"string","maxLength":%[1]d,"description":"The person's request in their words."},`+
 		`"done":{"type":"string","maxLength":%[1]d,"description":"What the result must be and how to check it."},`+
 		`"also":{"type":"array","maxItems":%[2]d,"items":{"type":"object","properties":{`+
@@ -174,6 +170,6 @@ func agentWorkIntentSchema() string {
 		`"items":{"type":"object","properties":{"text":{"type":"string","maxLength":%[3]d},`+
 		`"default":{"type":"string","maxLength":%[3]d},"question":{"type":"string","maxLength":%[3]d}},`+
 		`"required":["text"],"additionalProperties":false}}`,
-		agentWorkIntentFieldCharCount, agentWorkIntentAlsoCount, agentWorkIntentItemCharCount, agentWorkIntentUnclearCount,
+		settings.IntentTextCharCount, settings.IntentAlsoCount, settings.IntentItemCharCount, settings.IntentUnclearCount,
 		agentWorkIntentDo, agentWorkIntentOffer)
 }
