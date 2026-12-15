@@ -154,7 +154,7 @@ The build lands faster than it pushes. Expect origin to move about every three h
 | [DESIGN.md](DESIGN.md) | The product's design, generated from `design/source/`; §22 is the testing design (the tiers, the privacy harness, the conformance peers) |
 | [DESIGN-AMENDMENTS.md](DESIGN-AMENDMENTS.md) | DESIGN.md decisions that are not yet in it |
 | [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) | The compute extension; §18 is its testing table, and every CTEST task cites a row of it |
-| [DESIGN-COMPUTE-AMENDMENTS.md](DESIGN-COMPUTE-AMENDMENTS.md) | The answers to compute's questions, by section, until the owner folds them in |
+| [DESIGN-COMPUTE-AMENDMENTS.md](DESIGN-COMPUTE-AMENDMENTS.md) | Folded into DESIGN-COMPUTE.md on 2026-12-15 (QD-1834): what that fold could not place, and where each of compute's answers now stands |
 | [DESIGN-UI.md](DESIGN-UI.md) | The apps' and ur.io's UI, which comes after the compute draft |
 | [REVIEW-HANDOFF.md](REVIEW-HANDOFF.md) | The implementation's map, the test tiers, and the review's gaps (its section 7) |
 | [HANDOFF.md](HANDOFF.md) | The design's handoff to the implementation |

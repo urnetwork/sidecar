@@ -196,3 +196,22 @@ func TestSkillRenderingIgnoresTheNetwork(t *testing.T) {
 		t.Fatal("network content changed the skill rendering")
 	}
 }
+
+// An install's recorded names select the release's rows in the release's order, whatever the record's order, with no
+// tier or switch applied; a name the release does not hold selects nothing.
+func TestSkillsNamedKeepTheReleaseOrder(t *testing.T) {
+	names := func(skills []*SidecarSkill) []string {
+		result := []string{}
+		for _, skill := range skills {
+			result = append(result, skill.Name)
+		}
+		return result
+	}
+	got := names(SkillsNamed([]string{SupportSkillName, "sidecar-unknown", SkillGitName, SkillName}))
+	if want := []string{SkillName, SkillGitName, SupportSkillName}; !slices.Equal(got, want) {
+		t.Fatalf("named %v, want %v", got, want)
+	}
+	if got := SkillsNamed(nil); len(got) != 0 {
+		t.Fatalf("no names selected %v", names(got))
+	}
+}
