@@ -22,8 +22,9 @@
 //     refuses a host writer that cannot bound a frame's write and flush (unavailable);
 //  2. the call's ComputeInferHeader from its one Ur-Compute-Infer request header, unpadded base64url of the header's
 //     deterministic encoding within HeaderMaxByteCount, asking for a stream with prepare's fields, and the
-//     InferInvokeRequest body with a non-empty envelope (invalid, reason request): a missing, repeated, padded,
-//     non-canonical or oversized header refuses before it is decoded; only the streaming codec has a bounded relay;
+//     InferInvokeRequest body with a non-empty envelope within EnvelopeMaxByteCount (invalid, reason request): a
+//     missing, repeated, padded, non-canonical or oversized header refuses before it is decoded, and an oversized
+//     envelope before the stream opens; only the streaming codec has a bounded relay;
 //  3. the caller's admission of the header's exact selection, asked once before the stream opens, so a refusal is an
 //     ordinary answer (capacity);
 //  4. the stream: computeTeeBroker.invoke spends the one grant the header names, holds, sends the envelope unread to the
@@ -209,7 +210,8 @@ func serveComputeInferTee(request *ComputeRequest) {
 	invalid := &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeTeeInvalidRequest}
 	header, ok := computeInferHeaderOf(request.Http.Header, broker.settings.HeaderMaxByteCount)
 	parsed := &protocol.InferInvokeRequest{}
-	if !ok || proto.Unmarshal(body, parsed) != nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 {
+	if !ok || proto.Unmarshal(body, parsed) != nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 ||
+		broker.settings.EnvelopeMaxByteCount < len(parsed.GetEnvelope()) {
 		request.Refuse(invalid)
 		return
 	}
