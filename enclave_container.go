@@ -1049,7 +1049,7 @@ func (self *EnclaveContainer) Stop(ctx context.Context) error {
 	return nil
 }
 
-// SupervisorDone closes as soon as this start's supervisor exits, including an unexpected exit.
+// A channel that closes as soon as this start's supervisor exits, including an unexpected exit.
 func (self *EnclaveContainer) SupervisorDone() (<-chan struct{}, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

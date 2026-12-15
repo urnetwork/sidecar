@@ -15,14 +15,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// EnclaveHostKeySocket describes the signing channel the daemon passes to its SSH server.
+// The signing channel the daemon passes to its SSH server.
 type EnclaveHostKeySocket struct {
 	Path      string
 	PublicKey ed25519.PublicKey
 	Close     func()
 }
 
-// ListenEnclaveHostKey starts a private per-incarnation signing socket in the host's /run.
+// Starts a private per-incarnation signing socket in the host's /run.
 func ListenEnclaveHostKey(ctx context.Context, signer *EnclaveHostKeySigner, settings *EnclaveDaemonSettings) (*EnclaveHostKeySocket, error) {
 	if settings == nil {
 		settings = DefaultEnclaveDaemonSettings()
@@ -72,7 +72,7 @@ func ListenEnclaveHostKey(ctx context.Context, signer *EnclaveHostKeySigner, set
 	}, nil
 }
 
-// handleEnclaveHostKey checks the caller's uid as seen in the daemon's namespace before reading a request.
+// Checks the caller's uid as seen in the daemon's namespace before reading a request.
 func handleEnclaveHostKey(ctx context.Context, conn *net.UnixConn, signer *EnclaveHostKeySigner, timeout time.Duration, maxByteCount int) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -95,7 +95,7 @@ func handleEnclaveHostKey(ctx context.Context, conn *net.UnixConn, signer *Encla
 	_ = serveEnclaveHostKey(conn, signer, maxByteCount)
 }
 
-// NewEnclaveHostKeyClient holds only the SSH public key and the path of the daemon's signing socket.
+// A signer holding only the SSH public key and the path of the daemon's signing socket.
 func NewEnclaveHostKeyClient(path string, public ed25519.PublicKey, settings *EnclaveDaemonSettings) (crypto.Signer, error) {
 	if !filepath.IsAbs(path) {
 		return nil, ErrEnclaveDaemonUnavailable

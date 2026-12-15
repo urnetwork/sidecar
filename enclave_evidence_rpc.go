@@ -15,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// EnclaveReadiness is the role's current health, as seen by the daemon.
+// The role's current health, as seen by the daemon.
 type EnclaveReadiness struct {
 	HarnessServing bool
 	CardsTakenOver bool
@@ -23,7 +23,7 @@ type EnclaveReadiness struct {
 	SearchUp       bool
 }
 
-// EnclaveEvidenceServerArgs binds the EVIDENCE server to one boot and its quote and authorization sources.
+// What binds the EVIDENCE server to one boot and its quote and authorization sources.
 type EnclaveEvidenceServerArgs struct {
 	Bootstrap []byte
 	// Formats defaults to DefaultEnclaveFormatSettings.
@@ -36,7 +36,7 @@ type EnclaveEvidenceServerArgs struct {
 	Readiness func() EnclaveReadiness
 }
 
-// EnclaveEvidenceServer attaches the same incarnation's EVIDENCE handler to successive client generations.
+// Attaches the same incarnation's EVIDENCE handler to successive client generations.
 type EnclaveEvidenceServer struct {
 	bootstrap []byte
 	role      protocol.EnclaveRole
@@ -47,7 +47,7 @@ type EnclaveEvidenceServer struct {
 	closed    atomic.Bool
 }
 
-// NewEnclaveEvidenceServer takes the exact measured B that the guest read at boot.
+// Takes the exact measured B that the guest read at boot.
 func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidenceServer, error) {
 	if args == nil || args.Quote == nil || args.Authorize == nil {
 		return nil, ErrEnclaveEvidenceInvalid
@@ -66,12 +66,12 @@ func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidence
 	}, nil
 }
 
-// Name is the Sidecar component that serves EVIDENCE.
+// The Sidecar component that serves EVIDENCE.
 func (self *EnclaveEvidenceServer) Name() string {
 	return "enclave-evidence"
 }
 
-// Attach serves the incarnation's EVIDENCE on this verified peer dispatcher until the generation ends.
+// Serves the incarnation's EVIDENCE on this verified peer dispatcher until the generation ends.
 func (self *EnclaveEvidenceServer) Attach(env *SidecarEnv) error {
 	if env.Subprotocol == nil || self.closed.Load() {
 		return ErrEnclaveEvidenceInvalid
@@ -84,12 +84,12 @@ func (self *EnclaveEvidenceServer) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// Close stops answering EVIDENCE, including requests whose quotes are still in progress.
+// Stops answering EVIDENCE, including requests whose quotes are still in progress.
 func (self *EnclaveEvidenceServer) Close() {
 	self.closed.Store(true)
 }
 
-// handle validates the requester and the nonce before using the quote interface.
+// Validates the requester and the nonce before using the quote interface.
 func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
 	if self.closed.Load() {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}

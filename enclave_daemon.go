@@ -30,7 +30,7 @@ import (
 // ErrEnclaveDaemonUnavailable means a required part of this incarnation's daemon could not start.
 var ErrEnclaveDaemonUnavailable = errors.New("enclave daemon is unavailable")
 
-// EnclaveDaemonSettings are the daemon's bounds for joining, observing a stop and serving its SSH key.
+// The daemon's bounds for joining, observing a stop and serving its SSH key.
 type EnclaveDaemonSettings struct {
 	JoiningTimeout          time.Duration
 	ReadinessPollInterval   time.Duration
@@ -42,7 +42,7 @@ type EnclaveDaemonSettings struct {
 	HostKeySignMaxByteCount int
 }
 
-// DefaultEnclaveDaemonSettings uses the enclave's joining bound and the broker's minute liveness interval.
+// The defaults: the enclave's joining bound and the broker's minute liveness interval.
 func DefaultEnclaveDaemonSettings() *EnclaveDaemonSettings {
 	enclave := DefaultEnclaveSettings()
 	return &EnclaveDaemonSettings{
@@ -53,14 +53,14 @@ func DefaultEnclaveDaemonSettings() *EnclaveDaemonSettings {
 	}
 }
 
-// EnclaveHostKeySigner holds the incarnation's SSH host key inside the daemon.
+// Holds the incarnation's SSH host key inside the daemon.
 type EnclaveHostKeySigner struct {
 	lock   sync.Mutex
 	key    ed25519.PrivateKey
 	public ed25519.PublicKey
 }
 
-// NewEnclaveHostKeySigner consumes the guest's SSH key and keeps its own memory until Close.
+// Consumes the guest's SSH key and keeps its own memory until Close.
 func NewEnclaveHostKeySigner(key ed25519.PrivateKey) (*EnclaveHostKeySigner, error) {
 	defer clear(key)
 	if len(key) != ed25519.PrivateKeySize {
@@ -75,12 +75,12 @@ func NewEnclaveHostKeySigner(key ed25519.PrivateKey) (*EnclaveHostKeySigner, err
 	return &EnclaveHostKeySigner{key: copyKey, public: copyKey.Public().(ed25519.PublicKey)}, nil
 }
 
-// PublicKey is a copy of the public key used in EVIDENCE and KeyRegister.
+// A copy of the public key used in EVIDENCE and KeyRegister.
 func (self *EnclaveHostKeySigner) PublicKey() ed25519.PublicKey {
 	return bytes.Clone(self.public)
 }
 
-// sign is used by the daemon's isolated signing channel.
+// What the daemon's isolated signing channel signs with.
 func (self *EnclaveHostKeySigner) sign(transcript []byte) ([]byte, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -90,7 +90,7 @@ func (self *EnclaveHostKeySigner) sign(transcript []byte) ([]byte, error) {
 	return ed25519.Sign(self.key, transcript), nil
 }
 
-// Close wipes the key and ends future signing.
+// Wipes the key and ends future signing.
 func (self *EnclaveHostKeySigner) Close() {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -98,7 +98,7 @@ func (self *EnclaveHostKeySigner) Close() {
 	self.key = nil
 }
 
-// EnclaveDaemonService is a role service that became ready before its start returned. Done closes when it
+// A role service that became ready before its start returned. Done closes when it
 // stops serving, and Close cancels and joins it. Close must be safe after the service stopped on its own.
 type EnclaveDaemonService struct {
 	Done  <-chan struct{}
@@ -107,13 +107,13 @@ type EnclaveDaemonService struct {
 	Dependencies []<-chan struct{}
 }
 
-// EnclaveDaemonSponsorSettings contains the two read-only vault results the agents' role consumes.
+// The two read-only vault results the agents' role consumes.
 type EnclaveDaemonSponsorSettings struct {
 	Enclave *EnclaveSettingsFile
 	Harness *MemberHarnessConfigRead
 }
 
-// EnclaveDaemonAgents contains the agents' service dependencies. The settings callback remains the
+// The agents' service dependencies. The settings callback remains the
 // Harness's source after startup, so each read can check the newest allowed vault versions.
 type EnclaveDaemonAgents struct {
 	ReadSettings    func(context.Context) (*EnclaveDaemonSponsorSettings, error)
@@ -123,13 +123,13 @@ type EnclaveDaemonAgents struct {
 	TakeOverCards   func(context.Context) error
 }
 
-// EnclaveDaemonIndexer contains the indexer's service and its own mail and search health sources.
+// The indexer's service and its own mail and search health sources.
 type EnclaveDaemonIndexer struct {
 	Service *EnclaveDaemonService
 	Health  func() (mailReceiverUp, searchUp bool)
 }
 
-// EnclaveDaemonArgs wires one enrolled guest to its network and role.
+// What wires one enrolled guest to its network and role.
 type EnclaveDaemonArgs struct {
 	Joined   *EnclaveGuestJoined
 	Formats  *EnclaveFormatSettings
@@ -154,7 +154,7 @@ type EnclaveDaemonArgs struct {
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
 }
 
-// EnclaveDaemon runs one incarnation. Its readiness may be read by the running RPC component.
+// Runs one incarnation. Its readiness may be read by the running RPC component.
 type EnclaveDaemon struct {
 	args      EnclaveDaemonArgs
 	bootstrap *protocol.EnclaveBootstrap
@@ -171,7 +171,7 @@ type EnclaveDaemon struct {
 	indexer   *EnclaveDaemonIndexer
 }
 
-// NewEnclaveDaemon binds the daemon to the guest's measured bootstrap and role.
+// Binds the daemon to the guest's measured bootstrap and role.
 func NewEnclaveDaemon(args *EnclaveDaemonArgs) (*EnclaveDaemon, error) {
 	if args == nil || args.Joined == nil || args.Joined.SidecarId == (Id{}) ||
 		args.JoinNetwork == nil || args.AttachEvidence == nil || args.Quote == nil ||
@@ -213,7 +213,7 @@ func NewEnclaveDaemon(args *EnclaveDaemonArgs) (*EnclaveDaemon, error) {
 	}, nil
 }
 
-// Run starts the role and serves evidence until the incarnation stops or cannot serve its role.
+// Starts the role and serves evidence until the incarnation stops or cannot serve its role.
 func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	if !self.started.CompareAndSwap(false, true) {
 		return ErrEnclaveDaemonUnavailable
@@ -396,7 +396,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	}
 }
 
-// startAgents publishes the host key before starting SSH and takes over cards only once the Harness is serving.
+// Publishes the host key before starting SSH and takes over cards only once the Harness is serving.
 func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, address netip.Addr, signer *EnclaveHostKeySigner) ([]*EnclaveDaemonService, error) {
 	agents := self.args.Agents
 	if agents == nil || agents.ReadSettings == nil || agents.RegisterHostKey == nil ||
@@ -459,7 +459,7 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	return services, nil
 }
 
-// enclaveDaemonServiceRunning checks the service's end without waiting.
+// Checks the service's end without waiting.
 func enclaveDaemonServiceRunning(service *EnclaveDaemonService) bool {
 	if service == nil || service.Close == nil || service.Done == nil {
 		return false
@@ -482,7 +482,7 @@ func enclaveDaemonServiceRunning(service *EnclaveDaemonService) bool {
 	return true
 }
 
-// Readiness returns this role's live status. SSH loss also withdraws the agents' readiness.
+// This role's live status. SSH loss also withdraws the agents' readiness.
 func (self *EnclaveDaemon) Readiness() EnclaveReadiness {
 	if self.stopping.Load() {
 		return EnclaveReadiness{}
@@ -501,21 +501,21 @@ func (self *EnclaveDaemon) Readiness() EnclaveReadiness {
 	return EnclaveReadiness{HarnessServing: serving, CardsTakenOver: serving && cards}
 }
 
-// clearReadiness withdraws the health attached to future evidence replies during shutdown.
+// Withdraws the health attached to future evidence replies during shutdown.
 func (self *EnclaveDaemon) clearReadiness() {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	self.ssh, self.harness, self.cards, self.indexer = nil, nil, false, nil
 }
 
-// MarkTaintedInput records an input taken while the effective egress mode was none.
+// Records an input taken while the effective egress mode was none.
 func (self *EnclaveDaemon) MarkTaintedInput(mode EnclaveEgressMode) {
 	if mode == EnclaveEgressNone {
 		self.tainted.Store(true)
 	}
 }
 
-// TaintedInput reports whether field 49 must cover a later move out of egress none.
+// Whether field 49 must cover a later move out of egress none.
 func (self *EnclaveDaemon) TaintedInput() bool {
 	return self.tainted.Load()
 }
@@ -534,7 +534,7 @@ func (self *EnclaveDaemon) readStopping(ctx context.Context) bool {
 		(state == protocol.EnclaveState_ENCLAVE_STATE_STOPPING || state == protocol.EnclaveState_ENCLAVE_STATE_DELETING)
 }
 
-// watchLifecycle polls while joining or serving and owns the retained authority until a witnessed stop has posted.
+// Polls while joining or serving and owns the retained authority until a witnessed stop has posted.
 func (self *EnclaveDaemon) watchLifecycle(ctx, joinCtx context.Context, joined <-chan struct{}, poll <-chan time.Time, stop func() error) <-chan error {
 	deadline, _ := joinCtx.Deadline()
 	result := make(chan error, 1)
@@ -572,7 +572,7 @@ func (self *EnclaveDaemon) watchLifecycle(ctx, joinCtx context.Context, joined <
 	return result
 }
 
-// revokeOnStop keeps the Sidecar alive until Logout has sequenced its self-revocation, allowing pending retries.
+// Keeps the Sidecar alive until Logout has sequenced its self-revocation, allowing pending retries.
 func (self *EnclaveDaemon) revokeOnStop(ctx context.Context) error {
 	// A concurrent process cancellation must not interrupt the bounded sign-out after stopping was observed.
 	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.StopTimeout)
@@ -596,7 +596,7 @@ func (self *EnclaveDaemon) revokeOnStop(ctx context.Context) error {
 	}
 }
 
-// serveEnclaveHostKey reads one SSH transcript and returns only its fixed-size signature.
+// Reads one SSH transcript and returns only its fixed-size signature.
 func serveEnclaveHostKey(stream io.ReadWriter, signer *EnclaveHostKeySigner, maxByteCount int) error {
 	var header [4]byte
 	if _, err := io.ReadFull(stream, header[:]); err != nil {
@@ -618,7 +618,7 @@ func serveEnclaveHostKey(stream io.ReadWriter, signer *EnclaveHostKeySigner, max
 	return err
 }
 
-// requestEnclaveHostKeySignature is the other end of the daemon-local signing exchange.
+// The other end of the daemon-local signing exchange.
 func requestEnclaveHostKeySignature(stream io.ReadWriter, transcript []byte, maxByteCount int) ([]byte, error) {
 	if len(transcript) == 0 || maxByteCount < len(transcript) || uint64(len(transcript)) > uint64(^uint32(0)) {
 		return nil, ErrEnclaveDaemonUnavailable
@@ -638,7 +638,7 @@ func requestEnclaveHostKeySignature(stream io.ReadWriter, transcript []byte, max
 	return signature, nil
 }
 
-// enclaveHostKeyClient implements crypto.Signer in the SSH server over the daemon's signing channel. It holds the
+// The SSH server's crypto.Signer over the daemon's signing channel. It holds the
 // public key and a way to reach the channel, never the private key.
 type enclaveHostKeyClient struct {
 	dial         func(context.Context) (net.Conn, error)
@@ -647,7 +647,7 @@ type enclaveHostKeyClient struct {
 	maxByteCount int
 }
 
-// newEnclaveHostKeyClient takes the channel's dial: the Linux daemon's private socket (NewEnclaveHostKeyClient).
+// A signer over the channel's dial: the Linux daemon's private socket (NewEnclaveHostKeyClient).
 func newEnclaveHostKeyClient(dial func(context.Context) (net.Conn, error), public ed25519.PublicKey, settings *EnclaveDaemonSettings) (*enclaveHostKeyClient, error) {
 	if settings == nil {
 		settings = DefaultEnclaveDaemonSettings()
@@ -662,13 +662,13 @@ func newEnclaveHostKeyClient(dial func(context.Context) (net.Conn, error), publi
 	}, nil
 }
 
-// Public returns the SSH public key, typed as ed25519.PublicKey: crypto.Signer's users switch on the key's type, and an
+// The SSH public key, typed as ed25519.PublicKey: crypto.Signer's users switch on the key's type, and an
 // untyped []byte is no key to them (ssh.NewSignerFromSigner refuses it).
 func (self *enclaveHostKeyClient) Public() crypto.PublicKey {
 	return ed25519.PublicKey(bytes.Clone(self.public))
 }
 
-// Sign requests ordinary SSH Ed25519 signing of the supplied transcript.
+// Requests ordinary SSH Ed25519 signing of the supplied transcript.
 func (self *enclaveHostKeyClient) Sign(_ io.Reader, transcript []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts == nil || opts.HashFunc() != crypto.Hash(0) {
 		return nil, ErrEnclaveDaemonUnavailable
@@ -697,7 +697,7 @@ func (self *enclaveHostKeyClient) Sign(_ io.Reader, transcript []byte, opts cryp
 	return signature, nil
 }
 
-// RegisterEnclaveHostKey files the one purpose-ssh key for this measured agents' admission.
+// Files the one purpose-ssh key for this measured agents' admission.
 func (self *Sidecar) RegisterEnclaveHostKey(ctx context.Context, enclaveId Id, sidecarId Id, public ed25519.PublicKey) error {
 	follower := self.ConfigFollower()
 	identity := self.Identity()
@@ -751,7 +751,7 @@ func (self *Sidecar) RegisterEnclaveHostKey(ctx context.Context, enclaveId Id, s
 	return err
 }
 
-// enclaveDaemonSponsorAuthority gives this incarnation the sponsor named by its verified admission.
+// Gives this incarnation the sponsor named by its verified admission.
 // The ordinary writer predicate continues to require an untagged, consented device of that sponsor.
 type enclaveDaemonSponsorAuthority struct {
 	MemberHarnessConfigAuthority
@@ -759,7 +759,7 @@ type enclaveDaemonSponsorAuthority struct {
 	sponsorId Id
 }
 
-// Member maps only this incarnation to its sponsor for locating the vault.
+// Maps only this incarnation to its sponsor for locating the vault.
 func (self *enclaveDaemonSponsorAuthority) Member(sidecarId Id) (Id, bool) {
 	if sidecarId == self.sidecarId {
 		return self.sponsorId, true
@@ -767,7 +767,7 @@ func (self *enclaveDaemonSponsorAuthority) Member(sidecarId Id) (Id, bool) {
 	return self.MemberHarnessConfigAuthority.Member(sidecarId)
 }
 
-// EnclaveDaemonSponsorReader returns the two read-only vault sources bound to an agents' incarnation.
+// The two read-only vault sources bound to an agents' incarnation.
 func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
 	selfId := func() (Id, error) {
 		identity := self.Identity()
@@ -821,7 +821,7 @@ func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (fun
 	}, nil
 }
 
-// readEnclaveDaemonSponsorSettings takes the settings only after both trusted store reads succeeded.
+// Takes the settings only after both trusted store reads succeeded.
 func readEnclaveDaemonSponsorSettings(ctx context.Context, enclaveId Id, enclave *EnclaveSettingsStore, harness *MemberHarnessConfig) (*EnclaveDaemonSponsorSettings, error) {
 	enclaveRead, err := enclave.Read(ctx, enclaveId)
 	if err != nil {
@@ -842,7 +842,7 @@ func readEnclaveDaemonSponsorSettings(ctx context.Context, enclaveId Id, enclave
 	}
 }
 
-// enclaveDaemonState returns the follower's current, un-forked verified state.
+// The follower's current, un-forked verified state.
 func (self *Sidecar) enclaveDaemonState() (*ConfigState, error) {
 	follower := self.ConfigFollower()
 	if follower == nil {
@@ -859,7 +859,7 @@ func (self *Sidecar) enclaveDaemonState() (*ConfigState, error) {
 	return state, nil
 }
 
-// EnclaveEvidencePeer checks that a live untagged device still has its member's consent.
+// Whether a live untagged device still has its member's consent.
 func (self *Sidecar) EnclaveEvidencePeer(peerId Id) bool {
 	state, err := self.enclaveDaemonState()
 	if err != nil {
