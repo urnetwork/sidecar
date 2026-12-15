@@ -17,6 +17,8 @@
 // caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
 // closed reading where the caller cannot be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct, which
 // ur answers by asking on /dev/tty. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
+// NewDaemonProgramMethods builds the same methods over a list of the caller's, as the sdk's tests serve its remote
+// backend from, the saved Favorites read aside.
 
 package sidecar
 
@@ -99,6 +101,27 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 			return false
 		},
 	})
+}
+
+// What the program methods are built on outside ur daemon, as an app's tests and another host build them: the list a
+// call's network reaches, and whether its caller runs under a harness process, nil reading as under one, the closed
+// reading.
+type DaemonProgramArgs struct {
+	List            func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
+	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
+}
+
+// program.list, program.show, program.favorite and program.stop over args, as ur daemon serves them. The saved
+// Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused here. Nil without a list.
+func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
+	if args == nil || args.List == nil {
+		return nil
+	}
+	underHarness := args.HarnessAncestor
+	if underHarness == nil {
+		underHarness = func(ctx context.Context, call *DaemonCall) bool { return true }
+	}
+	return programDaemonMethods(nil, &programDaemonSource{list: args.List, underHarness: underHarness})
 }
 
 // The methods over source; daemon serves the qualified Favorites read.

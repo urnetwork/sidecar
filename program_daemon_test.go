@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -267,5 +268,44 @@ func TestDaemonProgramFavoritesRejectsChangedPublicationScope(t *testing.T) {
 	}
 	if daemon.programFavoritesCurrent(networkId, host, store, cursor) {
 		t.Fatal("the former host could publish after removal")
+	}
+}
+
+// The methods built outside ur daemon: none without a list; with no harness reading, a caller reads as under a harness,
+// so an unconfirmed star is refused and a confirmed one taken; and the saved Favorites read, ur daemon's own, is
+// refused.
+func TestDaemonProgramMethodsOutsideTheDaemon(t *testing.T) {
+	if methods := NewDaemonProgramMethods(nil); methods != nil {
+		t.Fatalf("no args built %d methods", len(methods))
+	}
+	if methods := NewDaemonProgramMethods(&DaemonProgramArgs{}); methods != nil {
+		t.Fatalf("no list built %d methods", len(methods))
+	}
+	world := newTestProgramListWorld()
+	program := world.program("Starred", "entry")
+	methods := map[string]*DaemonMethod{}
+	for _, method := range NewDaemonProgramMethods(&DaemonProgramArgs{
+		List: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) {
+			return world.list(t), nil
+		},
+	}) {
+		methods[method.Name] = method
+	}
+	call := func(method string, params string, confirmed bool) (any, error) {
+		return methods[method].Handler(t.Context(), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl},
+			Params: json.RawMessage(params), Confirmed: confirmed})
+	}
+	favorite := `{"program":"` + program.Id.String() + `","favorite":true}`
+	if _, err := call(DaemonMethodProgramFavorite, favorite, false); !errors.Is(err, ErrProgramPersonAct) || 0 < len(world.puts) {
+		t.Fatalf("an unconfirmed star with no harness reading: %v, %d puts", err, len(world.puts))
+	}
+	if _, err := call(DaemonMethodProgramFavorite, favorite, true); err != nil || len(world.puts) != 1 {
+		t.Fatalf("a confirmed star: %v, %d puts", err, len(world.puts))
+	}
+	if _, err := call(DaemonMethodProgramList, `{"favorites":true}`, false); !errors.Is(err, ErrProgramInvalid) {
+		t.Fatalf("the saved Favorites read outside ur daemon: %v", err)
+	}
+	if answer, err := call(DaemonMethodProgramList, `{"part":"all"}`, false); err != nil || len(answer.(*ProgramListView).All) != 1 {
+		t.Fatalf("the list outside ur daemon: %v, %v", answer, err)
 	}
 }
