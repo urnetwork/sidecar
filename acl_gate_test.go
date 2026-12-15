@@ -388,12 +388,15 @@ func TestAclGateEvictsUnderItsByteBudgetAndKeepsPins(t *testing.T) {
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
 	settings.PollInterval = 0
 	settings.FailureBackoff = 0
+	settings.PollInterval = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
 	for _, net := range nets[:2] {
 		cache.Changed(net.networkId)
-		aclGateTestNextLoad(t, loads)
+		if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, net.log.Pin()) {
+			t.Fatalf("loading network %s: %+v", net.networkId, load)
+		}
 	}
-	// OnLoad reports before a loader becomes idle and eligible for eviction.
+	// Wait for both loaders to retire before testing their eviction order.
 	cache.goroutines.Wait()
 	cache.epoch.Add(1)
 	cache.State(nets[0].networkId)
@@ -522,8 +525,8 @@ func newTestConfigNetNamed(t *testing.T, label string) *testConfigNet {
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},

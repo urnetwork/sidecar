@@ -1,24 +1,30 @@
 package localstack
 
 import (
+	"errors"
 	"net"
+	"strconv"
+	"syscall"
 	"testing"
 )
 
-// A listener on loopback above the floor. An ephemeral port can land below it, and that one stays open
-// until the test ends so the next bind gets another.
+// Binds directly above the stack floor so the host's ephemeral port policy cannot stall the fixture.
 func listenOnStackPort(t *testing.T) net.Listener {
 	t.Helper()
-	for {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+	for port := stackPortFloor + 1; port <= 65535; port++ {
+		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		listener, err := net.Listen("tcp", address)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { listener.Close() })
-		if CheckStackAddress(listener.Addr().String()) == nil {
-			return listener
-		}
+		return listener
 	}
+	t.Fatal("no loopback listener port available above the stack floor")
+	return nil
 }
 
 func TestStackAddresses(t *testing.T) {

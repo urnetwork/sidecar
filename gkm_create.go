@@ -198,11 +198,11 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 					return nil, err
 				}
 			}
-			reply, err := client.args.Api.Forms(ctx, self.repoId)
+			signed, err := client.serviceForm(ctx, self.repoId, Id{})
 			if err != nil {
 				return nil, err
 			}
-			if 0 < len(reply.GetForms()) {
+			if signed != nil {
 				return nil, fmt.Errorf("%w: repo %s", ErrGkmGroupFormed, self.repoId)
 			}
 			continue

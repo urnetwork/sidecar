@@ -2,7 +2,8 @@
 
 // §9's routes at the sockets service that this sidecar calls (§9.15): POST /socket/registrations, which the registrar
 // alone calls (socket_registrar.go), POST /socket/find, which the dialer's find client sends (socket_find_client.go),
-// and GET /socket/list, which `ur socket ls` pages through and unseals here (daemon_socket.go). They carry §9's route
+// GET /socket/list, which `ur socket ls` pages through and unseals here (daemon_socket.go), and POST /socket/listeners,
+// which Sidecar.ListSocketListeners pages through and checks (socket_listeners.go). They carry §9's route
 // bodies, which name connect.Id, so they stay off the sidecar_http leg, which registers and dials nothing (§18.10).
 //
 // Each presents a 15-minute service token of audience sockets (QD-1029), never the client token: sockets is a §7.8
@@ -33,6 +34,7 @@ const (
 	socketRegistrationsRoute = "POST /socket/registrations"
 	socketFindRoute          = "POST /socket/find"
 	socketListRoute          = "GET /socket/list"
+	socketListenersRoute     = "POST /socket/listeners"
 )
 
 // Who a token the exchange presents speaks for: its client, which a refresh keeps, or the whole token when it names
@@ -173,6 +175,29 @@ func (self *SidecarApi) SocketList(ctx context.Context, cursor string) (*SocketL
 	}
 	if result.Error == nil && result.Names == nil {
 		return nil, fmt.Errorf("sidecar api %s: %w: no names", socketListRoute, ErrSidecarApiReply)
+	}
+	return result, nil
+}
+
+// POST /socket/listeners (§9.6's listeners list; D-SOCK-21, D-SOCK-22): one page of who listens on a name of this
+// sidecar's own network, from args.Cursor. A page's refusal is a 200 whose body holds error, handed back as it came; an
+// answer that refuses nothing must carry a list. The entries are a hint, checked by the caller (socket_listeners.go).
+func (self *SidecarApi) SocketListeners(ctx context.Context, args *SocketListenersArgs) (*SocketListenersResult, error) {
+	if args == nil || (args.Name == "") == (len(args.NameToken) == 0) {
+		return nil, fmt.Errorf("sidecar api %s: %w", socketListenersRoute, ErrSidecarApiArgs)
+	}
+	result := &SocketListenersResult{}
+	err := self.sendSocketsJson(ctx, &sidecarApiRequest{
+		route:     socketListenersRoute,
+		operation: "socket_listeners",
+		method:    "POST",
+		url:       self.settings.SocketsUrl + "/socket/listeners",
+	}, args, result)
+	if err != nil {
+		return nil, err
+	}
+	if result.Error == nil && result.Listeners == nil {
+		return nil, fmt.Errorf("sidecar api %s: %w: no listeners", socketListenersRoute, ErrSidecarApiReply)
 	}
 	return result, nil
 }

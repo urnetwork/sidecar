@@ -12,7 +12,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"slices"
 	"sync"
@@ -251,7 +250,7 @@ func testProgramRecordOver(device *testRecordDevice, runs *sidecar.RunStore) *si
 	device.t.Helper()
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
 		Store:             device.store,
 		Sign:              device.sign,
 		Spool:             device.spool,

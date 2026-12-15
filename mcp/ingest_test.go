@@ -722,10 +722,12 @@ func TestIngestOnRecordStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the writer's identity key, the double key of key's seed (owner decision 821)
+	publicKey := sidecartest.IdentityPublicKeyOf(key)
 	sidecarId := sidecar.NewId()
 	memberId := sidecar.NewId()
 	if err := streams.Grant(vaultId, sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true, Deposit: true}); err != nil {
@@ -756,7 +758,7 @@ func TestIngestOnRecordStreams(t *testing.T) {
 			return &bridge.Signed{
 				Body:      bytes.Clone(body),
 				SignerId:  sidecarId.Bytes(),
-				Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		},

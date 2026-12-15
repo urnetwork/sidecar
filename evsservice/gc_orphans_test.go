@@ -384,6 +384,56 @@ func TestOrphanGcGatesDeleteNothing(t *testing.T) {
 	}
 }
 
+func TestOrphanGcReclaimsRetiredMigrationMapStaging(t *testing.T) {
+	fixture := newNightlyFixture(t)
+	fixture.gcSettings.ListLimit = 1
+	migrate := &migrateFixture{reseedFixture: reseedFixtureOf(fixture.pushFixture), migrationId: testId("staged map arrival")}
+	migrate.arriving()
+	root := migrationPathMapRoot(fixture.check.repoId, migrate.repoObject())
+	staged := []string{root + "parts/one", root + "ready/checked"}
+	for _, key := range staged {
+		if _, err := fixture.cluster.PutIfNoneMatch(t.Context(), key, []byte("private map state"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture.pastTheHorizon()
+	if result := fixture.runPass(); result.Orphans.MigrationMapObjectDeletedCount != 0 {
+		t.Fatal("GC reclaimed an open migration")
+	}
+	migrate.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE, StateMs: fixture.clock.Now().UnixMilli()})
+	mapHash := sha256.Sum256([]byte("map hash"))
+	canonical := PathMapKey(fixture.check.repoId, fixture.check.refId, 2, mapHash[:], 1)
+	if _, err := fixture.cluster.PutIfNoneMatch(t.Context(), canonical, []byte("published part"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if result := fixture.runPass(); result.Orphans.MigrationMapObjectDeletedCount != 0 {
+		t.Fatal("GC reclaimed staging before the activation settled")
+	}
+	if err := sidecartest.PlaceHold(fixture.ctx, fixture.host.Blobs, &sidecar.HoldRecord{
+		NetworkId: fixture.check.networkId, CaseId: testId("migration GC hold"), Kind: sidecar.HoldKindPreserve2703f,
+		Scope: sidecar.HoldScopeNetwork(), PlaceTime: fixture.clock.Now(), ExpireTime: fixture.clock.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.clock.Advance(time.Minute)
+	if result := fixture.runPass(); result.Orphans.MigrationMapObjectDeletedCount != 0 {
+		t.Fatal("GC reclaimed staged ciphertext under a preservation hold")
+	}
+	fixture.clock.Advance(time.Hour)
+	for i := range staged {
+		result := fixture.runPass()
+		if result.Orphans.MigrationMapObjectDeletedCount != 1 || result.Orphans.More != (i+1 < len(staged)) {
+			t.Fatalf("retired stage page %d: %+v", i, result.Orphans)
+		}
+		if fixture.stands(fixture.cluster, staged[i]) {
+			t.Fatalf("GC left retired staging %s", staged[i])
+		}
+	}
+	if !fixture.stands(fixture.cluster, canonical) {
+		t.Fatal("staging GC deleted the canonical map")
+	}
+}
+
 // A hold placed while GC runs stops the repo at its next DELETE: step 5 reads hold/ again before each.
 func TestOrphanGcStopsAtAHoldPlacedWhileItRuns(t *testing.T) {
 	fixture := newNightlyFixture(t)

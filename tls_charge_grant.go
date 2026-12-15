@@ -8,9 +8,10 @@
 //   - the claims (TlsChargeGrantClaims), section 3 of the tls-signin plan, with visitor_pays as
 //     tls-signin-plan-visitor-pays-at-tlsedge answers it: the endpoint's mode, stamped by api at consent and renewal;
 //   - the key set, oauth-jwks-chg.json as warpctl's oauth keygen and promote write it, {issuer, keys}, every key a
-//     P-256 ES256 key whose kid is chg- and its RFC 7638 thumbprint, as server/oauth's verifiers hold their own sets
-//     (tls-signin-plan-chg-keys-at-tlsedge);
-//   - ES256 with the signature as r‖s (RFC 7518 §3.4), checked before a claim is read;
+//     pair, RSA-3072 and ML-DSA-65, whose kid is chg- and the pair's thumbprint (token_pair.go), as server/oauth's
+//     verifiers hold their own sets (tls-signin-plan-chg-keys-at-tlsedge; D-TEAM-43);
+//   - alg PS256+ML-DSA-65 alone, the signature the RSA-PSS one and the ML-DSA-65 one joined, both of which must
+//     verify, checked before a claim is read (owner decision 821's answer 3);
 //   - the visitor's address prefix, an IPv4 /32 or an IPv6 /64, which binds the grant to the address it was given
 //     at, so a site cannot bind connections it opened itself (§13.7);
 //   - and the {tcr_<grant_id>} mark a revocation sets until the grant's expiry (§2.8 tls-5).
@@ -21,15 +22,10 @@
 package sidecar
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	cryptorand "crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/netip"
 	"strings"
 	"time"
@@ -41,8 +37,8 @@ var (
 	ErrTlsChargeGrantRefused = errors.New("not a charge grant this key set verifies")
 	// A grant whose signature and claims verify, at a time past its exp or before its iat.
 	ErrTlsChargeGrantExpired = errors.New("the charge grant is not live at this time")
-	// A key set document a verifier must not hold: no issuer, no key, or a key that is not a chg- ES256 key named
-	// by its own thumbprint.
+	// A key set document a verifier must not hold: no issuer, no key, or a key that is not a chg- pair named by its
+	// own thumbprint.
 	ErrTlsChargeGrantKeysRefused = errors.New("not a chg- key set")
 )
 
@@ -56,20 +52,17 @@ const (
 	TlsChargeVisitorPaysRequired = "required"
 )
 
-// Identifiers of the format: the JWS algorithm, the key set's kid prefix and curve.
+// Identifiers of the format: the JWS algorithm and the key set's kid prefix.
 const (
-	tlsChargeGrantAlg       = "ES256"
+	tlsChargeGrantAlg       = TokenPairAlg
 	tlsChargeGrantKidPrefix = "chg-"
-	tlsChargeGrantKeyType   = "EC"
-	tlsChargeGrantCurve     = "P-256"
-	// a P-256 coordinate's bytes, and so each half of r‖s
-	tlsChargeGrantCoordinateByteCount = 32
 )
 
 // The format's limits, which api's minting and tlsedge's checks both read, from one default (QD-702).
 type TlsChargeGrantSettings struct {
-	// The most bytes an encoded grant takes, checked before anything is decoded. Default 2 KiB, the plan's
-	// TlsFrontSettings.ChargeGrantMaxByteCount, which a front keeps in a session cookie.
+	// The most bytes an encoded grant takes, checked before anything is decoded. Default 8 KiB: a grant under a pair
+	// takes about 5.7 KB, its 3,693-byte signature alone 4,924 in base64url. TlsFrontSettings.ChargeGrantMaxByteCount
+	// reads this default for the grant a front keeps in a visitor's session.
 	MaxByteCount int
 	// The longest a grant may run from iat to exp: §7.8's 30 days, renewed at each sign-in.
 	MaxLifetime time.Duration
@@ -84,7 +77,7 @@ type TlsChargeGrantSettings struct {
 // The only source of the format's defaults.
 func DefaultTlsChargeGrantSettings() *TlsChargeGrantSettings {
 	return &TlsChargeGrantSettings{
-		MaxByteCount:     2 * 1024,
+		MaxByteCount:     8 * 1024,
 		MaxLifetime:      30 * 24 * time.Hour,
 		IssuedAtSkew:     1 * time.Minute,
 		HostMaxByteCount: 253,
@@ -191,48 +184,32 @@ func (self *TlsChargeGrantClaims) CheckTime(now time.Time, settings *TlsChargeGr
 	return nil
 }
 
-// The kid of a chg- key: the prefix and the key's RFC 7638 thumbprint, as server/oauth's SignerKid names a key, the
-// members in the order RFC 7638 §3.2 fixes.
-func TlsChargeGrantKid(publicKey *ecdsa.PublicKey) (string, error) {
-	x, y, err := tlsChargeGrantCoordinates(publicKey)
+// The kid of a chg- pair: the prefix and the pair's thumbprint (TokenPairThumbprint), as server/oauth's SignerPairKid
+// names a key.
+func TlsChargeGrantKid(publicKey *TokenPairPublicKey) (string, error) {
+	thumbprint, err := TokenPairThumbprint(publicKey)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrTlsChargeGrantKeysRefused, err)
 	}
-	canonical := `{"crv":"` + tlsChargeGrantCurve + `","kty":"` + tlsChargeGrantKeyType + `","x":"` + x + `","y":"` + y + `"}`
-	thumbprint := sha256.Sum256([]byte(canonical))
-	return tlsChargeGrantKidPrefix + base64.RawURLEncoding.EncodeToString(thumbprint[:]), nil
-}
-
-// A P-256 key's coordinates, each base64url of its 32 bytes, leading zeros kept as RFC 7518 §6.2.1.2 asks.
-func tlsChargeGrantCoordinates(publicKey *ecdsa.PublicKey) (string, string, error) {
-	if publicKey == nil || publicKey.Curve != elliptic.P256() {
-		return "", "", fmt.Errorf("%w: not a P-256 key", ErrTlsChargeGrantKeysRefused)
-	}
-	point, err := publicKey.Bytes()
-	if err != nil || len(point) != 1+2*tlsChargeGrantCoordinateByteCount {
-		return "", "", fmt.Errorf("%w: not a P-256 point", ErrTlsChargeGrantKeysRefused)
-	}
-	x := point[1 : 1+tlsChargeGrantCoordinateByteCount]
-	y := point[1+tlsChargeGrantCoordinateByteCount:]
-	return base64.RawURLEncoding.EncodeToString(x), base64.RawURLEncoding.EncodeToString(y), nil
+	return tlsChargeGrantKidPrefix + thumbprint, nil
 }
 
 // api's chg- public keys and the issuer that signs with them. Immutable once built, so safe for concurrent use.
 type TlsChargeGrantKeys struct {
 	issuer  string
-	kidKeys map[string]*ecdsa.PublicKey
+	kidKeys map[string]*TokenPairPublicKey
 }
 
 // A key set of issuer's kidKeys. Each kid must be chg- and its key's thumbprint; any other refuses the whole set, so a
 // mistaken mount verifies nothing rather than another set's tokens, as server/oauth's verifiers refuse theirs.
-func NewTlsChargeGrantKeys(issuer string, kidKeys map[string]*ecdsa.PublicKey) (*TlsChargeGrantKeys, error) {
+func NewTlsChargeGrantKeys(issuer string, kidKeys map[string]*TokenPairPublicKey) (*TlsChargeGrantKeys, error) {
 	if issuer == "" || strings.HasSuffix(issuer, "/") {
 		return nil, fmt.Errorf("%w: no issuer", ErrTlsChargeGrantKeysRefused)
 	}
 	if len(kidKeys) == 0 {
 		return nil, fmt.Errorf("%w: no key", ErrTlsChargeGrantKeysRefused)
 	}
-	keys := &TlsChargeGrantKeys{issuer: issuer, kidKeys: map[string]*ecdsa.PublicKey{}}
+	keys := &TlsChargeGrantKeys{issuer: issuer, kidKeys: map[string]*TokenPairPublicKey{}}
 	for kid, publicKey := range kidKeys {
 		thumbprintKid, err := TlsChargeGrantKid(publicKey)
 		if err != nil {
@@ -246,43 +223,22 @@ func NewTlsChargeGrantKeys(issuer string, kidKeys map[string]*ecdsa.PublicKey) (
 	return keys, nil
 }
 
-// One key of the document, as server/oauth's Jwk.
-type tlsChargeGrantJwk struct {
-	Kty string `json:"kty"`
-	Crv string `json:"crv"`
-	Kid string `json:"kid"`
-	Alg string `json:"alg"`
-	Use string `json:"use"`
-	X   string `json:"x"`
-	Y   string `json:"y"`
-}
-
 // The key set in oauth-jwks-chg.json, as warpctl writes it: {"issuer", "keys": [...]}, server/oauth's
-// PublicJwksDocument. A key that is not an ES256 signing key on P-256 refuses the whole document.
+// PublicJwksDocument. A key that is not a chg- pair under its own thumbprint, an ES256 key among them, refuses the whole
+// document.
 func ParseTlsChargeGrantKeys(document []byte) (*TlsChargeGrantKeys, error) {
 	parsed := struct {
-		Issuer string               `json:"issuer"`
-		Keys   []*tlsChargeGrantJwk `json:"keys"`
+		Issuer string          `json:"issuer"`
+		Keys   []*TokenPairJwk `json:"keys"`
 	}{}
 	if err := json.Unmarshal(document, &parsed); err != nil {
 		return nil, fmt.Errorf("%w: the document is not a key set", ErrTlsChargeGrantKeysRefused)
 	}
-	kidKeys := map[string]*ecdsa.PublicKey{}
+	kidKeys := map[string]*TokenPairPublicKey{}
 	for _, jwk := range parsed.Keys {
-		if jwk == nil || jwk.Kty != tlsChargeGrantKeyType || jwk.Crv != tlsChargeGrantCurve || jwk.Alg != tlsChargeGrantAlg ||
-			(jwk.Use != "" && jwk.Use != "sig") {
-			return nil, fmt.Errorf("%w: a key is not an ES256 signing key", ErrTlsChargeGrantKeysRefused)
-		}
-		x, xErr := base64.RawURLEncoding.Strict().DecodeString(jwk.X)
-		y, yErr := base64.RawURLEncoding.Strict().DecodeString(jwk.Y)
-		if xErr != nil || yErr != nil || len(x) != tlsChargeGrantCoordinateByteCount || len(y) != tlsChargeGrantCoordinateByteCount {
-			return nil, fmt.Errorf("%w: a key's coordinates", ErrTlsChargeGrantKeysRefused)
-		}
-		// the uncompressed point, which ParseUncompressedPublicKey checks is on the curve
-		point := append(append([]byte{4}, x...), y...)
-		publicKey, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+		publicKey, err := jwk.PublicKey(tlsChargeGrantKidPrefix)
 		if err != nil {
-			return nil, fmt.Errorf("%w: a key is not a point on P-256", ErrTlsChargeGrantKeysRefused)
+			return nil, fmt.Errorf("%w: a key is not a chg- %s pair", ErrTlsChargeGrantKeysRefused, TokenPairAlg)
 		}
 		if _, ok := kidKeys[jwk.Kid]; ok {
 			return nil, fmt.Errorf("%w: a kid twice", ErrTlsChargeGrantKeysRefused)
@@ -352,13 +308,10 @@ func ParseTlsChargeGrant(grant string, keys *TlsChargeGrantKeys, settings *TlsCh
 		return nil, fmt.Errorf("%w: a kid the set does not hold", ErrTlsChargeGrantRefused)
 	}
 	signature, err := encoding.DecodeString(encodedSignature)
-	if err != nil || len(signature) != 2*tlsChargeGrantCoordinateByteCount {
+	if err != nil || len(signature) != TokenPairSignatureByteCount {
 		return nil, fmt.Errorf("%w: the signature's form", ErrTlsChargeGrantRefused)
 	}
-	digest := sha256.Sum256([]byte(grant[:len(encodedHeader)+1+len(encodedPayload)]))
-	r := new(big.Int).SetBytes(signature[:tlsChargeGrantCoordinateByteCount])
-	s := new(big.Int).SetBytes(signature[tlsChargeGrantCoordinateByteCount:])
-	if !ecdsa.Verify(publicKey, digest[:], r, s) {
+	if VerifyTokenPair(publicKey, []byte(grant[:len(encodedHeader)+1+len(encodedPayload)]), signature) != nil {
 		return nil, fmt.Errorf("%w: the signature", ErrTlsChargeGrantRefused)
 	}
 	payload, err := encoding.DecodeString(encodedPayload)
@@ -391,22 +344,22 @@ func VerifyTlsChargeGrant(grant string, keys *TlsChargeGrantKeys, now time.Time,
 	return claims, nil
 }
 
-// grant as api mints it: claims, checked as a verifier checks them, under privateKey's ES256 with kid, the
-// signature r‖s. kid must be privateKey's own chg- kid. A nil settings takes the defaults.
-func SignTlsChargeGrant(claims *TlsChargeGrantClaims, kid string, privateKey *ecdsa.PrivateKey, settings *TlsChargeGrantSettings) (string, error) {
+// grant as api mints it: claims, checked as a verifier checks them, under privateKey's pair with kid, alg
+// PS256+ML-DSA-65. kid must be privateKey's own chg- kid. A nil settings takes the defaults.
+func SignTlsChargeGrant(claims *TlsChargeGrantClaims, kid string, privateKey *TokenPairPrivateKey, settings *TlsChargeGrantSettings) (string, error) {
 	if settings == nil {
 		settings = DefaultTlsChargeGrantSettings()
 	}
 	if err := settings.Validate(); err != nil {
 		return "", err
 	}
-	if claims == nil || privateKey == nil {
+	if claims == nil || privateKey.Public() == nil {
 		return "", fmt.Errorf("%w: no claims or key", ErrTlsChargeGrantRefused)
 	}
 	if err := claims.validate(settings); err != nil {
 		return "", err
 	}
-	ownKid, err := TlsChargeGrantKid(&privateKey.PublicKey)
+	ownKid, err := TlsChargeGrantKid(privateKey.Public())
 	if err != nil {
 		return "", err
 	}
@@ -422,14 +375,10 @@ func SignTlsChargeGrant(claims *TlsChargeGrantClaims, kid string, privateKey *ec
 		return "", err
 	}
 	signingInput := base64.RawURLEncoding.EncodeToString(headerBytes) + "." + base64.RawURLEncoding.EncodeToString(payload)
-	digest := sha256.Sum256([]byte(signingInput))
-	r, s, err := ecdsa.Sign(cryptorand.Reader, privateKey, digest[:])
+	signature, err := SignTokenPair(privateKey, []byte(signingInput))
 	if err != nil {
 		return "", err
 	}
-	signature := make([]byte, 2*tlsChargeGrantCoordinateByteCount)
-	r.FillBytes(signature[:tlsChargeGrantCoordinateByteCount])
-	s.FillBytes(signature[tlsChargeGrantCoordinateByteCount:])
 	grant := signingInput + "." + base64.RawURLEncoding.EncodeToString(signature)
 	if settings.MaxByteCount < len(grant) {
 		return "", fmt.Errorf("%w: past the format's size", ErrTlsChargeGrantRefused)

@@ -51,6 +51,22 @@ func evsGapTestRecord(t *testing.T, reader *evsTestClient, world *evsTestWorld, 
 	return record
 }
 
+// These readers are pinned at 1. Leave one byte after the read's signed window so the reader
+// asks for the log and hits the budget on the first missing statement, at version 2.
+func evsGapTestLogBudget(t *testing.T, world *evsTestWorld) int64 {
+	t.Helper()
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	if len(world.commits) <= world.window+1 || len(world.commits[1].statement) <= 1 {
+		t.Fatal("need a statement past the pin and before the window")
+	}
+	budget := int64(1)
+	for _, commit := range world.commits[len(world.commits)-world.window:] {
+		budget += int64(len(commit.statement))
+	}
+	return budget
+}
+
 // x.txt written at 1, which a reader reads, holding its record at 1; removed at 2; then 40 versions, the window
 // holding the last 4. Past the reader's catch-up budget its read of x.txt re-pins at the head with the gap marked, and
 // its walk, the window's statements alone, holds no removal of x.txt. evs serves x.txt plain absent, as it does once
@@ -71,7 +87,7 @@ func TestEvsGapHeadTakesARecordedPathServedAbsentAndDropsItsRecord(t *testing.T)
 	world.push(&evsTestChange{path: "x.txt"})
 	evsTestPushOthers(world, "f", 40)
 	head, _ := world.head()
-	reader.client.settings.CatchUpByteCount = 2 * 1024
+	reader.client.settings.CatchUpByteCount = evsGapTestLogBudget(t, world)
 	evsTestServeAbsent(world, "x.txt", false)
 	pages := world.logPageCount
 	if _, _, err := evsTestRead(t, reader, world, "x.txt"); !errors.Is(err, ErrEvsPathAbsent) {
@@ -208,7 +224,7 @@ func TestEvsGapHeadDropsTheRecordOfAPathServedItsRemoval(t *testing.T) {
 	evsTestPushOthers(world, "f", 40)
 	removed := world.push(&evsTestChange{path: "x.txt"})
 	evsTestPushOthers(world, "g", 2)
-	reader.client.settings.CatchUpByteCount = 2 * 1024
+	reader.client.settings.CatchUpByteCount = evsGapTestLogBudget(t, world)
 	pages := world.logPageCount
 	if _, _, err := evsTestRead(t, reader, world, "x.txt"); !errors.Is(err, ErrEvsPathAbsent) {
 		t.Fatalf("x.txt's removal at %d past the gap: %v", removed, err)
@@ -249,11 +265,16 @@ func TestEvsGapHeadWalksTheWindowFromItsFirstStatement(t *testing.T) {
 	}
 	summary := proto.Clone(world.headSummaryWithLock()).(*protocol.EvsHeadSummary)
 	world.stateLock.Unlock()
+	// The signed window alone exceeds 2 KiB. There is no credit left to page the log.
+	pages := world.logPageCount
 	verified, err := reader.client.verifier.VerifyHead(context.Background(), &EvsHeadRead{
 		RepoId: world.repoId, RefId: world.refId, Head: summary, FromVersion: 1, FromChain: world.commits[0].chain,
 		Statements: statements, Behind: 2,
 	})
 	if err != nil || !verified.Gap || verified.FromVersion != head-4 || len(verified.Statements) != 4 {
 		t.Fatalf("the gap head %+v %v", verified, err)
+	}
+	if world.logPageCount != pages {
+		t.Fatalf("read %d log pages with the budget exhausted", world.logPageCount-pages)
 	}
 }
