@@ -976,12 +976,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// while a hosted network's record_required is set, a fail-open install reads changed (status_settings.go)
 		RecordRequired: func() bool { return urDaemonRecordRequired(daemon.Sidecars()) },
 	}).Check)
-	if gateway != nil {
-		// the gateway's harness settings kept in step with the models key, before each check (cmd_gateway_refresh.go)
-		refreshCtx, cancelRefresh := context.WithCancel(ctx)
-		defer cancelRefresh()
-		configCheck = urGatewayConfigCheck(refreshCtx, daemon, stateDirectory, settings, log, configCheck)
-	}
+	// the skills ur install wrote kept in step with the release's set (cmd_install_refresh.go) and, where the daemon
+	// runs the gateway, the gateway's harness settings with the models key (cmd_gateway_refresh.go), before each check
+	refreshCtx, cancelRefresh := context.WithCancel(ctx)
+	defer cancelRefresh()
+	configCheck = urHarnessRefreshConfigCheck(refreshCtx, daemon, gateway != nil, stateDirectory, settings, log, configCheck)
 	mcpServer.Binder().SetConfigCheck(configCheck)
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
