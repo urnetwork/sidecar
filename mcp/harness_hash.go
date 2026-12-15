@@ -27,6 +27,9 @@
 // Any error reads changed, the closed direction (HarnessConfigCheck). Re-running the install restores ur's entries
 // and cannot bless a widened rule, since its seal comes from the template, never from the file as found.
 //
+// Installed skills are plain files (QD-1643). Earlier seals are recognized by their exact ordered file paths and
+// aggregate hash. Their retired skill entries do not affect the config hash or the daemon's config check.
+//
 // Safe for concurrent use.
 
 package mcp
@@ -74,7 +77,7 @@ type HarnessSeal struct {
 	// The telemetry pair's port the exporter's settings name, 0 for an install that wrote none (QD-822). The token is
 	// the pair file's alone.
 	TelemetryPort int `json:"telemetry_port,omitempty"`
-	// The sidecar skill's installed-enclave rendering was installed, and support's skill beside it (SKILL-M11-06).
+	// Installed skill profiles for status and reinstall. Their files do not enter ConfigSha256.
 	SkillEnclave bool `json:"skill_enclave,omitempty"`
 	SupportSkill bool `json:"support_skill,omitempty"`
 	// The gateway's settings the install wrote beside ur's entries, nil for none (DESIGN-COMPUTE §8.8; GW-M12-07).
@@ -84,7 +87,7 @@ type HarnessSeal struct {
 	// holding withhold also hashed the leave-out that install wrote (Claude Code's deny rules, Codex's disabled_tools),
 	// which no template renders now, so it reads as a changed config until the next install.
 	RetiredMailAsk string `json:"mail_ask,omitempty"`
-	// In the install's order.
+	// Protected configuration entries in install order. Older seals also carried skill file entries.
 	Files []*HarnessSealFile `json:"files"`
 	// SHA-256 over the files' hashes in order, hex: RECORD.md's config_sha256.
 	ConfigSha256 string `json:"config_sha256"`
@@ -148,6 +151,41 @@ func harnessTemplateHashes(files []*harnessFile, template *harnessTemplate) ([][
 	return hashes, nil
 }
 
+// Matches the exact current or historical seal layout and returns only the protected configuration hashes.
+func harnessSealedConfigFiles(seal *HarnessSeal, adapter harnessInstallAdapter) ([]*harnessFile, [][sha256.Size]byte, bool) {
+	template := &harnessTemplate{gateway: seal.Gateway, supportSkill: seal.SupportSkill}
+	configFiles := harnessInstallFiles(adapter, seal.Home, seal.ProjectDirectory, template)
+	sealedFiles := configFiles
+	if len(seal.Files) != len(configFiles) {
+		skills := harnessSkillFiles(adapter.skillDirectory(seal.Home, seal.ProjectDirectory), seal.ProjectDirectory, template)
+		sealedFiles = harnessInstallFiles(adapter, seal.Home, seal.ProjectDirectory, template, skills...)
+		if len(seal.Files) != len(sealedFiles) {
+			return nil, nil, false
+		}
+	}
+	sealedHashes := make([][sha256.Size]byte, 0, len(sealedFiles))
+	configHashes := make([][sha256.Size]byte, 0, len(configFiles))
+	for i, file := range sealedFiles {
+		entry := seal.Files[i]
+		if entry == nil || entry.Path != file.path || len(entry.Sha256) != 2*sha256.Size {
+			return nil, nil, false
+		}
+		var hash [sha256.Size]byte
+		if _, err := hex.Decode(hash[:], []byte(entry.Sha256)); err != nil || entry.Sha256 != hex.EncodeToString(hash[:]) {
+			return nil, nil, false
+		}
+		sealedHashes = append(sealedHashes, hash)
+		if _, skill := file.kind.(*harnessSkillFile); !skill {
+			configHashes = append(configHashes, hash)
+		}
+	}
+	sealedSum := harnessConfigSha256(sealedHashes)
+	if seal.ConfigSha256 != hex.EncodeToString(sealedSum[:]) {
+		return nil, nil, false
+	}
+	return configFiles, configHashes, true
+}
+
 // SHA-256 over per-file hashes in order (QD-103).
 func harnessConfigSha256(hashes [][sha256.Size]byte) [sha256.Size]byte {
 	digest := sha256.New()
@@ -202,11 +240,16 @@ func readHarnessSeal(path string, byteCount int64) (*HarnessSeal, error) {
 
 // Writes a seal under state, private, by a temporary file renamed over it.
 func writeHarnessSeal(stateDirectory string, seal *HarnessSeal) error {
+	return writeHarnessSealChecked(stateDirectory, seal, nil)
+}
+
+// Checks the install's scope after the new seal is staged and before it replaces the current seal.
+func writeHarnessSealChecked(stateDirectory string, seal *HarnessSeal, beforeRename func() error) error {
 	encoded, err := json.MarshalIndent(seal, "", "  ")
 	if err != nil {
 		return err
 	}
-	return harnessWriteFile(seal.path(stateDirectory), append(encoded, '\n'), 0o600, true)
+	return harnessWriteFileIn(nil, seal.path(stateDirectory), append(encoded, '\n'), 0o600, true, beforeRename)
 }
 
 // What the daemon's config check reads with.
@@ -284,6 +327,10 @@ func (self *HarnessConfigHashes) Check(ctx context.Context, harness string, cwd 
 // The config_sha256 a run's context entry carries (RECORD.md's ContextBody): SHA-256 over the per-file hashes of
 // every seal that holds for harness in cwd, the user's first, as the check reads them. An error where none does.
 func (self *HarnessConfigHashes) ConfigSha256(harness string, cwd string) ([]byte, error) {
+	adapter, ok := harnessInstallAdapters[harness]
+	if !ok {
+		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, harness)
+	}
 	seals, err := self.seals(harness, cwd)
 	if err != nil {
 		return nil, err
@@ -293,15 +340,11 @@ func (self *HarnessConfigHashes) ConfigSha256(harness string, cwd string) ([]byt
 	}
 	hashes := [][sha256.Size]byte{}
 	for _, seal := range seals {
-		for _, file := range seal.Files {
-			hash := [sha256.Size]byte{}
-			decoded, err := hex.DecodeString(file.Sha256)
-			if err != nil || len(decoded) != sha256.Size {
-				return nil, fmt.Errorf("%w: a seal's hash that does not read", ErrHarnessConfig)
-			}
-			copy(hash[:], decoded)
-			hashes = append(hashes, hash)
+		_, configHashes, ok := harnessSealedConfigFiles(seal, adapter)
+		if !ok {
+			return nil, fmt.Errorf("%w: a seal's files or hash do not match its layout", ErrHarnessConfig)
 		}
+		hashes = append(hashes, configHashes...)
 	}
 	sum := harnessConfigSha256(hashes)
 	return sum[:], nil
@@ -420,13 +463,16 @@ func ReadHarnessSeals(stateDirectory string, byteCount int64) ([]*HarnessSeal, i
 	return seals, unreadable, nil
 }
 
-// What the fail-closed form does in a seal's harness, for `ur status`: "" for a fail-open install.
+// What the fail-closed form does for a seal naming a supported harness.
 func HarnessFailClosedNote(seal *HarnessSeal) string {
-	if !seal.RecordRequired {
+	if _, known := harnessInstallAdapters[seal.Harness]; !known || !seal.RecordRequired {
 		return ""
 	}
-	if seal.Harness == codexHookHarness {
+	switch seal.Harness {
+	case codexHookHarness:
 		return "fail-closed only while each hook runs: Codex documents no fail-closed setting"
+	case geminiHookHarness:
+		return "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting"
 	}
 	return "fail-closed: the harness stops while the daemon cannot take its events"
 }
@@ -446,21 +492,17 @@ func (self *HarnessConfigHashes) checkSeal(seal *HarnessSeal, adapter harnessIns
 	if err != nil {
 		return true, err
 	}
-	files := harnessInstallFiles(adapter, seal.Home, seal.ProjectDirectory, template)
-	if len(files) != len(seal.Files) {
+	files, stored, ok := harnessSealedConfigFiles(seal, adapter)
+	if !ok {
 		return true, nil
 	}
 	expected, err := harnessTemplateHashes(files, template)
 	if err != nil {
 		return true, err
 	}
-	configSha256 := harnessConfigSha256(expected)
-	if hex.EncodeToString(configSha256[:]) != seal.ConfigSha256 {
-		return true, nil
-	}
 	depth := self.args.Ingest.HarnessConfigDepthCount
 	for i, file := range files {
-		if file.path != seal.Files[i].Path || hex.EncodeToString(expected[i][:]) != seal.Files[i].Sha256 {
+		if expected[i] != stored[i] {
 			return true, nil
 		}
 		content, _, _, err := harnessReadFile(file.path, self.args.Ingest)

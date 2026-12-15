@@ -65,6 +65,8 @@ type HarnessAgentRegistration struct {
 	Parent *Id
 	// Set by the Agents skill after it holds the signed registration.
 	billingAgentId *Id
+	// The agent's program (DESIGN-COMPUTE §29.5), which its card names; nil for none.
+	Program *Id
 	// The status card authenticated by the native registration, when present.
 	statusCardId Id
 }
@@ -89,6 +91,9 @@ type HarnessJournalNode struct {
 	// The signed representation of a reopened packed work entry, whose part
 	// references must survive its now-decoded live Pi entry.
 	recordedWork *SessionJournaled
+	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
+	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
+	ProgramId *Id
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
 	// The original verified archive form, including references of restored parts.
@@ -251,6 +256,9 @@ type HarnessArgs struct {
 	RunReader HarnessRunReader
 	// SKILL's delivery of a reopened agent's untaken messages; nil leaves them waiting in its inbox.
 	Untaken HarnessUntaken
+	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
+	// a new session, so no run names a program that could never be recorded.
+	Programs HarnessPrograms
 }
 
 // One subscriber: its queue and its goroutine.
@@ -444,6 +452,7 @@ type Harness struct {
 	openRuns        HarnessOpenRuns
 	runReader       HarnessRunReader
 	untaken         HarnessUntaken
+	programs        HarnessPrograms
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
@@ -513,6 +522,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		openRuns:        args.OpenRuns,
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
+		programs:        args.Programs,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),

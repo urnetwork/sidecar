@@ -15,7 +15,9 @@
 //   - its receipt check: a direct provider's signed receipt read on the device, whose model and zero retention
 //     inferProviderCheckReceiptModel holds to the policy's entry (§6.6);
 //   - for a TEE provider, its envelope (§6.6's step 4), which seals the body to an instance's key and opens the relayed
-//     answer; a direct provider has none.
+//     answer; a direct provider has none. The envelope names its format by the id a signed TEE transport pins
+//     (attest_provider_transport.go), and the TEE path (infer_tee_path.go) seals only with the envelope the policy pins
+//     for the provider, to the invoke route it pins (D-TEEP-3, D-TEEP-4).
 //
 // Nothing here dials, signs or settles: the paths do, and the half only shapes and reads the provider's bytes.
 //
@@ -85,6 +87,9 @@ type InferProviderRequest struct {
 	Header http.Header
 	// The body: on the direct path the very bytes hashed and sent once; on the TEE path what the envelope seals.
 	Body []byte
+	// On the TEE path, whether the body asks the provider to stream its answer, which the invoke's header says
+	// (§6.6's ComputeInferHeader and the signed transport's x-e2e-stream); unused on the direct path, whose body says it.
+	Stream bool
 }
 
 // The provider's answer as the path received it.
@@ -134,6 +139,9 @@ type InferProviderReceipt struct {
 // A TEE provider's envelope (§6.6's step 4): the provider's own construction, such as Chutes' ML-KEM-768,
 // HKDF-SHA256 and ChaCha20-Poly1305 with a fresh ephemeral key a call.
 type InferProviderEnvelope interface {
+	// The envelope's format id, as a signed TEE transport's envelope names it ([a-z0-9]+(-[a-z0-9]+)*): the TEE path
+	// seals with it only where the policy pins this id for the provider.
+	Id() string
 	// Seals body to an instance's E2E public key for one call under the provider's one-use nonce: the envelope the
 	// broker relays unread, and what opens that call's answer.
 	Seal(instanceKey []byte, nonce string, body []byte) ([]byte, InferProviderEnvelopeOpener, error)
@@ -141,8 +149,10 @@ type InferProviderEnvelope interface {
 
 // Opens one call's answer.
 type InferProviderEnvelopeOpener interface {
-	// The plaintext of the relayed answer, read as relayed arrives: its first frame (Chutes' e2e_init) and then each
-	// chunk opened in order, a frame that does not open failing the read.
+	// The plaintext of the relayed answer, read as relayed arrives: its first frame (Chutes' e2e_init), read before
+	// Open returns, and then each chunk opened in order, a frame that does not open failing the read. The plaintext
+	// ends with io.EOF only at the envelope's authenticated end: an answer cut short, reordered, extended past its end
+	// or altered fails the read instead, so the TEE path never takes a stream the instance did not finish for whole.
 	Open(relayed io.Reader) (io.Reader, error)
 }
 

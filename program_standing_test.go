@@ -1093,7 +1093,7 @@ func (self testStandingDisclosures) ApprovalDisclosureLine(id string) (string, e
 }
 
 func init() {
-	sidecar.RegisterSupportLogCanaryDriverForTest("programs", testStandingSupportLogCanary)
+	registerProgramsSupportLogCanaryPart("standing", testStandingSupportLogCanary)
 }
 
 // The programs component's inputs driven with the support log's canary corpus (support_log_canary_test.go): the
