@@ -7,7 +7,8 @@
 //
 // Events go out in Pi's order: agent_start, turn_start, the prompt's message_start and message_end, the assistant's
 // message_start, its message_update deltas and message_end, the tool calls' events and their results' messages,
-// turn_end, and at the end agent_end and agent_settled, which carries the Harness's stop reason.
+// turn_end, and at the end agent_end and agent_settled, which carries the Harness's stop reason. A run that ended with
+// an answer after its tools read mail emits the mail_summary card just before agent_end (harness_mail_summary.go).
 //
 // Journal first (IC-19): each context node is journaled before the call that carries it, and the response's message
 // before the event that completes it (message_end), so before any tool it asks for can start; a context that cannot
@@ -147,6 +148,12 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
 	self.finishWorkProgress(end.stopReason)
 	self.workActivityChanged()
+	if end.stopReason == HarnessStopEnded {
+		// the prompt's mail, after the answer that closed it (harness_mail_summary.go)
+		if summary := self.mailSummaryOf(newMessages); summary != nil {
+			self.emit(summary)
+		}
+	}
 	self.emit(NewHarnessAgentEndEvent(newMessages, false))
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
@@ -531,6 +538,10 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		}
 		return nil, nil, err
 	}
+	// the tools tools_load declared and accepted, rechecked and declared for this turn (harness_tools_load_run.go)
+	if err := self.admitToolsLoad(ctx, resolution); err != nil {
+		return nil, nil, err
+	}
 	systemNodeId, leafNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -561,6 +572,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		// Injected journals can return a request independently of the render parameters.
 		request.Model = model
 		request.Budget = budget
+	}
+	if err := self.checkLoadedToolsRendered(request); err != nil {
+		return nil, nil, err
 	}
 	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
 		return nil, refused, nil

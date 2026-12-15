@@ -6,6 +6,8 @@ Then, asked whether fixes the current build needs go here too: "yes all fixes in
 
 This file holds every design change made from that date on, fixes included. **None of it governs the current build.** [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md), [INTEGRATION.md](INTEGRATION.md) and the files that amend them now, [DESIGN-AMENDMENTS.md](DESIGN-AMENDMENTS.md) and [DESIGN-COMPUTE-AMENDMENTS.md](DESIGN-COMPUTE-AMENDMENTS.md), govern until the current design lands. The second pass starts after that, and folds these entries into those documents, in order.
 
+On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): DESIGN-COMPUTE-AMENDMENTS.md's answers were folded into DESIGN-COMPUTE.md where each governs, and that file keeps only what the fold could not place, with an index of where each answer now stands. The entries quote DESIGN-COMPUTE.md as that fold left it: an item whose quote, or whose pointer to the amendments file, the fold changed says so ("Updated for the compute amendments fold").
+
 Until then, build to the current documents. A fix whose design flaw stops the current build is still an entry here: it is marked "blocks the current build" and goes to the owner ([HANDOFF.md](HANDOFF.md) section 11).
 
 ## How to read an entry
@@ -57,6 +59,10 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 21 | [Where TEE work runs: verified sellers compete, and the device shows who holds the machine](#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | CO-113, CO-116 | 2026-12-11 | DESIGN-COMPUTE.md: two new subsections, §4.3.1 and §6.6.1, and 72 edits across the front matter, §2, §4 to §7, §11, §16, §18, §19, §29 and Appendices A to C and F to I, and 2 to Appendix K, K-137 and K-138 among them; DESIGN-UI.md: 9 edits, T62 among them; INTEGRATION.md section 10: TEE-1 to TEE-14; its notes in research_notes/TEE placement and trust/ and its report in design/reports/TEE placement and trust.md. It folds in after entry 20 and changes two earlier owner positions, each by the owner's answer (CO-18 and Q-INFER-6 by Q-TEE-2, Q-TEEP-13 by Q-TEE-13). The owner decided its thirteen questions one at a time (CO-116), nine with the recommended option, the claim among them, "Verified sellers compete for your work, so you can pay the lowest verified price"; four otherwise: the asks to TEE sellers wait until after launch, enclaves and partner weights may run on any attested TEE with the risk disclosed, and all of it is built in the second pass | decided |
 | 22 | [Harness2's learnings: improvement loops that checks admit, in sidecar's own Harness](#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | CO-114, CO-117 | 2026-12-11 | DESIGN-COMPUTE.md: a new §31.14.1, and 96 edits across the front matter, §2.4, §3.2, §7, §8, §11, §15, §18, §19, §24, §29, §31, §41.19, §42.10, §42.19 and Appendices A to C and E to I, and none to Appendix K; DESIGN.md: 2 edits, §4.4's layering and §4.5's compute row, recording that the Harness stays in the root package; DESIGN-UI.md: 6 edits, to T14, T51, T53 and the words; INTEGRATION.md section 10: HIMP-1 to HIMP-14, HIMP-12 gating version 0, with no existing test changed; its notes in research_notes/Harness2 and the PiG fork/ and its report in design/reports/Harness2 and the PiG fork.md. It folds in after entry 21 and changes three earlier owner positions: CO-1's PiG in enclaves with Q-HARN-4, and QD-1255's PiG pin, by the owner's answer to Q-HIMP-7, and the rule that design changes land after the current design, for its one piece built before the merge, by the answer to Q-HIMP-20; Q-HARN-1, asked again, is kept. The owner decided its ten questions (CO-117): the learnings built in sidecar's own Harness, with no fork of PiG; Harness2's loop as the bench's proposer, within the existing cap; drafts in the eval suite, each waiting for the person's tap; Harness2's ideas, not its code; refined runs as a metered opt-in per program; no PiG in enclaves, which left the eighth moot; the Harness kept in the root package, since the dependency rules allow a package of its own only with new seams; and PiG dropped from the current build now, before M14, with DROP-PIG-HANDOFF.md and DROP-PIG-E2E-HANDOFF.md for its developers | decided; blocks the current build: PiG dropped before the merge |
 | 23 | [Devices, mail, support and model calls after the December decisions](#23-devices-mail-support-and-model-calls-after-the-december-decisions) | CO-118 and the 39 decisions listed below | 2026-11-27 to 2026-12-14 | Enrollment, inboxes, spam reports, support, plan logins and routing, the chain stop, provider checks and the Harness's mode record. Adds DEC-1 through DEC-16 and changes MODEL-7 after entry 22. | decided |
+| 24 | [Peer identity, TLS sign-in and sharing programs](#24-peer-identity-tls-sign-in-and-sharing-programs) | CO-50, CO-51 and decisions below | 2026-11-30 to 2026-12-14 | Peer checks, network data, visitor access and billing, programs and listener commands. Adds MERGE-1 through MERGE-17 after entry 23. | decided |
+| 25 | [First-release choices for compute, mail and support](#25-first-release-choices-for-compute-mail-and-support) | CO-119 and the decisions below | 2026-12-02 | Connected services, model access, enclaves, approvals, payments and the support conversation. Adds SCOPE-1 through SCOPE-15 after entry 24. | draft, cache-salt assertions and entry 10's Chutes spend job need review |
+| 26 | [Running work in attached harnesses and managing integrations](#26-running-work-in-attached-harnesses-and-managing-integrations) | CO-52 and the decisions below | 2026-11-30 to 2026-12-14 | Harness installation, attached sessions, program review, calendar retries, connections and enclave setup. Adds ATTACH-1 through ATTACH-17 after entry 25. | draft, live conformance pending |
+| 27 | [Launch disclosures, team accounts and Android mail](#27-launch-disclosures-team-accounts-and-android-mail) | CO-120 and the decisions below | 2026-11-27 to 2026-12-14 | Launch scope, service notices, Team and personal accounts, Android, mail and search. Adds NOTICE-1 through NOTICE-14 and revises MERGE-6. | draft, service and SDK dependencies pending |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -10553,10 +10559,10 @@ with:
 **D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's redaction, as §37 sets it, but not
 ```
 
-47. **§24.14, Q-CTXH-10.** Replace:
+47. **§24.14, Q-CTXH-10.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner.
+*Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, confirmed (CO-44, QD-1279).
 ```
 
 with:
@@ -10638,7 +10644,7 @@ A thread holds names, counts, commit ids, paths and the agent's words, never a f
 
 #### Appendices A to I
 
-Appendix G's counts keep entry 4's way of counting, adding this entry's settled questions, and Q-CTXH-10, which the owner decided (CO-75), to entry 4's numbers: 101 open, and 101 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
+Appendix G's counts keep entry 4's way of counting, adding this entry's settled questions, and Q-CTXH-10, which the owner decided (CO-75), to entry 4's numbers: 2 open, 99 confirmed in the question ledger, and 101 settled (the compute amendments fold of 2026-12-15, QD-1834, confirmed 100 of the open ones, Q-CTXH-10 among them, which moves to those settled). The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
 
 54. **Appendix A, the count** (entry 4's text). Replace:
 
@@ -10690,10 +10696,10 @@ with:
 Every Q- item, 338 in all
 ```
 
-57. **Appendix B, Q-CTXH-10.** Replace:
+57. **Appendix B, Q-CTXH-10.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner |
+| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, confirmed (CO-44, QD-1279) |
 ```
 
 with:
@@ -10786,16 +10792,16 @@ with:
 | CO-76 | a person gives a tool a secret no model, log or screen ever sees; e.g. an agent runs `ur bash 'docker login -u dana --password-stdin <<< ⟦ask:password:Docker Hub⟧'`, the phone shows ur's own dialog naming the enclave, and the login runs there with the value on its stdin while the record keeps the stand-in | the stand-in (§37.14) → the dialog (§37.15) → the value sealed to the enclave and filled outside argv (§37.16) → the logs keep the stand-in (§37.17); INTEGRATION.md's HUMAN-1 to HUMAN-10; the second pass (§37.28) | supported |
 ```
 
-66. **Appendix G, the counts** (entry 4's text). Replace:
+66. **Appendix G, the counts** (entry 4's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-102 are open; the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (
+2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (
 ```
 
 with:
 
 ```text
-101 are open; the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
 ```
 
 67. **Appendix G, the settled list** (entry 4's text). Replace:
@@ -10822,18 +10828,7 @@ with:
 141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76); fewer engineers move every date
 ```
 
-69. **Appendix G.2, M11's entry.** Replace:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3, Q-SKILL-1, Q-SKILL-3, Q-SKILL-5, Q-CTXH-1, Q-CTXH-2, Q-CTXH-3, Q-CTXH-10, Q-CTXH-15, Q-CTXH-16 |
-```
-
-with:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3, Q-SKILL-1, Q-SKILL-3, Q-SKILL-5, Q-CTXH-1, Q-CTXH-2, Q-CTXH-3, Q-CTXH-15, Q-CTXH-16 |
-```
-
+69. **Appendix G.2, M11's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-CTXH-10 as recommended (QD-1279), and every other question of M11's row, so G.2 lists none of them and has no M11 row. CO-75's decision is the answer above, and the counts move Q-CTXH-10 from those confirmed to those settled.
 70. **Appendix I, after its last row** (entry 4's text). After the row that starts `| Dropped work kept 30 days, then gone |`, add:
 
 ```text
@@ -13221,7 +13216,7 @@ with:
 
 #### Appendices A to I
 
-Appendix G's counts keep entry 4's way of counting, adding this entry's three owner questions, which the owner decided (CO-79), to entry 6's numbers: 101 open, and 104 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
+Appendix G's counts keep entry 4's way of counting, adding this entry's three owner questions, which the owner decided (CO-79), to entry 6's numbers: 2 open, 99 confirmed in the question ledger, and 104 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
 
 30. **Appendix A, the count** (entry 6's text). Replace:
 
@@ -13343,16 +13338,16 @@ with:
 | CO-81 | a person whose setup has gone wrong runs one command that finds it and fixes it; e.g. after `ur` moved, Codex's hooks name the old path and the daemon runs an older version: `ur doctor` shows both in one preview and at the person's yes writes Codex's entries again and restarts the unit, naming a path that waits for repair as data it leaves to `ur evs repair` | the checks (§38.16) → one preview and one approval → `ur install`'s template and `install-daemon`'s plan (§38.16); named by `ur status`, `ur install`, `ur setup` and install.sh (§38.17); INTEGRATION.md's INST tests; the second pass (§38.25) | supported |
 ```
 
-39. **Appendix G, the counts** (entry 6's text). Replace:
+39. **Appendix G, the counts** (entry 6's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-101 are open; the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
 ```
 
 with:
 
 ```text
-101 are open; the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
 ```
 
 40. **Appendix G, the settled list** (entry 6's text). Replace:
@@ -16080,7 +16075,7 @@ files     files in EVS that hold it are listed apart, never rewritten, since the
 
 #### Appendices A to I
 
-Appendix G's counts keep entry 8's way of counting, adding this entry's two questions the owner decided (CO-80), Q-FILE-1 and Q-OPEN-1, to entry 8's numbers: 101 open, and 106 settled. The fold recounts every count in Appendix G from Appendix B, as entries 4, 6 and 8 ask.
+Appendix G's counts keep entry 8's way of counting, adding this entry's two questions the owner decided (CO-80), Q-FILE-1 and Q-OPEN-1, to entry 8's numbers: 2 open, 99 confirmed in the question ledger, and 106 settled. The fold recounts every count in Appendix G from Appendix B, as entries 4, 6 and 8 ask.
 
 63. **Appendix A, the count** (entry 8's text). Replace:
 
@@ -16201,16 +16196,16 @@ with:
 | CO-80 | the owner's answers to CO-78's questions; e.g. the names index covers the person's repos, every session's workspace and the folders they add, never the whole home folder; `ur open` at a terminal opens vim where `$EDITOR` names it, and ur's own editor where nothing is set; the app always opens ur's, whose Share sends the note to Mail under "Exported files are no longer protected by sidecar." | as CO-78; the reach (§39.5), the editor (§39.15), Share and Export (§39.19) | supported |
 ```
 
-72. **Appendix G, the counts** (entry 8's text). Replace:
+72. **Appendix G, the counts** (entry 8's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-101 are open; the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
 ```
 
 with:
 
 ```text
-101 are open; the owner has already settled 106 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79 and CO-80 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 106 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79 and CO-80 (
 ```
 
 73. **Appendix G, the settled list** (entry 8's text). Replace:
@@ -18907,10 +18902,10 @@ with:
 *Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 and CO-97: Chutes joins when its gate passes, paid in gamma.
 ```
 
-133. **§19.10, Q-CPHASE-2.** Replace:
+133. **§19.10, Q-CPHASE-2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner.
+*Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner, confirmed (CO-44, QD-1274).
 ```
 
 with:
@@ -18972,10 +18967,10 @@ with:
 Every Q- item, 392 in all
 ```
 
-138. **Appendix B, Q-CPHASE-2.** Replace:
+138. **Appendix B, Q-CPHASE-2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner |
+| (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner, confirmed (CO-44, QD-1274) |
 ```
 
 with:
@@ -19138,16 +19133,16 @@ with:
 | CO-97 | Chutes is paid in gamma from the compute balance, as every Bittensor provider, USDC its fallback; e.g. the spend job keeps URnetwork's balance at Chutes between 1.5 and 3 days of forecast, each call the broker relays draws on the balance URnetwork's hotkey holds there, and if SN64's gamma stops, Chutes moves to USDC only if it has confirmed USDC in writing | G-PROV-chutes's E5 (§4.7) → §10.4's mint and spend, on Chutes' gamma service (§10.10) → the reconciliation (§10.7) → the fallback, E5d (§10.10, K-112); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes; the fallback once K-112 |
 ```
 
-152. **Appendix G, the counts** (entry 9's text). Replace:
+152. **Appendix G, the counts** (entry 9's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-101 are open; the owner has already settled 106 others,
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 106 others,
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 115 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 115 others,
 ```
 
 153. **Appendix G, settled in** (entry 9's text). Replace:
@@ -19198,18 +19193,7 @@ with:
 163 to 235.25 with files (CO-78), 164.75 to 237.75 with TEE inference at launch (CO-82, CO-84, CO-85); fewer engineers move every date
 ```
 
-157. **Appendix G.2, M11's entry** (entry 6's text). Replace:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3,
-```
-
-with:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
-```
-
+157. **Appendix G.2, M11's entry** (entry 6's text) Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-CPHASE-2 as recommended (QD-1274), so G.2 has no M11 row; the answer above is the owner's later decision, and the counts move Q-CPHASE-2 from those confirmed to those settled.
 158. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
 
 159. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
@@ -23806,16 +23790,16 @@ CO-56 to CO-92 entered as numbered owner decisions
 | CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Best on Chat at 42×, and as Most private on Files and data at 13×, "5th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
 ```
 
-46. **Appendix G, the counts** (entry 10's text). Replace:
+46. **Appendix G, the counts** (entry 10's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 115 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 115 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 121 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85 and CO-90 (
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 121 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85 and CO-90 (
 ```
 
 47. **Appendix G, the settled list** (entry 10's text). Replace:
@@ -26186,16 +26170,16 @@ CO-56 to CO-94 entered as numbered owner decisions
 | CO-94 | the owner's answers on entry 13: the first six templates; runs in the agents' enclave; templates only signed with each release; weekly runs, the eval suite on a change and monthly; and a tap for each pull request; e.g. the gallery shows Guardrails, the CI gate, mutation testing, property tests and fuzzing, the dead-code sweep and the eval suite, and no formal-methods or runtime template yet; dana's Guardrails runs in her enclave each Monday at 06:00, and its pull request waits for her tap | §41.5, §41.6, §41.12, §41.14 to §41.19; INTEGRATION.md's TMPL-1, TMPL-5 and TMPL-10 to TMPL-15, and TMPL-19 | supported; formal methods and runtime templates later |
 ```
 
-43. **Appendix G, the counts** (entry 12's text). Replace:
+43. **Appendix G, the counts** (entry 12's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 121 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 121 others,
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 126 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 126 others,
 ```
 
 44. **Appendix G, settled in** (entry 12's text). Replace:
@@ -33792,28 +33776,28 @@ with:
 `<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), and `grok` and `copilot` each in the first release after its conformance run passes, and `agy` the same if its enterprise gateway setting passes (8.3; Q-IMP-28, §43.10), or with no name each of those the person picks from its checklist (§38.10),
 ```
 
-27. **§8.12, Q-GW-2's answer.** Replace:
+27. **§8.12, Q-GW-2's answer.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. *Decider:* owner.
+*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. *Decider:* owner, confirmed (CO-44, QD-1307).
 ```
 
 with:
 
 ```text
-*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. The Cursor CLI is part of Grok Build since 2026-11-30, whose endpoint is set per model in its config on the person's machine; it joins `--gateway` only after its conformance run checks that every model call reaches the loopback gateway (8.3, §43.10). *Decider:* owner.
+*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. The Cursor CLI is part of Grok Build since 2026-11-30, whose endpoint is set per model in its config on the person's machine; it joins `--gateway` only after its conformance run checks that every model call reaches the loopback gateway (8.3, §43.10). *Decider:* owner, confirmed (CO-44, QD-1307).
 ```
 
-28. **§8.12, Q-GW-3's answer.** Replace:
+28. **§8.12, Q-GW-3's answer.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a); a fourth translation for one harness waits for demand. *Decider:* owner.
+*Answer:* (a); a fourth translation for one harness waits for demand. *Decider:* owner, confirmed (CO-44, QD-1308).
 ```
 
 with:
 
 ```text
-*Answer:* (a); a fourth translation for one harness waits for demand. Antigravity CLI, which replaced Gemini CLI for individuals, may come first without one: its enterprise gateway setting also takes Chat Completions, so it runs on the gateway if that setting passes the conformance run with no Google sign-in (8.3, §43.10). *Decider:* owner.
+*Answer:* (a); a fourth translation for one harness waits for demand. Antigravity CLI, which replaced Gemini CLI for individuals, may come first without one: its enterprise gateway setting also takes Chat Completions, so it runs on the gateway if that setting passes the conformance run with no Google sign-in (8.3, §43.10). *Decider:* owner, confirmed (CO-44, QD-1308).
 ```
 
 #### §11, §15 and §16
@@ -34335,28 +34319,28 @@ with:
 Every Q- item, 486 in all, each answered (CO-14).
 ```
 
-72. **Appendix B, Q-GW-2.** Replace:
+72. **Appendix B, Q-GW-2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. | owner |
+| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. | owner, confirmed (CO-44, QD-1307) |
 ```
 
 with:
 
 ```text
-| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public; Grok Build, which took in the Cursor CLI, is set up on the person's machine and joins only after its conformance run (§43.10). | owner |
+| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public; Grok Build, which took in the Cursor CLI, is set up on the person's machine and joins only after its conformance run (§43.10). | owner, confirmed (CO-44, QD-1307) |
 ```
 
-73. **Appendix B, Q-GW-3.** Replace:
+73. **Appendix B, Q-GW-3.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand. | owner |
+| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand. | owner, confirmed (CO-44, QD-1308) |
 ```
 
 with:
 
 ```text
-| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand; Antigravity CLI's enterprise gateway setting may serve it sooner, through Chat Completions (§43.10). | owner |
+| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand; Antigravity CLI's enterprise gateway setting may serve it sooner, through Chat Completions (§43.10). | owner, confirmed (CO-44, QD-1308) |
 ```
 
 74. **Appendix B, after Q-HSTR-24** (entry 14's text). After the row that starts `| Q-HSTR-24 |`, add:
@@ -34445,16 +34429,16 @@ CO-56 to CO-100 entered as numbered owner decisions
 | CO-102 | a licence checked only at install and at upgrade, against the expected licence; e.g. dana's import of a pack whose repo later changes its licence keeps running with no warning; her next update stops on the new licence for a fresh review, and a release's re-pin of docskills whose licence differs from its signed value isn't installed | fetch's licence check (§43.9) → the licence gate and the daily scan (§43.14) → the update (§43.16); INTEGRATION.md's IMP-12, IMP-15 and IMP-23 | supported |
 ```
 
-80. **Appendix G, the counts** (entry 14's text). Replace:
+80. **Appendix G, the counts** (entry 14's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 131 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 131 others,
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 141 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 141 others,
 ```
 
 81. **Appendix G, settled in** (entry 14's text). Replace:
@@ -36922,16 +36906,16 @@ never below the declared model's worst case; a charge past it is an overrun, the
 | CO-106 | the owner's answer on entry 16: built in the second pass; e.g. until then M12b charges a direct call no more than its budget reservation, URnetwork absorbing the rest up to $5 a network at once, and refuses a network's direct calls at a second mismatch in 30 days, as §9.7 and §9.11 describe; the second pass replaces both with §44 | §44.17; §9.7, §9.11 until the second pass | supported |
 ```
 
-62. **Appendix G, the counts** (entry 15's text). Replace:
+62. **Appendix G, the counts** (entry 15's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 141 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 141 others,
 ```
 
 with:
 
 ```text
-99 are open; the owner has already settled 143 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 143 others,
 ```
 
 63. **Appendix G, settled in** (entry 15's text). Replace:
@@ -37006,16 +36990,10 @@ with:
 Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), was the last G.1 decision still open. The owner decided it against its recommended answer: the network is charged past its budgets, and URnetwork absorbs nothing (CO-103, §44), from the second pass; until then M12b builds the absorption the current design describes (CO-106).
 ```
 
-69. **Appendix G.2, M12b's entry.** Replace:
+69. **Appendix G.2, M12b's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). The fold confirmed Q-PROV-9 as recommended (QD-1344), so Q-BAL-16 is the row's last question. Delete the row:
 
 ```text
-| M12b's entry | Q-PROV-9, Q-BAL-16 |
-```
-
-with:
-
-```text
-| M12b's entry | Q-PROV-9 |
+| M12b's entry | Q-BAL-16 |
 ```
 
 70. **Appendix H.** After the row that starts `| Budgets of $5 a day and $50 a month per agent |`, add the rows of "Changes to the owner's earlier positions", below.
@@ -38849,16 +38827,16 @@ Every Q- item, 518 in all
 | CO-107 | the owner's answer on entry 17: built before the merge, with DESIGN's M6; e.g. the first release anyone installs on Linux already has `ur update`, so Dana's laptop takes the next release with one yes, never install.sh again | §45.19; DESIGN §4.18 | supported |
 ```
 
-55. **Appendix G, the counts** (entry 16's text). Replace:
+55. **Appendix G, the counts** (entry 16's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-99 are open; the owner has already settled 143 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 143 others,
 ```
 
 with:
 
 ```text
-99 are open; the owner has already settled 144 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 144 others,
 ```
 
 56. **Appendix G, settled in** (entry 16's text). Replace:
@@ -40536,16 +40514,16 @@ with:
 | CO-109 | the owner's answer on entry 18: their own Antigravity, run by sidecar; e.g. Dana's Google AI Ultra plan runs her phone's tasks in Antigravity on her laptop, signed in there through Google's own page, and sidecar never holds the login | §46.5, §46.18 | supported |
 ```
 
-49. **Appendix G, the counts** (entry 17's text). Replace:
+49. **Appendix G, the counts** (entry 17's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-99 are open; the owner has already settled 144 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 144 others,
 ```
 
 with:
 
 ```text
-99 are open; the owner has already settled 145 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 145 others,
 ```
 
 50. **Appendix G, settled in** (entry 17's text). Replace:
@@ -43752,16 +43730,16 @@ Every Q- item, 540 in all,
 | CO-115 | the owner's answers on entry 20, each the recommended option: TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names its training setting, and two small pieces are built before the merge; e.g. Dana's TEE only refuses her `ur run` to her own Claude Code, and `ur install claude` named Anthropic before it wrote anything | the switch's checks (§47.6, §7.12; DESIGN §16.5) → `ur install`'s line (§47.7) → the labs' texts (§2.8, §30.13, §47.8) → the rows (§47.9; DESIGN-UI.md the Bot page); INTEGRATION.md's FL-1 to FL-10 | supported |
 ```
 
-56. **Appendix G, the count** (entry 18's text). Replace:
+56. **Appendix G, the count** (entry 18's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-Of the questions whose decider is the owner, 99 are open; the owner has already settled 145 others, in
+Of the questions whose decider is the owner, 1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 145 others, in
 ```
 
 with:
 
 ```text
-Of the questions whose decider is the owner, 99 are open; the owner has already settled 150 others, in
+Of the questions whose decider is the owner, 1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 150 others, in
 ```
 
 57. **Appendix G, settled in** (entry 18's text). Replace:
@@ -45383,7 +45361,7 @@ with:
 }
 ```
 
-51. **§6.11 Q-INFER-6, both places** (its row in Appendix B too). In each place, its decider follows the answer: in §6.11 `*Decider:* owner.` becomes `*Decider:* owner, decided (CO-116, by Q-TEE-2).`, and in Appendix B the row's last cell, `owner`, becomes `owner, decided (CO-116, by Q-TEE-2)`. Replace:
+51. **§6.11 Q-INFER-6, both places** (its row in Appendix B too). In each place, its decider follows the answer: in §6.11 `*Decider:* owner, confirmed (CO-44, QD-1325).` becomes `*Decider:* owner, decided (CO-116, by Q-TEE-2).`, and in Appendix B the row's last cell, `owner, confirmed (CO-44, QD-1325)`, becomes `owner, decided (CO-116, by Q-TEE-2)`. Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
 not at launch: CO-18 puts the provider in the name, so the person always knows who serves a model; an `any` provider is Later, and would choose only among providers the person's floor and list allow.
@@ -45581,7 +45559,7 @@ and after the row that starts `| CO-115 | the owner's answers on entry 20`, add:
 | CO-116 | the owner's answers on entry 21: enclaves and partner weights on any attested TEE, the holder and the risk disclosed; the asks to TEE sellers after launch; all of it in the second pass; e.g. Dana creates an agents' enclave on Hippius, the cheapest offer: the create sheet names it "AP · anonymous holder" with the line "Whoever holds this machine could read everything your devices hold, by an attack no check can detect.", she acknowledges it with the create's approval, and its card names the holder from then on | T3's offers by price, each with its holder (DESIGN-UI.md) → the enclave's disclosure, acknowledged at create (§2.8, §11.7) → the holder on its card (§4.3.1); INTEGRATION.md's TEE-6 | supported once G-PROV-hippius |
 ```
 
-70. **Appendix G, the count** (entry 20's text). Replace `Of the questions whose decider is the owner, 99 are open; the owner has already settled 150 others,` with `Of the questions whose decider is the owner, 98 are open; the owner has already settled 164 others,`: one fewer open and fourteen more settled, Q-INFER-6, open until now, and thirteen of entry 21's, all settled by CO-116. In the same sentence, replace `CO-109 and CO-115 (Q-CCTX-1,` with `CO-109, CO-115 and CO-116 (Q-CCTX-1,`, and `Q-FL-4, Q-FL-5).` with `Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16).`.
+70. **Appendix G, the count** (entry 20's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace `Of the questions whose decider is the owner, 1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 150 others,` with `Of the questions whose decider is the owner, 1 is open and 97 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 164 others,`: one fewer open and fourteen more settled, Q-INFER-6, open until now, and thirteen of entry 21's, all settled by CO-116. In the same sentence, replace `CO-109 and CO-115 (Q-CCTX-1,` with `CO-109, CO-115 and CO-116 (Q-CCTX-1,`, and `Q-FL-4, Q-FL-5).` with `Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16).`.
 
 71. **Appendix G, G.1** (entry 18's and entry 20's text). In the row that starts `| How many engineers |`, replace `191 to 276 with frontier labs (CO-112);` with `191 to 276 with frontier labs (CO-112), 196 to 284 with TEE placement (CO-113);`, as §19.4's paragraph (item 62) totals; and after the row that starts `| How people use a Google AI plan |`, add:
 
@@ -45591,8 +45569,7 @@ and after the row that starts `| CO-115 | the owner's answers on entry 20`, add:
 | Building the check fixes before the merge | M12b | before the merge, with entry 10; the second pass | decided (CO-116): the second, "All in second pass" (§19.1) | M12b's TEE path launches with §5.3's checks as they are, the residual Appendix I records | Q-TEE-16 |
 ```
 
-72. **Appendix G, G.2.** Replace `| Q-INFER-6, Q-HARN-3,` with `| Q-HARN-3,`: Q-INFER-6 is settled by CO-116, through Q-TEE-2. Entry 21 leaves no owner question open, so G.2 gains no row.
-
+72. **Appendix G, G.2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-INFER-6 as recommended (QD-1325), and every other question of G.2's row for nothing at launch, so G.2 has no such row; Q-INFER-6 is settled by CO-116, through Q-TEE-2, and the counts move it from those confirmed to those settled. Entry 21 leaves no owner question open, so G.2 gains no row.
 73. **Appendix I, the physical attack, and the new residuals.** Replace:
 
 ```text
@@ -46968,10 +46945,10 @@ with:
 *Why:* CO-5; one client and one harness, whose taint, approvals and record are sidecar's; CO-117 (Q-HIMP-7).
 ```
 
-28. **§7.15, Q-HARN-1.** Replace:
+28. **§7.15, Q-HARN-1.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-**Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons. *Decider:* owner.
+**Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons. *Decider:* owner, confirmed (CO-44, QD-1313).
 ```
 
 with:
@@ -46980,10 +46957,10 @@ with:
 **Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons, **decided by the owner 2026-12-11 (CO-117)**, asked again as Q-HIMP-1 with a fork that would carry Harness2's loop: "Our own harness (Recommended)" (§31.14.1). *Decider:* owner.
 ```
 
-29. **§7.15, Q-HARN-4.** Replace:
+29. **§7.15, Q-HARN-4.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. *Decider:* owner.
+*Answer:* (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. *Decider:* owner, confirmed (CO-44, QD-1318).
 ```
 
 with:
@@ -47720,10 +47697,10 @@ with:
 Every Q- item, 576 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 ```
 
-83. **Appendix B, Q-HARN-1.** Replace:
+83. **Appendix B, Q-HARN-1.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-HARN-1 | §7 | Fork PiG or reimplement? | (b), for 7.3's reasons. | owner |
+| Q-HARN-1 | §7 | Fork PiG or reimplement? | (b), for 7.3's reasons. | owner, confirmed (CO-44, QD-1313) |
 ```
 
 with:
@@ -47732,10 +47709,10 @@ with:
 | Q-HARN-1 | §7 | Fork PiG or reimplement? | (b), for 7.3's reasons; decided by the owner (CO-117), asked again with Harness2's loop as Q-HIMP-1: "Our own harness". | owner, decided (CO-117) |
 ```
 
-84. **Appendix B, Q-HARN-4.** Replace:
+84. **Appendix B, Q-HARN-4.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. | owner |
+| (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. | owner, confirmed (CO-44, QD-1318) |
 ```
 
 with:
@@ -47798,16 +47775,16 @@ and after the row that starts `| CO-116 | the owner's answers on entry 21`, add:
 | CO-117 | the owner's answers on entry 22: refined runs, a program's opt-in; no PiG in enclaves; and the Harness its own package as the dependency rules allow; e.g. Dana turns on Refine runs for her release program: its page first shows what refining adds to a run and that a refined run asks before it acts; the next run is tried in copies that act on nothing, then runs once for real, and its `calendar_add` waits for her approval; attaching to her enclave reaches its `ur` Harness, with no PiG there | the program's page (DESIGN-UI.md T14) or `ur program refine` (§15.1) → the refined run (§31.14.1) → its approval (§7.8, §16.3), its record (§24) and its spend (§40.5); attach (§7.10); INTEGRATION.md's HIMP-12 and HIMP-14 | supported |
 ```
 
-89. **Appendix G, the count** (entry 21's text). Replace:
+89. **Appendix G, the count** (entry 21's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-Of the questions whose decider is the owner, 98 are open; the owner has already settled 164 others, in
+Of the questions whose decider is the owner, 1 is open and 97 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 164 others, in
 ```
 
 with:
 
 ```text
-Of the questions whose decider is the owner, 96 are open; the owner has already settled 176 others, in
+Of the questions whose decider is the owner, 1 is open and 95 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 176 others, in
 ```
 
 The open count falls by two and the settled count rises by twelve: Q-HARN-1 and Q-HARN-4, open until now, and Q-HIMP-1 to Q-HIMP-8, Q-HIMP-19 and Q-HIMP-20, all settled by CO-117.
@@ -47867,30 +47844,8 @@ with:
 Entry 18 added Q-GPLAN-1, how people use a Google AI plan, which the owner decided the same day with its recommended answer (CO-109). Entry 22 adds Q-HIMP-1 and Q-HIMP-4, where Harness2's learnings are built and what its search may spend, which the owner decided the same day with their recommended answers (CO-117), and Q-HIMP-19, the Harness's own package, which the owner decided the same day otherwise than recommended, keeping it in the root (CO-117).
 ```
 
-95. **Appendix G.2, M11's entry.** Replace:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
-```
-
-with:
-
-```text
-| M11's entry | Q-INFER-1, Q-CPHASE-3,
-```
-
-96. **Appendix G.2, M14's entry.** Replace:
-
-```text
-| M14's entry | Q-HARN-4, Q-HARN-5, Q-HARN-7, Q-HARN-8, Q-HARN-9, Q-HARN-10, Q-HARN-11, Q-BAL-7, Q-ENC-1, Q-ENC-2, Q-ENC-3, Q-ENC-5, Q-ENC-6, Q-ENC-8, Q-ENC-12, Q-ENC-13, Q-CTXH-4, Q-CTXH-11 |
-```
-
-with:
-
-```text
-| M14's entry | Q-HARN-5, Q-HARN-7, Q-HARN-8, Q-HARN-9, Q-HARN-10, Q-HARN-11, Q-BAL-7, Q-ENC-1, Q-ENC-2, Q-ENC-3, Q-ENC-5, Q-ENC-6, Q-ENC-8, Q-ENC-12, Q-ENC-13, Q-CTXH-4, Q-CTXH-11 |
-```
-
+95. **Appendix G.2, M11's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-HARN-1 as recommended (QD-1313), so G.2 has no M11 row; CO-117 decides it, and the counts move it from those confirmed to those settled.
+96. **Appendix G.2, M14's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-HARN-4 as recommended (QD-1318), and every other question of M14's row, so G.2 has no M14 row; CO-117 decides it, and the counts move it from those confirmed to those settled.
 97. **Appendix H, design changes after the current design** (entry 17's text). Replace:
 
 ```text
@@ -47923,7 +47878,7 @@ Three earlier positions change, two by the owner's answer to Q-HIMP-7, "Drop PiG
 
 1. **PiG in enclaves, one flag away** (CO-1, which names PiG, as §19.7 reads it: "in an enclave, a person who wants Pi's extensions and TUI attaches PiG in place of the `ur` Harness, one flag away"; Q-HARN-4's answer, "PiG is one flag away for people who want Pi's extensions and TUI", standing by CO-44, as QD-1318 records it). **What changes:** enclaves ship no PiG: the image carries none, attach and its management mode reach the `ur` Harness alone, `ur harness rpc` takes no `--harness`, and Q-HARN-4 is decided for the Harness, the only harness an enclave ships (§3.2, §7.3, §7.10, §11.5, §11.10, §15.1, §19.7, D-HIMP-7). CO-1's "Look at `https://github.com/MichaelKinsy/PiG` for the harness" still holds as the Harness reads it: modeled on Pi's core, on Pi's formats, its goldens copied from PiG's fixtures. **Changed by:** CO-117, the owner's answer to Q-HIMP-7.
 
-2. **The enclave's PiG, "the newest version the proxy serves"** (DESIGN-COMPUTE-AMENDMENTS.md's QD-1255, answered on 2026-11-24 under the standing acceptance of recommended options): PiG taken through the module proxy as "the source of the Pi 1.5.0 goldens (§7.3, §7.10) and as the enclave image's pinned binary for attach's `--harness pig` (§11.5, §19.7)". **What changes:** only the goldens' source stays, lines of PiG v0.7.0's fixtures and of the Pi documentation it embeds, copied unchanged under their MIT licenses (`third_party/pig/`); no PiG binary is built or shipped, and dependencies.yml's and NOTICE's PiG entries name the goldens alone (D-HIMP-7). **Changed by:** CO-117, the owner's answer to Q-HIMP-7.
+2. **The enclave's PiG, "the newest version the proxy serves"** (QD-1255, answered on 2026-11-24 under the standing acceptance of recommended options, in DESIGN-COMPUTE.md's Appendix D since the compute amendments fold of 2026-12-15, QD-1834): PiG taken through the module proxy as "the source of the Pi 1.5.0 goldens (§7.3, §7.10) and as the enclave image's pinned binary for attach's `--harness pig` (§11.5, §19.7)". **What changes:** only the goldens' source stays, lines of PiG v0.7.0's fixtures and of the Pi documentation it embeds, copied unchanged under their MIT licenses (`third_party/pig/`); no PiG binary is built or shipped, and dependencies.yml's and NOTICE's PiG entries name the goldens alone (D-HIMP-7). **Changed by:** CO-117, the owner's answer to Q-HIMP-7.
 
 3. **Fork PiG or reimplement** (DESIGN-COMPUTE.md Q-HARN-1, its answer (b) standing by CO-44, as QD-1313 records it). Asked again as Q-HIMP-1, with a fork that would carry Harness2's loop. **What changes:** nothing: the owner chose "Our own harness (Recommended)" (CO-117), so the Harness stays sidecar's own, and Q-HARN-1 is decided (items 28 and 83).
 
@@ -47947,7 +47902,7 @@ Appendix H's rows:
 
 ```text
 | PiG in enclaves, one flag away: "in an enclave, a person who wants Pi's extensions and TUI attaches PiG in place of the `ur` Harness" | CO-1, which names PiG, as §19.7 reads it; Q-HARN-4 (CO-44), as QD-1318 records it | enclaves ship no PiG: the image carries none, attach and its management mode reach the `ur` Harness alone, and `ur harness rpc` takes no `--harness` | CO-117, the owner's answer to Q-HIMP-7 | §3.2, §7.3, §7.10, §11.5, §11.10, §15.1, §19.7, §31.14.1 |
-| PiG through the module proxy, "the newest version the proxy serves", as the source of the Pi 1.5.0 goldens and the enclave image's pinned binary | QD-1255 (DESIGN-COMPUTE-AMENDMENTS.md) | PiG stays only the goldens' source, lines of v0.7.0's fixtures copied unchanged; no PiG binary is built or shipped | CO-117, the owner's answer to Q-HIMP-7 | §7.3, §11.5, §31.14.1 |
+| PiG through the module proxy, "the newest version the proxy serves", as the source of the Pi 1.5.0 goldens and the enclave image's pinned binary | QD-1255 (Appendix D) | PiG stays only the goldens' source, lines of v0.7.0's fixtures copied unchanged; no PiG binary is built or shipped | CO-117, the owner's answer to Q-HIMP-7 | §7.3, §11.5, §31.14.1 |
 ```
 
 ### DESIGN-UI.md
@@ -47977,7 +47932,7 @@ Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
 - **DROP-PIG-HANDOFF.md and DROP-PIG-E2E-HANDOFF.md,** now: the notes for the implementation and integration test developers on the piece built before the merge, beside UPDATES-HANDOFF.md and its E2E note.
 - **The code,** now, before the merge (Q-HIMP-20): `harness_rpc.go`'s `pig` harness, the fixtures that name `pig` and the conformance ledger's PiG peer, as When it lands lists them. The Harness's files stay where they are, in the root package (D-HIMP-19).
 - **The repository that holds the bench's pipeline,** when the pipeline is built: Harness2's LICENSE and NOTICE beside the adapted prompts, each adapted file marked as changed, as Apache-2.0's section 4 asks.
-- **Not touched:** RECORD.md, since no record kind changes; DESIGN-DEFER.md; DESIGN-COMPUTE-AMENDMENTS.md, whose QD-1255, QD-1313 and QD-1318 the owner's answers move, which Appendix H records, and whose "Builds" naming HARN-M14-07 the current build reads without it; the skills, whose text a search may change only in a release; README.md; ur.io's pages; and the harness paper in factury/papers.
+- **Not touched:** RECORD.md, since no record kind changes; DESIGN-DEFER.md; DESIGN-COMPUTE-AMENDMENTS.md, whose answers the compute amendments fold of 2026-12-15 (QD-1834) moved into DESIGN-COMPUTE.md: QD-1313's and QD-1318's are the confirmations of Q-HARN-1 and Q-HARN-4, which items 28, 29, 83 and 84 replace, and QD-1255's stands in Appendix D, which this entry changes as Appendix H records: folding it ends QD-1255's paragraph with "Changed by CO-117 (Q-HIMP-7): only the goldens' source stays, and no PiG binary is built or shipped (D-HIMP-7)." The "Builds" naming HARN-M14-07 left with the fold; the skills, whose text a search may change only in a release; README.md; ur.io's pages; and the harness paper in factury/papers.
 
 ### Tests
 
@@ -48974,3 +48929,1251 @@ Add the tests below to section 10 after entry 22. All run in the second pass on 
 #### Section 10 totals after entry 23
 
 The sixteen DEC cases add eleven P0 and five P1 tests. With the entries through 22, section 10 then has 493 tests in 43 areas, with 210 P0, 265 P1 and 18 P2. The change to MODEL-7 replaces one assertion. It adds no test or release gate.
+
+## 24. Peer identity, TLS sign-in and sharing programs
+
+**Status** — Draft for the second pass. The decisions below stand as recorded, C23’s field number among them (QD-1822). This draft allocates no wire field and changes no current declaration, metadata list, release gate or user interface.
+
+**Summary.** A receiver checks its adjacent peer before handing a message to the application. A published service states who may visit and who pays. Sharing a program makes its description public, while the graph and file require sign-in. A schedule can use only the authority a person approved in advance.
+
+### Decisions and their sources
+
+The owner’s standing acceptance of recommended options applied to QD-1501 through QD-1511 and QD-1515 through QD-1524 on 30 November 2026, QD-1530 through QD-1532 and QD-1583 on 1 December, QD-1618 and QD-1620 through QD-1622 on 2 December, QD-1711, QD-1712, QD-1719 and QD-1724 on 3 December, and QD-1822 on 14 December. The owner was not asked individually. The earlier wording in CO-50 and CO-51 comes from [DESIGN-COMPUTE](DESIGN-COMPUTE.md). Keep those numbers and the owner’s words when folding CA-108. The later answers cited under programs take precedence wherever they changed the original plan. Section 7 of the TLS sign-in plan predates two later owner decisions, which govern where they differ: [owner decision 821](DESIGN.md#od-821)’s answer 3 (3 December) signs charge grants under the `chg-` pair, and QD-1781 (8 December) makes the visitor token a MAC under a secret the front and the service share. Items 10 and 11 follow them.
+
+| Owner statement | Words and date | Where it applies |
+|---|---|---|
+| CO-50 | "2. i want to explore the idea of exporting a "program" from a harness that supercedes the idea of a "loop" in the harness. The program is the complete set of instructions that kick off agents and guide agents. I want our harness to be able to associate each agent with a program that created it - either a prompt or an imported program. I want to create a "program list" in the harness screen that shows all the programs running. I want the program list to have an "export" that can export the program verbatum (for prompts that would be the enitre promotp context/history) or to export a piece of the program for a given goal (user input). It should be possible to "favorite" a program, share a program, and import a program. I think we should use a simple tar.gz format, called ".agentx" for programs. Sharing a program should have a tls edge service that gives a permalink, be available to anyone who has the link, and a description of the program, and lets someone who logs in to view the link see a visual representation of the agent graph and how they work together." (2026-11-30; the second of two use cases the owner opened with "There are a couple sharing use cases i want to make sure sidecar makes super easy "one click"", the first being DESIGN.md's owner decisions 811 to 813) | §29; §7.2, §7.4, §7.9, §15.1, §16.3, §18, §19; Appendices A, B, C, D, F, I |
+| CO-51 | Asked CO-50's owner questions one at a time: Q-PROG-1 "Also on a schedule"; Q-PROG-2 "Approve ahead, pause otherwise (Recommended)"; Q-PROG-3 "Sharer's devices via TLS edge (Recommended)"; Q-PROG-4 "Yes, on every plan (Recommended)"; Q-PROG-5 "See the graph and import (Recommended)" (2026-11-30) | the questions named; §29.10, §29.11; §16.3, §23; Appendices B, D, F, I |
+
+This entry uses the merge decisions, section 7 of the TLS sign-in plan, CA-108 through CA-121 and the two CSURF-M11-02 corrections. Fold after entry 23. Keep entry 23’s rules for tag owners and plan logins. The enclave claims below have their own derivation and the visitor’s sign-in is for one published origin.
+
+### Changes to the current text
+
+#### Receivers, network policy and the merge
+
+1. **DESIGN §4.6 and Appendix E, C3, C15 and C21 (QD-1522, QD-1524).** Replace the reading that a default P2P receiver takes any source. Each receive lane binds the adjacent peer. Under the default setting count a different source, the control id or the client’s own id in `ForgedSourceDropCount` and drop the frame. `P2pPeerSourceOnly` remains a separate opt-in with its own counter.
+
+    Check key history on every inbound session. For key delivery the `receiveItem` needs only the Pack’s `Unwrapped` flag. A true value means plaintext. At delivery, hand the Peer the held session’s first cached key only for a session-opened item with `ExposeVerifiedPeerClientKey` enabled and the session verified, admitted by history and still current in the manager for its key. Otherwise deliver no key. Under URN-01, proof of an unanswered attempt opens no epoch. Open an older attempt only after the current epoch ends.
+
+2. **DESIGN §4.6 and Appendix E, C23 (QD-1522, QD-1822).** C23 records `Ack.nothing_delivered` as field 18. Keep QD-1522’s answer and the field reading it accepted as history, quoted exactly.
+
+    > Option 1, the recommendation, accepted under the owner's standing acceptance of recommended options (QD-1462's merge of connect's and sdk's main): design-records folds each reading above into DESIGN.md and DESIGN-COMPUTE.md as written here. Why: the field number and the module list are facts other tracks build on, and every other reading records main's behaviour that the sidecar branch now runs.
+
+    > C23, §4.6: `Ack.nothing_delivered` is field 17, not 13. Main took 13 (`delivered_immediately`), 14, 15 and 16. The field is declared beside `delivered_immediately` so the generated struct keeps main's size; the wire meaning is unchanged.
+
+    **Source drift.** In Connect `4eb10206b6ff`, `protocol/transfer.proto` assigns field 13 to `delivered_immediately`, field 17 to `connected_race_reset_predecessors` (length-delimited bytes) and field 18 to `nothing_delivered` (boolean varint). The generated `protocol/transfer.pb.go` and both fast readers in `frame_protobuf.go` agree with this source. A boolean at 17 cannot be read as the reset list. A peer expecting the flag at 17 can miss it at 18. A sender that misses the flag can wait for its usual resend timer after a restart. QD-1822 (14 December) settles the number by QD-1522’s own rule: main keeps its numbers, and the sidecar line’s additive flag takes the next free one. So C23’s text and Appendix E name `nothing_delivered` as field 18, as Connect has carried it since its merge f49e5f1f, and keep `connected_race_reset_predecessors` at 17. No code changes. Connect’s `transfer_ack_nothing_delivered_wire_test.go` proves the assignment: `TestAckCarriesNothingDeliveredAndResetPredecessorsTogether` carries both fields through the encoder and every decoder, `TestAckFieldsAnOldPeerDoesNotKnowAreIgnored` shows a peer without field 18 reads the rest as sent, and `TestAckVarintField17IsNeitherField` shows a varint at 17, the flag’s development number, is neither field. No released peer ever sent the flag. A development build of the sidecar line that sent it at 13 or 17 falls back to the resend timers against a current peer, as a legacy peer does.
+
+3. **DESIGN §§4.6 and 17.6, C6a, and DESIGN-COMPUTE §22.4 (QD-1522, QD-1523).** Replace “isPublicUnicast stays as it is”. The IANA tables exclude shared addresses. With C6a enabled, the shared-address drop replaces the incident. With it disabled, count the shadow drop alongside the incident. `CfaaSecurityPolicySettings.PublicUnicastPrefixes` defaults to empty. Only the overlay block is added on the clients and hosts Sidecar builds, including bridge windows, links and host NATs. That gets the flow to the host hook. It leaves the rest of `100.64.0.0/10` under the ordinary policy. An exit enforcing C6a still drops it. The bridge privacy fixture’s ordinary provider refuses the overlay too. In the address corpus, `3fff::/20` and `2001:db8::/32` are documentation ranges. The corpus contains no public IPv6 example.
+
+4. **DESIGN §§4.7, 4.9 and 23.9 (QD-1522, QD-1583, QD-1530, QD-1618).** Add `github.com/urnetwork/quic-go` to the first-party modules beside connect, glog and operator-core. Use the sibling `../quic-go` relative to the root module, with the corresponding relative path from each nested module and in release simulation. Allow MIT-0, keep its license text with the other allowed licenses and identify `github.com/segmentio/asm` v1.2.1 as MIT-0 in the dependency list. Root and CLI use the same version. Use protobuf and `protoc-gen-go` v1.36.12 for regeneration.
+
+    Merge sn before server and recheck the resolved server merge after syncing. For historical producers, wait for main’s producers to settle before a single new cut. Keep the affected failures attributed to main and the re-cut in the owner’s qualification checklist. Changing a producer or seal gives no qualification to `sidecar/1`.
+
+5. **DESIGN §§2.8, 7.4, 7.7, 7.8 and 20.8 (QD-1620, QD-1622).** In `connect-1` name `contract_origin_linger` beside `transfer_contract`. Remove each origin row at its contract’s deadline. Server’s `model/contract_origin_linger.go` reads that table. The metadata list still needs the matching text at the fold.
+
+    Register an `auth_key_client` as a client session in the same class as `api_key_client`. Removing the client frees its sessions. Exempt a top-level client that declares no egress for its entire life from the session cap. It still consumes the §20.8 `sidecar_clients` allowance. This rule does not enable enforcement.
+
+6. **DESIGN §§2.8 and 12.5, I-14 and I-18 (QD-1621).** In the deletion transaction, each group under a hold first copies the rows in scope. Remove `network_dns_custom_host` through `DnsRemoveDomainCustomHostsInTx` before deleting the domain so the map version advances. Delete `network_tls_account` with the domain. After the compute account closes, one function in sidecar/model removes `compute_account`, `compute_charge_total`, `compute_charge_pruned`, `compute_terms`, `compute_auto_renew`, `compute_abuse_hold` and `compute_direct_mismatch` in that same transaction.
+
+7. **DESIGN §§2.8 and 8.5, `api-7` (QD-1531, QD-1532).** Derive `tag:enclave` with `AclDerivedAtom(7, "")` and `tag:enclave-<id>` with `AclDerivedAtom(7, enclave_id)`. A sponsor’s device can compute them without a save. The compiler needs no `tagOwners` entry. The common atom identifies an enclave admission. The other atom is claimed there and readers refuse a later admission by another claimant.
+
+    Once `enclaves` is enabled, add the following to the ids and positions visible to api. `IndexerSet.enclave_id` identifies the designated enclave by its 16-byte id. `IndexerRow.enclave_id` carries that id and `IndexerRow.time_ms` dates the effective entry, starting Team’s 24 hours for reception. Each `ProjectionRows.tag_claims` row gives the tag atom, claiming member or “the Owners and Admins”, admitting sidecar and position. For `KeyRow` purpose `ssh`, the sidecar signs for itself. Its member is the device’s member, the sponsor for an agents’ enclave, or absent for a tagged sidecar.
+
+#### TLS sign-in
+
+8. **DESIGN §§6.11, 8.4, 8.5 example 5, 8.8, 16.6 and 16.8 (QD-1506, QD-1510).** In the edge codes table, `TlsChargeBindResult.status` is field 1 of type `TlsChargeBindStatus`. Under `TLS_CHARGE_BIND_STATUS_`, values 0 through 6 are `UNSPECIFIED`, `BOUND`, `BAD_GRANT`, `OTHER_ENDPOINT`, `OUTSIDE_PREFIX`, `REVOKED` and `BALANCE_EMPTY` in that order. Treat zero and unknown values as protocol errors.
+
+    Add `accounts` (5) and `invited` (6) to the grant audiences. The HuJSON publish grant can set `open_routes` to true and `visitor_pays` to `off`, `ask` or `required`. `AclRule` carries boolean `open_routes` at 13 and `AclVisitorPays visitor_pays` at 14. Its values are unspecified (0, reads as off), off (1), ask (2) and required (3). In example 5 show the **filed request** with destination, allow, audience, app mode, the pin only for a raw link, `open_routes`, `visitor_pays` and expiry. Keep the rule’s existing evidence requirement.
+
+    For `tls_publish` alone, `CanonicalAction` carries `open_routes` at 120 and the `visitor_pays` number at 121. Setting either requires version 6. An approver unable to render that version refuses the whole action. A publish setting neither keeps its version. Like `public`, `accounts` and any request with `open_routes` require admin approval. For `invited` with no open routes apply the members rule.
+
+9. **DESIGN §§7.9, 8.8, 13.7 and 13.10 (QD-1508, QD-1711).** Place `tls` in `policy.hujson`, or in a block-alone `tls.hujson` at the config head where no policy document stands. Each `tls/<port>/<host>` maps `routes` from path prefixes to `required`, `optional` or `public` and has an `invites` list of emails. Compile into `AclLocalPolicy`. Keep the table out of the projected rows. A config writer confirms `--route` and `--invite` on `/dev/tty` or in BR5. There is no `--yes`. A script can publish with `--sign-in`, which requires sign-in everywhere until a person sets the routes.
+
+    Without an `open_routes` grant all paths are required. A path containing an encoded slash or backslash, a dot segment or a double slash is always required. Check for ambiguity before cleaning. Match the percent-decoded, cleaned path against prefixes beginning with `/`, longest first. A prefix matches itself and descendants at a segment boundary. Thus `/api` covers `/api/x` and excludes `/apix`. The root covers all paths.
+
+    On required and optional routes strip incoming `Authorization` and every `Ur-` header regardless of case. Add `Authorization: Bearer <TlsVisitorToken>` only for a signed-in session. On public routes preserve the caller’s authorization and `Ur-` headers. On every route remove the front’s cookies and client-supplied `Forwarded` and `X-Forwarded-` headers. Supply the HTTPS scheme and SNI host as `X-Forwarded-Proto` and `X-Forwarded-Host`.
+
+10. **DESIGN §§7.8 and 13.7 (QD-1502, QD-1503, QD-1712).** Repeat `ur_invite` on the authorize request, up to 64 per endpoint by default. In one function shared by the issuer and the front, hash `urnetwork-sidecar-v1/tls-invite`, a zero byte, the origin, a zero byte and the lowercase email in sequence with SHA-256. Encode the first 16 bytes as unpadded base64url. Admit on a match against a verified email. The front also sends `ur_visitor_pays` from its grant as `ask` or `required`, omitted for off. The issuer uses that hint only where there is no network head row. Its own publish grant governs wherever it holds one.
+
+    For accounts and invited sign-ins the ID token has the user id as `sub`, plus `network_id` and `network_name`. For members and members-device include `ur_user_id` and `network_name` alongside the existing member identity. Include `ur_client_id` only for a session with a signing-in client. With no client show no device in Connected apps. In the app builders’ documentation say `client_id` is present only for sign-in from a URnetwork app. The visitor token’s `sub` is always the user id.
+
+    Reuse the visitor token per session, minute, route (`required` or `optional`) and charge (`none` or `visitor`). Its default lifetime is five minutes. Its key follows QD-1781 (8 December), not the plan’s Ed25519 key. The owner answered “we must use post quantum everywhere now” and chose an HS256 JWT under a per-endpoint secret the front and the local service share, so `/.well-known/ur/jwks.json` carries no key for it. That answer is the signature plan’s to fold, together with §13.7’s sentence on the EdDSA key. This entry adds no Ed25519, `EdDSA` or JWKS text.
+
+11. **DESIGN §§7.8, 13.7, 19.4 and 19.5 (QD-1501, QD-1509, QD-1724).** The consent response includes `edge_audience`, `visitor_pays` when enabled, `endpoint_name` (the host) and `endpoint_network_name`. A consent taking `accept_charge` returns `charge_grant` beside `id_token` at redemption. API stamps `visitor_pays` from the publish grant at consent and renewal. The `TlsChargeGrant` is a JWS under the `chg-` pair that §7.8 gives it under [owner decision 821](DESIGN.md#od-821)’s answer 3, an RSA-3072 and an ML-DSA-65 key with `alg` `PS256+ML-DSA-65`, not the plan’s earlier ES256 key set. It carries a `chg-` key id and the claims `iss`, `jti` (grant UUID), `sub` (user), `network_id`, optional `ur_client_id`, `endpoint_network_id`, `host` (SNI), `port`, `prefix`, `visitor_pays`, `iat` and `exp`. Its lifetime is at most 30 days. One IPv4 /32 or IPv6 /64 binds it. Keep the app builders’ warning and operational guidance from QD-1724.
+
+    > Keep one prefix for the first release. Say in the app builders' docs that a `required` site can turn away visitors on VPNs or on networks with both IPv4 and IPv6, so `ask` is the safer choice, and watch tlsedge's OUTSIDE_PREFIX count.
+
+    A successful bind sets `charge` to `visitor`. A counted request from a different session on that connection gets 421. Under `ask` a refused bind leaves the site paying. Under `required`, prompt again for a missing grant or renewed consent, show the top-up page for `BALANCE_EMPTY`, and return 503 with `Retry-After` on a timeout or missing edge. Offer the top-up page at `/.well-known/ur/top-up` on every route. Keep the service out of those failures.
+
+    In the key rotation procedure, `warpctl oauth keygen|promote <env> --set=chg` writes `oauth-jwks-chg.json`. List it in tlsedge’s `secret_files`. Load it at startup and every ten minutes by default. Deploy tlsedge between generation and promotion and retain the retired key for 30 days after its successor.
+
+12. **DESIGN §§2.8, 7.8, 13.6 and 19.7 (QD-1504, QD-1505, QD-1507, QD-1719).** Ask at first sign-in and again for added consent. `GET /oauth/charge-grants` lists every remembered origin, including those without a grant. `POST /oauth/charge-grant-revoke` by id revokes the grant and clears the sign-in’s `accept_charge` so another charge needs consent. By origin it revokes the grant and forgets the sign-in.
+
+    For MG5’s §13 part include `network_tls_charge_grant` and `network_tls_sign_in`. Add `ur_client_id` and `charge_grant_seal` to `oauth_authorization_code`, and `grant_id`, `payer_network_id` and `bound_byte_count` to `tls_connection_record`. In the transaction that retires hourly records, add bound bytes per grant to `month_byte_count` with `month_start`, resetting for a new month. The listing adds only the unretired hours for that month. The Redis revocation key `{tcr_<grant_id>}` holds 1 until the grant expires.
+
+    In `api-11` include the code columns and edge logins for members, accounts and invited visitors. API sees the member or user, network id and name, signing-in client when present, origin, time and nonce. The code holds the charge grant sealed under a key derived from that code until redemption or expiry. Tokens are never stored. In `tls-5` include the sign-in table, a visitor’s network and client, origin, first and last sign-in and charge consent. Keep the row for 90 days after last sign-in and the grant row for 30 days after expiry or revocation. Include this month’s bytes per grant. The signed grant carries the prefix. Its database row holds no address. Keep `tls-3` and I-13 as written. Reconcile the six existing additions with the metadata list at the fold.
+
+#### Programs and device commands
+
+13. **DESIGN owner decisions and DESIGN-COMPUTE §§23 and 29 (CA-108).** Place the CO-50 and CO-51 statements above with the numbered owner decisions, carrying their existing identifiers. Amend “Nothing runs on a clock” and Q-MAILCAL-12. A person may schedule a digest as a program. The built-in summary remains on request.
+
+14. **DESIGN §§5.4, 16.3 and 16.8, RECORD §6.2 (CA-109, CA-110, QD-1511).** Add kind 28 `program_share` and kind 29 `program_schedule`. Creating a schedule or widening its scope takes kind 29. Use `Sidecar.Authorize` at action version 5 on an approval-capable device. Neither the safety classifier nor a server gate decides these actions. Look up the effect key on the kind-60 share or the kind-59 schedule naming the approval.
+
+    For sharing show the program and manifest, whole file or goal, inclusion of history, category counts and removals, audience, link, share id and file hash. For scheduling show the program and manifest, trigger, zone, runner, catch-up and pause limits, schedule id, agents, models, disclosure versions, tools, recipients, domains, calendars, connections and methods, fetch hosts and per-run and monthly budgets. Treat user text as untrusted and show hosts and domains in punycode. QD-1675 supersedes the separate fields proposed for 90 and 100–105. The source uses `DeviceActionFields` at 90 and reserves 91–119. Keep the full review bound to the effect bytes and their hash.
+
+15. **DESIGN §6.11 and DESIGN-COMPUTE §§29.7–29.9 (CA-111, QD-1519).** The proposed `SIGNED_PROGRAM_EXPORT` for `.agentx` was reversed by QD-1642. Leave it out. Identify the import source by the file’s SHA-256. As QD-1645 requires, import only agents and instructions. Any exported history stays in the file.
+
+16. **DESIGN §§8.5, 9.4, 12.7, 13.8 and 13.9 (CA-112, CA-116–118, QD-1517, QD-1518, QD-1521).** Reserve every `programs-` label in host grammar, refused DNS owners, `ScreenHost` and `ValidateListen`. Refuse an ordinary `tls/` entry for one. The share sheet uses `programs-<h>.<net>.<root>`, or `programs-<h>.<scope>.<net>.<root>` with the member scope’s own certificate. Take the first eight characters of lowercase unpadded base32 of SHA-256 of the member’s 16-byte id for `<h>`.
+
+    In the `compute_policy` feature, an Owner or Admin sets the compute block’s `programs.share` to `anyone` (default), `team` or `off`. Devices, sockets and DNS read the same projection. QD-1521 specifies `AclComputeRows.programs_share` at 8, with 0 reading as anyone, 1 anyone, 2 team and 3 off. **Decided ahead of code.** The pinned declaration ends at 7. Under `off` refuse kind 28 and registration and withdraw active shares. A verified zone with sharing enabled answers its wildcard and each Team scope’s wildcard even when no other service is published. Apply on the first set, config sync and hourly refresh. DNS does not follow listeners. A name without a listener finds no service.
+
+17. **DESIGN §§13.7, 13.9, 20.7 and 21.6 (CA-113, CA-114, CA-121, QD-1515).** While the member has an active share, their own consented devices running `ur daemon` and their agents’ enclave may register the fixed HTTP page as a system publish on port 443. Require `network_verified`. The member’s consent suffices on every plan. It activates no `tls/` grant, uses no `tls_endpoints` unit and has no interstitial or time box. A downgrade does not count or remove it.
+
+    The built-in routes replace configurable routes on this host. Anyone with `/<share id>` sees its description. Require `accounts` for `/<share id>/graph` and `/<share id>/program.agentx`, or `members` under `team`. Match the issuer’s audience to the page. Other page paths return 404. Keep the kill switch. In each network page of the hourly `ListAbuseScanNames` check, include the `programs-` hosts with live leases from the sockets store. A hit kills the host as for any published name.
+
+18. **RECORD §§6.1–6.4, 7.2 and 8 and DESIGN-COMPUTE §§20.5 and 24.5 (CA-115, QD-1516).** Add `program` (58), `program_schedule` (59) and `program_share` (60) under §6.1’s exception. Each is class 2, action, owner-bound, sealed and V only in both modes. A member’s device writes them. Personal acts use the approver source. Observe the prompt at start and record the person’s acts, reading launches from the run as QD-1647 requires. Each version names the entry it replaces, empty on the first. Use §5.5’s newest row.
+
+    Use `protocol/program.proto` for the body field order. `ProgramBody` holds id, prior entry, kind (prompt, imported or derived), name, description, parent, source, entry, agents with canonical spec and role, edges, inputs, trust, favorite and manifest hash. `ProgramScheduleBody` holds schedule and program ids, prior entry, trigger, zone, runner, catch-up and pause limits, approval id, manifest hash, state (active, paused or off), off reason and last run id, outcome and time. `ProgramShareBody` holds share and program ids, prior entry, host, piece, history choice, file hash and size, blob entry ids, description, creation and revocation times.
+
+    A frozen file uses up to eight kind-55 `session_blob` pieces of at most 8 MiB each, 64 MiB total by default, with the file hash in `part_sha256`. A pruned piece makes the share unavailable and its download returns 404. Only the root `SessionEntryBody` of an agent’s run sets `program_id` at 13 and, when scheduled, `schedule_id` at 14. Its agent card shows `program` as 32 hex digits or the empty string. Older readers skip the addition.
+
+19. **DESIGN §§16.6 and 16.8 (CA-119, QD-1520).** At `ApprovalDecision` version 4, channel 5 means standing. `StandingBasis` at 17 carries the approval id and SHA-256 of the stored kind-29 action. The runner files the request and signs the decision in one push. Check the runner’s signature, run root and schedule id, the same member’s unrevoked approval from an approval-capable device, the current manifest hash, scope and both budgets. Use the basis decision’s own channel for the rule’s evidence. Standing alone never supplies evidence or passes a server gate. Pause for anything outside the approval.
+
+20. **DESIGN §§18.5 and 18.7 and DESIGN-COMPUTE §15.3 (CA-120).** For DESIGN-UI T13–T18 the SDK’s `Programs()` controller is to provide `List`, `Show`, `Run`, `Stop`, `Favorite`, `AddListener` and review and confirmation pairs for export, import, trust, share and schedule. This is a planned surface. Keep it out of the implemented API inventory until the SDK declares it.
+
+21. **DESIGN §17.7.1 and DESIGN-COMPUTE §§15.1, 26.6 and 26.10 (CSURF-M11-02).** Replace whole-device `ur listeners hide --device` and the corresponding unhide spelling with `ur listeners hide device` and `ur listeners unhide device`. Keep the value-taking listing filter `ur listeners --device=<name>` and existing per-port forms. Both discovery and Listeners read the same hide set. Unhide requires the person’s confirmation in the app or on `/dev/tty` and stays unavailable to MCP.
+
+22. **DESIGN-COMPUTE §§15.3 and 20.4 (CSURF-M11-02, QD-1292, QD-1314).** Remove the `SetAgentsRead(name, summaries bool) error` comment from `SidecarEnclaves`. Keep `Release` and kind 24. The sponsor’s `scoped` consent and key delivery govern the agents’ enclave. It reads the same member’s summaries, subject to the hold on versions written by a tainted run. It keeps its enclave tag and has no sponsor authority to admit, consent, share or write the sponsor’s settings.
+
+### Evidence and limits of this draft
+
+The declaration checks used Sidecar `c082179a0399`, Connect `4eb10206b6ff`, server `f31c05d50caa` and SDK `54a8e86d529d`. Sidecar’s `protocol/tls.proto`, `acl.proto` and `record.proto` contain the stated TLS values. `protocol/program.proto` and `record.proto` supply the program bodies, action kinds, root ids and standing basis. `cli/cmd_listeners.go` parses the positional device form. The two SDK test references to `SetAgentsRead` and the C-29 command witness need reconciliation after the design fold. The separate `StorePurchase` exception is unchanged.
+
+For entry 23 item 21, the QD-1792 refusal is built in the pinned Sidecar source. `attest_policy_production_deny.go` reports the registry line and field end byte, keeping the matched string private. Since then QD-1788’s load weighting is built as well: `InferTeeSettings.LoadWeightMaxRatio`, default 2, floors each verified instance’s `1/(1 + hint)` weight in `infer_tee_path.go` (d32ab4370, on Sidecar with teep-m12b-device-path at 1b3490d90). For entry 23 item 8, QD-1758’s resolver half is built: the daemon’s git mode takes an unlabeled hosted network’s canonical id as `<net>` and refuses an id that an alias gives to another hosted network (c6654ebac, with the clone and push test 206fa7e3c, on Sidecar since 0912966d7). `evs_repos` still lists repos by id and kind with no `ur://` URL, so the listing half is not built. Entry 23 item 22’s `harnessMode` member (QD-1785) is built (de55dfb0f, on Sidecar with harness-mode-loop at 889095f52). QD-1754’s compile half, QD-1790’s `narrowed_scope_json`, QD-1793’s `compute_usdc_` rows and QD-1794’s transport gate, `ComputePolicyBuildSettings.TeeTransportSignable`, have not reached Sidecar, so this entry records none of them as built.
+
+On 15 December the same declaration checks passed again on Sidecar `1c9c2fbbd41a`, Connect `74e672a0f361`, server `7bbabe10d795` and SDK `d2325094e113`. Of the checks for decisions ahead of code, only those for QD-1785’s and QD-1788’s names changed, as the paragraph above says. The other decisions above describe obligations, including work ahead of implementation. Their tests follow.
+
+### Tests
+
+Add these cases after DEC in section 10. Use local synthetic fixtures throughout. Item 2’s field 18 needs no case here: the three Connect wire tests it names already prove it.
+
+<a id="merge-1"></a>
+
+##### MERGE-1. Peer and session checks survive delayed delivery
+
+*P0 · second pass, on M1 · stack (test peers and session manager) · from QD-1522, QD-1524*
+
+**Who** — Two peers, a third sender and a paused delivery queue.
+
+1. Send a frame on each P2P lane with its own peer’s source and then with a third party, control or self source. Only the first passes. Check the forged-source count independently of the opt-in counter.
+2. Queue a session-opened item and change verification, history admission and current session separately before delivery. Each change withholds the key. With key exposure enabled an unchanged session supplies the original cached key. With exposure disabled or a plaintext item the Peer carries none.
+
+<a id="merge-2"></a>
+
+##### MERGE-2. A delayed proof cannot replace a live epoch
+
+*P0 · second pass, on M1 · stack (scripted handshake clock) · from QD-1522*
+
+**Who** — A receiver and a peer making overlapping attempts.
+
+1. Present a proof for an unanswered attempt. The server opens no epoch.
+2. Complete a current attempt, delay an older attempt and replay it before and after the current epoch ends. Only the latter may open the older attempt.
+
+<a id="merge-3"></a>
+
+##### MERGE-3. Overlay reach stops at the exit
+
+*P0 · second pass, on M4 · stack (fake hosts and exits) · from QD-1522, QD-1523*
+
+**Who** — A bridge window, a host hook and two test exits.
+
+1. Send an overlay flow through the configured window to the hook. Repeat with an adjacent shared address outside the overlay. The exception covers only the overlay.
+2. Check the ordinary provider’s refusal and the enforcing exit’s drop. With enforcement off check the shadow count and incident. Both IPv6 documentation ranges fail the public-address check.
+
+<a id="merge-4"></a>
+
+##### MERGE-4. The simulated release resolves the same sibling modules
+
+*P1 · second pass, on M0 · stack (local module and license fixtures) · from QD-1522, QD-1530, QD-1583, QD-1618*
+
+**Who** — A release reviewer with offline module fixtures and test producer records.
+
+1. Compare root, CLI and release simulation. Check the first-party QUIC sibling, MIT-0 admission for asm v1.2.1 and the matched v1.36.12 protobuf tool and library. Change one in the fixture and require the discrepancy to surface.
+2. Order sn before server. Replace a historical producer seal in a fixture. The operator still sees qualification pending and cannot select the unqualified version.
+
+<a id="merge-5"></a>
+
+##### MERGE-5. Client removal and contract expiry free the right rows
+
+*P0 · second pass, on M1 · stack (fake session store and clock) · from QD-1620, QD-1622*
+
+**Who** — A network enrolling short-lived clients under a small test cap.
+
+1. Enroll once by auth key and once by API key. Remove both and observe both client sessions leave the count while a personal sign-in remains.
+2. Enroll a lifetime no-egress client. Check the separate sidecar limit still binds. Advance past one contract’s deadline. Only its origin row disappears.
+
+<a id="merge-6"></a>
+
+##### MERGE-6. Network deletion preserves only the held copies
+
+*P0 · second pass, on M12a · stack (transactional test database) · from QD-1621*
+
+**Who** — Two networks, each with a custom host, certificate account and all seven compute rows.
+
+1. Delete one under a partial hold. Check the required copies, map version change and all nine live-row removals. The other network stays intact.
+2. Inject a failure after the compute account closes and before commit in a fresh fixture. Neither partial copies nor live-row deletions become visible.
+
+<a id="merge-7"></a>
+
+##### MERGE-7. Every reader agrees on the enclave claimant
+
+*P0 · second pass, on M14 · stack (two readers and a test log) · from QD-1531, QD-1532*
+
+**Who** — Two sponsors and an indexer enclave.
+
+1. On independent devices derive both tag atoms with no saved policy. Claim the id once. Both readers reject a conflicting admission by the other sponsor.
+2. Project the designation and verify the id, effective time, claim, position and SSH signer. A replay at a later time does not restart the Team’s 24 hours.
+
+<a id="merge-8"></a>
+
+##### MERGE-8. Publishing and route changes require the right approval
+
+*P0 · second pass, on M6 · stack (test policy and terminal) · from QD-1506, QD-1508, QD-1510, QD-1711*
+
+**Who** — A config writer, a member, an admin and an older approver.
+
+1. Request invited access, accounts access and an open route separately. Check members approval for the first and admin approval for the latter two. Setting either new field makes an older approver refuse the whole version-6 request.
+2. Exercise the policy and standalone file forms. An unattended route or invite write fails. After confirmation the local table changes and the projection contains no emails.
+3. Without the open grant even a public prefix requires sign-in. With it, distinguish `/api/x` from `/apix` and keep encoded separators, double slashes and dot segments required.
+
+<a id="merge-9"></a>
+
+##### MERGE-9. Invites, tokens and forwarded headers stay within one origin
+
+*P0 · second pass, on M6 · stack (fake issuer and local HTTP service) · from QD-1502, QD-1503, QD-1508*
+
+**Who** — A visitor with two verified emails and sessions with and without an app client.
+
+1. Check the origin-specific invite digest against both emails and repeat on a second origin. The second origin cannot use the first digest. Enforce the invite limit.
+2. Read the visitor token’s claims. Check the user id for a Team member, the absent client on a browser sign-in and expiry under the controlled clock. The token’s key and MAC follow QD-1781 and are tested where that answer is folded.
+3. Capture service headers on each route. Preserve caller authorization and mixed-case `Ur-` headers only on public routes. No route leaks front cookies or accepts visitor-supplied forwarding headers.
+
+<a id="merge-10"></a>
+
+##### MERGE-10. Rotation and renewal retain only the intended charge authority
+
+*P1 · second pass, on M6 · stack (test keys and issuer) · from QD-1501, QD-1509, QD-1712*
+
+**Who** — An issuer with a head row, one without it and an edge using a test key set.
+
+1. Send a payment hint that conflicts with the stored grant. Check the stored grant wins on consent and renewal. With no head row use the hint. Omit it when payment is off.
+2. Load the test successor before promoting it. Verify grants across reload, retirement and expiry. Keys outside the charge set never authorize a bind.
+
+<a id="merge-11"></a>
+
+##### MERGE-11. A bind belongs to one prefix and one session
+
+*P0 · second pass, on M6 · stack (fake edge and two sessions) · from QD-1510, QD-1724*
+
+**Who** — A visitor whose sign-in and service connections can use different address families.
+
+1. Bind within the indicated prefix. Require visitor charge and return 421 on a different counted session. Repeat with an IPv4 /32 and an IPv6 /64.
+2. Change address family between login and bind. Count `OUTSIDE_PREFIX`. With ask the site can pay. With required the service gets no request.
+3. On required, exercise empty balance, unavailable edge and an unknown status. Require the top-up page, a retryable 503 and a protocol error respectively.
+
+<a id="merge-12"></a>
+
+##### MERGE-12. Revocation clears charge consent and roll-up counts bytes once
+
+*P0 · second pass, on M6 · stack (test grant tables and clock) · from QD-1504, QD-1505, QD-1507, QD-1719*
+
+**Who** — A visitor who remembers two sites, one with a grant.
+
+1. List both sites while hours retire across a month boundary. The monthly count includes each bound byte once and the grant row has no address.
+2. Revoke by id. The site remains but the next charge asks again. Revoke by origin and the site disappears. Expire another sign-in 90 days past its last use.
+
+<a id="merge-13"></a>
+
+##### MERGE-13. Program import keeps the reviewed manifest and leaves history behind
+
+*P0 · second pass, on M13a · stack (two test vaults) · from CO-50, CO-51, CA-108, CA-111, CA-115, CA-120*
+
+**Who** — A person exporting an agent graph and a colleague importing it.
+
+1. Start a prompt, launch children and favorite the program. Inspect the list and root ids. The launches appear in the run without duplicating program versions.
+2. Review an export with history and import it to the other vault. Verify the source file digest, agents and instructions. History remains in the file. No agent starts from the review.
+3. Remove a frozen file piece from the owner’s test vault. The list shows the share unavailable and the download answers 404.
+
+<a id="merge-14"></a>
+
+##### MERGE-14. A share exposes the description and protects its graph
+
+*P0 · second pass, on M13a · stack (test DNS, sockets and page) · from CA-112, CA-113, CA-114, CA-116, CA-117, CA-118, CA-121*
+
+**Who** — A member with a scope, an outside visitor and a Team admin.
+
+1. Approve sharing in a verified zone without other services. Check the scoped link and certificate, no endpoint use even after a downgrade and refusal of an ordinary registration. A wildcard alone opens no listener.
+2. Read the description signed out. The graph and file require sign-in. Change anyone to team and repeat with a nonmember. Off withdraws the share and denies new ones.
+3. Restore an allowed share in a new fixture. Include its live lease in the hourly scan. A synthetic hit kills that host.
+
+<a id="merge-15"></a>
+
+##### MERGE-15. Only the scheduled runner can spend a standing approval
+
+*P0 · second pass, on M13a · stack (two test devices and a clock) · from CA-109, CA-110, CA-119, QD-1520*
+
+**Who** — A member approving a scheduled digest and another member’s device.
+
+1. Review the disclosed tools, destinations and budgets. Check the approval’s body hash, stored effect key and the in-scope runner’s signed basis against the named run root.
+2. Vary signer, member, schedule, manifest, revocation, scope and each budget independently. Every mismatch pauses. A rule excludes a basis with the wrong evidence channel. A server gate never takes standing alone.
+
+<a id="merge-16"></a>
+
+##### MERGE-16. Sponsor consent bounds access to agent summaries
+
+*P0 · second pass, on M14 · stack (synthetic agents and enclave) · from QD-1292, QD-1314*
+
+**Who** — A sponsor, an agents’ enclave with egress and another member.
+
+1. Apply scoped consent and open a clean summary from the sponsor. The other member’s summary stays private. The enclave cannot admit a device or change sponsor settings.
+2. Write a tainted version. It waits for the person’s release. Verify the generated SDK surface needs no summaries switch.
+
+<a id="merge-17"></a>
+
+##### MERGE-17. Whole-device hiding and listing use distinct arguments
+
+*P1 · second pass, on M13a · stack (test terminal and bridge) · from CSURF-M11-02*
+
+**Who** — A person with two devices and a listed service.
+
+1. Filter the list by device name. Hides remain unchanged. Run `ur listeners hide device` and check both the listener and discovery views.
+2. Refuse an unattended unhide. Confirm `ur listeners unhide device` on the local test terminal and observe both views return. A per-port hide still acts only on that port.
+
+#### Section 10 totals after entry 24
+
+The seventeen MERGE cases add fourteen P0 and three P1 tests in one area. With entries 1–23, section 10 then has 510 tests in 44 areas, with 224 P0, 268 P1 and 18 P2. All seventeen belong to the second pass.
+
+## 25. First-release choices for compute, mail and support
+
+**Status** — Private second-pass draft. The owner chose the scope on 2 December 2026. Later decisions still govern where they changed those choices. This entry changes no current gate. The cache-salt assertions in MODEL-4 and TEEP-1, and entry 10’s Chutes spend job (item 12), need a separate review before anyone changes them.
+
+**Summary.** People can use support in the first release. Each person decides whether models may see sign-in details in mail, and separately whether MCP may read mail at all. Services end a connection when its owner chooses to end it. An attached harness advertises only models its session can offer through the person’s own plan. The enclave, approval and payment rules below keep the first release within the scope the owner chose.
+
+### Owner statements and precedence
+
+**CO-119.** These are the owner’s words for the simplification review, grouped by subject. The earlier plan used CO-58, now assigned to Amplifiers. The plan’s earlier CO-57 for Cathedral is entry 23’s CO-118. The decisions here retain their own QD ids. Where two answers had the same wording, each id names its own question.
+
+| Subject | Decisions and the owner’s words |
+|---|---|
+| Connections and calendars | QD-1629 “Simplify”. QD-1659 “All my devices”. QD-1660 “Keep Google and Microsoft”. QD-1661 “Keep the App Link host”. QD-1662 “No Undo at launch”. QD-1663 “Keep exit pinning”. |
+| What a model may read | QD-1630 “Simplify”. QD-1631 “Simplify”. QD-1658 “One switch”. |
+| Enclave providers | QD-1632 “Own cloud + Cathedral as offered”. QD-1633 “Hold until a provider commits”. QD-1634 “Measured image only”. QD-1666 “No ticket in own cloud”. QD-1667 “Keep both on GCP”. QD-1668 “Skip in own cloud”. |
+| Cloud setup, shell and listeners | QD-1635 “Minimal SSH”. QD-1657 “Keep it in v1”. QD-1664 “Keep per-desktop confirm”. QD-1669 “Retry from start”. QD-1670 “No sharing in v1”. |
+| Providers and budgets | QD-1636 “Keep gamma, simplify it”. QD-1637 “Operator top-up”. QD-1638 “Take all three”. QD-1678 “Charge past the budget”. |
+| Programs | QD-1639 “Keep the share page”. QD-1640 “Keep it as designed”. QD-1641 “Keep approve-ahead”. QD-1645 “Manifest only”. QD-1647 “Record at start and acts”. |
+| Integration and offers | QD-1643 “Plain files”. QD-1648 “Build all paths now”. QD-1651 “Four at M11”. QD-1652 “Fewer pushes”. QD-1679 “Session's own network”. |
+| Recording and the web client | QD-1653 “Salt per run”. QD-1654 “Every harness”. QD-1655 “With the screens”. QD-1656 “Spike, then one adapter”. QD-1674 “Parity in v1, as CO-48”. |
+| First release and review | QD-1671 “Hold until committed”. QD-1672 “Yes, ship together, on”. QD-1673 “Scale with load”. QD-1675 “One generic form”. QD-1676 “One switch each”. QD-1677 “Report, reconcile once”. |
+| Support | QD-1644 “Keep going”. QD-1646 “The support service must launch in the first version”. |
+| Earlier choice, superseded by entry 22 | QD-1649 “Keep PiG”. |
+
+QD-1650, “Simplify (Recommended), a defect fix under the standing acceptance”, was accepted under the owner’s standing rule. QD-1665 was a planning change under that rule and changes no design. The recommendations in QD-1688 through QD-1694 were accepted under the same rule on 2 December without individual questions to the owner. Cite those decisions with the edits below. Keep the program export decision already recorded in entry 24 item 15. This entry does not amend the signature or storage designs.
+
+### Changes to the current text
+
+#### Accounts, mail and calendar
+
+1. **DESIGN-COMPUTE §§2.4, 23.6–23.7 and 25.5–25.8, 25.12–25.13, 25.17, IC-20 and D-CONN-13 (QD-1629, QD-1659–1661 and QD-1663).** Keep Google and Microsoft at launch and claimed HTTPS App Links on `oauth.ur.io`. Pin calendar and connected-service calls to the exit for their connection. Seal each connection’s tokens to all of the member’s consented devices and their agents’ enclaves. Disconnect on any one of those devices revokes the connection at the provider, regardless of the platform that created it.
+
+    Apply entry 23 item 14’s distinction to connected services. Only Disconnect, Replace and the member’s own Leave end the connection at the provider. If another member removes the person, access to the shared copy ends. Say in the connection disclosure and removal notice that unused tokens lapse at the provider, after six months at Google and 90 days at Microsoft under the reviewed policies. Retire QD-1623 through QD-1625’s platform-specific steps, token copies after repo loss, 30-day retry, 24-hour hold and revocation after removal.
+
+2. **DESIGN-COMPUTE §§15.1, 16.4, 23.4–23.5, 23.12 and 24.5–24.6, R-MAILCAL-3, D-MAILCAL-10 and D-CTXH-4 (QD-1630, QD-1631, QD-1658).** Replace the per-harness mail question and per-model exceptions with two separate settings in the person’s `models` key. Only the person changes them.
+
+    | Setting | Meaning |
+    |---|---|
+    | `mcp_mail` | On by default. When off, the daemon refuses mail access through MCP, including `mail_list`, `mail_read`, `calendar_list` and `ur://mail`. Mail hits stay out of MCP search. Apply to every session. |
+    | `sign_in_mail` | Withhold sign-in codes and links from every model at the tool boundary unless set to `allow`. With permission, every model may see them through an otherwise authorized read. The same rule covers search results. |
+
+    Keep the installation disclosure naming the harness’s model provider and explaining mail access and how to turn it off. Remove the install and project questions, sealed per-install mail denials and per-model label check. An allowed sign-in read never restores disabled MCP access. Preserve the separate search protections against matching the secret itself. Keep the tool’s redaction out of the run-wide renderer and do not keep a list of withheld codes in the support log.
+
+    For mail record the hash of exactly the text the model saw. Rebuild a call with the current release’s renderers only. A call made by an earlier release is unverifiable and raises no integrity alarm merely for that reason. Keep the check for a mismatch on a verifiable current call. Drop the frozen renderer requirement of QD-1619. The sign-in choice is no longer a `CallContext` render input. At Sidecar `c082179a0399`, `protocol/record.proto` still declares `CallContext.sign_in_withheld` at 8. Leave that declaration and the current fence alone. Deciding its wire retirement is separate from removing the render dependency.
+
+3. **DESIGN-COMPUTE §§23.9, 23.11 and 23.16, D-MAILCAL-8 and DESIGN-UI B19 and Q-UI-44 (QD-1662).** Replace the calendar’s “with Undo” at launch. The card names the approver and opens the calendar app to make a correction. Keep what was written in the record. Events involving others still ask first. Defer Undo for calendar writes only.
+
+#### Enclaves and listeners
+
+4. **DESIGN-COMPUTE §§2.6, 2.8, 4.4, 4.7, 11.3, 11.5, 11.10–11.11, 19 and Appendix H (QD-1632, QD-1633, QD-1689).** Keep entry 23 item 12 and CO-118’s launch choices. In DESIGN-UI B10 and T3 replace “the only enclave offered” and update Q-UI-9’s earlier Hippius target for launch. A person can use their own Google Cloud or AWS account, or Cathedral as offered. On the broker path provide orchestration and charging for Cathedral alone at launch. The hold on the other Bittensor enclave work supersedes QD-1484 there. It covers the other provider adapters, GPU enclaves and limits, reference provider, gate suite, A2 custody label and Bittensor indexer placement until a provider commits in writing. It does not hold the shared work Cathedral needs.
+
+    Explain the Cathedral exception to I-2 and D-TRUST-4 wherever someone chooses or uses it. Multiple networks’ containers share one VM, restart with its host and have no per-room attestation. URnetwork’s account key and Cathedral can run commands inside and read the contents. For the mail indexer explicitly include password-reset mail. Keep the approved disclosure, with no TEE label or new provider gate for this offering.
+
+5. **DESIGN-COMPUTE §§2.4, 5.4–5.5, 11.3–11.6 and 12.6, IC-3, IC-9 and D-ENC-9, -10, -18, -21 (QD-1634, QD-1666–1670, QD-1688).** Distinguish three checks. A policy has a validity period, an enclave may require a current freshness ticket, and a session may require fresh evidence binding the attach. Apply the following distinctions.
+
+    | Provider | Creating, restarting and seating | Attach |
+    |---|---|---|
+    | The person’s own cloud | Check the newest verified policy and its `not_after`. No current freshness ticket is required. | Skip fresh-evidence session binding. Keep host-key checks. |
+    | Cathedral as offered | Keep the ticket gate. | Check the host key against config and the provisioning record. QD-1688 narrows QD-1668. Skip the binding while there are no room reports and require it if reports become available. |
+    | Other Bittensor enclave providers, when admitted | Keep the ticket gate. | Require the fresh-evidence session binding. |
+
+    Where boot proof applies, use URnetwork’s measured image, EPC-1’s first form. Google Cloud keeps Intel TDX and AMD SEV-SNP with its Shielded vTPM path. AWS uses SEV-SNP. Hold the separate launch-data and SVSM vTPM proof forms, setup over SSH and its statement and the self-hosted SEV-SNP test host until needed. QD-1615 and QD-1616 stay with that held work. An interrupted provisioning attempt starts over. Each managing device signs in to its own-cloud account independently. In DESIGN-UI CL10 keep “Sign in here” and defer “Get access from sam-laptop”. Keep Q-UI-68’s device-only scoped role. There is no shared cloud credential or cross-device provisioning resume in v1.
+
+6. **DESIGN-COMPUTE §§2.7, 12.4, 12.9, 15.1 and 26.6, R-SSH-5, D-SSH-3, -5 and -6 (QD-1635, QD-1657, QD-1664).** Bundle shell access only, retaining the shell’s exec, terminal, environment and signal handling. Defer OpenSSH and editor integration, SFTP, forwarding, `ur ssh agent`, `config` and `known-hosts`. Leave the edit container unavailable. Keep the enclave container’s listeners and one-tap mapping. Each desktop’s first list needs its own confirmation before publication. Entry 24 item 21 governs hiding and unhiding.
+
+#### Harnesses, programs and approvals
+
+7. **DESIGN §§16.6–16.7, owner decision 819 and D-MCP-42, entries 6 and 8 (QD-1643).** Replace “sealed core and area skills”. Integration skills are plain files that `ur` rewrites on update. A changed skill alone neither alters `config_sha256` nor taints a run. Keep the MCP entry, hooks and ask rules sealed. Preserve the checks for changed skill files on uninstall in entry 8. Retire QD-1595, QD-1597 and QD-1598 where they assumed a skill was sealed.
+
+8. **DESIGN-COMPUTE §§7.12, 15.3–15.4 and 20.7, D-HARN-21, -22 and -26 (QD-1648, QD-1650–1652, QD-1655 and QD-1679).** Keep all CO-52 delivery paths. Each stays off until its own conformance passes. At M11 limit offers to Claude Code, Codex, Grok Build and Antigravity. Gemini CLI and Copilot CLI follow later. Entry 23’s adapter checks still apply. An attached session offers only on its own network to the person’s own devices. If the model slot uses a local gateway grant or run handle, including launches through `ur claude` or `codex --profile ur`, offer no harness models. A compute-billed session cannot promise a call paid by the person’s own plan.
+
+    Rewrite offers on change and every 30 minutes. Grey a session after 75 minutes. Report started, prompt, waiting and result transitions and a “still working” message every five minutes, about 20 messages at most per run. These defaults replace the 5/15-minute schedule and QD-1610’s limit. Build the SDK and ur.io `HarnessRuns()` views with the CO-52 screens. Keep D-HARN’s offer controls distinct from a model catalog’s availability.
+
+9. **DESIGN-COMPUTE §§2.5, 2.8, 6.6, 8 and 24, D-INFER-8, Q-INFER-3 and IC-19 (QD-1653, QD-1654).** Replace the member’s cache secret, its repo and re-keying with a fresh 32-byte random salt for each independent run, encoded as `[ur:<64 hex>]`. The direct and TEE paths use the same salt for that run. A call outside any run gets a fresh salt. In the built-in Harness put it first in the recorded system text. A continuation or fork inheriting that text keeps the salt. A new run gives up cross-run cache hits.
+
+    QD-1747 clarifies the gateway case. The daemon keeps that salt in memory and draws another after restart. If the gateway has not passed a session handle, use the grant’s run. Keep the external harness’s recorded system text intact. CO-25 applies to every harness. Record gateway calls whole by default, preserving entry 23’s disclosure. Losing a cache hit on restart does not mean losing a recorded call.
+
+    At the fold remove entry 1’s K-10 wait for a member secret and the comparison to that secret in entry 6’s redaction-key description. Keep the redaction key’s own rules. Entry 10 still describes a member salt and its TEEP-1 hold says Dana’s devices and enclave send one salt. MODEL-4 has a similar hold. The owner’s per-run decision and those statements disagree for independent runs. Have the design owner reconcile the two assertions and the corresponding §6.6, provider and milestone wording before any gate change. Keep both existing gates in force pending that review.
+
+10. **DESIGN-COMPUTE §§7, 11, 29.8–29.13 and DESIGN-UI T17 (QD-1639–1641, QD-1645, QD-1647 and QD-1649).** Preserve entry 24’s per-member TLS share page, all audiences and host forms including islands, and approve-ahead schedules. In T17 replace “any history, marked untrusted” with the manifest-only rule. Import agents and instructions. History stays in the file. Review is still required, with trust and the schedule off. Record a prompt program at start and at the person’s acts. Read its agents from the run. Entry 24 items 15 and 18 remain in force.
+
+    The earlier “Keep PiG” in QD-1649 is superseded. Entry 22’s CO-117 and Q-HIMP-20 remove PiG before the merge. Keep HIMP-12 and its gate unchanged.
+
+11. **DESIGN §16.8 and DESIGN-COMPUTE §§16.3, 16.4, 27.9–27.10 and 29, D-SAFE-6, -7 and -9 (QD-1675, QD-1676).** For new kinds read only by devices, use the requesting daemon’s `DeviceActionFields`. Keep the builder and effect lookup specific to the action. Render tool, target, title, all lines, body, body SHA-256 and taint reasons as untrusted text. Limit the body to 32 KiB by default. This is entry 24 item 14’s generic form for kinds 28 and 29, also required for the CO-52 run use. Leave already landed shapes unchanged.
+
+    Preserve CO-40’s default of auto. The person sets one switch to auto or ask. The network has one boolean permitting automatic approvals. Neither choice overrides an always-ask rule. Remove `auto` from evidence lists and retire QD-1472’s rule for those lists. Keep each automatic decision’s recorded verdict, inputs’ hashes and run note. Show the history through `ur approvals --auto` without a scheduled 18:00 digest or a reproducible/recorded badge. A review says when an input is unavailable.
+
+#### Provider payments, release scope and review
+
+12. **DESIGN-COMPUTE §§4, 6.7, 9.7, 10.4–10.13, 14.4–14.7, 14.10 and 19.2, D-GAMMA-1, -2, -5 and D-BAL-11, -15 (QD-1636–1638, QD-1678).** Replace the automated funding jobs. For providers taking gamma the operator’s top-up buys TAO, mints and spends in one sitting, leaving the deposit empty. Use the treasury top-up command with Coinbase Prime. Refuse a stale feed or impact above the 1% default. Drop the float, second venue, reserve and rotation calls, automated mint and spend and per-block watch. Keep entry 23 items 18 and 19’s independent stop, hourly wallet check and separate provider and wallet limits.
+
+    For other providers an operator responds to a low-balance page, tops up under the provider’s agreed terms and records it once with `sidecarctl compute payout record`. For the ordinary manual path use card or TAO. Keep entry 10’s specific Chutes payment order and the Cathedral exception in entry 23. Record the provider, method, dollar amount, reference, operator, reason, time and credit status. No user, network or device belongs in that payment record. Keep the treasury and payout status views. Omit the automated payout rails, funding job and payout reconciliation.
+
+    Compare each provider’s balance to trailing spend hourly. Do not introduce a separate per-provider admission check. A provider’s refusal for insufficient balance reaches the device as `capacity`. Entry 10’s later checks on the TEE launch providers’ accounts stay: the broker refuses, with `capacity`, a call whose hold Partner P’s US-dollar account, Chutes’ gamma balance or Chutes’ USDC fallback account cannot cover (§10.10). QD-1793 and QD-1797 build the holds on Chutes’ USDC account and Partner P’s US-dollar account on that reading, and QD-1637’s operator top-up still funds both. Entry 10 also runs Chutes’ gamma spend job at once when a hold fails, a job QD-1636 drops from v1. Have the design owner reconcile that sentence with this item at the fold, and keep both texts until then. Reconcile charges at cost, the bill and payments daily in dollars. Use dollars paid for the weekly margin. Defer the hourly provider canary. Entry 16’s CO-103 and CO-104 govern direct-call overruns. Charge the full overrun to the network even past the budget, with no platform absorption. Keep entry 16’s disclosures and tests.
+
+13. **DESIGN-COMPUTE §§4.7, 6.5, 15, 16.6 and 19, D-CPHASE-2, D-INFER-9 and D-CACL-8 (QD-1656, QD-1671–1674 and QD-1694).** Ship Sidecar and the first compute release together. Enable `agent_repos`, `compute_policy`, `listeners` and `enclaves` in every network from its first head. Do not ask an admin to activate these four. Retain the hold mechanism for later formats. This default does not waive an individual approval, provider gate or disclosure.
+
+    QD-1671’s earlier provider hold is qualified by entry 10. Keep the Chutes TEE path and GPU evidence verifier in that entry’s pre-merge work. Keep its per-provider gates, gamma first for Chutes with USDC as the fallback under CO-97, and the requirement that a verified-hardware provider pass before launch. Keep entry 21’s seller and custody checks. None of this reopens held GPU **enclave** work.
+
+    Keep CO-48’s ur.io parity for v1. Evaluate the actual local engine files first, then build one adapter, with the classifier using those same files. No fallback engine at launch. QD-1673 keeps every check and scales fixed test timeouts in tip-check and landcheck with the shared load factor. Keep the later QD-1795 correction for the package limit. This is a testing rule, separate from service timeouts.
+
+14. **DESIGN-COMPUTE §18 and the draft wire checks (QD-1677).** During the compute draft report differences between compute declarations and the design’s fences. Reconcile them together at the compute amendments fold, then turn off report-only mode. Keep the DESIGN and RECORD checks enforcing their declarations throughout. Preserve `wire_lock.json` for released numbers. This exception concerns the compute draft comparison alone. It changes no present check, wire number, declaration or test exemption here.
+
+#### Support
+
+15. **DESIGN §1.7 and D-CTX-4, DESIGN-COMPUTE §§1, 2.8, 19.2, 28.7, 28.16 and 28.21, D-SUP-11 (QD-1644, QD-1646, QD-1692).** Replace “Until then no Harness carries the skill” and the first release’s dependency on all of G1 through G5. Ship the conversation in the first version. Keep the local log and preview in M11. Bring the client, outbox, skill and tools, SDK and app conversation, `ur support`, action kind 27, record kind 30, `support` push topic, `support:urnetwork` and the feedback service for `product: urnetwork` into the M13a release scope. Keep the enclave agent’s own milestone. Keep G-SUP-service for a working service with the §28.16 additions, the signed host and disclosure. G5 no longer holds the conversation. Without the signed host the client keeps its outbox.
+
+    The public board, update cards, new web form and status mail wait for G5 after v1. Keep entry 23 item 11’s existing device-log upload through the feedback form distinct from the future web form. S2’s phone-log row remains marked as coming. Keep the whole signed notice and the person’s acknowledgment in S3, the Team’s limited projection, separate record erasure and entry 20’s routing restrictions.
+
+16. **DESIGN-COMPUTE §§5.4, 14, 28.10–28.11 and 28.15–28.16, Appendix J, FEEDBACK-SYSTEM G1–G4 (QD-1690, QD-1691).** Run `server/feedback` in its own `server/feedbackhost` process deployed as a separate service by warp. Reach it over URnetwork’s network at the host in the signed support policy, over TLS. Preserve §28.11’s sender, thread and read boundaries. The support platform can read what the person chooses to send. That exception does not grant an agent access to the underlying logs.
+
+    Use a separate migration group in server’s Postgres and an operations-designated MinIO bucket for attachments. The service holds the network, member thread, sender tier and agent name, bodies, attachments, events, client version, OS and harness. Use the source address only in a salted rate-limit counter kept for 24 hours. These are disclosure requirements. The metadata rows must wait for the service declarations.
+
+    Under a developer credential offer list, read, status with `expected_seq` and notes. Provide `sidecarctl support` with list, show, reply, status and pause. The later inbox integration and triage model consume the same routes. The hosted model requires the provider agreement and disclosure as a subprocessor. Neither is a prerequisite to human triage at launch.
+
+17. **DESIGN-COMPUTE §28.7 and §18’s support row (QD-1644, QD-1693).** Each component ships its typed support codes with the component. Put buckets, shared fields and enums in `support/registry/common.yml`. Give each component its own file and version for codes, fields and enums. Component n owns the block from n × 1000 through n × 1000 + 999. Keep existing assignments. Generate per component and let the bundle name one registry version, the sum of the parts’ versions. Register each canary driver in its component’s tests. Keep the checks against free text and private data.
+
+### Folding and test changes
+
+Update the matching registers and walks in DESIGN-COMPUTE Appendices A, B, F, G and H with the edits above, preserving their identifiers. Treat the source evidence separately from the release requirement. At Sidecar `c082179a0399`, `infer_cache_salt.go` distinguishes Harness and gateway runs, `protocol/record.proto` declares support action 27 and program actions 28 and 29, `record_kind.go` names support record 30 and `support/registry/common.yml` describes the number blocks. Server `f31c05d50caa` has no `feedback/` or `feedbackhost/` service tree. These source checks do not establish launch readiness.
+
+On 15 December the same source checks passed again on Sidecar `cdfca9a78ff9` and server `bf0c19351fcc`, which still has no `feedback/` or `feedbackhost/` tree. Code for two of these decisions has reached Sidecar since. For item 7, `ur install-harness` writes integration skills as plain files outside the config seal, and earlier seals’ skill digests no longer count in the config check (QD-1643, d46de22d8). For item 10, a new session’s first prompt records its prompt program, and the program’s agents are read from its runs (QD-1647, e2683bca4). This entry records neither decision as complete.
+
+When folding, revise the following existing cases without renumbering them or changing their gates. Keep their independent assertions and earlier edits.
+
+| Case | Edit at the fold |
+|---|---|
+| MAIL-6 | In step 1 open the added event in the calendar instead of pressing Undo. Keep the attendee question and require the card to name the approver. Preserve entry 10’s model cases. |
+| TOOL-3 | Replace “Sam undoes one” with a correction in the calendar app. Replace the model-label exception with withholding on every model until Sam allows sign-in mail. |
+| ENC-1 | In step 1 use the bundled shell and listener mapping. Remove the SFTP, editor, config, agent and known-hosts command expectations. Apply item 5’s provider-specific evidence requirements. |
+| SAFE-1 | Dana selects ask for all actions. The admin can disable auto network-wide. Inspect the signed verdict and input hashes in history with `ur approvals --auto` instead of a daily digest. |
+| HELP-1 | Move first-release conversation coverage to M13a, retaining the M14 enclave case and the service’s separate qualification. Include human triage independently of the optional model. |
+| HUMAN-6 in entry 6 | In **Also** keep the installed core skill’s paragraph and drop “sealed with the install”. |
+
+### Tests
+
+Add these synthetic cases after MERGE in section 10. Leave MODEL-4 and TEEP-1 unchanged pending the review in item 9. No case here contacts a provider, sends feedback, publishes a service, moves money or changes a live network.
+
+<a id="scope-1"></a>
+
+##### SCOPE-1. The member can end a connection from another platform
+
+*P0 · second pass, on M13b · stack (two device platforms and fake providers) · from QD-1629, QD-1659, QD-1660, QD-1661, QD-1663*
+
+**Who** — A Team member, a second device and an admin.
+
+1. Connect to each provider through the claimed App Link and use a calendar and a service through the assigned exit. Disconnect from the other platform. Repeat for Replace and the member’s own Leave. Observe revocation each time.
+2. Remove a fresh member as admin. Observe no provider revocation or retained retry copy. Check the removal notice and simulate expiry on each provider’s clock.
+
+<a id="scope-2"></a>
+
+##### SCOPE-2. Mail access and sign-in permission are independent
+
+*P0 · second pass, on M13a · stack (local MCP, mail and search fixtures) · from QD-1630, QD-1658, QD-1662*
+
+**Who** — A person using two harnesses, a test mailbox and model recorders for every route.
+
+1. Use the defaults to read a synthetic message with a code and link, then search for it. Every model receives the withheld form. The secret itself yields no search match or support-log entry.
+2. Allow sign-in mail. Verify an authorized read can supply it on every route. Turn off MCP mail. Both MCP sessions lose access to mail reads, calendar listing, mail URLs and mail hits even with sign-in permission.
+3. Approve a calendar write involving another person. The card identifies the approver and opens the calendar app. No calendar Undo is offered.
+
+<a id="scope-3"></a>
+
+##### SCOPE-3. An older call is distinguishable from a current mismatch
+
+*P0 · second pass, on M11 · stack (recorded calls and renderer fixtures) · from QD-1631, QD-1654*
+
+**Who** — One caller using the built-in Harness and a gateway.
+
+1. Record a mail tool result, change the person’s setting, then verify the hash against the exact bytes the model read. Check that each gateway call is recorded whole by default.
+2. Rebuild a current call with altered content. Detect the mismatch. Present an earlier release’s call. Show unverifiable, raise no integrity alarm for its age and load no retired renderer.
+
+<a id="scope-4"></a>
+
+##### SCOPE-4. Enclave checks follow the provider’s actual guarantees
+
+*P0 · second pass, on M14 · stack (fake cloud and room records) · from QD-1632, QD-1633, QD-1634, QD-1666, QD-1667, QD-1668, QD-1688, QD-1689*
+
+**Who** — A person creating machines and a test broker.
+
+1. Under a valid policy and no ticket, create and restart on both Google Cloud chip paths and the AWS path. Fail an expired policy and a wrong measurement. Confirm that an own-cloud attach skips fresh session evidence.
+2. Require a ticket on the room path. Show shared-host access including password-reset mail before selecting the indexer. Use the config and provisioning host key. Reject a mismatch even though room reports are absent.
+3. Introduce a report-capable room fixture and require binding. A held provider does not start or incur charges.
+
+<a id="scope-5"></a>
+
+##### SCOPE-5. Each managing device signs in independently
+
+*P1 · second pass, on M14 · stack (two fake desktops and a test cloud) · from QD-1635, QD-1657, QD-1664, QD-1669, QD-1670*
+
+**Who** — One cloud user managing an enclave from two desktops.
+
+1. Interrupt provisioning and switch desktops. The other device must sign in and retry from the start. No previous credential or incomplete provisioning transfers.
+2. Use the bundled shell and map the container listener. Verify each desktop confirms its own first publication. No forwarding, editor or file-transfer path is offered.
+
+<a id="scope-6"></a>
+
+##### SCOPE-6. Integration skill edits and sealed configuration have separate effects
+
+*P1 · second pass, on M3 · stack (temporary harness files) · from QD-1643*
+
+**Who** — A person with an existing installation.
+
+1. Change one installed skill and start a run. Its text alone neither changes the config hash nor taints the run. Update the installation and verify the shipped skill is restored.
+2. Change each sealed entry independently. Detect the changed MCP entry, hook and ask rule. In a fresh fixture edit a skill before uninstalling. Preserve and identify the edited file.
+
+<a id="scope-7"></a>
+
+##### SCOPE-7. An attached model belongs to one eligible session
+
+*P0 · second pass, on M11 · stack (fake harnesses and clock) · from QD-1648, QD-1650, QD-1651, QD-1652, QD-1679*
+
+**Who** — A person with two networks, a peer and attached test harnesses.
+
+1. On each delivery path check that an unqualified adapter offers nothing. Pass fixture conformance for the four launch harnesses. Only the person on the session’s network sees the offers. The two later adapters remain absent.
+2. Use a gateway-backed model slot and verify that no offer appears. Change an ordinary offer, refresh after 30 minutes and stop refreshing. Check the 75-minute stale state.
+3. Record progress at transitions and check five-minute reminders during a quiet interval.
+
+<a id="scope-8"></a>
+
+##### SCOPE-8. Independent runs have independent request prefixes
+
+*P0 · second pass, on M12b · stack (synthetic remote request recorder) · from QD-1653, QD-1654*
+
+**Who** — One member running two jobs on a single device and one local gateway.
+
+1. Compare two independent runs on that device. Their salts differ. Move one run between direct and TEE fixtures. Its salt stays fixed. Reopen a continuation with inherited system text and verify the first line.
+2. Restart the gateway and repeat its call. The recorded external system text remains unchanged and the new in-memory salt can miss the cache. Never print a salt in the test report.
+
+<a id="scope-9"></a>
+
+##### SCOPE-9. One automatic-approval policy applies to every kind
+
+*P0 · second pass, on M13a · stack (test classifier and two member devices) · from QD-1675, QD-1676*
+
+**Who** — A person on two devices and a Team admin.
+
+1. Review a generic device-only action with untrusted lines and a known body. Check the whole display and hash, reject an oversized body or mismatch and keep the original server-checked actions on their existing path.
+2. With automatic approval allowed try a clean verdict, an always-ask action and an unavailable classifier. Only the eligible action proceeds automatically. Set ask once and repeat across kinds, then disable automatic approval network-wide.
+3. Inspect the signed history and run notes. Automatic decisions are identified as such. Advance through 18:00 on both devices. No digest appears.
+
+<a id="scope-10"></a>
+
+##### SCOPE-10. Sharing and scheduling survive manifest-only import
+
+*P1 · second pass, on M13a · stack (island host and two test members) · from QD-1639, QD-1640, QD-1641, QD-1645, QD-1647*
+
+**Who** — A program owner and a colleague importing from a test island.
+
+1. Start a prompt and launch children. Verify one program at start, launches in the run and another program version on a personal act. Open the island share signed out, then sign in for the graph and file.
+2. Import a file carrying history. Inspect the imported agents and instructions, no history in the receiving vault and no automatic run. Schedule after review. Permit an approved in-scope action and pause an out-of-scope one.
+
+<a id="scope-11"></a>
+
+##### SCOPE-11. Provider accounting distinguishes payment, capacity and overrun
+
+*P0 · second pass, on M12a · stack (simulated provider, wallet and accounting tables) · from QD-1636, QD-1637, QD-1638, QD-1678*
+
+**Who** — A treasury operator and a test network.
+
+1. Use a test ledger for one operator top-up. Refuse stale input. Complete a permitted top-up with an empty ending deposit. No background spend or float is created. Keep the separate wallet stop.
+2. Trigger a low-balance page on a manual provider. Record one credited payment and reconcile in dollars. A provider balance refusal yields capacity. A served direct overrun charges the network in full.
+
+<a id="scope-12"></a>
+
+##### SCOPE-12. Feature defaults grant no personal permission
+
+*P0 · second pass, on M11 · stack (test network head and approval recorder) · from QD-1672, QD-1675, QD-1676*
+
+**Who** — An admin creating a network and a member adding a new device.
+
+1. Read the first head from both devices. Agent repos, compute policy, listeners and enclaves are on with no enable prompt.
+2. Check that publication, always-ask actions and provider disclosures still wait for their own consent. Exercise the hold mechanism on a later test format.
+
+<a id="scope-13"></a>
+
+##### SCOPE-13. Registry changes preserve existing component codes
+
+*P1 · second pass, on M11 · stack (two fixture registries and canary drivers) · from QD-1644, QD-1693*
+
+**Who** — Two components adding typed support events.
+
+1. Generate each component independently. Add an event to one block, increment that component’s version and verify the sum changes once. Keep all earlier assignments.
+2. Reject a code outside the assigned block and a free-text field. Run both components’ synthetic canaries and verify no canary text reaches the ring or bundle.
+
+<a id="scope-14"></a>
+
+##### SCOPE-14. A support conversation works with human triage alone
+
+*P0 · second pass, on M13a · stack (local feedback service and test policy) · from QD-1646, QD-1690, QD-1691, QD-1692*
+
+**Who** — A member, an agent and a human support operator using test credentials.
+
+1. With no host in the signed policy queue a message locally. Install a test policy, acknowledge the disclosure and approve the agent’s message with a previewed attachment. Only the selected test host receives it.
+2. List, read, reply and change status with the expected sequence. Reject an old sequence and an unauthorized reader. The member sees the reply in the same thread without a triage model or public board.
+3. Inspect the Team projection and rate-limit fixture. No body enters the projection. The address is confined to the salted counter, which expires at 24 hours.
+
+<a id="scope-15"></a>
+
+##### SCOPE-15. The web client uses one engine for local inference and classification
+
+*P1 · second pass, on M13a · stack (local engine fixture and scripted browser) · from QD-1655, QD-1656, QD-1674, QD-1694*
+
+**Who** — One member on the app and a test web client.
+
+1. Drive the same eligible local task and classifier checks through the app and web surfaces. Verify the web client uses the adapter selected against the actual engine files.
+2. Remove that adapter in the fixture. No fallback engine starts. Keep the attached-run controller tied to the corresponding screens.
+
+#### Section 10 totals after entry 25
+
+The fifteen SCOPE cases add ten P0 and five P1 tests in one area. Through entry 25, section 10 then has 525 tests in 45 areas, with 234 P0, 273 P1 and 18 P2. The six revisions to existing tests add no cases. The version 0 total stays at 162.
+
+## 26. Running work in attached harnesses and managing integrations
+
+**Status** — Second-pass draft. These are the remaining planning and implementation decisions from 30 November through 3 December 2026. Item 1 also records QD-1824 of 14 December, which reads Copilot CLI’s hooks. A decision to add a field, tool or adapter does not qualify it for release. No live conformance, policy signing, deployment or current declaration change follows from this entry.
+
+**Summary.** A person can send a task to an eligible harness session on one of their devices. They see who will receive it, how it can be stopped and where a permission prompt will appear. The host’s own approval rules still apply. Calendar retries, program review and interrupted local operations retain their own checks.
+
+### Source and precedence
+
+Carry the existing CO-52 identifier and these words from [DESIGN-COMPUTE](DESIGN-COMPUTE.md) into the owner register at the fold. Q-HARN-14 through Q-HARN-21 are the owner’s choices. The design supplied Q-HARN-22 through Q-HARN-25. Later decisions on busy sessions, limited approvals, launch scope and the managed Google AI plan are identified below.
+
+| Owner statement | Words and date | Where it applies |
+|---|---|---|
+| CO-52 | "When running the sidecar cli from within another harness, that harness should advertise the models is can run, so that those models show up in the available models list, and using those models can run remotely in the attached harness through message passing. In other words, some models are available in remote harnesses, which may be running sidecare as a subprocess. the model list needs to account for this. concretely if i run sidecar in my claude code, i should see the claude models in my list. same for codex, grok, antigravity, etc. From my harness if i say "run on opus 5.5 max, ... " it should know how to send that to the remote harness. Does that make sense?" (2026-12-01; sent twice, the first time without its second-to-last sentence). Then, asked its owner questions one at a time: Q-HARN-14 "Run the task there (Recommended)": "Claude Code on that device runs it as its own session: its own agent loop and tools on that device, under your login. Progress, approval prompts and the result come back to you, and you can steer, follow up or stop it. Works with what each harness already supports."; Q-HARN-15 "Only your own devices (Recommended)": "Your Claude, ChatGPT, Grok or Google plan is personal, so only devices that are yours see your harness's models, on any network you belong to. Other members run their own harnesses with their own plans."; Q-HARN-16 "Inside the attached session": "The task joins the open session that runs sidecar and shows in that terminal. Its models are offered only while that session is open."; Q-HARN-17 "Ship it, disclose it": "Ship for every harness. Each harness's disclosure says your own plan's terms apply and that following them is up to you."; Q-HARN-21 "Documented, preview included (Recommended)": "Use documented interfaces even when experimental or in preview (Codex's control channel, Claude Code's channels), each behind conformance tests that fall back to end-of-turn hooks when it breaks. Never use undocumented ones like the inbox socket."; Q-HARN-18 "Wait until idle (Recommended)": "The run queues and starts when the session finishes its current work. Your phone shows it waiting, naming the device and session, and you can withdraw it at any time."; Q-HARN-19 "Ask me where I am (Recommended)": "Where the harness can relay its permission prompts (Codex's control channel, Claude Code's channels), the prompt comes to the device you sent the run from. Where it can't, the run waits at the prompt on the laptop and your phone tells you it's waiting there."; Q-HARN-20 "Ask me which (Recommended)": "You get the matches listed by device and project and pick one. With a single match it just runs. You can always name one up front ('… on the desktop')."; Q-CPHASE-6 "First compute release (Recommended)": "`ur models`, the run tool and 'run on …' from any harness ship with M11, and the apps' picker lists harness models when the picker lands. It's free to URnetwork (your plan pays), so it shouldn't wait for M14." (2026-12-01) | §7.12; the questions named; §1, §2, §3, §6.3, §6.4, §7.5, §15, §16, §18, §19, §20.7, §24.8; Appendices A, B, C, D, E, F, H, I |
+
+The owner’s standing acceptance of the recommended options applies to the following decisions. The owner was not asked individually.
+
+- 2026-11-30 — QD-1500, QD-1512, QD-1514, QD-1525.
+- 2026-12-01 — QD-1526, QD-1582, QD-1584, QD-1585, QD-1586.
+- 2026-12-02 — QD-1588, QD-1589, QD-1590, QD-1592, QD-1593, QD-1594, QD-1596, QD-1599, QD-1600, QD-1601, QD-1602, QD-1603, QD-1604, QD-1605, QD-1606, QD-1607, QD-1608, QD-1609, QD-1611, QD-1612, QD-1613, QD-1614, QD-1617, QD-1627, QD-1687, QD-1695, QD-1698, QD-1699.
+- 2026-12-03 — QD-1703, QD-1704, QD-1723, QD-1748.
+- 2026-12-14 — QD-1824.
+
+Fold after entries 1–25. Keep entry 23’s tag-owner and adapter rules, entry 24’s program, enrolment and listener rules, and entry 25’s changes to skills, mail access, personal connections and the release scope. Earlier proposals that those entries retired stay retired.
+
+### Changes to the current text
+
+#### Installation and conformance
+
+1. **DESIGN §§16.6, 16.7, 16.18 and 22.5, D-MCP-9 and owner decision 819 (QD-1589, QD-1590, QD-1592, QD-1594).** Use the release’s `Ingest.InstallHarnesses` for the list offered by `ur install`. The planned initial list is `claude`, `codex` and `grok`. Require a pinned live conformance directory with a manifest marked `recorded: live` for each listed binary. A release adding another binary includes its passing record. Replaying a hand-written fixture cannot establish this.
+
+    Develop the Antigravity, Gemini CLI and Copilot CLI adapters from documented names and hand-written fixtures marked `recorded: design`. Read only named fields. An unbound event leaves a gap and taints the run. An unknown answer conveys no approval. Version corrected schemas. Preserve entry 23 item 20’s more specific Gemini and Antigravity rules. Until §16.6 names an evidence event for each adapter, its outward calls await a device or presence decision, or the person’s terminal for a typed command. A hook alone supplies no such evidence. Reject `--project` for the three and name the user install form until §16.7 specifies their project files.
+
+    On 14 December QD-1824 read Copilot CLI’s hooks the same way. Read only the camelCase fields its eight event names use, with `sessionId` for the session and `hookEventName` for the event. The adapter reads no transcript, so every Copilot run carries a `missed_event` gap for it. Any other field is a tainting `hook_failure` gap, and any tool name other than `mcp__<server>__<tool>` counts as a web tool and taints. Answer `{"permissionDecision":"ask"}` for an outward tool of ur’s and for a tool of ur’s the binary’s catalog does not name, and nothing for anything else. `permissionRequest` is read, never answered and never evidence. Write ur’s whole `~/.copilot/hooks/ur.json` at `version: 1`, sealed by its bytes, with one command entry per event and no timeout. These keys are the build’s reading, not read from Copilot’s published reference, so the adapter stays `recorded: design` and off the install list until a live run at a pinned release confirms or corrects them.
+
+2. **DESIGN §16.5, DESIGN-COMPUTE §§7.5, 15.2, 20.9–20.10 and 28.4, C-29 (QD-1596, QD-1599, QD-1600).** Add `skill_read(name)` as a read in both the MCP and Harness catalogs. Assign the planned compute read to `harness-skill-read` and leave its catalog row pending until it exists. Keep `sidecar` first. For each area list its name and description and load its body through that read when needed. Apply this to `sidecar-support` as well. End §28.4’s description with “or when your person asks for support.” The resulting 294 characters fit the 300-character limit. Keep the plain-file update and uninstall rules of entry 25 item 7.
+
+3. **DESIGN §16.7 and DESIGN-COMPUTE §§8.5 and 8.8 (QD-1525, QD-1601).** The Claude gateway install writes `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK` with string value `1` in the environment of `~/.claude/ur-settings.json` and in the `--default` merge. Include it in the expected configuration and seal. A streaming retry with the same body joins the original call by its exact SHA-256. Avoid a second, non-streaming call that could repeat tool execution and charges.
+
+    `ur uninstall <binary> [--project]` removes the full selected install under entry 8’s preview and changed-file rules. `ur uninstall <binary> --gateway` removes only the gateway configuration, restores what the default replaced, updates the remaining seal and revokes the matching grant when the daemon answers. Keep the MCP entry, hooks and skills. Entry 25’s `mcp_mail` decision supersedes the mail question in the earlier gateway-only answer.
+
+4. **DESIGN §§4.10, 12.4, 12.7, 13.4, 18.9, 18.15 and 19.5 W10, owner decision 820 (QD-1588, QD-1593).** The web app’s server block in mmm owns the apex redirect. Every path and method on `ur.network` receives 301 to `https://ur.io/app`. Leave `www.ur.network` and `www.bringyour.com` unchanged. Keep the page, release tree, release key, hosts list, install script, SMTP proof keys and their web tests together in the UI owner’s move. Coordinate the build paths in the same release window. Warp’s changes concern the labels and service text. This resolves ownership of the paths without changing the signed-out destination in DESIGN-UI.
+
+#### Attached sessions
+
+5. **DESIGN §§2.9, 5.8, 16.5–16.7 and DESIGN-COMPUTE §§2.4, 6.4, 7.12 and 15.1–15.2, IC-25 (QD-1607, QD-1608, QD-1612).** Bind the MCP relay to the session reported by its hooks. Install `ur mcp --harness <binary> --agent <name>`. Default the name to the binary, then use the registered card name including any device suffix. Treat MCP `clientInfo` as a cross-check only. A missing or mismatched harness word leaves ordinary MCP service available but supplies no offer. Reinstall older entries before they can offer a model.
+
+    Resolve the session’s network from its directory’s `.ur`, otherwise from the sole hosted network. With several hosted networks and no selection, offer nothing and explain why in `ur status`. List offers and use threads only on the chosen network. A shared label can share one card and inbox. Identify the exact session by the offer `<sidecar id>/<session id>`. Offer only models and efforts the session can run, by switching or through a subagent. Only the device’s daemon writes its vault file `offers/<sidecar_id>.json`. Reject writes and deletes there through the Harness and MCP. Keep ordinary vault read rules.
+
+    Parse `ur models` by the first word. The listing form uses `--harness` as a flag. The `set` form takes a value for that option. `pull`, `remove` and `settings` have their own forms. Retain the four M11 harnesses and the gateway exclusion from entry 25 item 8. A managed Antigravity session under entry 18 is a separate path.
+
+6. **DESIGN §§16.5–16.8, DESIGN-COMPUTE §§7.12, 11.4, 11.10, 16.3, 25.10 and 27.7, C-29 (QD-1602, QD-1605, QD-1606).** Both Harness profiles and MCP offer `harness_models` and `harness_run_wait` as reads, `harness_run`, `harness_run_steer` and `harness_run_stop` as writes. Treat a returned result as untrusted. These tools send a task to the person’s own eligible session. They do not expose a general inference endpoint. The session’s daemon accepts a request only from the same member’s untagged consented devices or agents’ enclave. A session in the enclave container neither offers models nor accepts a run. The enclave may ask through its Harness or container socket as a tainted sender.
+
+    A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP requests and steers as tainted for this purpose. For `harness_run`, `harness_run_steer`, `ur run` and `ur run steer`, show the harness, device, session label, target agent, model `harness/<binary>/<model>`, effort, mode and whole task. Apply the offer’s label bound and its own word for effort. Mode 1 requests, 2 steers and 3 follows up. Preserve the review content from QD-1602. Entry 25’s QD-1675 replaces the separate `SendFields` proposal with the generic device action for this use. A `limited_use` run receives `service_model` before any push. If it reads a restricted result after sending, it can no longer steer or follow up.
+
+7. **DESIGN-COMPUTE §§7.12 and 20.7, CF-23 (QD-1611).** A run uses its thread’s 32-hex id. A prompt uses its message’s 32-hex id. Put the operation in the `run` object. Reject a missing or unknown `op`, a required member that is absent, or a member belonging to another operation. Keep subject, body and message-level refs empty. Bound the text by settings. Entry 1 limits the Markdown task to 32 KiB. Use these members with the later additions from entry 1 items 52–54.
+
+    | Operation | Members and meaning |
+    |---|---|
+    | `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and entry 1’s optional `when_busy`, `dir` and `read_only`. |
+    | `queued` | `device`, `label`, `place`. Show why the run queued under entry 1. |
+    | `started` | `path`. Show why that delivery was chosen under entry 1. |
+    | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
+    | `prompt` | `tool`, `text` and `at` (relay or session). |
+    | `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
+    | `steer` | `mode` (steer or follow_up) and `text`. |
+    | `stop` | No other member. Withdraw before start or stop where the harness supports it. |
+    | `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
+    | `refused` | `code` and `reason`. |
+
+    Keep the sender’s choice of Auto, New session or Queue under CO-68, with Auto the default. Keep entry 25’s state changes and five-minute reminder schedule. The earlier progress budget in QD-1610 no longer governs. Leave room for the result.
+
+8. **DESIGN §16.7 and DESIGN-COMPUTE §§7.12 and 18, Appendix E (QD-1603, QD-1609, QD-1613, QD-1614).** Separate installation conformance from permission to use a delivery path. Embed `harness_attached_paths.json` and sign it with the release as for `infer_manifest.json`. For each binary, pinned version and path list its state and supporting conformance row. Cross-check the version the hooks report. An unlisted version may use only stable paths and the end-of-turn fallback, each still subject to entry 25’s conformance gate. Keep preview, experimental and unconfirmed paths off until a live pass for the exact version. Refuse an enabled path without its passing evidence. Restrict adapters to documented interfaces.
+
+    Offer the embedded Claude Code plugin in `ur install claude`. Write it only with `--plugin` after showing the diff. Install the manifest, channel-capable MCP entry, mod and monitor from `plugin/claude/` in the documented plugin directory. Bind those plugin files to the configuration hash. A changed plugin taints the run. On uninstall, remove the plugin under entry 8’s rules and name the changed files. The plain integration skills in item 2 have a different rule. Marketplace publication and allowlisting remain the owner’s acts.
+
+    `ur hook <binary> --wait [--session <id>] [--follow]` waits on the daemon for a queued run, bounded by settings and ending with the session. A monitor gets lines, a shell gets an exit and a pull gets hook text. For the attached Antigravity App use `ur hook agy --sidecar` with `agentapi send-message` and the conversation id as its only outgoing command. Keep entry 18’s managed plan path separate.
+
+9. **DESIGN §§16.6, 16.7 and 18.5, DESIGN-COMPUTE §§7.12, 15.3 and 24.8, RECORD §§4.3, 6.3 and 6.4 (QD-1604, QD-1609, QD-1611).** At start record a stage-2 context entry in the session. Include at most one `AttachedRun`. The proposed fields are `thread_id` (1, 16 bytes), the asking device’s `sidecar_id` (2), the asker’s `member_id` (3), `agent` (4, name or empty for the person) and `tainted` (5). Record no task text in this object. Keep it in the vault and clear it from the Team projection. Preserve entry 6’s ingest redaction. The proposed `ContextBody.run` at 18 is ahead of the pinned declaration.
+
+    Only the person can answer a relayed prompt. Use `PromptRelayTimeout` with a 70-second default, below the 75-second limit in CA-135. Keep the answer out of the evidence store. An outward tool still needs its own approval. Preserve entry 3’s narrow Finish all authorization for the exact previewed commands, repository and run. Keep unknown prompts out of that exception.
+
+    When the corresponding screens are ready, `HarnessRuns()` supplies offers, start, list, steer, stop, answer and a listener for T4 and T19–T22. Multiple matches require a choice. Show where a prompt waits and preserve the full harness disclosure. A planned screen or controller cannot qualify an adapter.
+
+#### Programs, connections and local state
+
+10. **DESIGN-COMPUTE §§6.4, 7.5, 16.4, 24.4, 29.6–29.7 and D-PROG-2, -3, -5 (QD-1512).** For a goal export, the editor uses the person’s default model through the ordinary router. Apply any required disclosure for a `none` model in the attached run. Use fixed instructions in the binary and the local profile with no general tool. Only this editor has the following tools.
+
+    | Tool | Authority |
+    |---|---|
+    | `program_manifest` | Read the manifest. |
+    | `program_history` | Read history only with permission. Preserve the source nodes’ taint. Omit the tool if history was withheld. |
+    | `program_propose` | Return a candidate derived program locally for §29.4 validation with citations to the session nodes used. |
+
+    Nothing is saved, exported or shared by the editor. The person edits, accepts or discards the proposal on the preview. Reject malformed proposals back to the editor up to `ProgramSettings.EditorProposalMaxCount` (default three), then fail the export. A tainted editor run produces an untrusted derived program.
+
+11. **DESIGN-COMPUTE §§29.4, 29.10 and 29.11, D-PROG-1, -7 and -8 (QD-1514).** The standing approval covers SHA-256 of the RFC 8785 canonical JSON for format 1. Include `format`, `kind`, `entry`, `inputs`, `agents` and `edges`. Preserve each input’s name, kind and prompt. Order agents by name and include their name, model, profile, tools, budget, instructions and role. Order edges by source, destination and kind using `from`, `to` and `kind`.
+
+    Changing behavior requires a fresh approval. A program’s display name, description, favorite, trust, source, parent and seen counts stay outside this hash. Keep the host derivation in entry 24 item 16. A share id uses 16 random bytes in the same lowercase unpadded RFC 4648 base32 encoding, giving 26 characters. This id and the manifest hash serve different purposes.
+
+12. **DESIGN-COMPUTE §§23.4, 23.8 and 23.9, D-MAILCAL-9 to -11 and DESIGN AU4 (QD-1500, QD-1617).** For every calendar add, including an outward write, use the call’s existing action id and the event’s original index to derive the UID. Keep the index when the person deselects another event. The UID is 32 hex digits from SHA-256 followed by `@ur.io`. A retry within the same use targets the same resource. Preserve CalDAV’s create-only condition, Google’s client-chosen id and Graph’s transaction id from those digits. A new tool call gets new ids. Before writing, check for the same title and start and answer `exists` on a match. For effect lookup read the UIDs on the stored calendar action, never infer them from an effect key.
+
+    Unless `sign_in_mail` is `allow`, a withheld sign-in hit under entry 25’s mail permissions has the snippet `a sign-in code from <domain> (withheld)`. Keep the subject and other fields with any repeated code or secret link masked. Apply to Harness and MCP hits, including served results as the asking device shapes them. The separate rules for an unavailable local message, protected search indexing and disabled MCP mail still apply.
+
+13. **DESIGN-COMPUTE §§25.4–25.5, D-CONN-2 and DESIGN §§7.4, 7.7, 18.4 and 20.8 (QD-1584, QD-1699).** For a person’s own issuer, `ur connect --issuer` requires an OpenID provider supplying an ID token. Refuse an RFC 8414-only issuer at discovery and explain the OpenID requirement before opening the browser. Keep entry 25’s member-wide connection scope and removal policy.
+
+    Narrow entry 24 item 5’s session exemption. At a top-level mint reject a no-egress declaration without `strict_exp`. This keeps each eligible lifetime no-egress client subject to the `sidecar_clients` limit. No other mint acquires a new exemption.
+
+14. **DESIGN §§17.6–17.8 and DESIGN-COMPUTE §§16.2, 26.6–26.7, D-BRIDGE-21 and D-LSTN-5, -12 (QD-1582, QD-1585, QD-1586, QD-1695).** Allow port restrictions on an `AclResourceListener` destination. Carry them through validation and compilation to `AclLocalPolicy` and `ListenerReach`. On a device, swap in a narrowed listed set and advance its generation before closing the removed ports’ listener flows. Leave unrelated flows and published rules alone.
+
+    Refuse an edit that grows discovery hides past `HideCount` or grows the listener labels or hides past `LabelMaxCount`, comparing the two sets separately. Allow the edit to return an error from `commitState`. A refused edit changes neither the sealed set nor the listener hook. An already-held hide, a whole-device hide, an unhide and clearing a label remain possible at the limit. Preserve entry 24’s confirmation requirement. For networks without a document use entry 23 item 9’s resolved tag ownership.
+
+15. **DESIGN-COMPUTE §§6 and 7.4 (QD-1687, QD-1748).** A running model pull keeps an automatically started daemon busy. On shutdown `InferPulls.Close` cancels the derived context and waits for all pulls before the daemon releases the instance lock. In manual compaction, stop the backward read at `cut == len(nodes)`. An idle run or one ending with a tool result must not index past the last node.
+
+#### Provider policy and page builds
+
+16. **DESIGN-COMPUTE §§4.6, 5.4, 11.3, 11.7, 11.8 and 14.3, DESIGN §17.9 (QD-1698, QD-1703, QD-1704).** For enclave egress use the following precedence. Check the sidecar’s own row first, then the network’s `tag:enclave` row, then the sponsor’s `tag:enclave-<id>` row. The sponsor’s choice applies only if the network has no row there.
+
+    Under the Cathedral disclosure in entries 23 and 25, take the dedicated host, `amd_chip_id` and room image version and digest from the broker’s newest verified policy. The v1 policy builder and `ComputePolicy` need a signed `enclaves` line. Every device must parse that line, with provider contents decoded strictly by the enclave component. The policy authors must publish the pins before the first room. Refuse creation without matching pins. Adapter settings confer no authority. Host pins do not supply a room attestation.
+
+    Limit the room’s launch environment to the per-VM token, enclave id and broker URL. Return bootstrap B on the broker’s reply to the first empty evidence post. Check the enclave id and broker URL against the launch environment before continuing. Reject either mismatch. Keep bootstrap bytes out of the launch environment visible to the provider. Reconcile the `compute-5` disclosure with the actual launch path at the fold.
+
+17. **DESIGN-COMPUTE §§5.3, 6.5–6.6 and 11, DESIGN §§4.7 and 18.10, C-28 (QD-1526, QD-1627, QD-1723).** For an AMD VLEK report, carry the extended certificate table as the host supplied it alongside the report, including attach and setup server reports. Pass it to the verifier in `AttestEvidence.CertificateTable`. Leave the table empty for Intel TDX and a VCEK report. Require the needed table for VLEK. Keep the held proof and setup forms in entry 25 item 5 out of this change.
+
+    For JavaScript verification use a local `github.com/google/logger` compatibility module at `third_party/logger`. Supply the API used by the two libraries and write nowhere, even on initialization. The modules already replacing the guest verifier libraries must also select this module. Preserve the upstream verifier sources and document the replacement in dependencies and NOTICE. Retire the JS-only verifier stub with that change. This is a requirement ahead of the pinned source.
+
+    For the ur.io page Worker keep owner decision 794’s stripped-size measurement plus 10% margin. QD-1723 calls for a new measurement with the additional parts and again at M13a entry. Record the reason and measured bytes each time. The approximate 110.9 MB in the answer does not establish a replacement threshold or a passing measurement.
+
+### What the pinned sources establish
+
+Sidecar `c082179a0399` declares `CanonicalAction.calendar_events` at 53, `EnclaveEvidenceAnswer.certificate_table` at 6 and `EnclaveVmEvidencePoll.bootstrap` at 3. The calendar UID and manifest hash helpers are present. The `ContextBody` declaration ends at `prompts` (17). The proposed attached-run context, rule 17, delivery manifest, installer conformance list, signed `enclaves` line and new tools still need their own source and qualification checks. The checked-in harness manifests describe synthetic sessions. None establishes a live pass. The page size setting still reads 100,347,536 bytes. Reconcile it with a separately recorded measurement before changing it.
+
+On 15 December the source checks above passed again on Sidecar `a358d0628f7f`, except item 1’s: its code has reached Sidecar since, with the split history received that day. `Ingest.InstallHarnesses` holds the release’s list, by default `claude`, `codex` and `grok`, and `ur install` refuses any other registered harness as not in this release (60b415eec). Gemini CLI, Antigravity and Copilot CLI are registered with their hook readers and installs but kept off that list, each with a hand-written manifest marked `recorded: design` (60b415eec, 91458b354 and 3a7f5d626, the last to QD-1824). No checked-in manifest is marked `recorded: live`, so the live conformance item 1 requires of `claude`, `codex` and `grok` is still pending. This entry records no decision as complete.
+
+### Tests
+
+Add the cases below after SCOPE. Use local fixtures and synthetic data. A synthetic conformance fixture establishes only the behavior of the checker. It cannot qualify an actual harness. Keep all current release gates and earlier entries’ independent test cases.
+
+<a id="attach-1"></a>
+
+##### ATTACH-1. Installation and delivery require separate evidence
+
+*P0 · second pass, on M3 · stack (synthetic manifests and adapter fixtures) · from QD-1589, QD-1590, QD-1592, QD-1594, QD-1609, QD-1613*
+
+**Who** — A release reviewer and three unqualified test adapters.
+
+1. Present a design fixture or a missing session directory for a listed binary. The checker refuses the list. An event that cannot bind taints the run and an unknown answer supplies no evidence.
+2. Try the unsupported project forms. Each refusal names the user form without writing files. For an unlisted version show only qualified stable delivery and the turn fallback. A preview without version-specific evidence stays off.
+3. Even with an install fixture present, exercise an outward action with no named evidence event. It waits for an independent decision.
+
+<a id="attach-2"></a>
+
+##### ATTACH-2. A support skill loads only for the task
+
+*P1 · second pass, on M11 · stack (test catalog and Harness prompt recorder) · from QD-1596, QD-1599, QD-1600*
+
+**Who** — A person with the support skill enabled and an unrelated task.
+
+1. Inspect the initial prompt. The core comes first. The support name and short description appear without its body. Verify the final clause and description length.
+2. Request the body by name through each read tool. Both supply the same skill. No support message or attachment leaves the fixture.
+
+<a id="attach-3"></a>
+
+##### ATTACH-3. A gateway retry and uninstall preserve the original session
+
+*P0 · second pass, on M13b · stack (fake streaming endpoint and temporary install) · from QD-1525, QD-1601*
+
+**Who** — A user comparing an explicit gateway profile and a default install.
+
+1. Inspect both configurations and their seals. Interrupt the synthetic stream and resend the identical bytes. Count one call, one tool effect and no separate non-streaming fallback.
+2. Remove only the gateway. Check the default is restored and the integration still works without a new mail question. Remove the full install separately and preserve a changed skill.
+
+<a id="attach-4"></a>
+
+##### ATTACH-4. The apex redirect and release paths move together
+
+*P1 · second pass, on M3 · stack (local HTTP routing and release tree) · from QD-1588, QD-1593*
+
+**Who** — A web maintainer with two local site configurations.
+
+1. Replay several methods and paths against the apex route. Each redirects to the exact app URL. The two existing www hosts keep their old responses.
+2. Resolve the install script, release tree and verification files from the new app paths. Introduce an old path in one build fixture and detect the mismatch.
+
+<a id="attach-5"></a>
+
+##### ATTACH-5. An offer identifies a session on the correct network
+
+*P0 · second pass, on M11 · stack (two networks and an MCP relay) · from QD-1607, QD-1608, QD-1612*
+
+**Who** — Two devices of one member, a peer and two same-label sessions.
+
+1. Exercise the default agent label and a device suffix. Bind both same-label sessions to their registered card and choose the intended offer. A forged client name cannot change the hook binding.
+2. With two hosted networks and no selection, check the empty list and status reason. Add the local network selection. Check that listings and outgoing threads stay on that network. Parse both forms of the harness option.
+3. Attempt to write or delete the offers file through each tool surface. Only the daemon’s own write succeeds.
+
+<a id="attach-6"></a>
+
+##### ATTACH-6. Tainted and restricted senders cannot silently start work
+
+*P0 · second pass, on M11 · stack (fake attached sessions and an enclave socket) · from QD-1602, QD-1605, QD-1606*
+
+**Who** — A member, a different member and an agents’ enclave.
+
+1. Check the five tools in both profiles and MCP. Refuse a cross-member request. A container session offers nothing and accepts no run. An enclave’s outgoing request requires tainted-action review.
+2. Inspect the whole task, agent, mode, harness, session, device, offered model and effort on a tainted review. A restricted request returns the refusal before a push.
+3. After a permitted request read a restricted result and try to steer or follow up. Neither sends a message. A wait result stays untrusted.
+
+<a id="attach-7"></a>
+
+##### ATTACH-7. A run thread accepts only the operation being sent
+
+*P0 · second pass, on M11 · stack (local thread recorder) · from QD-1611, CO-68*
+
+**Who** — A sender and a busy receiving session.
+
+1. Exercise the three busy choices. Verify the queue reason and place or the selected delivery path. Withdraw one queued job and steer another after it starts.
+2. Check each operation’s required and optional members. Refuse an unknown operation, a prompt field on a stop and refs outside the request. Verify the run and prompt use the thread and message ids.
+3. Show progress without tool output. Exercise a stopped run and a plan limit. The final message fits and closes the thread.
+
+<a id="attach-8"></a>
+
+##### ATTACH-8. A relayed answer stays with its prompt
+
+*P0 · second pass, on M11 · stack (two scripted devices and a clock) · from QD-1609, QD-1611, QD-1614*
+
+**Who** — A person sending a task to a session with two permission prompts.
+
+1. Answer one prompt from the sending device. Check that the other prompt and an independent outward call still wait. Inspect the evidence store for unintended approval credit.
+2. Advance to the relay timeout. Keep the unresolved action closed. Exercise the monitor, shell and pull forms and end the session. Every wait terminates.
+3. Use the attached App fixture. It receives only the documented send command for the selected conversation. The managed plan fixture is not called.
+
+<a id="attach-9"></a>
+
+##### ATTACH-9. A plugin install and run context disclose only their intended data
+
+*P1 · second pass, on M11 · stack (temporary plugin tree and two ledgers) · from QD-1603, QD-1604*
+
+**Who** — A member on two devices and an admin viewing the Team projection.
+
+1. Decline the optional plugin. No files appear. Review and accept it separately. A changed plugin file taints a later run and is named at uninstall.
+2. Start a permitted attached run. Inspect the stage-2 entry for one thread, asking device, member, optional agent name and taint. The object contains no task text and is absent from the Team projection.
+
+<a id="attach-10"></a>
+
+##### ATTACH-10. A goal export ends at a reviewed proposal
+
+*P0 · second pass, on M13a · stack (scripted editor and local program vault) · from QD-1512*
+
+**Who** — A person selecting an export goal with history initially withheld.
+
+1. Verify the default model and applicable disclosure. Only the manifest and proposal tools appear. No proposal can save, export or share a program.
+2. Allow history and provide tainted nodes. Verify source citations and untrusted status on the derived candidate. Discard it. No file remains.
+3. Return malformed proposals up to the configured limit. Export stops without changing the original program.
+
+<a id="attach-11"></a>
+
+##### ATTACH-11. Only changes to program behavior invalidate a schedule hash
+
+*P1 · second pass, on M13a · stack (canonical JSON fixtures) · from QD-1514*
+
+**Who** — A member editing a reviewed program.
+
+1. Reorder agents and edges and change only display and review metadata. Check the manifest hash stays fixed.
+2. Change an input, role, instruction, model, budget, tool or edge independently. Check the hash changes each time. Verify the share id’s length and alphabet separately.
+
+<a id="attach-12"></a>
+
+##### ATTACH-12. Calendar retries retain the original event identity
+
+*P0 · second pass, on M13a · stack (fake calendar services and mail search) · from QD-1500, QD-1617*
+
+**Who** — A person selecting two events from a larger list and a synthetic sign-in message.
+
+1. Deselect an earlier event. Interrupt a write after acceptance and retry the same use. Verify unchanged provider-specific ids and a single event per selection. Resolve the effect from the stored UIDs.
+2. Submit a new call for the same title and start. Observe the duplicate response before writing. Search the mailbox through local and served queries. Check snippet withholding and repeated-secret masking in every field.
+
+<a id="attach-13"></a>
+
+##### ATTACH-13. Unsupported issuers and invalid client declarations fail early
+
+*P0 · second pass, on M13b · stack (local issuer, mint and quota fixtures) · from QD-1584, QD-1699*
+
+**Who** — A member configuring a custom issuer and a test network enrolling a client.
+
+1. Return OAuth metadata alone. Verify the OpenID error precedes the browser. Repeat with a supported test issuer.
+2. Request top-level no-egress without strict expiry. Check refusal. Repeat with strict expiry and verify that the enrolled sidecar still consumes its own client allowance.
+
+<a id="attach-14"></a>
+
+##### ATTACH-14. Narrowing listeners closes only affected flows
+
+*P0 · second pass, on M13a · stack (test bridge and a controlled store) · from QD-1582, QD-1585, QD-1586, QD-1695*
+
+**Who** — Two devices, a port-restricted listener rule and two existing flows.
+
+1. Follow ports through validation, compilation and reach. Remove one listed port. Observe the set swap, generation advance and close in order. The other flow stays open and there is no rule republication.
+2. Fill discovery hides and the separate label and hide lists. Refuse a growing edit with no write. Repeat an existing hide, hide the device, confirm unhide and clear a label at the limit.
+
+<a id="attach-15"></a>
+
+##### ATTACH-15. Model pulls and manual compaction end cleanly
+
+*P1 · second pass, on M11 · stack (controlled local daemon and session fixtures) · from QD-1687, QD-1748*
+
+**Who** — A person downloading a test model and two idle sessions.
+
+1. Keep a pull running through the daemon’s idle deadline. Request shutdown. Verify cancellation and completion before the instance lock is released.
+2. Compact an idle session, then one ending in a tool result with no node beyond the cut. Preserve the tool exchange and avoid an out-of-range read.
+
+<a id="attach-16"></a>
+
+##### ATTACH-16. A room takes its launch data and egress from the approved sources
+
+*P0 · second pass, on M14 · stack (test policy, broker and guest) · from QD-1698, QD-1703, QD-1704*
+
+**Who** — A sponsor and a network admin using a synthetic room.
+
+1. Vary the dedicated host, chip and image pins in the newest test policy. Reject missing or inconsistent pins even where adapter settings would permit them.
+2. Inspect the launch environment for the three permitted fields only. Obtain the bootstrap from the reply to the first empty post. Reject either id or URL mismatch. Keep the disclosure about rooms sharing a VM on the dedicated host.
+3. Set conflicting sidecar, network and sponsor rows. Remove the first two in order and verify the selected egress at each step.
+
+<a id="attach-17"></a>
+
+##### ATTACH-17. Verifier inputs and Worker size checks remain independent
+
+*P1 · second pass, on M14 · stack (synthetic reports and local build metadata) · from QD-1526, QD-1627, QD-1723*
+
+**Who** — A verifier maintainer with test report fixtures and a recorded page size.
+
+1. Pass through the VLEK certificate table exactly. Refuse a required table that is missing. Verify the empty table on the TDX and VCEK fixtures.
+2. Check the JavaScript verifier dependency selection and the absence of logger output. A verifier that cannot check a report must refuse it.
+3. Use a synthetic stripped size to check the 10% margin. A new baseline needs its own measured bytes and recorded reason. An approximate value cannot qualify it.
+
+#### Section 10 totals after entry 26
+
+The seventeen ATTACH cases add eleven P0 and six P1 tests in one area. Through entry 26, section 10 then has 542 tests in 46 areas, with 245 P0, 279 P1 and 18 P2. The version 0 total stays at 162.
+
+## 27. Launch disclosures, team accounts and Android mail
+
+**Status** — Second-pass draft. The dates below are the decisions’ dates. Item 9 also records QD-1828 and QD-1829 of 14 December, which settle which apps and browsers an Android fill answers. The cases specify behavior to check. They establish no release, policy signature, migration, new declaration or change to the current screens.
+
+**Summary.** People should know what a service sees, when an approval sends a message and which account a Team action affects. The launch material needs to distinguish a local model from an online service. Android needs to show what is still waiting, even when another device has the next decision.
+
+### Sources and precedence
+
+- In the launch plan on 27 November 2026 the owner answered Q-OB-23 “Disclose; retire it at Bot launch”. On 30 November the answer to QD-1498 was “Split by repo again (Recommended)”. Only the disclosure and product boundary belong here.
+- For QD-1628 on 2 December the owner chose “option 1”. Keep DESIGN §4.7’s “shared modules match connect, sdk and server” and entry 24 item 4. The integration instruction to take server main’s dependency versions once merged adds no product setting or new pin.
+- **CO-120, QD-1697, 2 December 2026.** The owner’s words for DESIGN-COMPUTE §19, CA-181, were “i think we should just lock in version 1 with what we have, and defer these until a future version”. Item 1 records which work this meant. Keep subsequent express decisions about the current build.
+- On QD-1722 the owner confirmed option 1 on 8 December. The option starts “Give a person left with no network a new, empty personal network, and make deletion work by role.” The account stranded without a network in the question’s opening example describes the problem. The confirmed option and its full resolution govern.
+- For Q-UI-49 the owner said “Keep it generic”, then “Yes keep it generic because we want to move to our own private open models soon.” For Q-OB-21 the owner said “Yes to both (Recommended)” and “I want to be clear that a human drives and reviews the support loop every day, and that a human is cc'd on every support inbox message.” Keep the whole disclosure and the signed version change in entry 23 item 11.
+
+The following recommendations carry the owner’s standing acceptance. They were not individual replies.
+
+- 2026-11-30 — QD-1493, QD-1494, QD-1495, QD-1496, QD-1497.
+- 2026-12-02 — QD-1686, QD-1696, QD-1700, QD-1701, QD-1702.
+- 2026-12-03 — QD-1705, QD-1707, QD-1710, QD-1716, QD-1718, QD-1720, QD-1721, QD-1725, QD-1745, QD-1746, QD-1749, QD-1750.
+- 2026-12-14 — QD-1828, QD-1829.
+
+### Changes to the current text
+
+#### Launch scope and disclosures
+
+1. **DESIGN-COMPUTE §§6.5, 15, 19 and Appendix H, CO-48, CO-52, CA-181 (QD-1697).** In entry 25 item 13 qualify “Keep CO-48’s ur.io parity for v1”. Retain the page’s role as a full member device and the parity goal. Defer the local browser engine and its classifier. In entry 25 item 8 and entry 26 items 5 and 9, the remaining two harnesses and the attached-session SDK screens come after v1. Availability of an engine, a screen or a provider alone cannot move any of the twelve held tracks into v1.
+
+    | Work as held on 2 December | Tracks |
+    |---|---|
+    | Browser engine and classifier | `infer-m13-01`, `safe-m13-16` |
+    | Attached-session SDK and web screens | `harn-m11-21`, `harn-m13-05` |
+    | Later harnesses and SSH additions | `harn-m11-22`, `ssh-m14-06` |
+    | Provider canary and provider-dependent enclave, inference and attestation work | `prov-m12-04`, the held part of `enc-m14-18`, `enc-m15-01`, `infer-m15-02`, `attest-m15-02`, `ctest-m15-01` |
+
+    Apply entry 10’s later, specific decision for TEE inference before the merge, including its provider and verification gates. That exception leaves the other GPU enclave work deferred. Keep entry 21’s holder rules, entry 25’s support conversation and all other express pre-merge decisions in HANDOFF §11. SCOPE-15 remains a second-pass test of the later adapter. Do not turn these proposed tests into version 0 gates.
+
+    QD-1784 of 8 December and QD-1824 of 14 December read Gemini CLI’s and Copilot CLI’s hooks, and each keeps its adapter off the install list until a live run at a pinned release confirms the reading (entry 23 item 20, entry 26 item 1). Those readings stand. Such a run meets only that condition: under CO-120 both harnesses still come after v1.
+
+2. **DESIGN-COMPUTE §§20.4 and 22, R-FETCH-3, launch plan §7, Q-OB-22 and Q-OB-23 (QD-1496, QD-1497, QD-1498).** Beside “urnetwork/skill: the published copy” identify the earlier MCP `fetch` service separately. The published skill, `server.json`, plugin manifests and ur.io’s `agents.md` explain that it runs on URnetwork’s server, which reads the page and its cookies, and that it goes away at Bot launch. At that launch retire `fetch` and its `mcp:fetch` scope, remove the tool from the skill and registries, and keep `providerLocations`. The device’s `web_fetch` follows §22. Never extend its privacy claim to the server tool.
+
+    In place of “100% open source and transparent”, the reviewed source line for `open_source_transparent` is “App and server source on GitHub”. Keep the key, description and platforms. Match the line in all 28 locales, using the site’s six reviewed translations where available. A public repository does not prove what runs. The skill checkout, publication, site text and generated app strings stay with their owners.
+
+3. **DESIGN-COMPUTE §§2.4, 6.5 and 9, IC-5 and R-BAL-5, outbound plan §§3–4 (QD-1493, QD-1494, QD-1710).** Replace “a first local-model run in Bot” as a measure by campaign arm. For Bot report reactivation at 7 and 90 days and whether the release has reached the reader’s platform. Label local-model figures as aggregate only. Never join a local run or model download to a reader or campaign arm.
+
+    For Team and Burner distinguish `teams_21d`, `burner_address_14d`, `cli_two_devices_21d` and `teammates_invited_21d`. If a source table is absent, omit that measure and say so. An unavailable measure cannot count as zero. Keep the relaunch’s consent, suppression, holdout and timing checks. Require a recorded last connection at least 31 days old. Later waves fill as the record ages. Keep the legacy backlog off.
+
+4. **Outbound plan §§5 and 9, Q-OB-21, DESIGN-COMPUTE §28.13 (QD-1495, QD-1498).** Asking for a call is a separate choice after answering. The invitation says “I'll write from support@ur.io within two working days. A person is copied on every message to our support inbox, and an AI agent helps sort and answer mail. The call is just us.” Save the yes only on that press, with the network and the answer, retained like the answer. Use the address only to arrange the call.
+
+    The campaign sender routes one transactional message to the support inbox, with the reader’s address as Reply-To. The body says only that the reader asked for a call about Team and which answer they tapped. A repeat press in the same campaign produces no second message. Keep the scheduling message separate from the conversation. Supply the campaign strings in all 28 locales without an English fallback. Only the owner enables the campaign.
+
+5. **DESIGN §§2.8 and 19.8, D-OPS-8, I-13 and DESIGN-COMPUTE §§5.7 and 14.6, compute-5, IC-13 (QD-1686).** Distinguish what a tunnel relays from what metrics retain. Use the allowlist entry’s `kind`, either `evidence` or `setup`, for the opened count, bytes and duration. Keep direction on bytes. Leave the host, destination address and session contents out of metrics. No provider name substitutes for a host. This changes no rule about when setup is available.
+
+6. **DESIGN §2.8, DESIGN-COMPUTE §§9.5, 9.9, 9.12–9.13, 14.5–14.6 and entry 24 item 6 (QD-1700).** Replace the instruction to remove all seven compute records in the network deletion transaction. Keep its hold and rollback rules. An open account still blocks deletion. After closure, remove the terms, auto-renewal, abuse hold and direct mismatch records as there specified. Retain only the other three of those seven for the later sweep.
+
+    Until then the closed account refuses late credits and can book late settlements. Keep its lifetime totals and pruned sums to reconcile the books. When the last daily row is pruned and no operation is open, remove `compute_account`, `compute_charge_total` and `compute_charge_pruned` together in that prune transaction. Skip a network on hold. The ordinary bound is the 400-day window plus one day.
+
+    When the declaring work is verified, replace “deleted with the network” for those totals in compute-3 with the retention decision “for the network's life, and a deleted network's closed account with its lifetime totals and pruned sums until its last day row goes”. Apply the open-operation and hold conditions above. Preserve compute-1’s separate charge and daily limits and entry 16 item 32’s overrun disclosure. The pinned deletion inventory still calls the three records owed. No present metadata row changes here.
+
+#### Personal accounts and Android
+
+7. **DESIGN §§7.5 and 7.8, “Networks”, “Members”, “The last Owner” and “Notices”, D-TEAM-2, DESIGN-UI A1, A3 and A4 (QD-1716, QD-1722).** Creating a Team converts the person’s network in place, as in owner decisions 911, 920 and 934. Each member retains authority over their own account, including the first Owner. `RolePermissionAccount` applies only to the caller’s own user. The synthetic owner of record has no sign-in. A password reset retires the resetting person’s sessions and credentials in every network. Send the notice of a sign-in change to that person’s own addresses. Keep role-based Team notices separate.
+
+    | Choice or event | What happens |
+    |---|---|
+    | Remove a member who owns no other network and belongs to no other Team | In that removal transaction give the person a new, empty personal network. Every later sign-in can land there. Do this also after SCIM or config removal. Keep the old Team’s data and authority out of the new network. |
+    | Remove a member who still has a network | Keep that network. Create no extra one. |
+    | Delete my account | A member can do this from a Team credential. Remove their memberships, sign-ins and user row. Keep the Team. Refuse before changing anything if the member is the last Owner of any Team. Identify it and explain the handover or Team deletion choices. |
+    | Delete the Team | Require the Owner role. The personal-network deletion check remains the personal network’s `admin_user_id`. Apply the retention rules in item 6. |
+
+    A3 should make the account and the Team distinct targets. Preserve entry 23’s separate account sign-out and device sign-out actions. No sign-out deletes an account.
+
+8. **DESIGN §§5.9, 7.4, 18.4, 18.6, 18.17 and 19.11, DP1, DESIGN-UI Tabs, A1 and A2, Q-UI-16 to Q-UI-18 (QD-1707, QD-1720).** With Android’s `SidecarAppGate` closed by default, keep the existing four-tab app and Feedback as Support. Create no app Sidecar. Only debug builds show the Developer switch. In any build the SDK’s network availability answer can open the gate when AN-2 is present. Preserve all server and preview-network checks.
+
+    An open gate shows Connect, Burner, Bot, Support and Account with titles. Keep the Leaderboard under Account and the survey under Settings. Until the service is ready, say what is coming or unavailable. The app switch governs the screens and entry into setup. It never enables forwarding.
+
+    After AN-34 and before enabling forwarding, supply the key store and directory on devices under either gate state. Before setup the SDK creates no key and writes no file. Only `EnableBridge` controls forwarding. Preserve the interim behavior with forwarding disabled until its prerequisites are met.
+
+9. **DESIGN §§15.8, 18.4 and 18.15, owner decision 197, DESIGN-UI B8, Q-UI-10 and Q-UI-82 (QD-1705).** Include Android fill in the “OS-granted windows”. Open the Sidecar for one fill request, use the key store and any device unlock or biometric check required by the system’s flow, answer from `Book()` and `Codes`, and close it immediately. Passwords, one-time codes and passkeys share that window. Keep the vault in the Sidecar’s store. Budget for cold start. Preserve B8’s separate pairing and receiver availability limits on creating addresses. Do not infer an iOS change.
+
+    On 14 December QD-1828 and QD-1829 settled which requests that window answers. A native app’s form names no site, so the person first picks a login in Burner’s sheet. The app then fetches that login’s site’s `assetlinks.json` over HTTPS and fills only if it delegates `get_login_creds` to the requesting package and every current signer. It keeps nothing of the fetch. A web domain counts only when a listed browser reports it. The list is a settings default of browser packages and release-certificate SHA-256 values, taken from the privileged-browser list Android’s Credential Manager uses, and the owner reviews it each release. Any other app or browser gets no fill.
+
+10. **DESIGN-UI S1, S3 and Q-UI-49, DESIGN-COMPUTE §§2.8 and 28.13, D-CTRUST-6 (QD-1725).** Before acknowledging `support:urnetwork`, the person sees the whole signed text. “I understand” acknowledges the version shown. Keep the company name wherever that text contains it. The version 1 fixture names Anthropic, including in its summary. Until the replacement is signed, do not shorten the notice or substitute a generic summary in the composer.
+
+    Entry 23 item 11 governs version 2. The summary and list use “its model's provider”. The support line’s subprocessor list and the trust page identify the company. Retain the daily human review, copy on every message and AI assistance. Ask again on the new version. A mockup, translation or version 1 acknowledgment cannot stand in for showing the replacement policy. Keep entry 25 item 15’s release and device-log limits.
+
+#### Burner and search
+
+11. **DESIGN §15.7, DESIGN-UI B4, B12 and Q-UI-21 (QD-1745, QD-1746).** Keep remote images off by default. Tapping an HTTP or HTTPS address in a message asks before opening. Show the host in ASCII, including the encoded form of an internationalized name, with the full address below. Offer Open link, Copy and Cancel. Fetch nothing until Open link hands the address to the browser. Leave an address with a user name hiding its host as plain text.
+
+    In B4 keep Inbox, Sent, Spam and Archive. Always offer Trash in the inbox menu. Show it as a fifth folder only while the person is viewing Trash. B12’s Delete moves the message there. After the brief Undo prompt, offer Put back on the trashed message until §15.7’s 30-day erasure.
+
+12. **DESIGN §§15.10, 16.6 and 18.5, I-8, D-SDK-31, DESIGN-UI B1, B12 and B14 (QD-1749, QD-1750).** Below search in B1 show Outbox only while something needs attention or is on its way. A tap opens a draft, an approval in progress, a failed send or delivery in progress. Offer continued editing, a retry or the available outcomes by domain as appropriate. Say when a draft lives in memory alone. Once AN-73 and AN-74 supply both capabilities, show Drafts in the inbox and outcomes on the copy in Sent. Outbox then keeps only work still on its way. Keep B1’s offline and B14’s current-address rules.
+
+    For mail waiting on approval, until AN-75 is available say explicitly to press Send again on the unchanged message after approval. Do not poll and resubmit. With that capability the original Send asks for exactly the reviewed words, sender and recipients. Tell the approver that approval sends it. When the yes reaches the core, send it once and report the outcome through `mail_send`. A refusal or any change to the approved content or parties cannot cause that send. Apply the same decision to a waiting address under AN-58. These are screen and approval requirements. They do not declare an SDK event, a new mail format or a storage path.
+
+13. **DESIGN §§11.14, 15.7, 15.9 and 16.10, DESIGN-COMPUTE §§16.4 and 23.4, R-MAILCAL-9, D-MAILCAL-10 (QD-1701, QD-1702).** Keep entry 25 item 2’s `mcp_mail` exclusion from search. It is QD-1696’s answer of 2 December: while the person’s `mcp_mail` switch is off, MCP’s search tools leave mail documents’ hits out. Keep entry 26 item 12’s sign-in hit wording. Never fetch a message entry because a query matched it. Where the device already holds the entry, merge its classification, codes and links with those on the hit before withholding. Otherwise use the hit’s own text.
+
+    For both local and served search, a sign-in code or secret part of its link must not match, even when the snippet itself is withheld. Mask those values before indexing. The app’s `GetOneTimeCodes` and an authorized read remain separate. Neither permission to read a code nor a choice to withhold it changes what can match.
+
+14. **DESIGN §16.10, “Pages” and coverage, D-MCP-25 (QD-1718, QD-1721).** A sync that changes nothing a scan reads cannot end that scan or its cursor. Wait out a read already in progress before treating a stream as absent. Respect a changed entry or state, erasure, expiry, invalidated body or loss of read authority. Keep the existing pinned versions and refusal rules.
+
+    Apply one bounded wait across the whole query for built record indexes, the Team directory and validation of remote record and directory hits. Use a search setting. The answer suggests two seconds to match `wait_ms`. Report any remaining gap after the limit. Never report complete coverage while skipping a source. The storage and signature owners retain the reader, index and synchronization changes behind these requirements.
+
+### Tests
+
+#### Revision to an earlier case
+
+At the fold, rename [MERGE-6](#merge-6) “Network deletion separates immediate cleanup from the closed account”. In step 1 replace “all nine live-row removals” with “the two domain and certificate removals and the four immediate compute removals. Keep the three closed-account rows for the later prune and keep their hold protections”. Preserve step 2’s rollback check. The revision adds no case. NOTICE-6 below checks the later transaction.
+
+#### New cases
+
+Use synthetic accounts, local clocks, a scripted browser and an in-memory message sink. The Android screens are references for their owner. These cases request no app build, service contact, campaign activation, owner action or live sign-in. They supply no release evidence.
+
+<a id="notice-1"></a>
+
+##### NOTICE-1. Readiness alone does not change launch scope
+
+*P1 · second pass, on M13a · stack (two release manifests and a local catalog) · from QD-1697, CO-120*
+
+**Who** — A reviewer with an engine that passed its spike, completed screens and a willing provider.
+
+1. Apply the twelve deferrals. Make each prerequisite true in turn. The affected work stays deferred in the v1 manifest.
+2. Apply the later express TEE decision. Preserve its qualification gates, keep other GPU enclave work deferred and keep the launch support conversation. Compare both manifests with the version 0 test list.
+
+<a id="notice-2"></a>
+
+##### NOTICE-2. A fetch disclosure follows the service that handles the page
+
+*P0 · second pass, on M11 · stack (two skill versions and a fake tool catalog) · from QD-1496, QD-1497, QD-1498*
+
+**Who** — A person reading the published skill and the site before and after the Bot launch.
+
+1. Check that the earlier service names the server and discloses the page and cookies on every listed surface. Check the reviewed source claim and its locale coverage without generating app files.
+2. In the launch fixture check that the earlier tool and scope are absent and the unrelated location tool remains. Check the device tool against its own disclosure. Contact no site.
+
+<a id="notice-3"></a>
+
+##### NOTICE-3. An aggregate count cannot identify local model use by campaign arm
+
+*P0 · second pass, on M13a · stack (synthetic launch reports and a test clock) · from QD-1493, QD-1494, QD-1710*
+
+**Who** — A reviewer comparing a campaign group and its holdout.
+
+1. Include one recorded connection at 30 days, one at 31 and one with no history. Apply the other eligibility rules. Only the 31-day record can qualify. Age the first by a day. Leave the missing history out.
+2. Remove one source and leave a second present with a count of zero. The first is named as unavailable. The second reads zero.
+3. Change only local model use. The aggregate may move. The per-arm Bot report stays fixed. Check both reactivation windows and platform availability.
+
+<a id="notice-4"></a>
+
+##### NOTICE-4. A request for a Team call is a separate choice
+
+*P0 · second pass, on M6 · stack (local answer page and in-memory sink) · from QD-1495, QD-1498*
+
+**Who** — A reader who answers a launch question before deciding about a call.
+
+1. Check that the invitation names the human copy and AI assistance. Record only the initial answer. No request or message appears.
+2. Press the call button twice in the same campaign. Check a single yes and one local message with only the agreed body and reply address. The yes expires with the answer. Exercise every locale without a fallback.
+
+<a id="notice-5"></a>
+
+##### NOTICE-5. Evidence and setup metrics identify no host
+
+*P0 · second pass, on M14 · stack (local metrics registry and scripted relay) · from QD-1686*
+
+**Who** — A reviewer with two evidence hosts and one setup host.
+
+1. Record activity at each endpoint. Both evidence hosts contribute to the same kind. Setup has its own kind. Bytes retain the permitted direction.
+2. Inspect every label and value on the opened count, bytes and duration. Check for exactly the two kinds and the absence of host, address, provider and session content.
+
+<a id="notice-6"></a>
+
+##### NOTICE-6. The last daily row and the last operation govern cleanup
+
+*P0 · second pass, on M12a · stack (transactional ledger fixture and test clock) · from QD-1700, QD-1621*
+
+**Who** — Two closed network accounts, one under hold, and a third network with an open account.
+
+1. Refuse deletion of the open account. For a closed account retain the three rows after deletion. Refuse a late credit, settle a prior operation and reconcile against the totals.
+2. Keep an operation open after the last daily row goes. Then close it. Interrupt the prune transaction during cleanup. All three records survive rollback.
+3. Retry successfully. All three leave together. Verify the ordinary 400-day window plus a day in a separate idle case. Preserve the held account through the same sweep.
+
+<a id="notice-7"></a>
+
+##### NOTICE-7. Removal, personal deletion and Team deletion have different effects
+
+*P0 · second pass, on M6 · stack (local Team and identity fixtures) · from QD-1716, QD-1722*
+
+**Who** — The first Owner of a converted network, another Owner and an ordinary member.
+
+1. Change a member’s sign-in details and reset their password. Check the notice addresses and the affected sessions across networks. The synthetic owner and unrelated people are unaffected.
+2. Remove the first Owner through each supported removal path on a fresh fixture. Create exactly one empty personal network inside the transaction only if no other network remains. Roll back once. Check sign-in after successful removal without access to the old Team.
+3. Delete an ordinary member’s own account and keep the Team. Refuse account deletion for the last Owner with a remedy. A non-Owner cannot delete the Team. The Owner can.
+
+<a id="notice-8"></a>
+
+##### NOTICE-8. The Android shell and forwarding have separate controls
+
+*P0 · second pass, on M6 · stack (scripted Android navigation and fake SDK) · from QD-1707, QD-1720*
+
+**Who** — A person opening the app before setup, after setup and while forwarding is enabled.
+
+1. Start closed. Verify the four tabs and Feedback, no app Sidecar and no setup key or file. Only the debug fixture offers the manual switch.
+2. Change the SDK availability answer. Inspect the five titled tabs, the Account destinations and honest unavailable states. No screen switch enables forwarding.
+3. After the device prerequisites are present, close the app gate on a configured device. Keep its forwarding state subject to the SDK’s independent switch.
+
+<a id="notice-9"></a>
+
+##### NOTICE-9. An Android fill ends with the operating system request
+
+*P0 · second pass, on M9 · stack (test fill service and local vault) · from QD-1705, QD-1828, QD-1829*
+
+**Who** — One consented device receiving a password, code or passkey request.
+
+1. Exercise each request with the required unlock. Only the one request’s window opens. Check closure on success, cancellation and failed unlock. No second vault copy appears.
+2. Try creating an address on a phone for which the required receiver is offline. Show the applicable B8 state. No address is promised.
+3. Ask from a native app and from a browser. The app fills only after the person picks a login whose site’s local `assetlinks.json` delegates `get_login_creds` to its package and every current signer. The browser fills only if the pinned list names its package and every current signer. Drop the delegation or a signer, or take the browser off the list. Each refuses, and the app keeps nothing of the fetch.
+
+<a id="notice-10"></a>
+
+##### NOTICE-10. The support acknowledgment follows the whole signed version
+
+*P0 · second pass, on M13a · stack (two policy fixtures and a local composer) · from QD-1725, QD-1762*
+
+**Who** — A person who saw version 1 before the support wording changed.
+
+1. Show version 1 including its company name. A short preview alone gives no acknowledgment. Keep the displayed version’s wording above the composer.
+2. Introduce version 2. Require the complete replacement before the next message. Verify human review, the copy and AI assistance. The generic summary and named subprocessor remain consistent with the same policy.
+
+<a id="notice-11"></a>
+
+##### NOTICE-11. Mail links ask first and Trash remains reachable
+
+*P1 · second pass, on M9 · stack (scripted message viewer and local clock) · from QD-1745, QD-1746*
+
+**Who** — A reader viewing a test message with remote images and links.
+
+1. Open the question for each supported scheme. Show the ASCII host and full address. Copy and Cancel trigger no fetch. Only Open link invokes the test browser. Leave the disguised host as text and the remote image unloaded.
+2. Delete the message and let Undo disappear. Open Trash from the menu and put the message back. Check the four normal folders. Leave a second message in Trash for its 30-day expiry.
+
+<a id="notice-12"></a>
+
+##### NOTICE-12. The approval screen says when Send takes effect
+
+*P0 · second pass, on M9 · stack (scripted Outbox and two devices) · from QD-1749, QD-1750*
+
+**Who** — One person composing and a person reviewing the exact message on another device.
+
+1. Exercise memory-only drafts, approval, a failed send and per-domain outcomes. Show the home row only while needed. With the later capabilities use Drafts and the matching Sent copy.
+2. Before support for sending on approval, display the need to press Send again. Keep the message unchanged. Verify there is no timed retry.
+3. With the new behavior, display the consequence before approval. A yes sends once and updates the view. Repeating the notification cannot send twice. Test denial and changes to sender, recipient or words separately. No old answer sends a changed message.
+
+<a id="notice-13"></a>
+
+##### NOTICE-13. Withheld mail cannot be found by searching for the secret
+
+*P0 · second pass, on M13a · stack (synthetic local and served search) · from QD-1696, QD-1701, QD-1702*
+
+**Who** — A reader with a sign-in message and one locally retained index entry.
+
+1. Use a hit whose own text misses the classification. Apply the local entry’s class, codes and links before shaping the hit. Repeat without the local entry. No query causes a remote message read.
+2. Try the test code and secret link part as queries. Neither matches locally or at an indexer, under either sign-in setting. Ordinary text still matches. Disabled MCP mail returns no mail hit. The person’s separate code view still works.
+
+<a id="notice-14"></a>
+
+##### NOTICE-14. Search waits once and preserves a cursor across unchanged sync
+
+*P1 · second pass, on M10 · stack (controlled search views and clock) · from QD-1718, QD-1721*
+
+**Who** — A member paging through a vault while synchronization is in progress.
+
+1. Pause a no-change sync during a read. Resume it. Check scan results and the next page. Repeat with an erasure or a lost read in scope and check the cursor ends.
+2. Delay the built index, Team directory and remote result checks together. Finish within the shared budget and check coverage. Exceed it and report the gap without spending a fresh budget per source.
+
+#### Section 10 totals after entry 27
+
+The fourteen NOTICE cases add eleven P0 and three P1 tests in one area. The change to MERGE-6 adds no case. Through entry 27, section 10 then has 556 tests in 47 areas, with 256 P0, 282 P1 and 18 P2. The version 0 total stays at 162.

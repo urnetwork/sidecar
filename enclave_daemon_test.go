@@ -12,13 +12,16 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // testEnclaveDaemonClock releases lifecycle checks from the test while delivering other timers immediately.
@@ -894,4 +897,451 @@ func TestEnclaveDaemonWithdrawsReadinessWhenContainerExits(t *testing.T) {
 	if got := daemon.Readiness(); got != (EnclaveReadiness{}) {
 		t.Fatalf("readiness after supervisor exit: %+v", got)
 	}
+}
+
+// A Sidecar on the incarnation's identity following net's log, its clock at the log's time.
+func newTestEnclaveDaemonSidecar(net *testConfigNet, incarnation testConfigDevice) *Sidecar {
+	running := newTestConnectionLifecycleSidecar(net, incarnation)
+	clock := newIdentityTestClock()
+	clock.current = time.UnixMilli(net.timeMs)
+	running.clock = clock
+	return running
+}
+
+// Who may ask a real Sidecar for EVIDENCE, read from its verified state (EnclaveEvidencePeer, §11.10's "a member's
+// device"): a live untagged device with its member's consent, the sponsor's or another member's; never an enclave's
+// incarnation, itself included, a device without consent, an ephemeral worker, a tagged server, a revoked or suspended
+// device, an id no row names, nor anyone on a Sidecar that follows no config.
+func TestEnclaveEvidencePeerIsAConsentedMembersDevice(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	incarnation := net.incarnation("evidence peer incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, testConfigId("evidence peer enclave")))
+	otherIncarnation := net.incarnation("evidence peer other incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(otherIncarnation, net.member, testConfigId("evidence peer other enclave")))
+	_, otherMembersDevice := net.consentedMember("evidence peer other member")
+	unconsented := net.device("evidence peer unconsented device", net.member)
+	net.admitDevice(net.owner, unconsented, 0)
+	worker := net.device("evidence peer worker", net.member)
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(worker, nil, true, net.timeMs+60*60*1000, 0))
+	serverTag := testConfigId("evidence peer server tag")
+	net.withTagOwner(serverTag, net.member)
+	server := net.incarnation("evidence peer tagged server")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(server, []Id{serverTag}, false, net.timeMs+60*60*1000, 0))
+	revoked := net.device("evidence peer revoked device", net.member)
+	net.admitDevice(net.sponsorDevice, revoked, 0)
+	suspended := net.device("evidence peer suspended device", net.member)
+	net.admitDevice(net.sponsorDevice, suspended, 0)
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acl.ConsentedFor(revoked.sidecarId, net.member) || !acl.ConsentedFor(suspended.sidecarId, net.member) ||
+		acl.ConsentedFor(unconsented.sidecarId, net.member) {
+		t.Fatal("the fixture's consent is not as the cases need")
+	}
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(revoked, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: suspended.sidecarId.Bytes(), SuspendId: aclTestSuspendId("evidence peer suspension"),
+	})
+	if !net.log.State().Suspended(suspended.sidecarId) {
+		t.Fatal("the suspension did not hold")
+	}
+
+	running := newTestEnclaveDaemonSidecar(net.testConfigNet, incarnation)
+	for _, peer := range []struct {
+		name string
+		id   Id
+		want bool
+	}{
+		{name: "the sponsor's device", id: net.sponsorDevice.sidecarId, want: true},
+		{name: "another member's consented device", id: otherMembersDevice.sidecarId, want: true},
+		{name: "the incarnation itself", id: incarnation.sidecarId, want: false},
+		{name: "another enclave's incarnation", id: otherIncarnation.sidecarId, want: false},
+		{name: "a device without consent", id: unconsented.sidecarId, want: false},
+		{name: "an ephemeral worker", id: worker.sidecarId, want: false},
+		{name: "a tagged server", id: server.sidecarId, want: false},
+		{name: "a revoked device", id: revoked.sidecarId, want: false},
+		{name: "a suspended device", id: suspended.sidecarId, want: false},
+		{name: "an id no row names", id: testConfigId("evidence peer nobody"), want: false},
+	} {
+		if got := running.EnclaveEvidencePeer(peer.id); got != peer.want {
+			t.Errorf("%s: %v, want %v", peer.name, got, peer.want)
+		}
+	}
+	if testComputeSidecar().EnclaveEvidencePeer(net.sponsorDevice.sidecarId) {
+		t.Error("a Sidecar following no config took a peer")
+	}
+}
+
+// What a real Sidecar refuses before it files its host key (RegisterEnclaveHostKey), each with nothing posted: a call
+// for another sidecar than its identity, a key of the wrong size, another enclave's id, an indexer's incarnation, a
+// Sidecar following no config, and a suspended incarnation; a key the log already holds as this incarnation's live ssh
+// key files nothing and succeeds, and one whose id the log holds otherwise refuses, since the log refuses a key_id twice.
+func TestEnclaveHostKeyRegistrationRefusesOutsideItsAdmission(t *testing.T) {
+	ctx := t.Context()
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("host key refusals enclave")
+	incarnation := net.incarnation("host key refusals incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	indexerEnclaveId := testConfigId("host key refusals indexer enclave")
+	indexer := net.incarnation("host key refusals indexer")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(indexer, indexerEnclaveId))
+	public := testConfigDeviceKey("host key refusals ssh key").Public().(ed25519.PublicKey)
+	keyId := sha256.Sum256(public)
+	notAfter := net.log.State().SidecarRow(incarnation.sidecarId).GetNotAfter()
+	net.mustPost(incarnation, bridge.SignedType_SIGNED_KEY_REGISTER, &protocol.KeyRegister{
+		Header: net.header(), MemberId: net.member.Bytes(), Purpose: bridge.KeyPurpose_KEY_PURPOSE_SSH, KeyId: keyId[:],
+		Alg: bridge.KeyAlg_KEY_ALG_SSH_ED25519, PublicKey: bytes.Clone(public), NotAfter: notAfter,
+	})
+	// another key whose id is the hash of a third key, so its id is held under other bytes
+	held := testConfigDeviceKey("host key refusals held under another key").Public().(ed25519.PublicKey)
+	heldId := sha256.Sum256(held)
+	net.mustPost(incarnation, bridge.SignedType_SIGNED_KEY_REGISTER, &protocol.KeyRegister{
+		Header: net.header(), MemberId: net.member.Bytes(), Purpose: bridge.KeyPurpose_KEY_PURPOSE_SSH, KeyId: heldId[:],
+		Alg: bridge.KeyAlg_KEY_ALG_SSH_ED25519, PublicKey: testConfigDeviceKey("host key refusals other bytes").Public().(ed25519.PublicKey), NotAfter: notAfter,
+	})
+	running := newTestEnclaveDaemonSidecar(net.testConfigNet, incarnation)
+	indexerSidecar := newTestEnclaveDaemonSidecar(net.testConfigNet, indexer)
+	following := testComputeSidecar()
+	following.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: incarnation.sidecarId, IdentityPublicKey: incarnation.publicKey()}
+	fresh := testConfigDeviceKey("host key refusals fresh key").Public().(ed25519.PublicKey)
+	n := net.n
+
+	if err := running.RegisterEnclaveHostKey(ctx, enclaveId, incarnation.sidecarId, public); err != nil {
+		t.Fatalf("the live key: %v", err)
+	}
+	for _, refused := range []struct {
+		name      string
+		running   *Sidecar
+		enclaveId Id
+		sidecarId Id
+		public    ed25519.PublicKey
+	}{
+		{name: "another sidecar than its identity", running: running, enclaveId: enclaveId, sidecarId: net.sponsorDevice.sidecarId, public: fresh},
+		{name: "a short key", running: running, enclaveId: enclaveId, sidecarId: incarnation.sidecarId, public: fresh[:31]},
+		{name: "another enclave's id", running: running, enclaveId: indexerEnclaveId, sidecarId: incarnation.sidecarId, public: fresh},
+		{name: "an indexer's incarnation", running: indexerSidecar, enclaveId: indexerEnclaveId, sidecarId: indexer.sidecarId, public: fresh},
+		{name: "a Sidecar following no config", running: following, enclaveId: enclaveId, sidecarId: incarnation.sidecarId, public: fresh},
+		{name: "a key whose id the log holds for other bytes", running: running, enclaveId: enclaveId, sidecarId: incarnation.sidecarId, public: held},
+	} {
+		if err := refused.running.RegisterEnclaveHostKey(ctx, refused.enclaveId, refused.sidecarId, refused.public); !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+			t.Errorf("%s: %v", refused.name, err)
+		}
+	}
+	if net.n != n {
+		t.Fatalf("the log moved from %d to %d", n, net.n)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: incarnation.sidecarId.Bytes(), SuspendId: aclTestSuspendId("host key refusals suspension"),
+	})
+	n = net.n
+	if err := running.RegisterEnclaveHostKey(ctx, enclaveId, incarnation.sidecarId, public); !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Errorf("a suspended incarnation: %v", err)
+	}
+	if net.n != n {
+		t.Fatalf("the log moved from %d to %d", n, net.n)
+	}
+}
+
+// The test's stand-in for a follow of net's log: each hint wakes it, and it publishes the log's position, as a follow that
+// applied the posted entry would; the net's log applied it before the post was answered.
+func testEnclaveDaemonFollow(t *testing.T, running *Sidecar, net *testConfigNet) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	client := &ConfigClient{
+		args: &ConfigClientArgs{NetworkId: net.networkId}, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1),
+		position: NewMonitorValue(net.n), stopped: NewMonitorValue[*ConfigForkError](nil),
+	}
+	client.configLog.Store(net.log)
+	running.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-client.wake:
+				client.position.Set(net.log.State().n)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+// An agents' incarnation files its host key through its real Sidecar's act on the test log (RegisterEnclaveHostKey, ENC-M14-15
+// with ENC-M14-03's rule): one KeyRegister of purpose ssh, signed by the incarnation's own identity key, naming its
+// sponsor, the key's hash as its id and the admission's not_after, which the log takes, the call returning once the
+// follower holds it; a second call finds it live and posts nothing.
+func TestEnclaveHostKeyRegistersOnceThroughItsOwnAct(t *testing.T) {
+	ctx := t.Context()
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("host key filing enclave")
+	incarnationId := testConfigId("host key filing incarnation")
+	running := newTestBridgeFileSidecar(t, net.networkId, incarnationId)
+	admit := net.enclaveAdmission(testConfigDevice{sidecarId: incarnationId, key: testConfigDeviceKey("host key filing incarnation")}, net.member, enclaveId)
+	admit.IdentityPublicKey = bytes.Clone(running.currentIdentity().IdentityPublicKey)
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	row := net.log.State().SidecarRow(incarnationId)
+	clock := newIdentityTestClock()
+	clock.current = time.UnixMilli(net.timeMs)
+	running.clock = clock
+	api := &testBridgeFileApi{net: net.testConfigNet}
+	sidecarApi, err := newSidecarApi(running.settings, api, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecarApi.SetByJwt("a-synthetic-client-token-for-the-host-key")
+	sidecarApi.setDpopSigner(func(method string, url string, ath string) (string, error) {
+		return "a-synthetic-proof", nil
+	})
+	running.sidecarApi = sidecarApi
+	t.Cleanup(running.InstallAuthority(&testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: net.testConfigNet}))
+	testEnclaveDaemonFollow(t, running, net.testConfigNet)
+
+	public := testConfigDeviceKey("host key filing ssh key").Public().(ed25519.PublicKey)
+	if err := running.RegisterEnclaveHostKey(ctx, enclaveId, incarnationId, public); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.posts) != 1 {
+		t.Fatalf("%d posts", len(api.posts))
+	}
+	keyId := sha256.Sum256(public)
+	key := net.log.State().RegisteredKey(keyId[:])
+	if key == nil || key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_SSH || key.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519 ||
+		!bytes.Equal(key.GetPublicKey(), public) || !bytes.Equal(key.GetSigner(), incarnationId.Bytes()) ||
+		!bytes.Equal(key.GetMemberId(), net.member.Bytes()) || key.GetNotAfter() != row.GetNotAfter() || key.GetRevokedAt() != 0 {
+		t.Fatalf("the key's row: %v", key)
+	}
+	n := net.n
+	if err := running.RegisterEnclaveHostKey(ctx, enclaveId, incarnationId, public); err != nil {
+		t.Fatalf("the second call: %v", err)
+	}
+	if len(api.posts) != 1 || net.n != n {
+		t.Fatalf("the second call posted: %d posts, the log at %d from %d", len(api.posts), net.n, n)
+	}
+}
+
+// An agents' incarnation's real Sidecar beside its sponsor's vault: the enclaves base on the test log; the vault the
+// sponsor's device created, an EVS test world whose pushes that device signs; the incarnation admitted under the
+// sponsor for file's enclave; and a Sidecar on the incarnation's persisted identity whose follower holds the log and
+// whose member replica's EVS client reads the vault over the world's transport, judged by the log's verified state.
+// The client's read-receipt gate has no depositor yet, as before RecordReplica binds RecordReceipts to it.
+type testEnclaveSponsorWorld struct {
+	net         *testEnclaveNet
+	vault       *evsTestWorld
+	incarnation testConfigDevice
+	file        *EnclaveSettingsFile
+	core        *Sidecar
+	evs         *EvsClient
+}
+
+// The world, nothing pushed to the vault yet.
+func newTestEnclaveSponsorWorld(t *testing.T) *testEnclaveSponsorWorld {
+	t.Helper()
+	net := newTestEnclaveNet(t)
+	vault := newEvsTestWorld(t)
+	writer := net.sponsorDevice
+	net.mustPost(writer, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: vault.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	state := net.log.State()
+	pin := state.Pin()
+	vault.signer = &evsTestSigner{sidecarId: writer.sidecarId, privateKey: writer.key}
+	vault.authVersion, vault.authChain = pin.GetVersion(), pin.GetChain()
+	vault.config.repo = state.Repo(vault.repoId)
+	vault.config.identityKeys = map[Id][]byte{writer.sidecarId: state.IdentityKey(writer.sidecarId)}
+	vault.config.writers, vault.config.readers = []Id{writer.sidecarId}, []Id{writer.sidecarId}
+
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepAdmitted)
+	incarnation := net.incarnation("sponsor reader incarnation")
+	net.mustPost(writer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, file.EnclaveId))
+
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := instance.createKeychain(net.networkId); err != nil {
+		t.Fatal(err)
+	}
+	keys := &sidecarIdentityKeys{
+		identitySeed:  incarnation.key.Seed(),
+		clientKeySeed: testConfigDeviceKey("sponsor reader client").Seed(),
+	}
+	defer keys.erase()
+	clientId := testConfigId("sponsor reader client")
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: net.networkId, SidecarId: incarnation.sidecarId, ClientId: clientId,
+		Generation: 1, IssuedAt: time.UnixMilli(net.timeMs),
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := instance.secrets(net.networkId, sidecarCoreSecretsNamespace)
+	identity, err := persistSidecarIdentity(secrets, keys, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId: net.networkId, SidecarId: incarnation.sidecarId, ClientId: clientId,
+		Generation: 1, ConnectInstanceId: testConfigId("sponsor reader instance"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	clock := newIdentityTestClock()
+	clock.current = time.UnixMilli(net.timeMs)
+	core := &Sidecar{
+		ctx: ctx, cancel: cancel, instance: instance, networkId: &net.networkId, identity: identity,
+		coreSecrets: secrets, settings: cheapKeychainSettings(), clock: clock, log: NewNoopLogger(),
+	}
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	follower := &SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: client}
+	core.configFollower.Store(follower)
+	core.authorities.authority = client.Authority()
+	reader := vault.reader(t, incarnation.sidecarId)
+	reader.client.args.NetworkId = net.networkId
+	reader.client.args.Identity = core.Identity
+	reader.client.args.Config = func() GkmAuthView { return client.State() }
+	core.memberReplica = &MemberReplica{
+		running: core, ctx: ctx, identity: *identity.clone(), evs: reader.client, follower: follower,
+	}
+	return &testEnclaveSponsorWorld{net: net, vault: vault, incarnation: incarnation, file: file, core: core, evs: reader.client}
+}
+
+// The vault's commits so far.
+func (self *testEnclaveSponsorWorld) commitCount() int {
+	self.vault.stateLock.Lock()
+	defer self.vault.stateLock.Unlock()
+	return len(self.vault.commits)
+}
+
+// EnclaveDaemonSponsorReader, what ur enclave boot hands the agents' role, on a real Sidecar whose identity is the
+// incarnation: its tagged row maps to its sponsor for this read alone, so it reads enclaves/<id>.json and
+// harness/config.json from the sponsor's vault as the sponsor's device wrote them, through the replica's verifying EVS
+// client, and writes nothing. The vault is owner-bound and the incarnation does not write it, so each read that
+// decrypts deposits its receipt first (§16.8's gate; the test's depositor stands in for RecordReceipts, which
+// RecordReplica binds), and with no depositor the read is refused. A missing harness config reads as missing, which
+// the role takes. Each is refused (ErrEnclaveSettingsUnavailable): no file yet, a reader for another enclave of the
+// sponsor than the admission's tag, though the sponsor wrote that enclave's file, one for another sidecar than the
+// identity, a file whose role is not agents, a removed file, and a suspended incarnation; a reader built before a
+// change reads the change.
+func TestEnclaveDaemonSponsorReaderReadsTheSponsorsVault(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEnclaveSponsorWorld(t)
+	net, core, file := world.net, world.core, world.file
+	enclaveId, incarnationId := file.EnclaveId, world.incarnation.sidecarId
+	settingsPath := EnclaveSettingsPath(enclaveId)
+	read, err := core.EnclaveDaemonSponsorReader(enclaveId, incarnationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushFile := func(file *EnclaveSettingsFile, changes ...*evsTestChange) {
+		t.Helper()
+		var data []byte
+		if file != nil {
+			if data, err = MarshalEnclaveSettingsFile(file, core.settings.Enclave); err != nil {
+				t.Fatal(err)
+			}
+		}
+		world.vault.push(append(changes, &evsTestChange{path: settingsPath, content: data, segment: data != nil})...)
+	}
+	refused := func(what string, read func(context.Context) (*EnclaveDaemonSponsorSettings, error)) {
+		t.Helper()
+		if settings, err := read(ctx); !errors.Is(err, ErrEnclaveSettingsUnavailable) {
+			t.Errorf("%s: %+v, %v", what, settings, err)
+		}
+	}
+
+	refused("no file yet", read)
+	pushFile(file, &evsTestChange{path: path.Dir(settingsPath), children: []string{path.Base(settingsPath)}})
+	if sponsor, err := read(ctx); !errors.Is(err, ErrEvsReceiptGate) {
+		t.Fatalf("a read with no receipt depositor: %+v, %v", sponsor, err)
+	}
+	// the depositor's stand-in: each read's repo and the objects it names, an inline file naming none, which
+	// RecordReceipts deposits nothing for
+	var depositLock sync.Mutex
+	deposited := map[Id][]int{}
+	world.evs.SetReceiptDepositor(func(ctx context.Context, repoId Id, refId Id, objectIds [][]byte) error {
+		depositLock.Lock()
+		defer depositLock.Unlock()
+		deposited[repoId] = append(deposited[repoId], len(objectIds))
+		return nil
+	})
+	sponsor, err := read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	depositLock.Lock()
+	if len(deposited) != 1 || !slices.ContainsFunc(deposited[world.vault.repoId], func(count int) bool { return 0 < count }) {
+		t.Fatalf("receipts deposited %v, want the sponsor's vault's naming the file's segment", deposited)
+	}
+	depositLock.Unlock()
+	if sponsor.Enclave.EnclaveId != enclaveId || sponsor.Enclave.Name != file.Name || sponsor.Enclave.Role != "agents" ||
+		string(sponsor.Enclave.Harness) != string(file.Harness) || sponsor.Harness.Source != MemberHarnessConfigSourceMissing {
+		t.Fatalf("the sponsor's settings without a harness config: %+v %+v", sponsor.Enclave, sponsor.Harness)
+	}
+	harnessVersion := world.vault.push(
+		&evsTestChange{path: path.Dir(MemberHarnessConfigPath), children: []string{path.Base(MemberHarnessConfigPath)}},
+		&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"approvals":{"strict":true}}`)},
+	)
+	if sponsor, err = read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	approved, found := sponsor.Harness.Key("approvals", "strict")
+	if sponsor.Enclave.Name != file.Name || sponsor.Harness.Source != MemberHarnessConfigSourceFile || !found ||
+		string(approved) != "true" || sponsor.Harness.Version != harnessVersion ||
+		sponsor.Harness.WriterSidecarId != net.sponsorDevice.sidecarId || sponsor.Harness.VaultId != world.vault.repoId {
+		t.Fatalf("the sponsor's settings: %+v %+v", sponsor.Enclave, sponsor.Harness)
+	}
+	// another enclave of the same sponsor, its file the sponsor's too: only the admission's tag keeps it from this
+	// incarnation
+	other := *file
+	other.EnclaveId, other.Name, other.Incarnations = testConfigId("sponsor reader other enclave"), "other", nil
+	otherPath := EnclaveSettingsPath(other.EnclaveId)
+	otherData, err := MarshalEnclaveSettingsFile(&other, core.settings.Enclave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.vault.push(
+		&evsTestChange{path: path.Dir(otherPath), children: []string{path.Base(otherPath)}},
+		&evsTestChange{path: otherPath, content: otherData, segment: true},
+	)
+	commits := world.commitCount()
+
+	otherEnclave, err := core.EnclaveDaemonSponsorReader(other.EnclaveId, incarnationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("another enclave than the admission's tag", otherEnclave)
+	notItself, err := core.EnclaveDaemonSponsorReader(enclaveId, net.sponsorDevice.sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("another sidecar than the identity", notItself)
+
+	indexer := *file
+	indexer.Role, indexer.Incarnations = "indexer", nil
+	pushFile(&indexer)
+	refused("a file whose role is not agents", read)
+	pushFile(nil)
+	refused("a removed file", read)
+	pushFile(file)
+	if sponsor, err = read(ctx); err != nil || sponsor.Enclave.Role != "agents" {
+		t.Fatalf("the file written again: %+v, %v", sponsor, err)
+	}
+	if world.commitCount() != commits+3 {
+		t.Fatalf("the vault holds %d commits, want the test's %d", world.commitCount(), commits+3)
+	}
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: incarnationId.Bytes(), SuspendId: aclTestSuspendId("sponsor reader suspension"),
+	})
+	refused("a suspended incarnation", read)
 }

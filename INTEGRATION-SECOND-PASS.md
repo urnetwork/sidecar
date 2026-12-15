@@ -2,7 +2,7 @@
 
 [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) holds every design change made since 2026-12-06, and each entry's tests. This file gathers those tests for the integration test developer: what each entry adds or changes, when it is built, the order and gates it runs under, what the harness needs, and an index of every test. [INTEGRATION.md](INTEGRATION.md) stays as it is until the second pass folds each entry in; its tests then join section 10, and the entry's row here becomes one line naming that commit.
 
-As of 2026-12-15, the twenty-three entries add 357 tests, 165 of them P0, 185 P1 and 7 P2. The 11 TEEP tests, 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, FL-7 and FL-9, and HIMP-12 gate version 0 and are built now. The other 331 gate the second pass. Thirteen tests already in INTEGRATION.md change, including MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3, PAY-4 and MODEL-7 when their entries fold in. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Once all twenty-three entries are folded, section 10 plans 493 tests, 162 of them gating version 0.
+As of 2026-12-15, the twenty-seven entries add 420 tests, 211 of them P0, 202 P1 and 7 P2. The 11 TEEP tests, 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, FL-7 and FL-9, and HIMP-12 gate version 0 and are built now. The other 394 gate the second pass. Seventeen tests already in INTEGRATION.md change, including MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3, PAY-4, MODEL-7, TOOL-3, ENC-1, SAFE-1 and HELP-1 when their entries fold in. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Entry 25 revises MAIL-6 again and changes entry 6’s HUMAN-6. Entry 27 changes entry 24’s MERGE-6. Once all twenty-seven entries are folded, section 10 plans 556 tests, 162 of them gating version 0.
 
 ## Contents
 
@@ -22,7 +22,7 @@ As of 2026-12-15, the twenty-three entries add 357 tests, 165 of them P0, 185 P1
 - **Now: FL-7 and FL-9** ([entry 20](DESIGN-SECOND-PASS.md#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112)). The owner decided two pieces of entry 20 are built before the merge, `ur install <binary>`'s line and the labs' disclosure texts, so FL-7 gates version 0 at M3, in wave 1, and FL-9 at M11, in wave 5, its plans' legs at M12a (CO-115: "Two small now (Recommended)"). They run on fakes, the labs' pages among them, with no live leg. The other FL tests gate the second pass. Start with [FRONTIER-LABS-E2E-HANDOFF.md](FRONTIER-LABS-E2E-HANDOFF.md).
 - **Now: HIMP-12** ([entry 22](DESIGN-SECOND-PASS.md#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114)). The owner decided entry 22's removal of PiG is built before the merge, so HIMP-12 gates version 0 at M14, in wave 6 (CO-117: "Drop it now (Recommended)"). The other HIMP tests gate the second pass, and so do all of entry 21's TEE tests (CO-116: "All in second pass"). Start with [DROP-PIG-E2E-HANDOFF.md](DROP-PIG-E2E-HANDOFF.md).
 - **With the second pass: everything else here.** Until the second pass starts, build to INTEGRATION.md as it reads (DESIGN-SECOND-PASS.md: "None of it governs the current build"). A test whose milestone reads "second pass, on M11" builds on M11's part of the current design.
-- **Changed at the fold.** BOT-6, PROG-3, SITE-7, BOT-11, BOT-7 and BOT-8 change when entries 1, 4, 6, 8, 12 and 14 fold in, MODEL-3 and PAY-4 when entry 16 folds in, SITE-7 again when entry 18 folds in, and MODEL-7 when entry 23 folds in. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes with entry 14. Until then they test the current design as it reads now. Section 2 lists every change by entry.
+- **Changed at the fold.** BOT-6, PROG-3, SITE-7, BOT-11, BOT-7 and BOT-8 change when entries 1, 4, 6, 8, 12 and 14 fold in, MODEL-3 and PAY-4 when entry 16 folds in, SITE-7 again when entry 18 folds in, MODEL-7 when entry 23 folds in, and MAIL-6, TOOL-3, ENC-1, SAFE-1 and HELP-1 when entry 25 folds in. Entry 25 also changes HUMAN-6. Its salt review leaves MODEL-4 and TEEP-1 as they stand. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes with entry 14. Until then they test the current design as it reads now. Section 2 lists every change by entry.
 
 ## 2. The tests by entry
 
@@ -51,19 +51,23 @@ As of 2026-12-15, the twenty-three entries add 357 tests, 165 of them P0, 185 P1
 | [21](DESIGN-SECOND-PASS.md#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | Where TEE work runs: who holds the machine, which seller (CO-113, CO-116) | TEE-1 to TEE-14 (14) | 10 | second pass, wave 8 | none | `patch31_tee.py` |
 | [22](DESIGN-SECOND-PASS.md#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | Harness2's learnings, loops that checks admit (CO-114, CO-117) | HIMP-1 to HIMP-14 (14) | 7 | version 0, M14, wave 6 for HIMP-12; the rest the second pass, wave 8 | none | `patch32_himp.py` |
 | [23](DESIGN-SECOND-PASS.md#23-devices-mail-support-and-model-calls-after-the-december-decisions) | Devices, mail, support and model calls after the December decisions | DEC-1 to DEC-16 (16) | 11 | second pass, wave 8 | [MODEL-7](INTEGRATION.md#model-7), removal by another member | pending in e2e-plan |
-| **All** | | **357** | **165** | | | |
+| [24](DESIGN-SECOND-PASS.md#24-peer-identity-tls-sign-in-and-sharing-programs) | Peer identity, TLS sign-in and sharing programs | MERGE-1 to MERGE-17 (17) | 14 | second pass, wave 8 | none | pending in e2e-plan |
+| [25](DESIGN-SECOND-PASS.md#25-first-release-choices-for-compute-mail-and-support) | First-release choices for compute, mail and support | SCOPE-1 to SCOPE-15 (15) | 10 | second pass, wave 8 | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [ENC-1](INTEGRATION.md#enc-1), [SAFE-1](INTEGRATION.md#safe-1), [HELP-1](INTEGRATION.md#help-1), [HUMAN-6](DESIGN-SECOND-PASS.md#human-6) | pending in e2e-plan |
+| [26](DESIGN-SECOND-PASS.md#26-running-work-in-attached-harnesses-and-managing-integrations) | Running work in attached harnesses and managing integrations | ATTACH-1 to ATTACH-17 (17) | 11 | second pass, wave 8 | none | pending in e2e-plan |
+| [27](DESIGN-SECOND-PASS.md#27-launch-disclosures-team-accounts-and-android-mail) | Launch disclosures, team accounts and Android mail | NOTICE-1 to NOTICE-14 (14) | 11 | second pass, wave 8 | [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) | pending in e2e-plan |
+| **All** | | **420** | **211** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
 
 ## 3. Order, gates and priorities
 
-- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK, then TMPL, then HSTR, then IMP, then OVR, then UPD-12, then GPLAN, then BW, then FL, then TEE, then HIMP and DEC. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
+- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK, then TMPL, then HSTR, then IMP, then OVR, then UPD-12, then GPLAN, then BW, then FL, then TEE, then HIMP, DEC, MERGE, SCOPE, ATTACH and NOTICE. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
 - **Wave 6, version 0.** HIMP-12, with M14's enclaves, last among the wave's P1 tests.
 - **Wave 5, version 0.** TEEP and FL-9, with the other models' tests.
 - **Wave 3, version 0.** UPD-1 to UPD-11 and UPD-13, with M6's release channels.
 - **Wave 1, version 0.** FL-7, with M3's `ur install`.
-- **The current design they build on.** M3: 27; M5: 3; M6: 12; M7: 6; M8: 18; M9: 18; M11: 115; M12a: 30; M12b: 34; M13a: 22; M13b: 3; M14: 68; M15: 1. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TMPL mostly on M14's enclaves, where templates run; HSTR mostly on M11; IMP on M14's enclaves; OVR on M12b; TEEP on M12b; UPD on M6, UPD-12 on M3; GPLAN mostly on M12a, with M13a's programs and M14's enclaves; BW on M7's receivers, M8's burners and apps and M9's sending; FL mostly on M11 and M12a, FL-7 and FL-8 on M3's install, FL-6 on M13b's support and FL-10 on M13a's site; TEE mostly on M12b's TEE path, with M13a's schedules, M14's enclaves and M15's custody lists; HIMP mostly on M14, the bench's search, refined runs and the eval suite, and HIMP-10 on M12a's packs.
-- **Priorities.** 165 P0, 185 P1, 7 P2. The P0 tests are each entry's core promise; section 7 marks them.
+- **The current design they build on.** M0: 1; M1: 3; M3: 30; M4: 1; M5: 3; M6: 20; M7: 6; M8: 18; M9: 21; M10: 1; M11: 127; M12a: 33; M12b: 35; M13a: 39; M13b: 6; M14: 75; M15: 1. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TMPL mostly on M14's enclaves, where templates run; HSTR mostly on M11; IMP on M14's enclaves; OVR on M12b; TEEP on M12b; UPD on M6, UPD-12 on M3; GPLAN mostly on M12a, with M13a's programs and M14's enclaves; BW on M7's receivers, M8's burners and apps and M9's sending; FL mostly on M11 and M12a, FL-7 and FL-8 on M3's install, FL-6 on M13b's support and FL-10 on M13a's site; TEE mostly on M12b's TEE path, with M13a's schedules, M14's enclaves and M15's custody lists; HIMP mostly on M14, the bench's search, refined runs and the eval suite, and HIMP-10 on M12a's packs. MERGE spans the M0 and M1 foundations, M4 reach and M6 edge, M12a accounting, M13a programs and listeners, and M14 enclaves. SCOPE spans M3 installation, M11 harnesses, M12a accounting, M12b providers, M13a and M13b tools and support, and M14 enclaves. ATTACH covers M3 installation, M11 harnesses and models, M13a and M13b integrations and M14 enclaves. NOTICE covers M6 accounts, M9 mail, M10 search, M11 skills, M12a accounting, M13a launch disclosures and M14 tunnels.
+- **Priorities.** 211 P0, 202 P1, 7 P2. The P0 tests are each entry's core promise; section 7 marks them.
 
 ## 4. What the harness needs
 
@@ -91,6 +95,10 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 | TEE-1 to TEE-14 | FakeInferenceProvider's TEE half with several instances and two sellers of the same weights; FakeTeeEvidence with the floors' vectors and custody evidence; **a stand-in for a seller's price list** (new); a test clock; FakeEnclaveProvider, with a recorder at the relay; an intercepting HTTPS proxy |
 | HIMP-1 to HIMP-14 | the bench's runner with scripted worker, proposer and composer models and fake providers; **the bench's build of `ur`** (new), which takes a candidate's surface from a test policy and manifest signed with the bench's key; the enclave fakes, with egress `none` for probes; ScriptedModel, as a program's worker and refining models too; the fake git host; an intercepting HTTPS proxy; a recorder at the servers; the image build; and **Harness2's pinned release** (new), for HIMP-13 alone |
 | DEC-1 to DEC-16 | Two devices sharing a test store, fake key stores and a controlled clock, synthetic mail, fake exits, policy and billing fixtures, recorded hook inputs, fake issuers and providers, a test broker and signer, a simulated chain, and ScriptedModel with a test policy. No live account or production signer participates. |
+| MERGE-1 to MERGE-17 | Local peers, simulated module and producer records, fake keys, issuers, edges, clocks, DNS and sockets, a transactional test database, two test vaults, a scripted terminal and an enclave fixture. No live traffic or real signing key. |
+| SCOPE-1 to SCOPE-15 | Test peers and local issuers, temporary harness files, fake models, clocks, mail and calendar services, guest evidence, registry fixtures, test network heads, a simulated ledger, a local support service and a scripted browser. Use synthetic identities and content. |
+| ATTACH-1 to ATTACH-17 | Temporary install trees, synthetic release manifests, test networks and harness sessions, scripted prompts, a local editor, fake calendar and issuer, local listeners, a test clock and guest evidence fixtures. Keep live qualification separate. |
+| NOTICE-1 to NOTICE-14 | Local launch and policy fixtures, an in-memory message sink, test accounts, a transactional ledger, fake device and operating system services, a local site for app links, a scripted browser, synthetic mail, search views and clocks. No external contacts. |
 
 ## 5. Rules that bind these tests
 
@@ -102,12 +110,12 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 
 ## 6. Rendering section 10
 
-Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Entries 1–22 have patches for their tests. Before folding entry 23, prepare its patch from the DEC cases and the MODEL-7 edit in the addendum. Run it after the HIMP patch.
+Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Entries 1–22 have patches for their tests. Before folding entry 23, prepare its patch from the DEC cases and the MODEL-7 edit in the addendum. Run it after the HIMP patch. Before folding entry 24, prepare its patch from the MERGE cases and run it after DEC. Before folding entry 25, prepare its patch from the SCOPE cases and the six revisions listed in the addendum. Run it after MERGE. Before folding entry 26, prepare its patch from the ATTACH cases and run it after SCOPE. Before folding entry 27, prepare its patch from the NOTICE cases and the revision to MERGE-6. Run it after ATTACH.
 
 1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, `patch22_pick.py`, `patch23_tmpl.py`, `patch24_hstr.py`, `patch25_imp.py`, `patch26_ovr.py`, `patch27_upd.py`, `patch28_gplan.py`, `patch29_bw.py`, `patch30_fl.py`, `patch31_tee.py`, `patch32_himp.py`, in that order.
 2. Run each, in order, with `--into DIR` on a copy of e2e-plan. Each refuses to run before the patch it follows, a second time, or without `--into`.
 3. Run `render.py`, then `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10 at the entry's fold.
-4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 477 after entry 22 and 493 after entry 23.
+4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 477 after entry 22, 493 after entry 23, 510 after entry 24, 525 after entry 25, 542 after entry 26 and 556 after entry 27.
 5. Never run `insert.py`.
 
 ## 7. Every test
@@ -570,3 +578,86 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [DEC-14](DESIGN-SECOND-PASS.md#dec-14) | Load hints, release refusals and transport signing stay bounded | **P0** | second pass, on M12b | stack (test policies and sampler) |
 | [DEC-15](DESIGN-SECOND-PASS.md#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
 | [DEC-16](DESIGN-SECOND-PASS.md#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |
+
+### Entry 24. Peer identity, TLS sign-in and sharing programs
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [MERGE-1](DESIGN-SECOND-PASS.md#merge-1) | Peer and session checks survive delayed delivery | **P0** | second pass, on M1 | stack (test peers and session manager) |
+| [MERGE-2](DESIGN-SECOND-PASS.md#merge-2) | A delayed proof cannot replace a live epoch | **P0** | second pass, on M1 | stack (scripted handshake clock) |
+| [MERGE-3](DESIGN-SECOND-PASS.md#merge-3) | Overlay reach stops at the exit | **P0** | second pass, on M4 | stack (fake hosts and exits) |
+| [MERGE-4](DESIGN-SECOND-PASS.md#merge-4) | The simulated release resolves the same sibling modules | P1 | second pass, on M0 | stack (local module and license fixtures) |
+| [MERGE-5](DESIGN-SECOND-PASS.md#merge-5) | Client removal and contract expiry free the right rows | **P0** | second pass, on M1 | stack (fake session store and clock) |
+| [MERGE-6](DESIGN-SECOND-PASS.md#merge-6) | Network deletion preserves only the held copies | **P0** | second pass, on M12a | stack (transactional test database) |
+| [MERGE-7](DESIGN-SECOND-PASS.md#merge-7) | Every reader agrees on the enclave claimant | **P0** | second pass, on M14 | stack (two readers and a test log) |
+| [MERGE-8](DESIGN-SECOND-PASS.md#merge-8) | Publishing and route changes require the right approval | **P0** | second pass, on M6 | stack (test policy and terminal) |
+| [MERGE-9](DESIGN-SECOND-PASS.md#merge-9) | Invites, tokens and forwarded headers stay within one origin | **P0** | second pass, on M6 | stack (fake issuer and local HTTP service) |
+| [MERGE-10](DESIGN-SECOND-PASS.md#merge-10) | Rotation and renewal retain only the intended charge authority | P1 | second pass, on M6 | stack (test keys and issuer) |
+| [MERGE-11](DESIGN-SECOND-PASS.md#merge-11) | A bind belongs to one prefix and one session | **P0** | second pass, on M6 | stack (fake edge and two sessions) |
+| [MERGE-12](DESIGN-SECOND-PASS.md#merge-12) | Revocation clears charge consent and roll-up counts bytes once | **P0** | second pass, on M6 | stack (test grant tables and clock) |
+| [MERGE-13](DESIGN-SECOND-PASS.md#merge-13) | Program import keeps the reviewed manifest and leaves history behind | **P0** | second pass, on M13a | stack (two test vaults) |
+| [MERGE-14](DESIGN-SECOND-PASS.md#merge-14) | A share exposes the description and protects its graph | **P0** | second pass, on M13a | stack (test DNS, sockets and page) |
+| [MERGE-15](DESIGN-SECOND-PASS.md#merge-15) | Only the scheduled runner can spend a standing approval | **P0** | second pass, on M13a | stack (two test devices and a clock) |
+| [MERGE-16](DESIGN-SECOND-PASS.md#merge-16) | Sponsor consent bounds access to agent summaries | **P0** | second pass, on M14 | stack (synthetic agents and enclave) |
+| [MERGE-17](DESIGN-SECOND-PASS.md#merge-17) | Whole-device hiding and listing use distinct arguments | P1 | second pass, on M13a | stack (test terminal and bridge) |
+
+### Entry 25. First-release choices for compute, mail and support
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [SCOPE-1](DESIGN-SECOND-PASS.md#scope-1) | The member can end a connection from another platform | **P0** | second pass, on M13b | stack (two device platforms and fake providers) |
+| [SCOPE-2](DESIGN-SECOND-PASS.md#scope-2) | Mail access and sign-in permission are independent | **P0** | second pass, on M13a | stack (local MCP, mail and search fixtures) |
+| [SCOPE-3](DESIGN-SECOND-PASS.md#scope-3) | An older call is distinguishable from a current mismatch | **P0** | second pass, on M11 | stack (recorded calls and renderer fixtures) |
+| [SCOPE-4](DESIGN-SECOND-PASS.md#scope-4) | Enclave checks follow the provider’s actual guarantees | **P0** | second pass, on M14 | stack (fake cloud and room records) |
+| [SCOPE-5](DESIGN-SECOND-PASS.md#scope-5) | Each managing device signs in independently | P1 | second pass, on M14 | stack (two fake desktops and a test cloud) |
+| [SCOPE-6](DESIGN-SECOND-PASS.md#scope-6) | Integration skill edits and sealed configuration have separate effects | P1 | second pass, on M3 | stack (temporary harness files) |
+| [SCOPE-7](DESIGN-SECOND-PASS.md#scope-7) | An attached model belongs to one eligible session | **P0** | second pass, on M11 | stack (fake harnesses and clock) |
+| [SCOPE-8](DESIGN-SECOND-PASS.md#scope-8) | Independent runs have independent request prefixes | **P0** | second pass, on M12b | stack (synthetic remote request recorder) |
+| [SCOPE-9](DESIGN-SECOND-PASS.md#scope-9) | One automatic-approval policy applies to every kind | **P0** | second pass, on M13a | stack (test classifier and two member devices) |
+| [SCOPE-10](DESIGN-SECOND-PASS.md#scope-10) | Sharing and scheduling survive manifest-only import | P1 | second pass, on M13a | stack (island host and two test members) |
+| [SCOPE-11](DESIGN-SECOND-PASS.md#scope-11) | Provider accounting distinguishes payment, capacity and overrun | **P0** | second pass, on M12a | stack (simulated provider, wallet and accounting tables) |
+| [SCOPE-12](DESIGN-SECOND-PASS.md#scope-12) | Feature defaults grant no personal permission | **P0** | second pass, on M11 | stack (test network head and approval recorder) |
+| [SCOPE-13](DESIGN-SECOND-PASS.md#scope-13) | Registry changes preserve existing component codes | P1 | second pass, on M11 | stack (two fixture registries and canary drivers) |
+| [SCOPE-14](DESIGN-SECOND-PASS.md#scope-14) | A support conversation works with human triage alone | **P0** | second pass, on M13a | stack (local feedback service and test policy) |
+| [SCOPE-15](DESIGN-SECOND-PASS.md#scope-15) | The web client uses one engine for local inference and classification | P1 | second pass, on M13a | stack (local engine fixture and scripted browser) |
+
+### Entry 26. Running work in attached harnesses and managing integrations
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [ATTACH-1](DESIGN-SECOND-PASS.md#attach-1) | Installation and delivery require separate evidence | **P0** | second pass, on M3 | stack (synthetic manifests and adapter fixtures) |
+| [ATTACH-2](DESIGN-SECOND-PASS.md#attach-2) | A support skill loads only for the task | P1 | second pass, on M11 | stack (test catalog and Harness prompt recorder) |
+| [ATTACH-3](DESIGN-SECOND-PASS.md#attach-3) | A gateway retry and uninstall preserve the original session | **P0** | second pass, on M13b | stack (fake streaming endpoint and temporary install) |
+| [ATTACH-4](DESIGN-SECOND-PASS.md#attach-4) | The apex redirect and release paths move together | P1 | second pass, on M3 | stack (local HTTP routing and release tree) |
+| [ATTACH-5](DESIGN-SECOND-PASS.md#attach-5) | An offer identifies a session on the correct network | **P0** | second pass, on M11 | stack (two networks and an MCP relay) |
+| [ATTACH-6](DESIGN-SECOND-PASS.md#attach-6) | Tainted and restricted senders cannot silently start work | **P0** | second pass, on M11 | stack (fake attached sessions and an enclave socket) |
+| [ATTACH-7](DESIGN-SECOND-PASS.md#attach-7) | A run thread accepts only the operation being sent | **P0** | second pass, on M11 | stack (local thread recorder) |
+| [ATTACH-8](DESIGN-SECOND-PASS.md#attach-8) | A relayed answer stays with its prompt | **P0** | second pass, on M11 | stack (two scripted devices and a clock) |
+| [ATTACH-9](DESIGN-SECOND-PASS.md#attach-9) | A plugin install and run context disclose only their intended data | P1 | second pass, on M11 | stack (temporary plugin tree and two ledgers) |
+| [ATTACH-10](DESIGN-SECOND-PASS.md#attach-10) | A goal export ends at a reviewed proposal | **P0** | second pass, on M13a | stack (scripted editor and local program vault) |
+| [ATTACH-11](DESIGN-SECOND-PASS.md#attach-11) | Only changes to program behavior invalidate a schedule hash | P1 | second pass, on M13a | stack (canonical JSON fixtures) |
+| [ATTACH-12](DESIGN-SECOND-PASS.md#attach-12) | Calendar retries retain the original event identity | **P0** | second pass, on M13a | stack (fake calendar services and mail search) |
+| [ATTACH-13](DESIGN-SECOND-PASS.md#attach-13) | Unsupported issuers and invalid client declarations fail early | **P0** | second pass, on M13b | stack (local issuer, mint and quota fixtures) |
+| [ATTACH-14](DESIGN-SECOND-PASS.md#attach-14) | Narrowing listeners closes only affected flows | **P0** | second pass, on M13a | stack (test bridge and a controlled store) |
+| [ATTACH-15](DESIGN-SECOND-PASS.md#attach-15) | Model pulls and manual compaction end cleanly | P1 | second pass, on M11 | stack (controlled local daemon and session fixtures) |
+| [ATTACH-16](DESIGN-SECOND-PASS.md#attach-16) | A room takes its launch data and egress from the approved sources | **P0** | second pass, on M14 | stack (test policy, broker and guest) |
+| [ATTACH-17](DESIGN-SECOND-PASS.md#attach-17) | Verifier inputs and Worker size checks remain independent | P1 | second pass, on M14 | stack (synthetic reports and local build metadata) |
+
+### Entry 27. Launch disclosures, team accounts and Android mail
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [NOTICE-1](DESIGN-SECOND-PASS.md#notice-1) | Readiness alone does not change launch scope | P1 | second pass, on M13a | stack (two release manifests and a local catalog) |
+| [NOTICE-2](DESIGN-SECOND-PASS.md#notice-2) | A fetch disclosure follows the service that handles the page | **P0** | second pass, on M11 | stack (two skill versions and a fake tool catalog) |
+| [NOTICE-3](DESIGN-SECOND-PASS.md#notice-3) | An aggregate count cannot identify local model use by campaign arm | **P0** | second pass, on M13a | stack (synthetic launch reports and a test clock) |
+| [NOTICE-4](DESIGN-SECOND-PASS.md#notice-4) | A request for a Team call is a separate choice | **P0** | second pass, on M6 | stack (local answer page and in-memory sink) |
+| [NOTICE-5](DESIGN-SECOND-PASS.md#notice-5) | Evidence and setup metrics identify no host | **P0** | second pass, on M14 | stack (local metrics registry and scripted relay) |
+| [NOTICE-6](DESIGN-SECOND-PASS.md#notice-6) | The last daily row and the last operation govern cleanup | **P0** | second pass, on M12a | stack (transactional ledger fixture and test clock) |
+| [NOTICE-7](DESIGN-SECOND-PASS.md#notice-7) | Removal, personal deletion and Team deletion have different effects | **P0** | second pass, on M6 | stack (local Team and identity fixtures) |
+| [NOTICE-8](DESIGN-SECOND-PASS.md#notice-8) | The Android shell and forwarding have separate controls | **P0** | second pass, on M6 | stack (scripted Android navigation and fake SDK) |
+| [NOTICE-9](DESIGN-SECOND-PASS.md#notice-9) | An Android fill ends with the operating system request | **P0** | second pass, on M9 | stack (test fill service and local vault) |
+| [NOTICE-10](DESIGN-SECOND-PASS.md#notice-10) | The support acknowledgment follows the whole signed version | **P0** | second pass, on M13a | stack (two policy fixtures and a local composer) |
+| [NOTICE-11](DESIGN-SECOND-PASS.md#notice-11) | Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | stack (scripted message viewer and local clock) |
+| [NOTICE-12](DESIGN-SECOND-PASS.md#notice-12) | The approval screen says when Send takes effect | **P0** | second pass, on M9 | stack (scripted Outbox and two devices) |
+| [NOTICE-13](DESIGN-SECOND-PASS.md#notice-13) | Withheld mail cannot be found by searching for the secret | **P0** | second pass, on M13a | stack (synthetic local and served search) |
+| [NOTICE-14](DESIGN-SECOND-PASS.md#notice-14) | Search waits once and preserves a cursor across unchanged sync | P1 | second pass, on M10 | stack (controlled search views and clock) |

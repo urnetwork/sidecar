@@ -125,6 +125,15 @@ func testCalendarProposalCards(events []*HarnessEvent) []*HarnessEvent {
 	return cards
 }
 
+// Each notice's state and original item index, in order.
+func testCalendarNoticeStates(notices []calendarProposalNotice) []string {
+	states := []string{}
+	for _, notice := range notices {
+		states = append(states, fmt.Sprintf("%s %d", notice.State, *notice.Index))
+	}
+	return states
+}
+
 // The tool-result ends in order as seen separately from the card.
 func testCalendarProposalResultEnds(events []*HarnessEvent) []*HarnessEvent {
 	var ends []*HarnessEvent
@@ -847,10 +856,15 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 		return nativeOutcome, nil
 	}
 	live, result := write(ctx, authorize)
-	if !effectRan || live.calendarProposals == nil || len(live.calendarProposals.notices) != 1 ||
+	if !effectRan || live.calendarProposals == nil ||
+		!slices.Equal(testCalendarNoticeStates(live.calendarProposals.notices), []string{"written 1", "declined 2", "uncertain 4"}) ||
 		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
 		result.Events[4].State != CalendarStateUncertain {
 		t.Fatal("the live effect confused a decline with a conflict or an unresolved write")
+	}
+	if uncertain := live.calendarProposals.notices[2]; uncertain.ApprovalId != approvalId.String() || uncertain.ApprovalIndex == nil ||
+		*uncertain.ApprovalIndex != 3 || live.calendarProposals.notices[0].Uid != actions[0].Event.Uid {
+		t.Fatal("the uncertain card does not name its approval and index, or the written card its uid")
 	}
 	unresolved := nativeOutcome
 	unbound, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
@@ -867,7 +881,8 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	}
 	write(ctx, authorize)
 	answer, result := write(ctx, authorize)
-	if effectRan || answer.calendarProposals == nil || len(answer.calendarProposals.notices) != 1 ||
+	if effectRan || answer.calendarProposals == nil ||
+		!slices.Equal(testCalendarNoticeStates(answer.calendarProposals.notices), []string{"written 1", "declined 2", "written 4"}) ||
 		result.Events[0].State != CalendarStateExists || result.Events[1].State != CalendarStateAdded ||
 		result.Events[2].State != CalendarStateDeclined || result.Events[3].Code != CalendarCodeConflict ||
 		result.Events[4].State != CalendarStateAdded || host.forbidden.Load() != 0 {
@@ -923,8 +938,9 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	copied := *nativeOutcome
 	copied.EffectRef = forgedRef
 	forgedAnswer, result := write(ctx, func(context.Context, *HarnessAuthorizeRequest) (*SidecarOutcome, error) { return &copied, nil })
-	if forgedAnswer.calendarProposals == nil || len(forgedAnswer.calendarProposals.notices) != 1 ||
-		*forgedAnswer.calendarProposals.notices[0].Index != 2 || result.Events[1].State != CalendarStateAdded ||
+	if forgedAnswer.calendarProposals == nil ||
+		!slices.Equal(testCalendarNoticeStates(forgedAnswer.calendarProposals.notices), []string{"written 1", "declined 2", "written 4"}) ||
+		result.Events[1].State != CalendarStateAdded ||
 		result.Events[2].State != CalendarStateDeclined {
 		t.Fatal("a copied gate key gave forged answers authority over the saved receipts")
 	}
@@ -966,21 +982,29 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	agent.emit(NewHarnessQueueUpdateEvent(nil, nil))
 	events = log.until(t, HarnessEventQueueUpdate)
 	ends, cards := testCalendarProposalResultEnds(events), testCalendarProposalCards(events)
-	if len(ends) != 1 || len(cards) != 1 || cards[0].Seq <= ends[0].Seq {
-		t.Fatalf("expected one decline after the result, got %d results and %d cards", len(ends), len(cards))
+	if len(ends) != 1 || len(cards) != 3 || cards[0].Seq <= ends[0].Seq {
+		t.Fatalf("expected three cards after the result, got %d results and %d cards", len(ends), len(cards))
 	}
-	want := fmt.Sprintf(`{"state":"declined","reason":"declined","index":2,"start":"2026-12-04T10:00:00Z","end":"2026-12-04T11:00:00Z","all_day":false,"result_seq":%d}`, ends[0].Seq)
-	if string(cards[0].Field("card")) != want {
-		t.Fatal("the notice fields, original item index, dates or result stamp differ")
+	wants := []string{
+		fmt.Sprintf(`{"state":"written","reason":"","index":1,"start":"2026-12-04T09:00:00Z","end":"2026-12-04T10:00:00Z","all_day":false,"result_seq":%d,"uid":"%s"}`, ends[0].Seq, actions[0].Event.Uid),
+		fmt.Sprintf(`{"state":"declined","reason":"declined","index":2,"start":"2026-12-04T10:00:00Z","end":"2026-12-04T11:00:00Z","all_day":false,"result_seq":%d}`, ends[0].Seq),
+		fmt.Sprintf(`{"state":"written","reason":"","index":4,"start":"2026-12-04T12:00:00Z","end":"2026-12-04T13:00:00Z","all_day":false,"result_seq":%d,"uid":"%s"}`, ends[0].Seq, actions[3].Event.Uid),
 	}
-	lines, err := HarnessEventTerminalRendering(cards[0].Type)(cards[0])
+	for i, want := range wants {
+		if string(cards[i].Field("card")) != want {
+			t.Fatalf("card %d's fields, original item index, dates or result stamp differ: %s", i, cards[i].Field("card"))
+		}
+	}
+	lines, err := HarnessEventTerminalRendering(cards[1].Type)(cards[1])
 	if err != nil || !slices.Equal(lines, []string{"Declined calendar event 2026-12-04T10:00:00Z to 2026-12-04T11:00:00Z"}) {
 		t.Fatalf("the decline rendered as %v, %v", lines, err)
 	}
-	if data, err := cards[0].CalendarProposalIcs(); data != nil || !errors.Is(err, ErrCalendarEventInvalid) || cards[0].CalendarProposal() != nil {
-		t.Fatal("a declined addition offered a manual import")
+	for _, card := range cards {
+		if data, err := card.CalendarProposalIcs(); data != nil || !errors.Is(err, ErrCalendarEventInvalid) || card.CalendarProposal() != nil {
+			t.Fatal("a declined or written addition offered a manual import")
+		}
 	}
-	if err := world.harness.Emit(agent.Id(), cards[0].Clone()); !errors.Is(err, ErrHarnessEventInvalid) {
+	if err := world.harness.Emit(agent.Id(), cards[1].Clone()); !errors.Is(err, ErrHarnessEventInvalid) {
 		t.Fatalf("an old decline could be emitted again: %v", err)
 	}
 
@@ -1260,6 +1284,95 @@ func TestCalendarProposalIcsRespectsSettings(t *testing.T) {
 			if content, err := cards[0].CalendarProposalIcs(); content != nil || !errors.Is(err, ErrCalendarIcsTooLarge) {
 				t.Fatalf("the export ignored its bound: %v", err)
 			}
+		}
+	}
+}
+
+// §23.11's calendar_event states from one approved batch's answers: written with its uid, waiting, declined, and
+// uncertain, for a lost answer and for one still sending, naming its approval and its index there for Applied or Not
+// applied; an addition that failed has no card. The renderer shows each and refuses a notice whose members do not fit
+// its state.
+func TestCalendarEventCardStates(t *testing.T) {
+	link := &CalendarLink{Label: "personal", Form: CalendarLinkFormCaldav, Url: "https://calendar.example/collection/",
+		Account: "https://calendar.example/principal/", Calendar: &CalendarLinkCalendar{Name: "Personal"},
+		Salt: make([]byte, calendarLinkSaltByteCount), Writable: true}
+	writeKey, err := CalendarWriteKey(NewId(), "states")
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := []string{string(CalendarReceiptDone), calendarWriteUnsent, calendarWriteDeclined, string(CalendarReceiptUncertain),
+		string(CalendarReceiptSending), string(CalendarReceiptConflict)}
+	var actions []*CalendarActionEvent
+	var live []*calendarWriteItem
+	answers := &CalendarWriteAnswers{}
+	for i := range states {
+		action := testCalendarApproveAddition("private-title", 9+i, "private-description")
+		uid, err := NewCalendarEventUid(writeKey, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		action.Event.Uid, action.Source = uid.Uid(), ""
+		actions = append(actions, action)
+		live = append(live, &calendarWriteItem{index: i + 1, operation: action.Operation, event: action.Event,
+			answer: &CalendarEventAnswer{Index: i + 1, Uid: uid.Uid()}})
+		answer := &CalendarWriteAnswer{Index: uint32(i), State: states[i], Uid: uid.Uid()}
+		if states[i] == string(CalendarReceiptConflict) {
+			answer.Code = CalendarCodeConflict
+		}
+		answers.Events = append(answers.Events, answer)
+	}
+	stored, err := CalendarWriteAction(&CalendarWriteActionArgs{Link: link, RepoId: NewId(), Calendar: "Personal",
+		Audience: &CalendarAudience{Reported: true}, Events: actions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalId := NewId()
+	projection := calendarDeclinesOf(nil, stored, live, answers, approvalId)
+	if projection == nil || !slices.Equal(testCalendarNoticeStates(projection.notices),
+		[]string{"written 1", "waiting 2", "declined 3", "uncertain 4", "uncertain 5"}) {
+		t.Fatalf("the notices: %+v", projection)
+	}
+	notices := projection.notices
+	if notices[0].Uid != actions[0].Event.Uid || notices[3].ApprovalId != approvalId.String() || *notices[3].ApprovalIndex != 3 ||
+		*notices[4].ApprovalIndex != 4 || notices[1].Uid != "" || notices[2].ApprovalId != "" {
+		t.Fatalf("the notices' members: %+v", notices)
+	}
+
+	render := func(notice calendarProposalNotice) ([]string, error) {
+		notice.ResultSeq = 1
+		event := newHarnessEventOf(harnessEventCalendarProposal, "card", notice)
+		event.Agent, event.Seq = NewId().String(), 2
+		return renderCalendarProposalNotice(event)
+	}
+	wants := []string{
+		"Calendar event written 2026-12-04T09:00:00Z to 2026-12-04T10:00:00Z: open it in your calendar app",
+		"Calendar event waiting to be written 2026-12-04T10:00:00Z to 2026-12-04T11:00:00Z",
+		"Declined calendar event 2026-12-04T11:00:00Z to 2026-12-04T12:00:00Z",
+		"Calendar event uncertain 2026-12-04T12:00:00Z to 2026-12-04T13:00:00Z: check your calendar, then answer with " +
+			"ur calendar reconcile " + approvalId.String() + " 3 --applied, or --send to send it again",
+	}
+	for i, want := range wants {
+		if lines, err := render(notices[i]); err != nil || !slices.Equal(lines, []string{want}) {
+			t.Errorf("notice %d rendered as %q, %v", i, lines, err)
+		}
+	}
+	for _, broken := range []func(notice *calendarProposalNotice){
+		func(notice *calendarProposalNotice) { *notice = notices[0]; notice.Uid = "" },
+		func(notice *calendarProposalNotice) {
+			*notice = notices[0]
+			notice.Uid = "someone-else@calendar.example"
+		},
+		func(notice *calendarProposalNotice) { *notice = notices[0]; notice.ApprovalId = approvalId.String() },
+		func(notice *calendarProposalNotice) { *notice = notices[1]; notice.Reason = CalendarCodeDeclined },
+		func(notice *calendarProposalNotice) { *notice = notices[2]; notice.Uid = actions[2].Event.Uid },
+		func(notice *calendarProposalNotice) { *notice = notices[3]; notice.ApprovalId = "" },
+		func(notice *calendarProposalNotice) { *notice = notices[3]; notice.ApprovalIndex = new(-1) },
+		func(notice *calendarProposalNotice) { *notice = notices[3]; notice.Reason = "" },
+	} {
+		notice := calendarProposalNotice{}
+		broken(&notice)
+		if lines, err := render(notice); err == nil {
+			t.Errorf("%+v rendered as %q", notice, lines)
 		}
 	}
 }
