@@ -353,6 +353,9 @@ barrier edge.verify.after smtpproof/edge.go
 barrier edge.verify.before smtpproof/edge.go
 barrier enclave.admit.cosign.after enclave_admit_cosign.go
 barrier enclave.admit.cosign.before enclave_admit_cosign.go
+barrier enclave.daemon.cards_taken_over enclave_daemon.go
+barrier enclave.daemon.revoke.after enclave_daemon.go
+barrier enclave.daemon.revoke.before enclave_daemon.go
 barrier enclave.egress.direct.after enclave_egress.go
 barrier enclave.egress.direct.before enclave_egress.go
 barrier enclave.firewall.apply.after enclave_firewall.go
@@ -1243,6 +1246,7 @@ secret edge_client_sequence_tls_key host_edge_identity.go
 secret edge_server_handshake_iv smtpproof/edge.go
 secret edge_server_handshake_key smtpproof/edge.go
 secret edge_shts smtpproof/edge.go
+secret enclave.daemon.ssh_host enclave_daemon.go
 secret enclave_auth_key enclave_admit.go
 secret enclave_auth_key enclave_formats.go
 secret enclave_scratch_crypt_key enclave_scratch.go
