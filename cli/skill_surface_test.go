@@ -20,7 +20,10 @@ var (
 )
 
 // Answer codes and argument or result fields that the current skills mention.
-var skillAnswerCodes = []string{"approval_pending", "disclosure_required", "rate_limited"}
+var skillAnswerCodes = []string{
+	"approval_pending", "disclosure_required", "no_link", "rate_limited", "read_only_link", "reconcile_required",
+	"scope_required", "search_off",
+}
 var skillDataFields = []string{"ref_mode", "reply_to", "repo_id"}
 
 func skillCommandRegistered(command string) bool {
@@ -69,7 +72,8 @@ func unknownSkillSurfaceReferences(text string, toolRegistered func(string) bool
 func TestSkillSurface(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Skill.Installed = append(settings.Skill.Installed,
-		sidecar.SkillApprovalsName, sidecar.SkillMailName, sidecar.SupportSkillName,
+		sidecar.SkillApprovalsName, sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillCalendarName,
+		sidecar.SupportSkillName,
 	)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
@@ -93,5 +97,32 @@ func TestSkillSurface(t *testing.T) {
 	want := []string{"unknown_tool", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown"}
 	if got := unknownSkillSurfaceReferences(planted, hasTool); !slices.Equal(got, want) {
 		t.Errorf("planted references reported as %q, want %q", got, want)
+	}
+}
+
+// sidecar-search and sidecar-calendar tell an MCP session which of their tools it has: the index search, web search
+// and the calendar tools, but no web_fetch, which only the Harness runs (DESIGN-COMPUTE §22.8, Q-FETCH-5); the daemon's
+// catalog and the Harness's registry must agree with them.
+func TestSkillSearchAndCalendarMatchTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	for _, tool := range []string{
+		"search", "search_agents", "search_status", sidecar.WebSearchToolName,
+		sidecar.CalendarToolList, sidecar.CalendarToolAdd, sidecar.CalendarToolUpdate, sidecar.CalendarToolDelete,
+	} {
+		if !slices.Contains(names, tool) {
+			t.Errorf("the MCP catalog lacks %s, which the search or calendar skill names for MCP sessions", tool)
+		}
+	}
+	if slices.Contains(names, sidecar.WebFetchToolName) {
+		t.Errorf("the MCP catalog has %s, which the search skill says MCP sessions lack", sidecar.WebFetchToolName)
+	}
+	for _, tool := range []string{
+		sidecar.HarnessToolSearch, sidecar.WebSearchToolName, sidecar.WebFetchToolName,
+		sidecar.CalendarToolList, sidecar.CalendarToolAdd, sidecar.CalendarToolUpdate, sidecar.CalendarToolDelete,
+	} {
+		if !sidecar.HarnessToolRegistered(tool) {
+			t.Errorf("the Harness does not register %s", tool)
+		}
 	}
 }

@@ -23,6 +23,19 @@ var skillMailText string
 // The Mail area's directory and exact reader name.
 const SkillMailName = "sidecar-mail"
 
+//go:embed skill/sidecar-search/SKILL.md
+var skillSearchText string
+
+// The search area's (the indexes, web search and web fetch: DESIGN-COMPUTE §21, §22; DESIGN §16.10) directory and
+// exact reader name.
+const SkillSearchName = "sidecar-search"
+
+//go:embed skill/sidecar-calendar/SKILL.md
+var skillCalendarText string
+
+// The calendar area's (DESIGN-COMPUTE §23) directory and exact reader name.
+const SkillCalendarName = "sidecar-calendar"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -40,6 +53,8 @@ var sidecarSkills = []SidecarSkill{
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
 	{Name: SkillApprovalsName, WhenToRead: "for outward actions and pending approvals", source: skillApprovalsText},
 	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
+	{Name: SkillSearchName, WhenToRead: "for index and web search, and reading web pages", source: skillSearchText},
+	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
 	{
 		Name:       SupportSkillName,
 		WhenToRead: "to report a problem to URnetwork support or read its replies",
