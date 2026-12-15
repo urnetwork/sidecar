@@ -44,7 +44,7 @@ func newBudgetRunSettlementFixture(t *testing.T, cap, prior, firstHold, secondHo
 	for _, child := range []struct {
 		scope  budgetLedgerRunScope
 		amount uint64
-	}{{family.first, firstHold}, {family.second, secondHold}} {
+	}{{scope: family.first, amount: firstHold}, {scope: family.second, amount: secondHold}} {
 		fixture.addAttempt(t, child.amount, child.scope, family.parent)
 	}
 	return fixture
@@ -488,7 +488,8 @@ func TestBudgetRunSettlementEvidenceRejectsArithmeticOverflow(t *testing.T) {
 	for _, batch := range []struct {
 		before budgetRunSettlementState
 		facts  []budgetRunSettlementVerifiedFact
-	}{{fixture.state, []budgetRunSettlementVerifiedFact{one, other}}, {flipped, []budgetRunSettlementVerifiedFact{other, one}}} {
+	}{{before: fixture.state, facts: []budgetRunSettlementVerifiedFact{one, other}},
+		{before: flipped, facts: []budgetRunSettlementVerifiedFact{other, one}}} {
 		blocked := requireBudgetRunSettlement(t, batch.before, batch.facts...)
 		requireBudgetRunSettlementScope(t, blocked, 0, 10, maxAmount-10, 0, 0, false)
 		for _, attempt := range blocked.state.attempts {

@@ -561,9 +561,9 @@ func TestBudgetLedgerRunReservationRejectsIncompleteV2(t *testing.T) {
 	original := requireBudgetLedgerBytes(t, store)
 	parentField := fmt.Sprintf(`"parent_run_id":%q,`, (Id{}).String())
 	for _, field := range []struct{ original, null string }{
-		{parentField, `"parent_run_id":null,`},
-		{`"held_nano_usd":0,`, `"held_nano_usd":null,`},
-		{`,"settled_nano_usd":0`, `,"settled_nano_usd":null`},
+		{original: parentField, null: `"parent_run_id":null,`},
+		{original: `"held_nano_usd":0,`, null: `"held_nano_usd":null,`},
+		{original: `,"settled_nano_usd":0`, null: `,"settled_nano_usd":null`},
 	} {
 		if !bytes.Contains(original, []byte(field.original)) {
 			t.Fatalf("missing fixture field %s", field.original)
@@ -727,7 +727,7 @@ func TestBudgetLedgerRunReservationRejectsImpossibleHolds(t *testing.T) {
 	family.reserve(t, ledger, attempt, true, family.parent)
 	original := requireBudgetLedgerBytes(t, store)
 	args := &BudgetLedgerArgs{Store: store, Clock: clock}
-	for _, balances := range []struct{ held, settled uint64 }{{4, 0}, {3, 1}} {
+	for _, balances := range []struct{ held, settled uint64 }{{held: 4, settled: 0}, {held: 3, settled: 1}} {
 		file := budgetLedgerRunFile{budgetLedgerState: &budgetLedgerState{}}
 		if err := json.Unmarshal(original, &file); err != nil {
 			t.Fatal(err)
@@ -796,9 +796,9 @@ func TestBudgetLedgerRunReservationRejectsAmbiguousV2Encoding(t *testing.T) {
 	original := requireBudgetLedgerBytes(t, store)
 	args := &BudgetLedgerArgs{Store: store, Clock: clock}
 	for _, field := range []struct{ old, plant string }{
-		{"\"settled_nano_usd\":0", "\"settled_nano_usd\":1,\"settled_nano_usd\":0"},
-		{"\"settled_nano_usd\":0", "\"Settled_Nano_Usd\":0"},
-		{"\"run_budget\":{", "\"run_budget\":{\"unrecognized_accounting\":1,"},
+		{old: "\"settled_nano_usd\":0", plant: "\"settled_nano_usd\":1,\"settled_nano_usd\":0"},
+		{old: "\"settled_nano_usd\":0", plant: "\"Settled_Nano_Usd\":0"},
+		{old: "\"run_budget\":{", plant: "\"run_budget\":{\"unrecognized_accounting\":1,"},
 	} {
 		planted := plantBudgetLedgerField(t, original, field.old, field.plant)
 		requireBudgetLedgerRejectsV2(t, args, family.owner, planted)

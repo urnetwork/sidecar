@@ -66,6 +66,8 @@ type budgetRunSettlementFormatSettings struct {
 	chargeMaxNanoUsd uint64
 }
 
+// The format's defaults, the only place one is set: the most one charge may be, 2^53 - 1 nano-USD, the largest the
+// broker's JSON number carries exactly.
 func defaultBudgetRunSettlementFormatSettings() budgetRunSettlementFormatSettings {
 	return budgetRunSettlementFormatSettings{chargeMaxNanoUsd: 1<<53 - 1}
 }

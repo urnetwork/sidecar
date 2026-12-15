@@ -743,7 +743,7 @@ func TestBudgetRunSettlementStoreRejectsStalePublication(t *testing.T) {
 	finished := make(chan answer, 1)
 	confirm := func() {
 		publication, err := store.confirm()
-		finished <- answer{publication, err}
+		finished <- answer{publication: publication, err: err}
 	}
 	go confirm()
 	select {
