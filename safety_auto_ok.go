@@ -44,7 +44,7 @@
 // of the person's words, the pieces left joined by a line break, so the person's words never make their own action ask.
 //
 // Every source not yet built asks: no auto_capable predicate (CACL-M13-01), no reader of the person's key and
-// acknowledgment (SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no calendar facts
+// acknowledgment (SafetyModes, SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no calendar facts
 // (MAILCAL), no inputs, no limits, no classifier. A verdict never returns an error: every failure is an ask with its
 // reason. The agent learns none of it (§27.8): the verdict is the device's and the person's view's alone.
 //
@@ -120,7 +120,7 @@ const (
 type SafetyModeSource interface {
 	// Whether memberId's approvals key sets auto for kind, its default, and whether they have acknowledged
 	// approvals:auto at its current version in this network. An error asks, not_acknowledged.
-	Mode(memberId Id, kind SidecarActionKind) (auto bool, acknowledged bool, err error)
+	Mode(ctx context.Context, memberId Id, kind SidecarActionKind) (auto bool, acknowledged bool, err error)
 }
 
 // The network's say (§27.10; DESIGN §8.5), CACL's.
@@ -293,7 +293,7 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if sources.Mode == nil {
 		return ask(SafetyReasonNotAcknowledged, "nothing reads the person's approvals setting")
 	}
-	personAuto, acknowledged, err := sources.Mode.Mode(args.MemberId, args.Kind)
+	personAuto, acknowledged, err := sources.Mode.Mode(ctx, args.MemberId, args.Kind)
 	if err != nil {
 		return ask(SafetyReasonNotAcknowledged, "the person's approvals setting does not read: %s", err)
 	}

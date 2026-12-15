@@ -1,17 +1,42 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The daemon's passive approval settings read uses the existing network follower and EVS component.
+// The daemon's approval settings methods (DESIGN-COMPUTE §27.10; SAFE-M13-10) over the existing network follower and
+// EVS component, the member's vault as this daemon reads it (safety_modes.go's hosted scope):
+//
+//	approvals.settings  the stored switch and approvals:auto's acknowledgment at the current signed version; a plain
+//	                    control read, which writes nothing
+//	approvals.mode      DESIGN §5.8's Confirm method: the person's one switch, auto or ask, written to their vault
+//	                    harness config only from control with the ur's confirmation (on /dev/tty, or an app's UI in
+//	                    remote mode), and refused to a caller with a harness process among its ancestors, the closed
+//	                    reading where the daemon cannot name the caller; never from mcp or hook, a run or a server
+//
+// Params are read strictly. Safe for concurrent use.
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 )
 
-// The control read shared by ur approvals and paired desktop apps.
-const DaemonMethodApprovalsSettings = "approvals.settings"
+// The control read shared by ur approvals and paired desktop apps, and the person's write.
+const (
+	DaemonMethodApprovalsSettings = "approvals.settings"
+	DaemonMethodApprovalsMode     = "approvals.mode"
+)
+
+// approvals.mode's refusals, before anything is read.
+var (
+	errDaemonApprovalsModeUnconfirmed  = errors.New("the approvals mode is set only on the person's confirmed act in a control session")
+	errDaemonApprovalsModeUnderHarness = errors.New("the approvals mode is set by a person, never under a harness process (§27.10)")
+	errDaemonApprovalsModeParams       = errors.New("approvals.mode takes an optional network string and a mode, auto or ask")
+)
+
+// approvals.mode's params: the call's network, empty for .ur's or the only one (§5.8), and the switch.
+type DaemonApprovalsModeParams struct {
+	Network string `json:"network,omitempty"`
+	Mode    string `json:"mode"`
+}
 
 // The optional network selector for the approval settings read.
 type DaemonApprovalsSettingsParams struct {
@@ -60,99 +85,89 @@ func validDaemonApprovalsSettingsParams(params json.RawMessage) bool {
 	return json.Unmarshal(params[member.valueStart:member.valueEnd], &network) == nil && network != nil
 }
 
-// Takes the existing daemon follower and file client under the member's verified network authority.
-func (self *Sidecar) daemonSafetyApprovalScope() (safetyApprovalScope, error) {
-	if self.isClosed() || self.ctx == nil || self.ctx.Err() != nil {
-		return safetyApprovalScope{}, ErrSidecarClosed
-	}
-	identity := self.safetyApprovalIdentity()
-	follower := self.ConfigFollower()
-	if identity == nil || self.instance == nil || follower == nil || follower.sidecar != self {
-		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
-	}
-	instanceState, instanceChanged := self.instance.State()
-	client, followerChanged := follower.daemonApprovalClient(identity.NetworkId)
-	evs := self.installedDaemonApprovalEvs()
-	if instanceState != SidecarInstanceOpen || client == nil || evs == nil || evs.NetworkId() != identity.NetworkId ||
-		client.NetworkId() != identity.NetworkId || client.Fork() != nil {
-		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
-	}
-	state := client.State()
-	self.authorities.stateLock.Lock()
-	authority, _ := self.authorities.authority.(*ConfigAuthority)
-	changes := self.authorities.changes
-	self.authorities.stateLock.Unlock()
-	if authority == nil || authority.client != client || state == nil || state.NetworkId() != identity.NetworkId ||
-		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
-		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
-	}
-	return safetyApprovalScope{
-		follower: follower, lifetime: follower.ctx, identity: identity, client: client, state: state, evs: evs,
-		authorityChanges: changes, instanceChanged: instanceChanged, followerChanged: followerChanged,
-	}, nil
+// Sets the selected Sidecar's one approvals switch on the person's confirmed act, and answers the settings as they read
+// afterward.
+func DaemonSafetyApprovalModeMethod() *DaemonMethod {
+	return daemonSafetyApprovalModeMethod(daemonSafetyApprovalUnderHarness)
 }
 
-// Returns the client's standing lifetime only while the anchored network remains trusted.
-func (self *SidecarConfigFollower) daemonApprovalClient(networkId Id) (*ConfigClient, <-chan struct{}) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	state, changed := self.state.Get()
-	client := self.client
-	if state != SidecarConfigFollowerStanding || self.genesisRefused || self.ctx == nil || self.ctx.Err() != nil ||
-		self.removeAuthority == nil || self.networkId == nil || *self.networkId != networkId ||
-		client == nil || client.ctx == nil || client.ctx.Err() != nil {
-		return nil, nil
+// approvals.mode with underHarness naming whether the caller runs under a harness process; a test's in place of the
+// process table's.
+func daemonSafetyApprovalModeMethod(underHarness func(ctx context.Context, call *DaemonCall) bool) *DaemonMethod {
+	return &DaemonMethod{
+		Name:    DaemonMethodApprovalsMode,
+		Network: true,
+		Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Sidecar == nil || !call.Confirmed {
+				return nil, errDaemonApprovalsModeUnconfirmed
+			}
+			mode, ok := daemonApprovalsModeOf(call.Params)
+			if !ok {
+				return nil, errDaemonApprovalsModeParams
+			}
+			if underHarness(ctx, call) {
+				return nil, errDaemonApprovalsModeUnderHarness
+			}
+			settingsJson, err := json.Marshal(&struct {
+				Mode string `json:"mode"`
+			}{Mode: mode})
+			if err != nil {
+				return nil, err
+			}
+			args := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			if err := call.Sidecar.setSafetyApprovalSettingsFrom(ctx, args, string(settingsJson), call.Sidecar.daemonSafetyApprovalScope,
+				call.Sidecar.observeDaemonApprovalEvs, call.Sidecar.checkDaemonSafetyApprovalScope); err != nil {
+				return nil, err
+			}
+			return call.Sidecar.safetyApprovalSettingsFrom(ctx, call.Sidecar.daemonSafetyApprovalScope,
+				call.Sidecar.observeDaemonApprovalEvs, call.Sidecar.checkDaemonSafetyApprovalScope)
+		},
 	}
-	return client, changed
 }
 
-// Observes the daemon file client's verified config and device generation. Its getters can wait.
-func (self *Sidecar) observeDaemonApprovalEvs(scope safetyApprovalScope) error {
-	evs := self.installedDaemonApprovalEvs()
-	if evs != scope.evs || evs.args.Config == nil || evs.args.Identity == nil {
-		return ErrHarnessConfigUnavailable
+// The mode params name, strictly: one object holding mode, auto or ask, and at most a network string beside it.
+func daemonApprovalsModeOf(params json.RawMessage) (string, bool) {
+	if len(params) == 0 {
+		return "", false
 	}
-	state, _ := evs.args.Config().(*ConfigState)
-	identity := evs.args.Identity()
-	if state != scope.state || identity == nil || identity.NetworkId != scope.identity.NetworkId ||
-		identity.SidecarId != scope.identity.SidecarId || identity.ClientId != scope.identity.ClientId ||
-		identity.Generation != scope.identity.Generation ||
-		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) {
-		return ErrHarnessConfigUnavailable
+	object, err := parseHarnessJsonObject(params, 0, len(params))
+	if err != nil || len(object.members) == 0 || 2 < len(object.members) {
+		return "", false
 	}
-	return nil
-}
-
-// Rechecks the installed ownership after the file client's observations and the signed policy judgment.
-func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) error {
-	if err := self.checkSafetyApprovalScope(scope); err != nil {
-		return err
-	}
-	if self.installedDaemonApprovalEvs() != scope.evs || self.ConfigFollower() != scope.follower {
-		return ErrHarnessConfigUnavailable
-	}
-	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
-	if client != scope.client || changed != scope.followerChanged {
-		return ErrHarnessConfigUnavailable
-	}
-	return nil
-}
-
-// Reads the daemon's attached EVS client from the component registry without invoking a client callback.
-func (self *Sidecar) installedDaemonApprovalEvs() *EvsClient {
-	if !self.memberReplicaLock.TryLock() {
-		return nil
-	}
-	hasReplica := self.memberReplica != nil
-	self.memberReplicaLock.Unlock()
-	leg, ok := self.leg.(*sidecarConnectLeg)
-	if !ok || hasReplica {
-		return nil
-	}
-	for _, component := range leg.componentList() {
-		if evs, ok := component.(*EvsComponent); ok {
-			return evs.Client()
+	mode := ""
+	seen := map[string]bool{}
+	for _, member := range object.members {
+		if seen[member.key] {
+			return "", false
+		}
+		seen[member.key] = true
+		value := params[member.valueStart:member.valueEnd]
+		switch member.key {
+		case "network":
+			var network *string
+			if json.Unmarshal(value, &network) != nil || network == nil {
+				return "", false
+			}
+		case "mode":
+			var named *string
+			if json.Unmarshal(value, &named) != nil || named == nil ||
+				(*named != safetyApprovalModeAuto && *named != safetyApprovalModeAsk) {
+				return "", false
+			}
+			mode = *named
+		default:
+			return "", false
 		}
 	}
-	return nil
+	return mode, mode != ""
+}
+
+// Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon
+// cannot name the caller, the closed reading.
+func daemonSafetyApprovalUnderHarness(ctx context.Context, call *DaemonCall) bool {
+	if call.Hello == nil || call.Hello.PeerPid <= 0 || call.Sidecar == nil {
+		return true
+	}
+	return call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
 }

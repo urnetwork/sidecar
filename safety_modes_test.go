@@ -559,3 +559,104 @@ func TestSafetyApprovalSettingsDiscardsHeldRead(t *testing.T) {
 		}
 	}
 }
+
+// TestSafetyModesAnswersAutoOk reads the person's one switch and approvals:auto's acknowledgment from the member's vault
+// at each decision: not_acknowledged until the acknowledgment and again at a new version, the person's ask at the very
+// next decision, auto once acknowledged, and an error, which asks, for another member or a kind without automatic
+// approvals.
+func TestSafetyModesAnswersAutoOk(t *testing.T) {
+	world, _ := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	modes, err := NewSafetyModes(world.core.safetyApprovalSettingsHere, DefaultSafetySettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewSafetyModes(nil, nil); err == nil {
+		t.Fatal("modes without a reader")
+	}
+	memberId := world.config.owner.memberId
+	if memberId == (Id{}) {
+		t.Fatal("the fixture's owner has no member")
+	}
+	ctx := t.Context()
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	env.args.MemberId = memberId
+	env.sources.Mode = modes
+	mode := func(want bool, wantAcknowledged bool) {
+		t.Helper()
+		auto, acknowledged, err := modes.Mode(ctx, memberId, SidecarActionFetchUnlistedUrl)
+		if err != nil || auto != want || acknowledged != wantAcknowledged {
+			t.Fatalf("the mode read %t, %t, %v", auto, acknowledged, err)
+		}
+	}
+
+	// the default, auto, not yet acknowledged
+	mode(true, false)
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || verdict.Reason != SafetyReasonNotAcknowledged || !verdict.AutoMode {
+		t.Fatalf("before the acknowledgment: %+v", verdict)
+	}
+	// acknowledged at its current version: the check decides
+	world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`)})
+	mode(true, true)
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow || verdict.Reason != SafetyReasonClean {
+		t.Fatalf("after the acknowledgment: %+v", verdict)
+	}
+	// the person's ask, read at the next decision with nothing cached
+	if err := world.core.SetSafetyApprovalSettings(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, `{"mode":"ask"}`); err != nil {
+		t.Fatal(err)
+	}
+	mode(false, true)
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || verdict.Reason != SafetyReasonRule || verdict.AutoMode {
+		t.Fatalf("after the person's ask: %+v", verdict)
+	}
+	// auto again from the next decision
+	if err := world.core.SetSafetyApprovalSettings(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, `{"mode":"auto"}`); err != nil {
+		t.Fatal(err)
+	}
+	mode(true, true)
+	// a new version of the disclosure asks again
+	world.offerPolicy(t, 4, 2)
+	mode(true, false)
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || verdict.Reason != SafetyReasonNotAcknowledged {
+		t.Fatalf("at a new disclosure version: %+v", verdict)
+	}
+
+	if _, _, err := modes.Mode(ctx, NewId(), SidecarActionFetchUnlistedUrl); err == nil {
+		t.Fatal("another member's decision read this member's settings")
+	}
+	if _, _, err := modes.Mode(ctx, memberId, SidecarActionEnclaveCreate); err == nil {
+		t.Fatal("a kind without automatic approvals read a mode")
+	}
+	env.args.MemberId = NewId()
+	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || verdict.Reason != SafetyReasonNotAcknowledged {
+		t.Fatalf("another member's decision: %+v", verdict)
+	}
+	world.core.InstallAuthority(nil)
+	if _, _, err := modes.Mode(ctx, memberId, SidecarActionFetchUnlistedUrl); err == nil {
+		t.Fatal("a read without the installed authority answered")
+	}
+}
+
+// TestSafetyModesTimesOut asks once the read passes ModeReadTimeout.
+func TestSafetyModesTimesOut(t *testing.T) {
+	settings := DefaultSafetySettings()
+	settings.ModeReadTimeout = time.Millisecond
+	modes, err := NewSafetyModes(func(ctx context.Context) (*SafetyApprovalSettings, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := modes.Mode(t.Context(), NewId(), SidecarActionFetchUnlistedUrl); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a read past its timeout answered %v", err)
+	}
+	unread, err := NewSafetyModes(func(ctx context.Context) (*SafetyApprovalSettings, error) {
+		return &SafetyApprovalSettings{Preference: "sometimes", memberId: testNetworkId}, nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := unread.Mode(t.Context(), testNetworkId, SidecarActionFetchUnlistedUrl); err == nil {
+		t.Fatal("a mode that does not read answered")
+	}
+}

@@ -1,5 +1,11 @@
 package main
 
+// ur approvals (DESIGN-COMPUTE §27.10, §27.11; SAFE-M13-10): the person's one switch for automatic approvals and their
+// acknowledgment of approvals:auto, as the daemon reads them from the member's vault (approvals.settings), and the
+// switch's change (approvals.mode, DESIGN §5.8's Confirm method), which this command sends only once the person said
+// yes on /dev/tty. The daemon refuses the change to a caller with a harness process among its ancestors, so an agent
+// running ur cannot set it; without a terminal nothing is asked and nothing changes.
+
 import (
 	"context"
 	"encoding/json"
@@ -11,43 +17,71 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+const urApprovalsUsage = "  ur approvals [--json] [--network=<net>]\n" +
+	"  ur approvals mode (auto | ask) [--network=<net>]"
+
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approvals",
-		usage:   "  ur approvals [--json] [--network=<net>]",
-		summary: "show your stored automatic approval preference and disclosure acknowledgment",
+		usage:   urApprovalsUsage,
+		summary: "show or set your automatic approvals switch and its disclosure acknowledgment",
 		run:     runUrApprovals,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urApprovalsSettingsMethods)
 }
 
-// The approval settings read over the target that hosts the selected network.
+// The approval settings read and the switch's Confirm method over the target that hosts the selected network.
 func urApprovalsSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{sidecar.DaemonSafetyApprovalSettingsMethod()}
+	return []*sidecar.DaemonMethod{sidecar.DaemonSafetyApprovalSettingsMethod(), sidecar.DaemonSafetyApprovalModeMethod()}
 }
 
-// Reads the stored selection and the member's acknowledgment from the daemon.
+// Reads the stored selection and the member's acknowledgment from the daemon, or changes the selection.
 func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &sidecar.DaemonApprovalsSettingsParams{Network: urOptionString(options, "--network")}
-	// Require an explicit acknowledgment status even when its value is false.
-	reply := &struct {
-		sidecar.SafetyApprovalSettings
-		Acknowledged *bool `json:"acknowledged"`
-	}{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsSettings, params, false, reply); err != nil {
+	network := urOptionString(options, "--network")
+	if urOptionBool(options, "mode") {
+		return runUrApprovalsMode(ctx, cli, network, options)
+	}
+	settings, err := urApprovalsSettings(ctx, cli, network)
+	if err != nil {
 		return err
 	}
-	if reply.Acknowledged == nil || reply.DisclosureVersion == 0 || (reply.Preference != "ask" && reply.Preference != "auto") {
-		return errors.New("the daemon returned incomplete approval settings")
-	}
-	settings := &reply.SafetyApprovalSettings
-	settings.Acknowledged = *reply.Acknowledged
 	if urOptionBool(options, "--json") {
 		return json.NewEncoder(cli.stdout).Encode(settings)
 	}
+	return urApprovalsPrint(cli, settings)
+}
+
+// One approvals.settings read, checked whole.
+func urApprovalsSettings(ctx context.Context, cli *urCli, network string) (*sidecar.SafetyApprovalSettings, error) {
+	params := &sidecar.DaemonApprovalsSettingsParams{Network: network}
+	reply := &urApprovalsSettingsReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsSettings, params, false, reply); err != nil {
+		return nil, err
+	}
+	return reply.settings()
+}
+
+// The daemon's settings, the acknowledgment required even where it is false.
+type urApprovalsSettingsReply struct {
+	sidecar.SafetyApprovalSettings
+	Acknowledged *bool `json:"acknowledged"`
+}
+
+// The settings, or an error where the daemon left one out.
+func (self *urApprovalsSettingsReply) settings() (*sidecar.SafetyApprovalSettings, error) {
+	if self.Acknowledged == nil || self.DisclosureVersion == 0 || (self.Preference != "ask" && self.Preference != "auto") {
+		return nil, errors.New("the daemon returned incomplete approval settings")
+	}
+	settings := self.SafetyApprovalSettings
+	settings.Acknowledged = *self.Acknowledged
+	return &settings, nil
+}
+
+// The settings in the person's words.
+func urApprovalsPrint(cli *urCli, settings *sidecar.SafetyApprovalSettings) error {
 	acknowledgment := "not acknowledged"
 	if settings.Acknowledged {
 		acknowledgment = "acknowledged"
@@ -55,4 +89,54 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	_, err := fmt.Fprintf(cli.stdout, "Stored approval preference  %s\nPersonal acknowledgment of approvals:auto (version %d)  %s\n",
 		settings.Preference, settings.DisclosureVersion, acknowledgment)
 	return err
+}
+
+// ur approvals mode: the change shown on /dev/tty, a yes taken there, then the Confirm method; refused without a
+// terminal, and nothing sent on any answer but yes.
+func runUrApprovalsMode(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
+	mode := "ask"
+	if urOptionBool(options, "auto") {
+		mode = "auto"
+	}
+	now, err := urApprovalsSettings(ctx, cli, network)
+	if err != nil {
+		return err
+	}
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	lines := fmt.Sprintf("automatic approvals  %s -> %s\n", now.Preference, mode)
+	switch {
+	case mode == "ask":
+		lines += "every approval not yet decided goes to you, from now on\n"
+	case !now.Acknowledged:
+		lines += fmt.Sprintf("until you acknowledge approvals:auto (version %d) every taint-driven approval still goes to you: ur disclosures ack approvals:auto\n",
+			now.DisclosureVersion)
+	default:
+		lines += "the device's check decides from the next taint-driven approval on\n"
+	}
+	_, err = fmt.Fprint(tty, lines)
+	tty.Close()
+	if err != nil {
+		return err
+	}
+	confirmed, err := confirmOnTty(cli, "set automatic approvals to "+mode+"?")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	reply := &urApprovalsSettingsReply{}
+	params := &sidecar.DaemonApprovalsModeParams{Network: network, Mode: mode}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsMode, params, true, reply); err != nil {
+		return err
+	}
+	written, err := reply.settings()
+	if err != nil {
+		return err
+	}
+	return urApprovalsPrint(cli, written)
 }

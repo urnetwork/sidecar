@@ -128,6 +128,10 @@ type SafetySettings struct {
 	// §27.9's digest. The local hour its notification comes at unless the person picks another: 18.
 	DigestHour int
 
+	// §27.10's modes. How long reading the person's approvals key and acknowledgment from the member's vault may take at
+	// a decision: 10 seconds, a vault read on a slow link. Past it the decision asks, not_acknowledged.
+	ModeReadTimeout time.Duration
+
 	// §27.6's scoring off the turn's path (SAFE-M13-04). The inputs waiting to be scored on a device: 256. An input the
 	// queue drops is unscored, which asks at decision time, never clean.
 	ScoreQueueMaxCount int
@@ -185,6 +189,7 @@ func DefaultSafetySettings() *SafetySettings {
 		AmountRuleNanoUsd:                  1000 * 1000 * 1000,
 		CopiedSpanMinCharCount:             32,
 		DigestHour:                         18,
+		ModeReadTimeout:                    10 * time.Second,
 		ScoreQueueMaxCount:                 256,
 		RunInputMaxCount:                   1024,
 		ScoreQueueMaxByteCount:             64 * 1024 * 1024,

@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -369,5 +370,136 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		daemon.cancel()
 		follower.Close()
 		world.core.InstallAuthority(nil)
+	}
+}
+
+// Dispatches one approvals.mode request.
+func testDaemonApprovalModeCall(t *testing.T, daemon *Daemon, mode string, params string, confirmed bool) *daemonRpcResponse {
+	t.Helper()
+	line, err := json.Marshal(&daemonRpcRequest{
+		JsonRpc: "2.0", Id: json.RawMessage("2"), Method: DaemonMethodApprovalsMode,
+		Params: json.RawMessage(params), UrConfirmed: confirmed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dispatchTest(daemon, mode, string(line))
+}
+
+// approvals.mode writes the person's one switch through the daemon's own follower and EVS client only on a confirmed
+// control call whose caller runs under no harness process, refusing everything else before the vault sees anything, and
+// answers the settings as they then read; the next settings read and the next decision's modes read the switch.
+func TestDaemonApprovalModeWritesOnConfirmedControl(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`)
+	server := newEvsTestPushServer(t, world.vault)
+	server.know(MemberHarnessConfigPath)
+	evs := world.core.EvsClient()
+	evs.args.Gkm = newEvsTestWriteGkm()
+	evs.args.Sign = world.core.Sign
+	evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: server})
+
+	var underHarness atomic.Bool
+	method := daemonSafetyApprovalModeMethod(func(context.Context, *DaemonCall) bool { return underHarness.Load() })
+	if public := DaemonSafetyApprovalModeMethod(); !public.Network || !public.Confirm || public.Name != DaemonMethodApprovalsMode {
+		t.Fatalf("the mode method has network %t and confirm %t", public.Network, public.Confirm)
+	}
+	daemon := newDispatchTestDaemon(t)
+	t.Cleanup(daemon.cancel)
+	for _, registered := range []*DaemonMethod{method, DaemonSafetyApprovalSettingsMethod()} {
+		if err := daemon.RegisterMethod(registered); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
+		t.Fatal(err)
+	}
+	head, chain := world.vault.head()
+	refused := func(name string, mode string, params string, confirmed bool) {
+		t.Helper()
+		response := testDaemonApprovalModeCall(t, daemon, mode, params, confirmed)
+		if response.Error == nil || len(response.Result) != 0 {
+			t.Fatalf("%s answered %s", name, response.Result)
+		}
+		if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain || len(server.postedStatements) != 0 {
+			t.Fatalf("%s reached the vault", name)
+		}
+	}
+	for _, mode := range []string{DaemonModeHook, DaemonModeMcp} {
+		refused("mode "+mode, mode, `{"mode":"ask"}`, true)
+	}
+	refused("an unconfirmed control call", DaemonModeControl, `{"mode":"ask"}`, false)
+	for _, params := range []string{
+		``, `{}`, `{"mode":"sometimes"}`, `{"mode":null}`, `{"mode":"ask","mode":"auto"}`, `{"mode":"ask","kind":"tainted_send"}`,
+		`{"Mode":"ask"}`, `{"network":3,"mode":"ask"}`, `[]`, `null`,
+	} {
+		refused("params "+params, DaemonModeControl, params, true)
+	}
+	underHarness.Store(true)
+	refused("a harness-descended caller", DaemonModeControl, `{"mode":"ask"}`, true)
+	underHarness.Store(false)
+
+	response := testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"ask"}`, true)
+	if response.Error != nil || string(response.Result) != `{"mode":"ask","disclosure_version":1,"acknowledged":true}` {
+		t.Fatalf("the confirmed write answered %s, %v", response.Result, response.Error)
+	}
+	if len(server.postedStatements) != 1 {
+		t.Fatalf("the confirmed write pushed %d statements", len(server.postedStatements))
+	}
+	statement, err := ParseEvsStatement(server.postedStatements[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := world.core.Identity()
+	if err := statement.Verify(identity.IdentityPublicKey); err != nil ||
+		!bytes.Equal(statement.Push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+		!bytes.Equal(statement.Push.GetRepoId(), world.vault.repoId.Bytes()) {
+		t.Fatalf("the push did not bind the daemon's device and the member's vault: %v", err)
+	}
+	read := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
+	if read.Error != nil || string(read.Result) != `{"mode":"ask","disclosure_version":1,"acknowledged":true}` {
+		t.Fatalf("the next read answered %s, %v", read.Result, read.Error)
+	}
+	modes, err := NewSafetyModes(world.core.safetyApprovalSettingsHere, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auto, acknowledged, err := modes.Mode(t.Context(), world.config.owner.memberId, SidecarActionTaintedSend); err != nil || auto || !acknowledged {
+		t.Fatalf("the daemon's modes read %t, %t, %v", auto, acknowledged, err)
+	}
+	if response := testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"network":"","mode":"ask"}`, true); response.Error != nil {
+		t.Fatalf("the unchanged switch answered %v", response.Error)
+	}
+	if len(server.postedStatements) != 1 {
+		t.Fatal("writing the stored switch again pushed")
+	}
+	response = testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"auto"}`, true)
+	if response.Error != nil || string(response.Result) != `{"mode":"auto","disclosure_version":1,"acknowledged":true}` {
+		t.Fatalf("switching back answered %s, %v", response.Result, response.Error)
+	}
+	if auto, _, err := modes.Mode(t.Context(), world.config.owner.memberId, SidecarActionTaintedSend); err != nil || !auto {
+		t.Fatalf("the daemon's modes after auto read %t, %v", auto, err)
+	}
+}
+
+// The stock method reads a caller the daemon cannot name as one under a harness process, the closed direction.
+func TestDaemonApprovalModeRefusesUnnamedCaller(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1}`)
+	daemon := newDispatchTestDaemon(t)
+	t.Cleanup(daemon.cancel)
+	if err := daemon.RegisterMethod(DaemonSafetyApprovalModeMethod()); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
+		t.Fatal(err)
+	}
+	head, chain := world.vault.head()
+	response := testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"ask"}`, true)
+	if response.Error == nil || response.Error.Message != errDaemonApprovalsModeUnderHarness.Error() {
+		t.Fatalf("an unnamed caller answered %s, %v", response.Result, response.Error)
+	}
+	if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain || world.vault.reads != 0 {
+		t.Fatal("an unnamed caller's write reached the vault")
 	}
 }

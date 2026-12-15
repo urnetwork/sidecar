@@ -23,7 +23,7 @@ type testSafetyMode struct {
 	err          error
 }
 
-func (self *testSafetyMode) Mode(memberId Id, kind SidecarActionKind) (bool, bool, error) {
+func (self *testSafetyMode) Mode(ctx context.Context, memberId Id, kind SidecarActionKind) (bool, bool, error) {
 	return self.auto, self.acknowledged, self.err
 }
 
