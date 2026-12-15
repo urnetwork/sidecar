@@ -30,6 +30,8 @@ var (
 	errHarnessToolTextInvalid    = errors.New("the tool catalog contains invalid UTF-8")
 	errHarnessToolSkillReserved  = errors.New("the tool skill uses a reserved system section")
 	errHarnessToolSkillConflict  = errors.New("the tool skills have different text for the same system section")
+	errHarnessToolLoadMode       = errors.New("tool loading requires a lean selection with tool support")
+	errHarnessToolLoadSnapshot   = errors.New("tool loading requires the preceding declaration snapshot")
 )
 
 // The tokens text takes, estimated as Pi does: its bytes over settings' TokenEstimateByteCount, rounded up.
@@ -291,6 +293,42 @@ func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSe
 		return nil, err
 	}
 	return harnessToolSetWithinBudget(set, tokens, budget)
+}
+
+// A proposed additive change. An empty tools list means there is no system patch to journal.
+type harnessToolLoadPatch struct {
+	next     *harnessToolSet
+	sections []*HarnessPiSection
+	tools    []*HarnessPiTool
+}
+
+// Prepares one request against the last accepted proposal. The caller owns the verified selection, the original
+// ceiling and the binding of the preceding snapshot to the active system entries. No dispatch or journal changes here.
+func (self *harnessToolSet) prepareLoadPatch(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
+	ceiling, requested []string, selection *InferCatalogResolution) (*harnessToolLoadPatch, error) {
+	if selection == nil || selection.Entry == nil || selection.Entry.HarnessMode != HarnessModeLean || !selection.Entry.Tools {
+		return nil, errHarnessToolLoadMode
+	}
+	if self == nil || self.declarations == nil || len(self.names) != len(self.declarations) {
+		return nil, errHarnessToolLoadSnapshot
+	}
+	next, err := self.prepareLoad(ctx, settings, registry, profile, ceiling, requested, self.coreSkill, harnessToolBudget(settings, selection.Entry))
+	if err != nil {
+		return nil, err
+	}
+	if len(next.declarations) < len(self.declarations) || len(next.skills) < len(self.skills) {
+		return nil, errHarnessToolLoadSnapshot
+	}
+	patch := &harnessToolLoadPatch{next: next}
+	// The strict proposal retains the old declarations and unique skill sections as ordered prefixes.
+	for _, skill := range next.skills[len(self.skills):] {
+		patch.sections = append(patch.sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
+	}
+	for _, declaration := range next.declarations[len(self.declarations):] {
+		declaration.Parameters = bytes.Clone(declaration.Parameters)
+		patch.tools = append(patch.tools, &declaration)
+	}
+	return patch, nil
 }
 
 // The tool named name in the set, and its registration.

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -378,6 +379,157 @@ func TestHarnessToolsLoadKeepsFrozenSearchPrice(t *testing.T) {
 	}
 	if next.declarations[0].Description != description || string(next.declarations[0].Parameters) != string(canonicalSchema) || next.declarations[1].Name != "list" {
 		t.Fatalf("additive search declarations %v", next.declarations)
+	}
+}
+
+// Staging a load requires the preceding snapshot and a tool-capable lean selection, even on a repeated request.
+func TestHarnessToolsLoadPatchChecksEveryProposal(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	read := &harnessToolsLoadAvailableTool{HarnessTool: &harnessTestTool{name: "read"}, available: true}
+	list := &harnessTestTool{name: "list"}
+	grep := &harnessTestTool{name: "grep"}
+	registry := harnessTestRegistry(harnessTestSpec(read, true, HarnessProfileLocal), harnessTestSpec(list, true, HarnessProfileLocal),
+		harnessTestSpec(grep, true, HarnessProfileLocal))
+	ceiling := []string{"read", "list", "grep"}
+	budget := harnessToolTokens(settings, read) + harnessToolTokens(settings, list)
+	selection := &InferCatalogResolution{Entry: &InferCatalogEntry{HarnessMode: HarnessModeLean, Tools: true, ToolBudget: budget}}
+	live, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read"}, "", budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch, err := live.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection); patch != nil || !errors.Is(err, errHarnessToolLoadSnapshot) {
+		t.Fatalf("live declarations produced patch %v, error %v", patch, err)
+	}
+	current, err := live.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, ceiling, nil, "", budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, denied := range []*InferCatalogResolution{
+		nil, {}, {Entry: &InferCatalogEntry{Tools: true, ToolBudget: budget}},
+		{Entry: &InferCatalogEntry{HarnessMode: HarnessModeGuided, Tools: true, ToolBudget: budget}},
+		{Entry: &InferCatalogEntry{HarnessMode: HarnessModeLean, ToolBudget: budget}},
+	} {
+		if patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, denied); patch != nil || !errors.Is(err, errHarnessToolLoadMode) {
+			t.Fatalf("ineligible selection %v produced patch %v, error %v", denied, patch, err)
+		}
+	}
+	if patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list", "outside"}, selection); patch != nil || !errors.Is(err, errHarnessToolOutsideCeiling) {
+		t.Fatalf("partly ineligible request produced patch %v, error %v", patch, err)
+	}
+	accepted, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection)
+	if err != nil || accepted == nil || len(accepted.tools) != 1 || accepted.tools[0].Name != "list" {
+		t.Fatalf("exact budget produced patch %v, error %v", accepted, err)
+	}
+	repeat := func() (*harnessToolLoadPatch, error) {
+		return accepted.next.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"list"}, selection)
+	}
+	if patch, err := repeat(); err != nil || patch == nil || len(patch.tools) != 0 || len(patch.sections) != 0 {
+		t.Fatalf("repeated proposal produced patch %v, error %v", patch, err)
+	}
+	addGrep := func() (*harnessToolLoadPatch, error) {
+		return accepted.next.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, ceiling, []string{"grep"}, selection)
+	}
+	if patch, err := addGrep(); patch != nil || !errors.Is(err, ErrHarnessToolBudget) {
+		t.Fatalf("second addition past the combined budget produced patch %v, error %v", patch, err)
+	}
+	selection.Entry.ToolBudget += harnessToolTokens(settings, grep)
+	if patch, err := addGrep(); err != nil || patch == nil || len(patch.tools) != 1 || patch.tools[0].Name != "grep" || !slices.Equal(patch.next.names, ceiling) {
+		t.Fatalf("second addition at the combined budget produced patch %v, error %v", patch, err)
+	}
+	selection.Entry.ToolBudget = budget - 1
+	if patch, err := repeat(); patch != nil || !errors.Is(err, ErrHarnessToolBudget) {
+		t.Fatalf("lowered budget produced patch %v, error %v", patch, err)
+	}
+	selection.Entry.ToolBudget = budget
+	read.available = false
+	if patch, err := repeat(); patch != nil || !errors.Is(err, errHarnessToolUnavailable) {
+		t.Fatalf("revoked predecessor produced patch %v, error %v", patch, err)
+	}
+	if !slices.Equal(current.names, []string{"read"}) || !slices.Equal(accepted.next.names, ceiling[:2]) {
+		t.Fatalf("current or pending tools changed: %v, %v", current.names, accepted.next.names)
+	}
+}
+
+// The new system entry adds only frozen declarations and new skill sections. Choosing the old system keeps the old view.
+func TestHarnessToolsLoadPatchRendersFrozenAdditions(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	read := harnessTestSpec(&harnessTestTool{name: "read"}, true, HarnessProfileLocal)
+	list := harnessTestSpec(&harnessToolsLoadRawSchemaTool{harnessTestTool: &harnessTestTool{name: "list"}}, true, HarnessProfileLocal)
+	raw := []byte(`{ "type": "object", "title": "post" }`)
+	post := &harnessTestTool{name: "post", description: "original", schema: raw}
+	postSpec := harnessTestSpec(post, true, HarnessProfileLocal)
+	read.Skill = &HarnessToolSkill{Name: "common", Text: "shared"}
+	list.Skill = read.Skill
+	postSpec.Skill = &HarnessToolSkill{Name: "extra", Text: "added"}
+	registry := harnessTestRegistry(read, list, postSpec)
+	selection := &InferCatalogResolution{Entry: &InferCatalogEntry{HarnessMode: HarnessModeLean, Tools: true, ToolBudget: 100}}
+	current, err := (&harnessToolSet{}).prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{"read"}, "core", selection.Entry.ToolBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requested := []string{"post", "read", "list", "post"}
+	patch, err := current.prepareLoadPatch(t.Context(), settings, registry, HarnessProfileLocal, nil, requested, selection)
+	if err != nil || patch == nil || len(patch.tools) != 2 || len(patch.sections) != 1 {
+		t.Fatalf("staged patch %v, error %v", patch, err)
+	}
+	if patch.tools[0].Name != "post" || patch.tools[1].Name != "list" || patch.sections[0].Name != "extra" {
+		t.Fatalf("unexpected additions %v, sections %v", patch.tools, patch.sections)
+	}
+	if _, _, ok := current.tool("post"); ok {
+		t.Fatal("the staged tool was already callable")
+	}
+	post.description = "changed"
+	raw[0] = '#'
+	postSpec.Skill.Text = "changed"
+	system := func(id, parent string, nodeId Id, sections []*HarnessPiSection, tools []*HarnessPiTool) *SessionRenderNode {
+		t.Helper()
+		entry := NewHarnessPiMessageEntry(id, parent, time.UnixMilli(0), NewHarnessPiSystemMessage(sections, tools, 0))
+		item, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &SessionRenderNode{NodeId: nodeId, Type: SessionNodeTypeOfPi(entry.Type()), Item: item}
+	}
+	initial := []*HarnessPiSection{{Name: "skill", Text: current.coreSkill}, {Name: "common", Text: "shared"}, {Name: "instructions", Text: "last"}}
+	first := system("00000001", "", Id{1}, initial, []*HarnessPiTool{&current.declarations[0]})
+	second := system("00000002", "00000001", Id{2}, patch.sections, patch.tools)
+	patch.tools[0].Parameters[0] = '#'
+	patch.sections[0].Text = "changed"
+	const canonical = `{"title":"post","type":"object"}`
+	if string(patch.next.declarations[1].Parameters) != canonical || patch.next.skills[1].Text != "added" {
+		t.Fatal("the system patch aliases the pending catalog")
+	}
+	renderer := sessionHarnessRenderer{}
+	render := func(node *SessionRenderNode) *InferRequest {
+		t.Helper()
+		input, err := renderer.Context([]*SessionRenderNode{first, second}, &node.NodeId, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := SessionRenderRequest(renderer, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(request.Messages) != 1 || len(request.Messages[0].Parts) != 1 {
+			t.Fatalf("unexpected system messages: %v", request.Messages)
+		}
+		recorded, err := SessionRequestSha256(renderer, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sent, err := SessionRequestSha256Of(request); err != nil || sent != recorded {
+			t.Fatalf("sent hash %x, recorded hash %x, error %v", sent, recorded, err)
+		}
+		return request
+	}
+	if before := render(first); len(before.Tools) != 1 || before.Tools[0].Name != "read" || before.Messages[0].Parts[0].Text != "core\n\nshared\n\nlast" {
+		t.Fatalf("previous system changed: %+v", before)
+	}
+	after := render(second)
+	if len(after.Tools) != 3 || after.Tools[0].Name != "read" || after.Tools[1].Name != "post" || after.Tools[1].Description != "original" ||
+		string(after.Tools[1].Schema) != canonical || after.Tools[2].Name != "list" || string(after.Tools[2].Schema) != "null" ||
+		after.Messages[0].Parts[0].Text != "core\n\nshared\n\nadded\n\nlast" {
+		t.Fatalf("rendered patch changed the proposed declarations or skills: %+v", after)
 	}
 }
 
