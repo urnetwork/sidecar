@@ -282,6 +282,7 @@ func (self *agentxMember) read(reader io.Reader, name string, stage *agentxStagi
 	return nil
 }
 
+// Decodes resident bytes directly and checks the captured digest when reading from staging.
 func (self agentxMember) decodeJson(value any, options ...jsonv2.Options) error {
 	if self.staged == nil {
 		return jsonv2.Unmarshal(self.data, value, options...)
@@ -635,6 +636,7 @@ func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchi
 	return readAgentxStagedArchive(input, settings, nil)
 }
 
+// Returns the checked definition and original archive digest, staging members when requested.
 func readAgentxStagedArchive(input io.Reader, settings *ProgramSettings, stage *agentxStaging) (*agentxArchive, error) {
 	if settings == nil {
 		settings = DefaultProgramSettings()

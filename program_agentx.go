@@ -477,6 +477,7 @@ func writeAgentxMembers(members []agentxWrittenMember, settings *ProgramSettings
 	return archive.Bytes(), nil
 }
 
+// Writes the members in order as one gzip stream, enforcing both tar and compressed byte limits.
 func writeAgentxMembersTo(output io.Writer, members []agentxWrittenMember, settings *ProgramSettings) error {
 	compressed := &agentxWriteLimit{writer: output, remaining: settings.CompressedMaxByteCount, refusal: "compressed archive bytes"}
 	gz, err := gzip.NewWriterLevel(compressed, 6)

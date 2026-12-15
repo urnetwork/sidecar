@@ -15,11 +15,13 @@ import (
 
 const agentxStagingDirectory = "program-agentx"
 
+// The shared memory allowance for raw payloads retained during one archive operation.
 type agentxStagingSettings struct {
 	// Bytes of retained raw payload buffer capacity per operation. Non-positive spills every nonempty payload.
 	MemoryMaxByteCount int64
 }
 
+// Supplies the default staging budget for one archive operation.
 func defaultAgentxStagingSettings() *agentxStagingSettings {
 	return &agentxStagingSettings{MemoryMaxByteCount: 1024 * 1024}
 }
@@ -43,6 +45,7 @@ type agentxStagingStore struct {
 	touched bool
 }
 
+// Marks the store for cleanup before opening a writer, since even a failed attempt can leave files.
 func (self *agentxStagingStore) Create(name string) (SidecarStoreWriter, error) {
 	self.touched = true
 	return self.SidecarStore.Create(name)
@@ -78,6 +81,7 @@ func newAgentxStaging(store SidecarStore, settings *agentxStagingSettings) (*age
 	return stage, nil
 }
 
+// Claims this staging area for one operation unless its context is already canceled.
 func (self *agentxStaging) begin(ctx context.Context) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -91,6 +95,7 @@ func (self *agentxStaging) begin(ctx context.Context) error {
 	return nil
 }
 
+// Releases the payloads and reports cleanup failures alongside cancellation or the operation error.
 func (self *agentxStaging) finish(err error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -205,11 +210,13 @@ func (self *agentxStaging) capture(limit int64, write func(io.Writer) error) (*a
 	return staged, nil
 }
 
+// Connects the operation's context to the blob writer for one payload.
 type agentxStagingWriter struct {
 	ctx    context.Context
 	writer *BlobWriter
 }
 
+// Checks cancellation before each write and reports storage errors as archive refusals.
 func (self agentxStagingWriter) Write(p []byte) (int, error) {
 	if err := self.ctx.Err(); err != nil {
 		return 0, err
@@ -221,11 +228,13 @@ func (self agentxStagingWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// Wraps a payload reader with the archive operation's cancellation check.
 type agentxContextReader struct {
 	ctx    context.Context
 	reader io.Reader
 }
 
+// Stops before the next underlying read if the operation was canceled.
 func (self agentxContextReader) Read(p []byte) (int, error) {
 	if err := self.ctx.Err(); err != nil {
 		return 0, err
@@ -233,6 +242,7 @@ func (self agentxContextReader) Read(p []byte) (int, error) {
 	return self.reader.Read(p)
 }
 
+// Pairs a retained blob with the digest of the bytes supplied at capture.
 type agentxStagedPayload struct {
 	ctx    context.Context
 	blob   *Blob
@@ -255,6 +265,7 @@ func (self *agentxStagedPayload) read(read func(io.Reader) error) error {
 	return self.ctx.Err()
 }
 
+// Copies the payload to its destination and checks the digest after the last byte is written.
 func (self *agentxStagedPayload) copyTo(dst io.Writer) error {
 	return self.read(func(reader io.Reader) error {
 		if _, err := io.Copy(dst, reader); err != nil {
