@@ -109,7 +109,7 @@ func TestStoredProgramRefusesPerRunAgentSettings(t *testing.T) {
 		"MaxTurnCount": json.RawMessage("1000"),
 		"Parent":       json.RawMessage(`"00000000-0000-0000-0000-000000000002"`),
 	} {
-		body, err := programBodyOf(testProgramDefinition(), nil)
+		body, err := programBodyOf(testProgramDefinition(), nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,7 @@ func testStoredProgramRefusesAmbiguousAgentFields(t *testing.T, name string) {
 	t.Helper()
 	program := testProgramDefinition()
 	program.Agents[0].Spec.Budget = &HarnessBudget{Id: Id{2}, DayNanoUsd: 25}
-	body, err := programBodyOf(program, nil)
+	body, err := programBodyOf(program, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestProgramManifestAndBodyBindDeclaredWork(t *testing.T) {
 		if err != nil || fmt.Sprintf("%x", digest) != test.manifestHash {
 			t.Fatalf("manifest for %d: %x, %v", test.done, digest, err)
 		}
-		body, err := programBodyOf(program, nil)
+		body, err := programBodyOf(program, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,11 +308,11 @@ func TestProgramStoredWorkChecksRawPresenceAndCanonicalBytes(t *testing.T) {
 	withField := func(raw []byte, work []byte) []byte {
 		return protowire.AppendBytes(protowire.AppendTag(bytes.Clone(raw), 15, protowire.BytesType), work)
 	}
-	legacy, err := programBodyOf(testProgramDefinition(), nil)
+	legacy, err := programBodyOf(testProgramDefinition(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	present, err := programBodyOf(testProgramWithDeclaredWork(1<<53+1), nil)
+	present, err := programBodyOf(testProgramWithDeclaredWork(1<<53+1), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,13 +368,14 @@ func TestProgramStoredWorkChecksRawPresenceAndCanonicalBytes(t *testing.T) {
 }
 
 func TestProgramDeclaredWorkFormatBoundsStayFixed(t *testing.T) {
-	limits := programWorkFormatLimits()
+	settings := DefaultProgramSettings()
+	limits := settings.declaredWorkSettings()
 	if limits.TitleCharCount != 120 || limits.NoteCharCount != 200 || limits.IdCharCount != 120 ||
 		limits.StepCount != 100 || limits.ToolArgumentByteCount != 4*1024*1024 {
 		t.Fatalf("declared-work format limits changed: %+v", limits)
 	}
 	oversized := protowire.AppendBytes(protowire.AppendTag(nil, 15, protowire.BytesType), make([]byte, 4*1024*1024+1))
-	if present, err := programStoredWorkPresent(oversized); present || !errors.Is(err, ErrProgramInvalid) {
+	if present, err := programStoredWorkPresent(oversized, settings); present || !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("oversized stored work passed the raw field bound: %t, %v", present, err)
 	}
 }
@@ -395,7 +396,7 @@ func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
 	}
 	previous := file.Messages().ByName("ProgramBody")
 	for _, program := range []*Program{testProgramDefinition(), testProgramWithDeclaredWork(1<<53 + 1)} {
-		body, err := programBodyOf(program, nil)
+		body, err := programBodyOf(program, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

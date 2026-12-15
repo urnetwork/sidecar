@@ -73,7 +73,7 @@ func (self *Program) Validate(settings *ProgramSettings) error {
 	if err := self.validateDefinition(settings); err != nil {
 		return err
 	}
-	_, err := programWorkBytes(self)
+	_, err := programWorkBytes(self, settings)
 	return err
 }
 

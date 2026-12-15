@@ -130,7 +130,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, err
 	}
-	body, err := programBodyOf(&program, args.Replaces)
+	body, err := programBodyOf(&program, args.Replaces, &self.settings)
 	if err != nil {
 		return nil, err
 	}
@@ -870,8 +870,8 @@ func programRootBefore(a *programHistoryEntry, b *programHistoryEntry) bool {
 }
 
 // Encodes a validated definition, including the manifest digest and the predecessor's entry id.
-func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error) {
-	work, err := programWorkBytes(program)
+func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*protocol.ProgramBody, error) {
+	work, err := programWorkBytes(program, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -913,8 +913,9 @@ func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error
 // The field carrying canonical work in the ProgramBody wire format.
 const programWorkField = 15
 
-// Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field.
-func programStoredWorkPresent(stored []byte) (bool, error) {
+// Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field: a repeated
+// field would otherwise merge to its last value, and an empty one would read as absent.
+func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, error) {
 	present := false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
@@ -927,7 +928,7 @@ func programStoredWorkPresent(stored []byte) (bool, error) {
 			}
 			_, _, tagSize := protowire.ConsumeTag(stored)
 			work, _ := protowire.ConsumeBytes(stored[tagSize:size])
-			if len(work) == 0 || programWorkByteCount < len(work) {
+			if len(work) == 0 || settings.DeclaredWorkMaxByteCount < len(work) {
 				return false, ErrProgramInvalid
 			}
 			present = true
@@ -942,7 +943,10 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 	if entry.BodyInvalid {
 		return nil, ErrProgramInvalid
 	}
-	hasWork, err := programStoredWorkPresent(entry.Body)
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	hasWork, err := programStoredWorkPresent(entry.Body, settings)
 	body := &protocol.ProgramBody{}
 	if err != nil || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
 		return nil, ErrProgramInvalid
@@ -1029,14 +1033,10 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	for _, input := range body.GetInputs() {
 		program.Inputs = append(program.Inputs, ProgramInput{Name: input.GetName(), Kind: input.GetKind(), Prompt: input.GetPrompt()})
 	}
+	// A stored declaration must already be in its one canonical form, so the body and the digest name the same bytes.
 	work := body.GetWorkJson()
 	if len(work) != 0 {
-		limits := programWorkFormatLimits()
-		plan, err := decodeProgramDeclaredWork(work, limits)
-		if err != nil {
-			return nil, err
-		}
-		canonical, err := canonicalProgramDeclaredWork(plan, limits.ToolArgumentByteCount)
+		plan, canonical, err := decodeProgramDeclaredWork(work, settings.declaredWorkSettings())
 		if err != nil || !bytes.Equal(canonical, work) {
 			return nil, ErrProgramInvalid
 		}

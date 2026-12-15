@@ -5,7 +5,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"math"
@@ -1838,8 +1837,8 @@ func TestProgramStoreRefusesSignedUnreadableDeclarations(t *testing.T) {
 func testVerifyProgramWorkSignature(t *testing.T, world *testRecordWorld, device *testRecordDevice, stored *testRecordStored, replacement []byte) {
 	t.Helper()
 	signed := stored.entry.GetHeader()
-	public := device.key.Public().(ed25519.PublicKey)
-	if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, public); err != nil {
+	public := sidecartest.IdentityPublicKeyOf(device.key)
+	if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, public); err != nil {
 		t.Fatal(err)
 	}
 	header, err := sidecar.ParseStoredRecordHeader(signed.GetBody())
@@ -1904,7 +1903,7 @@ func testVerifyProgramWorkSignature(t *testing.T, world *testRecordWorld, device
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.VerifySigned(oldSignature, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, public); err == nil {
+	if err := bridge.VerifySigned(oldSignature, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, public); err == nil {
 		t.Fatal("the original signature verified a changed commitment")
 	}
 }

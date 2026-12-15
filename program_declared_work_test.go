@@ -21,7 +21,7 @@ func TestProgramDeclaredWorkAbsentKeepsLegacyBytesAndHash(t *testing.T) {
 	if got, err := encodeProgramDeclaredWork(nil, nil); err != nil || got != nil {
 		t.Fatalf("absent work encoded as %q: %v", got, err)
 	}
-	if got, err := decodeProgramDeclaredWork(nil, nil); err != nil || got != nil {
+	if got, raw, err := decodeProgramDeclaredWork(nil, nil); err != nil || got != nil || raw != nil {
 		t.Fatalf("absent work decoded as %+v: %v", got, err)
 	}
 	program := testProgramDefinition()
@@ -29,7 +29,7 @@ func TestProgramDeclaredWorkAbsentKeepsLegacyBytesAndHash(t *testing.T) {
 	if got, err := ProgramManifestSha256(program); err != nil || got != want {
 		t.Fatalf("legacy manifest hash %x, want %x: %v", got, want, err)
 	}
-	body, err := programBodyOf(program, nil)
+	body, err := programBodyOf(program, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,15 +64,14 @@ func TestProgramDeclaredWorkCanonicalWideCounts(t *testing.T) {
 		if err != nil || string(raw) != want {
 			t.Fatalf("declared work %s, want %s: %v", raw, want, err)
 		}
-		got, err := decodeProgramDeclaredWork(raw, nil)
-		if err != nil || !reflect.DeepEqual(got, plan) {
+		got, normalized, err := decodeProgramDeclaredWork(raw, nil)
+		if err != nil || string(normalized) != want || !reflect.DeepEqual(got, plan) {
 			t.Fatalf("decoded plan %+v, want %+v: %v", got, plan, err)
 		}
 
-		// The future manifest member sorts after kind. Check the exact proposed bytes independently.
-		canonical := strings.TrimSuffix(legacyProgramDeclaredWorkManifest, "}") + `,"work":` + string(raw) + "}"
-		if digest := fmt.Sprintf("%x", sha256.Sum256([]byte(canonical))); digest != test.digest {
-			t.Fatalf("declared manifest hash %s, want %s", digest, test.digest)
+		digest, err := programManifestSha256WithWork(testProgramDefinition(), normalized)
+		if err != nil || fmt.Sprintf("%x", digest) != test.digest {
+			t.Fatalf("declared manifest hash %x, want %s: %v", digest, test.digest, err)
 		}
 	}
 }
@@ -86,7 +85,7 @@ func TestProgramDeclaredWorkNormalizationAndOwnership(t *testing.T) {
 		],
 		"goal": "Check <files>"
 	}`)
-	plan, err := decodeProgramDeclaredWork(input, nil)
+	plan, _, err := decodeProgramDeclaredWork(input, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +95,7 @@ func TestProgramDeclaredWorkNormalizationAndOwnership(t *testing.T) {
 	if err != nil || string(normalized) != want {
 		t.Fatalf("work normalized to %s, want %s: %v", normalized, want, err)
 	}
-	again, err := decodeProgramDeclaredWork(normalized, nil)
+	again, _, err := decodeProgramDeclaredWork(normalized, nil)
 	if err != nil || !reflect.DeepEqual(again, plan) {
 		t.Fatalf("normalized plan %+v, want %+v: %v", again, plan, err)
 	}
@@ -115,7 +114,7 @@ func TestProgramDeclaredWorkNormalizationAndOwnership(t *testing.T) {
 		t.Fatalf("encoding changed the caller's state alias: %+v, %v", alias, err)
 	}
 
-	open, err := decodeProgramDeclaredWork([]byte(`{"goal":"Watch for new work","open_ended":true}`), nil)
+	open, _, err := decodeProgramDeclaredWork([]byte(`{"goal":"Watch for new work","open_ended":true}`), nil)
 	if err != nil || open == nil || !open.OpenEnded || len(open.Steps) != 0 {
 		t.Fatalf("open-ended plan %+v: %v", open, err)
 	}
@@ -162,7 +161,7 @@ func TestProgramDeclaredWorkRefusesInvalidShape(t *testing.T) {
 		"too much done":      stepWith(`,"count":{"done":"3","total":"2"}`),
 		"count hides input":  stepWith(`,"count":{"done":"synthetic-private-input","total":"2"}`),
 	} {
-		plan, err := decodeProgramDeclaredWork([]byte(raw), nil)
+		plan, _, err := decodeProgramDeclaredWork([]byte(raw), nil)
 		if plan != nil || !errors.Is(err, ErrProgramInvalid) {
 			t.Errorf("%s accepted a declaration or returned the wrong error: %+v, %v", name, plan, err)
 			continue
@@ -178,7 +177,7 @@ func TestProgramDeclaredWorkBoundsBeforeAndAfterNormalization(t *testing.T) {
 	plan := &AgentWorkPlan{Goal: "Check"}
 	settings := DefaultAgentWorkSettings()
 	settings.ToolArgumentByteCount = len(withoutSteps)
-	if got, err := decodeProgramDeclaredWork(withoutSteps, settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
+	if got, _, err := decodeProgramDeclaredWork(withoutSteps, settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("the raw value expanded beyond its budget: %+v, %v", got, err)
 	}
 	if raw, err := encodeProgramDeclaredWork(plan, settings); raw != nil || !errors.Is(err, ErrProgramInvalid) {
@@ -187,10 +186,10 @@ func TestProgramDeclaredWorkBoundsBeforeAndAfterNormalization(t *testing.T) {
 
 	const canonical = `{"goal":"Check","steps":[]}`
 	settings.ToolArgumentByteCount = len(canonical)
-	if got, err := decodeProgramDeclaredWork(withoutSteps, settings); err != nil || got == nil || len(got.Steps) != 0 {
+	if got, _, err := decodeProgramDeclaredWork(withoutSteps, settings); err != nil || got == nil || len(got.Steps) != 0 {
 		t.Fatalf("normalized work at the limit %+v: %v", got, err)
 	}
-	if got, err := decodeProgramDeclaredWork([]byte(canonical+" "), settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
+	if got, _, err := decodeProgramDeclaredWork([]byte(canonical+" "), settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("extra raw bytes reached the decoder: %+v, %v", got, err)
 	}
 
@@ -204,11 +203,11 @@ func TestProgramDeclaredWorkBoundsBeforeAndAfterNormalization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := decodeProgramDeclaredWork(limit, settings); err != nil || got == nil || len(got.Steps) != settings.StepCount {
+	if got, _, err := decodeProgramDeclaredWork(limit, settings); err != nil || got == nil || len(got.Steps) != settings.StepCount {
 		t.Fatalf("declared work at the step limit: %v", err)
 	}
 	overLimit := strings.TrimSuffix(string(limit), "]}") + `,{"id":"extra","state":"todo","title":"Review"}]}`
-	if got, err := decodeProgramDeclaredWork([]byte(overLimit), settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
+	if got, _, err := decodeProgramDeclaredWork([]byte(overLimit), settings); got != nil || !errors.Is(err, ErrProgramInvalid) {
 		t.Fatalf("the oversized step array decoded: %+v, %v", got, err)
 	}
 	plan.Steps = append(plan.Steps, AgentWorkStep{Id: "extra", Title: "Review", State: AgentWorkTodo})

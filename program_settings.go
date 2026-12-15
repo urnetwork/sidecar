@@ -65,6 +65,19 @@ type ProgramSettings struct {
 	PromptRecordTimeout time.Duration
 	// Writes of that version within the timeout when the writer's head moved under it. Zero writes none.
 	PromptWriteCount int
+
+	// The bounds of a declared starting plan, the format's own (format 1), kept apart from the live Work tool's
+	// settings so a signed declaration stays readable when those change. Characters in its goal, a step's title and
+	// a count's unit. Zero allows no declaration.
+	DeclaredWorkTitleMaxCharCount int
+	// Characters in a declared step's note. Zero allows no note.
+	DeclaredWorkNoteMaxCharCount int
+	// Characters in a declared step's id. Zero allows no step.
+	DeclaredWorkIdMaxCharCount int
+	// Steps in a declared starting plan. Zero allows only a goal with no steps.
+	DeclaredWorkStepMaxCount int
+	// Bytes of a declaration, as written and after normalization, in the body and in an archive. Zero allows none.
+	DeclaredWorkMaxByteCount int
 }
 
 // A fresh set of §29's defaults.
@@ -98,5 +111,20 @@ func DefaultProgramSettings() *ProgramSettings {
 		StatusStaleAfter:        15 * time.Minute,
 		PromptRecordTimeout:     10 * time.Second,
 		PromptWriteCount:        3,
+
+		DeclaredWorkTitleMaxCharCount: 120,
+		DeclaredWorkNoteMaxCharCount:  200,
+		DeclaredWorkIdMaxCharCount:    120,
+		DeclaredWorkStepMaxCount:      100,
+		DeclaredWorkMaxByteCount:      4 * 1024 * 1024,
+	}
+}
+
+// The Work validator's settings for a declared starting plan, from the format's bounds above.
+func (self *ProgramSettings) declaredWorkSettings() *AgentWorkSettings {
+	return &AgentWorkSettings{
+		TitleCharCount: self.DeclaredWorkTitleMaxCharCount, NoteCharCount: self.DeclaredWorkNoteMaxCharCount,
+		IdCharCount: self.DeclaredWorkIdMaxCharCount, StepCount: self.DeclaredWorkStepMaxCount,
+		ToolArgumentByteCount: self.DeclaredWorkMaxByteCount,
 	}
 }
