@@ -1,5 +1,9 @@
 //go:build !js && !ios_extension
 
+// The native backend's half of Logout's wipe (§5.6, §5.9): net/<network_id>/ goes whole, empty subdirectories
+// included, through handles pinned to the state directory and net/, so a renamed or linked parent is refused rather
+// than followed.
+
 package sidecar
 
 import (
@@ -15,6 +19,8 @@ func (self *osStoreBackend) removeLogoutNetworkDirectory(networkId Id) error {
 	return self.removeLogoutNetworkDirectoryWithSync(networkId, syncLogoutDirectory)
 }
 
+// Pins the state directory and net/ by handle, removes net/<network_id>/ through them, then syncs the pinned parent with
+// sync, refusing if either name came to point at another directory meanwhile. Tests inject sync to observe the handle.
 func (self *osStoreBackend) removeLogoutNetworkDirectoryWithSync(networkId Id, sync func(*os.File) error) error {
 	if networkId == (Id{}) {
 		return ErrSidecarStoreName

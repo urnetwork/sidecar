@@ -130,9 +130,15 @@ func (self *Sidecar) clientLive() bool {
 	return true
 }
 
-// Wipes network networkId from this instance: its open keychain closed, every file under net/<network_id>/ removed,
-// and its sidecar.json record dropped, so a later enrollment there is a first one (§5.9). Only Logout calls this, after
-// api has removed the client.
+// A backend that removes a network's whole directory, empty subdirectories included, and syncs its parent. A file
+// listing omits empty directories, so a backend without this leaves them behind.
+type sidecarLogoutDirectoryBackend interface {
+	removeLogoutNetworkDirectory(networkId Id) error
+}
+
+// Wipes network networkId from this instance: its open keychain closed, net/<network_id>/ removed (the whole directory
+// where the backend can, else every file in it), and its sidecar.json record dropped, so a later enrollment there is a
+// first one (§5.9). Only Logout calls this, after api has removed the client.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
@@ -149,7 +155,7 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	if opened != nil {
 		opened.close()
 	}
-	if backend, ok := self.backend.(interface{ removeLogoutNetworkDirectory(Id) error }); ok {
+	if backend, ok := self.backend.(sidecarLogoutDirectoryBackend); ok {
 		self.forgetWrap(keychainWrapPath(networkId))
 		if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
 			return err
