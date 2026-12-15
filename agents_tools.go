@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The recURd skill's tools (DESIGN-COMPUTE §20.10, §20.8's three questions, R-SKILL-4, R-SKILL-6, R-SKILL-9, D-SKILL-6,
+// The sidecar skill's tools (DESIGN-COMPUTE §20.10, §20.8's three questions, R-SKILL-4, R-SKILL-6, R-SKILL-9, D-SKILL-6,
 // D-SKILL-7; SKILL-M11-07): one implementation, AgentsTools, registered twice, in the Harness here through HARN's
 // seam (RegisterHarnessTool) and over MCP from mcp/tools_agents.go, each surface handing it the call's caller
 // (AgentsToolCaller) and rendering its answer.
@@ -42,7 +42,7 @@
 //   - only these tools, and the person's input path (agents_daemon.go, the sdk), write into an inbox (§20.4): the
 //     write carries AgentsInboxGuard's grant through AgentsClient.Send
 //
-// The recURd skill reaches the Harness as its HarnessSkill source (AgentsHarnessSkill, installed on every Sidecar
+// The sidecar skill reaches the Harness as its HarnessSkill source (AgentsHarnessSkill, installed on every Sidecar
 // through RegisterHarnessSources): its text for the agent's profile, which the Harness puts first in every agent's
 // system message (R-SKILL-1), and each agent's registration at its start (§20.5), which the tools read the agents
 // client through. A Harness whose skill is no AgentsHarnessSkill leaves the tools out.
@@ -171,7 +171,7 @@ var (
 	// A send continuing a thread with no to, whose last sender cannot be verified.
 	ErrAgentSendRecipient = errors.New("agents: name to: the thread's last sender cannot be verified")
 	// The tools need the network's agents client, which this host does not have.
-	ErrAgentToolsUnavailable = errors.New("agents: the recURd tools are not available on this host")
+	ErrAgentToolsUnavailable = errors.New("agents: sidecar agent tools are unavailable on this host")
 	// An invalid broadcast scope, or scope team on a network without Team authority.
 	ErrAgentBroadcastScope = errors.New("agents: broadcast takes scope mine or team on a Team network")
 )
@@ -1526,7 +1526,7 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 	return nil, fmt.Errorf("%w: no tool %s", ErrAgentToolArguments, name)
 }
 
-// The tools in the Harness, for both profiles, each with the recURd skill (§20.10, §7.5's agent_* row).
+// The tools in the Harness, for both profiles, each with the sidecar skill (§20.10, §7.5's agent_* row).
 func init() {
 	for _, spec := range AgentToolSpecs() {
 		RegisterHarnessTool(&HarnessToolSpec{
@@ -1548,7 +1548,7 @@ func init() {
 			},
 		})
 	}
-	RegisterHarnessSources("recurd", func(sidecar *Sidecar, sources *HarnessSources) error {
+	RegisterHarnessSources(SkillName, func(sidecar *Sidecar, sources *HarnessSources) error {
 		tools, err := sidecar.AgentsTools()
 		if err != nil {
 			return err
@@ -1560,15 +1560,15 @@ func init() {
 	})
 }
 
-// The card's harness for the Harness's agents: ur-harness and the app's version.
+// The native name for an agent card, with the app's version when known.
 func agentsHarnessName(version string) string {
 	if version == "" {
 		version = Version
 	}
 	if version == "" {
-		return harnessRecordHarness
+		return HarnessRunHarnessName
 	}
-	return harnessRecordHarness + " " + version
+	return HarnessRunHarnessName + " " + version
 }
 
 // One agent_* tool in a Harness. agent_send and agent_broadcast take their run's tier (HarnessRunTier): W, and O where
@@ -1589,7 +1589,7 @@ var _ HarnessTool = (*harnessAgentsTool)(nil)
 var _ HarnessRunTier = (*harnessAgentsTool)(nil)
 var _ HarnessOutwardTool = (*harnessAgentsTool)(nil)
 
-// The tool for harness, its tools the Harness's recURd skill's; left out quietly where the skill is no AgentsHarnessSkill.
+// A tool from the Harness's sidecar skill, available when the skill supplies an agents client.
 func newHarnessAgentsTool(harness *Harness, spec *AgentToolSpec) (HarnessTool, error) {
 	if harness == nil {
 		return nil, ErrHarnessToolOff
@@ -1862,7 +1862,7 @@ func (self *harnessWorkTool) Execute(ctx context.Context, callId string, args []
 	return &HarnessToolResult{Text: message, Details: fmt.Appendf(nil, `{"revision":%d}`, revision), Trust: HarnessToolTrusted}, nil
 }
 
-// What the recURd skill's Harness source is built on.
+// What the sidecar skill's Harness source is built on.
 type AgentsHarnessSkillArgs struct {
 	// The network's agents client, read at each registration.
 	Client func() (*AgentsClient, error)
@@ -1870,7 +1870,7 @@ type AgentsHarnessSkillArgs struct {
 	StatusWriter func() (*AgentStatusWriter, error)
 	// The agent_* tools the Harness's agents call.
 	Tools *AgentsTools
-	// The card's harness: ur-harness and its version.
+	// The card's harness: ur and its version.
 	Harness string
 	// The most agents whose names and models the skill keeps for a child's parent and a card's model: nil takes
 	// SkillSettings.CardListMaxCount.
@@ -1880,7 +1880,7 @@ type AgentsHarnessSkillArgs struct {
 	ManagesEnclaves func() bool
 }
 
-// The recURd skill as the Harness uses it (HarnessSkill): see the file header. Safe for concurrent use.
+// The sidecar skill as the Harness uses it (HarnessSkill): see the file header. Safe for concurrent use.
 type AgentsHarnessSkill struct {
 	client          func() (*AgentsClient, error)
 	statusWriter    func() (*AgentStatusWriter, error)
