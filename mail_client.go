@@ -21,6 +21,9 @@
 //	          prompt
 //	sends     Send (mail_send.go), CheckSend and SendResult (§14.5, §18.5; QD-1122), and the component's mail_send from
 //	          the member's or/ (mail_send_result.go)
+//	remote    on a Community device whose store holds no mail repos, the reads, aliases, status and same-network sends
+//	          are the receiver's through remote mail where this device is paired with it, and MAIL_ON_RECEIVER where
+//	          it is not (mail_remote.go)
 //
 // Nothing here logs an address, an alias or a label (I-13), and no credential leaves through Read or Status (I-7).
 // Safe for concurrent use.
@@ -123,6 +126,10 @@ type MailBinding struct {
 	// Check prices a send at this host's own cap and measure where it proves (CheckSend). Nil, as on a phone or any
 	// host that composes no sender: CheckSend checks through the member's p/ records instead (mail_send_result.go).
 	Sender MailSendChecker
+	// Remote mail on a Community device whose store holds no mail repos (mail_remote.go): where the place is read and
+	// how a call reaches the receiver. Nil takes the Sidecar's on the legs that dial evs/store, and elsewhere every
+	// place is local.
+	Remote MailRemoteBinding
 }
 
 // What checks the message a send would make, per recipient domain (§14.5's Check): SmtpSender is one.
@@ -308,6 +315,11 @@ type MailClient struct {
 	// the send watch, which raises mail_send from the member's or/, on the legs that run a component
 	// (mail_send_result.go)
 	sendWatch any
+	// remote mail's state on a paired device: its place, cache and poll (mail_remote.go), made at first use
+	remote *mailRemoteState
+	// the gate the alias kinds' remote lookups are registered on, and what removes them (mail_remote_client.go)
+	remoteLookupGate    MailConfigGate
+	remoteLookupRemoves []func()
 }
 
 // A client over args, bound to nothing yet.
@@ -568,7 +580,8 @@ func (self *MailClient) mailConfig() (*MailConfig, error) {
 		Network:   binding.Network,
 		SidecarId: self.sidecarId,
 		Authority: &MailConfigAclAuthority{Engine: binding.Engine},
-		Gate:      binding.Gate,
+		// a paired device's act runs under the effect key its own gate reserved (mail_remote_server.go)
+		Gate: mailRemoteActGateOf(binding.Gate),
 		Alarm: func(alarm *MailConfigAlarm) {
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmRecord, alarm.SidecarId, alarm.RepoId)
 		},
@@ -759,6 +772,12 @@ func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 
 // Every address record a reader honors (mail_aliases, `ur id ls`), each Known only while policy grants its creator.
 func (self *MailClient) Aliases(ctx context.Context) ([]*MailAddressLookup, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.aliases(ctx)
+	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -830,6 +849,12 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 	if args == nil {
 		return nil, fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.createAlias(ctx, args)
+	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
 		return nil, err
@@ -849,6 +874,12 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
 func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return err
+		}
+		return remote.deleteAlias(ctx, localPart, action)
+	}
 	return self.deleteAlias(ctx, localPart, nil, action)
 }
 
@@ -984,6 +1015,13 @@ func (self *MailClient) runReportsWithLock(run any) bool {
 // Mail's status for `ur mail status`, `ur status` and the apps: see the file header's status row. A part that could
 // not be read is left unknown, never guessed.
 func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the receiver's word on the network's mail, its own receiver and sender among it
+		return remote.status(ctx)
+	}
 	status := &MailClientStatus{}
 	binding := func() *MailBinding {
 		self.stateLock.Lock()

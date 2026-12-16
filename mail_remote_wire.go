@@ -1,0 +1,449 @@
+//go:build !ios_extension
+
+// Remote mail's wire (D-MAIL-22; STORAGE-814.md T60 and section 7's reading: JSON between devices, end to end
+// encrypted, with no proto, fence or §2.8 row): POST /mail/v1/remote/<call> on the receiver's evs/store, its body the
+// call's JSON, at most MailRemoteSettings.RequestMaxByteCount.
+//
+//	reply   200: a u32be length, the reply's JSON of that many bytes, at most ReplyJsonMaxByteCount, then the body
+//	        to the stream's end, at most ReplyBodyMaxByteCount: a read's message text, empty for every other call.
+//	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
+//	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
+//	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
+//	        streaming seals is not built
+//	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input
+//
+// A message's IndexEntry crosses as its proto bytes inside the JSON, so it is the entry ingest sealed, byte for byte.
+// Every other value is the call's Go result as JSON, which the sdk's C ABI carries alike.
+
+package sidecar
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The bytes of a reply's JSON length: a format value.
+const mailRemoteFrameLengthByteCount = 4
+
+// The codes a remote mail refusal names. Format values both ends share.
+const (
+	// The peer is no paired device of this island, or the island's policy does not let that device do the call.
+	mailRemoteCodeRefused = "refused"
+	// The call's JSON is out of shape.
+	mailRemoteCodeInvalid = "invalid"
+	// The receiver's mail cannot serve now: nothing bound, no mailbox or no mailcfg yet.
+	mailRemoteCodeUnavailable = "unavailable"
+	// The receiver holds no mail repos: it is no longer the receiver.
+	mailRemoteCodeNotReceiver = "not_receiver"
+	// No message of the mailbox has the id named.
+	mailRemoteCodeAbsent = "absent"
+	// The message is past what a read holds.
+	mailRemoteCodeTooLarge = "too_large"
+	// A send names a recipient outside the network: remote internet sends are not built yet.
+	mailRemoteCodeInternetSend = "internet_send"
+	// An address is taken, or absent, or this device may not change it.
+	mailRemoteCodeTaken     = "taken"
+	mailRemoteCodeNoAddress = "no_address"
+	mailRemoteCodeNoGrant   = "no_grant"
+	// The act did nothing, provably.
+	mailRemoteCodeNotDone = "not_done"
+	// Whether the act happened is not known.
+	mailRemoteCodeUncertain = "uncertain"
+	// The receiver failed for a reason it does not say.
+	mailRemoteCodeFailed = "failed"
+)
+
+// A refusal's JSON.
+type mailRemoteError struct {
+	Code string `json:"code"`
+}
+
+// One call's reply as the paired device reads it: the JSON part, and the body, which the caller closes.
+type MailRemoteReply struct {
+	Json []byte
+	Body io.ReadCloser
+}
+
+// Closes the body, if any.
+func (self *MailRemoteReply) Close() error {
+	if self == nil || self.Body == nil {
+		return nil
+	}
+	return self.Body.Close()
+}
+
+// Writes a 200 reply: payload's length, payload, then body to its end, nil for none.
+func writeMailRemoteReply(w http.ResponseWriter, payload []byte, body io.Reader) error {
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.WriteHeader(http.StatusOK)
+	header := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	if _, err := w.Write(header); err != nil {
+		return err
+	}
+	if _, err := w.Write(payload); err != nil {
+		return err
+	}
+	if body == nil {
+		return nil
+	}
+	_, err := io.Copy(w, body)
+	return err
+}
+
+// Writes a refusal under status.
+func writeMailRemoteError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(&mailRemoteError{Code: code})
+}
+
+// Reads a 200 reply's frame from body: its JSON, at most jsonMaxByteCount bytes, and the rest, which reads at most
+// bodyMaxByteCount bytes before it answers an error. The caller closes body.
+func readMailRemoteFrame(body io.Reader, jsonMaxByteCount int, bodyMaxByteCount int64) ([]byte, io.Reader, error) {
+	header := make([]byte, mailRemoteFrameLengthByteCount)
+	if _, err := io.ReadFull(body, header); err != nil {
+		return nil, nil, fmt.Errorf("%w: a reply with no frame", ErrMailRemoteRefused)
+	}
+	length := binary.BigEndian.Uint32(header)
+	if uint64(jsonMaxByteCount) < uint64(length) {
+		return nil, nil, fmt.Errorf("%w: a reply past its bound", ErrMailRemoteRefused)
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(body, payload); err != nil {
+		return nil, nil, fmt.Errorf("%w: a cut reply", ErrMailRemoteRefused)
+	}
+	return payload, &mailRemoteBoundedReader{reader: body, remaining: bodyMaxByteCount}, nil
+}
+
+// A body read past its bound answers an error rather than a short read, so nothing cut passes for whole.
+type mailRemoteBoundedReader struct {
+	reader    io.Reader
+	remaining int64
+}
+
+// See io.Reader.
+func (self *mailRemoteBoundedReader) Read(p []byte) (int, error) {
+	if self.remaining < 0 {
+		return 0, fmt.Errorf("%w: a reply's body past its bound", ErrMailRemoteRefused)
+	}
+	if int64(len(p)) > self.remaining+1 {
+		p = p[:self.remaining+1]
+	}
+	n, err := self.reader.Read(p)
+	self.remaining -= int64(n)
+	if self.remaining < 0 {
+		return 0, fmt.Errorf("%w: a reply's body past its bound", ErrMailRemoteRefused)
+	}
+	return n, err
+}
+
+// The sentinel a refusal's code stands for on the paired device, so the callers' own error mapping (MCP's among
+// them) reads a remote refusal as it reads the local one.
+func mailRemoteCodeError(code string) error {
+	switch code {
+	case mailRemoteCodeInvalid:
+		return fmt.Errorf("%w: %w", ErrMailClientInvalid, ErrMailRemoteRefused)
+	case mailRemoteCodeUnavailable:
+		return fmt.Errorf("%w: %w", ErrMailUnbound, ErrMailRemoteRefused)
+	case mailRemoteCodeNotReceiver:
+		return fmt.Errorf("%w: %w", ErrMailOnReceiver, ErrMailRemoteRefused)
+	case mailRemoteCodeAbsent:
+		return fmt.Errorf("%w: %w", ErrMailViewEntryAbsent, ErrMailRemoteRefused)
+	case mailRemoteCodeTooLarge:
+		return fmt.Errorf("%w: %w", ErrMailStoreTooLarge, ErrMailRemoteRefused)
+	case mailRemoteCodeInternetSend:
+		return ErrMailRemoteSendInternet
+	case mailRemoteCodeTaken:
+		return fmt.Errorf("%w: %w", ErrMailConfigAddressTaken, ErrMailRemoteRefused)
+	case mailRemoteCodeNoAddress:
+		return fmt.Errorf("%w: %w", ErrMailConfigAddressAbsent, ErrMailRemoteRefused)
+	case mailRemoteCodeNoGrant:
+		return fmt.Errorf("%w: %w", ErrMailConfigNoGrant, ErrMailRemoteRefused)
+	case mailRemoteCodeNotDone:
+		return fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, ErrMailRemoteRefused)
+	case mailRemoteCodeUncertain:
+		return fmt.Errorf("%w: %w", ErrMailConfigUncertain, ErrMailRemoteRefused)
+	}
+	return ErrMailRemoteRefused
+}
+
+// The code the receiver answers err with: the call's own refusal where it is one a paired device reads, else failed.
+func mailRemoteErrorCode(err error) (int, string) {
+	switch {
+	case errors.Is(err, ErrMailClientInvalid), errors.Is(err, ErrMailViewArgsInvalid), errors.Is(err, ErrMailRecipientInvalid),
+		errors.Is(err, ErrMailSendInvalid), errors.Is(err, ErrMailConfigInvalid), errors.Is(err, ErrMailLocalPartInvalid),
+		errors.Is(err, ErrMailLocalPartReserved):
+		return http.StatusBadRequest, mailRemoteCodeInvalid
+	case errors.Is(err, ErrMailViewEntryAbsent), errors.Is(err, ErrEvsPathAbsent):
+		return http.StatusNotFound, mailRemoteCodeAbsent
+	case errors.Is(err, ErrMailStoreTooLarge):
+		return http.StatusRequestEntityTooLarge, mailRemoteCodeTooLarge
+	case errors.Is(err, ErrMailRemoteSendInternet):
+		return http.StatusForbidden, mailRemoteCodeInternetSend
+	case errors.Is(err, ErrMailConfigAddressTaken):
+		return http.StatusConflict, mailRemoteCodeTaken
+	case errors.Is(err, ErrMailConfigAddressAbsent):
+		return http.StatusNotFound, mailRemoteCodeNoAddress
+	case errors.Is(err, ErrMailConfigNoGrant), errors.Is(err, ErrMailConfigNotOwner), errors.Is(err, ErrMailSendFromRefused):
+		return http.StatusForbidden, mailRemoteCodeNoGrant
+	case errors.Is(err, ErrSidecarEffectNotDone):
+		return http.StatusConflict, mailRemoteCodeNotDone
+	case errors.Is(err, ErrMailConfigUncertain), errors.Is(err, ErrMailSendUncertain):
+		return http.StatusServiceUnavailable, mailRemoteCodeUncertain
+	case errors.Is(err, ErrMailUnbound), errors.Is(err, ErrMailNoMailbox), errors.Is(err, ErrMailNoConfig),
+		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailReposNoState):
+		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
+	}
+	return http.StatusInternalServerError, mailRemoteCodeFailed
+}
+
+// A list's place as the wire carries it.
+type mailRemoteCursor struct {
+	Time uint64 `json:"time"`
+	Id   Id     `json:"id"`
+}
+
+// The wire's cursor of cursor, nil for nil.
+func mailRemoteCursorOf(cursor *MailListCursor) *mailRemoteCursor {
+	if cursor == nil {
+		return nil
+	}
+	return &mailRemoteCursor{Time: cursor.Time, Id: cursor.Id}
+}
+
+// The cursor the wire's names, nil for nil.
+func (self *mailRemoteCursor) cursor() *MailListCursor {
+	if self == nil {
+		return nil
+	}
+	return &MailListCursor{Time: self.Time, Id: self.Id}
+}
+
+// list's and list_address's request.
+type mailRemoteListRequest struct {
+	// list_address's, lowercased by the receiver; "" for list.
+	Address string            `json:"address,omitempty"`
+	Folder  MailFolder        `json:"folder"`
+	Label   string            `json:"label,omitempty"`
+	After   *mailRemoteCursor `json:"after,omitempty"`
+	Limit   int               `json:"limit,omitempty"`
+}
+
+// The request args names.
+func mailRemoteListRequestOf(address string, args *MailListArgs) *mailRemoteListRequest {
+	request := &mailRemoteListRequest{Address: address}
+	if args != nil {
+		request.Folder = args.Folder
+		request.Label = args.Label
+		request.After = mailRemoteCursorOf(args.After)
+		request.Limit = args.Limit
+	}
+	return request
+}
+
+// The list args the request names.
+func (self *mailRemoteListRequest) args() *MailListArgs {
+	return &MailListArgs{Folder: self.Folder, Label: self.Label, After: self.After.cursor(), Limit: self.Limit}
+}
+
+// One message of a page on the wire: its IndexEntry as proto bytes.
+type mailRemoteViewEntry struct {
+	RepoId Id         `json:"repo_id"`
+	Entry  []byte     `json:"entry"`
+	Flags  *MailFlags `json:"flags,omitempty"`
+	Spam   bool       `json:"spam,omitempty"`
+}
+
+// A page on the wire.
+type mailRemoteListPage struct {
+	Entries    []*mailRemoteViewEntry `json:"entries"`
+	Next       *mailRemoteCursor      `json:"next,omitempty"`
+	Unreadable int                    `json:"unreadable,omitempty"`
+}
+
+// The wire's page of page.
+func mailRemoteListPageOf(page *MailListPage) (*mailRemoteListPage, error) {
+	wire := &mailRemoteListPage{Entries: []*mailRemoteViewEntry{}, Next: mailRemoteCursorOf(page.Next), Unreadable: page.Unreadable}
+	for _, entry := range page.Entries {
+		entryBytes, err := proto.Marshal(entry.Entry)
+		if err != nil {
+			return nil, err
+		}
+		wire.Entries = append(wire.Entries, &mailRemoteViewEntry{RepoId: entry.RepoId, Entry: entryBytes, Flags: entry.Flags, Spam: entry.Spam})
+	}
+	return wire, nil
+}
+
+// The page the wire's names; ErrMailRemoteRefused for an entry that does not parse.
+func (self *mailRemoteListPage) page() (*MailListPage, error) {
+	page := &MailListPage{Next: self.Next.cursor(), Unreadable: self.Unreadable}
+	for _, wireEntry := range self.Entries {
+		if wireEntry == nil {
+			return nil, fmt.Errorf("%w: an empty entry", ErrMailRemoteRefused)
+		}
+		entry := &protocol.IndexEntry{}
+		if err := proto.Unmarshal(wireEntry.Entry, entry); err != nil {
+			return nil, fmt.Errorf("%w: an entry that does not parse", ErrMailRemoteRefused)
+		}
+		page.Entries = append(page.Entries, &MailViewEntry{RepoId: wireEntry.RepoId, Entry: entry, Flags: wireEntry.Flags, Spam: wireEntry.Spam})
+	}
+	return page, nil
+}
+
+// read's and read_message's request.
+type mailRemoteMessageRequest struct {
+	Month MailYearMonth `json:"month"`
+	Id    Id            `json:"id"`
+}
+
+// read's reply beside its body, the text: MailReadResult less Text.
+type mailRemoteReadResult struct {
+	RepoId          Id                    `json:"repo_id"`
+	Entry           []byte                `json:"entry"`
+	Flags           *MailFlags            `json:"flags,omitempty"`
+	Spam            bool                  `json:"spam,omitempty"`
+	Headers         []*MailReadHeader     `json:"headers"`
+	Attachments     []*MailReadAttachment `json:"attachments"`
+	AttachmentCount int                   `json:"attachment_count"`
+	Trust           MailTrust             `json:"trust"`
+	Label           string                `json:"label"`
+	LabelStatement  string                `json:"label_statement"`
+}
+
+// The wire's result of read, its text left for the body.
+func mailRemoteReadResultOf(read *MailReadResult) (*mailRemoteReadResult, error) {
+	entryBytes, err := proto.Marshal(read.Entry)
+	if err != nil {
+		return nil, err
+	}
+	return &mailRemoteReadResult{
+		RepoId:          read.RepoId,
+		Entry:           entryBytes,
+		Flags:           read.Flags,
+		Spam:            read.Spam,
+		Headers:         read.Headers,
+		Attachments:     read.Attachments,
+		AttachmentCount: read.AttachmentCount,
+		Trust:           read.Trust,
+		Label:           read.Label,
+		LabelStatement:  read.LabelStatement,
+	}, nil
+}
+
+// The result the wire's names, with text.
+func (self *mailRemoteReadResult) result(text string) (*MailReadResult, error) {
+	entry := &protocol.IndexEntry{}
+	if err := proto.Unmarshal(self.Entry, entry); err != nil {
+		return nil, fmt.Errorf("%w: an entry that does not parse", ErrMailRemoteRefused)
+	}
+	return &MailReadResult{
+		RepoId:          self.RepoId,
+		Entry:           entry,
+		Flags:           self.Flags,
+		Spam:            self.Spam,
+		Text:            text,
+		Headers:         self.Headers,
+		Attachments:     self.Attachments,
+		AttachmentCount: self.AttachmentCount,
+		Trust:           self.Trust,
+		Label:           self.Label,
+		LabelStatement:  self.LabelStatement,
+	}, nil
+}
+
+// alias_create's request: the alias, and the effect key the paired device's gate reserved for its use (§15.8).
+type mailRemoteAliasCreateRequest struct {
+	LocalPart string `json:"local_part"`
+	Group     string `json:"group,omitempty"`
+	EffectKey []byte `json:"effect_key"`
+}
+
+// alias_delete's request.
+type mailRemoteAliasDeleteRequest struct {
+	LocalPart string `json:"local_part"`
+	EffectKey []byte `json:"effect_key"`
+}
+
+// alias_create's and alias_delete's reply: the receiver's mailcfg's effect reference for the use, which its lookup
+// answers alike, and a creation's address.
+type mailRemoteAliasResult struct {
+	Lookup    *MailAddressLookup `json:"lookup,omitempty"`
+	EffectRef []byte             `json:"effect_ref"`
+}
+
+// send's request: a same-network send's fields (MailSendArgs less what the paired device's gate decided).
+type mailRemoteSendRequest struct {
+	From      string   `json:"from"`
+	To        []string `json:"to,omitempty"`
+	Cc        []string `json:"cc,omitempty"`
+	Bcc       []string `json:"bcc,omitempty"`
+	Subject   string   `json:"subject"`
+	Text      string   `json:"text"`
+	InReplyTo string   `json:"in_reply_to,omitempty"`
+}
+
+// send's reply.
+type mailRemoteSendResult struct {
+	SendId     Id                   `json:"send_id"`
+	Recipients []*MailSendRecipient `json:"recipients"`
+	SentCopy   bool                 `json:"sent_copy"`
+}
+
+// changes' reply: a revision that rises at each message the receiver's ingest writes and at each act it takes from
+// a paired device, which a poll compares with the last it saw.
+type mailRemoteChangesResult struct {
+	Revision uint64 `json:"revision"`
+}
+
+// lookup's request: an act's kind and canonical bytes as the paired device's gate holds them, and the use's effect
+// key, which the receiver's mailcfg finds a record created under (MailConfig.Lookup).
+type mailRemoteLookupRequest struct {
+	Kind      SidecarActionKind `json:"kind"`
+	Canonical []byte            `json:"canonical"`
+	EffectKey []byte            `json:"effect_key"`
+}
+
+// lookup's reply: the outcome's state and reference, nil state meaning nothing is known under the key.
+type mailRemoteLookupResult struct {
+	Found     bool                 `json:"found"`
+	State     ApprovalOutcomeState `json:"state,omitempty"`
+	EffectRef []byte               `json:"effect_ref,omitempty"`
+}
+
+// value as JSON, its own Marshal's error wrapped.
+func mailRemoteJson(value any) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("mail remote: %w", err)
+	}
+	return data, nil
+}
+
+// A request's data into value, ErrMailRemoteRefused for JSON out of shape or naming a field the call does not take:
+// the receiver reads a call strictly.
+func mailRemoteUnjsonRequest(data []byte, value any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		return fmt.Errorf("%w: JSON out of shape", ErrMailRemoteRefused)
+	}
+	return nil
+}
+
+// A reply's data into value, ErrMailRemoteRefused for JSON out of shape. A field this device does not know is passed
+// over, so a receiver on a newer build still answers an older paired device.
+func mailRemoteUnjsonReply(data []byte, value any) error {
+	if err := json.Unmarshal(data, value); err != nil {
+		return fmt.Errorf("%w: JSON out of shape", ErrMailRemoteRefused)
+	}
+	return nil
+}

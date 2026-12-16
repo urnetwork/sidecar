@@ -20,7 +20,8 @@
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
 // The island it holds carries the pairing route, POST /evs/v1/store/pair, mounted with StorageRoutePairing and answered
-// by the Sidecar (storage_pair_route.go). The island registers evs/store marked island (syncPairingListen) while
+// by the Sidecar (storage_pair_route.go), and remote mail, /mail/v1/remote/, mounted with StorageRoutePairedMail and
+// answered by the Sidecar's mail client (mail_remote_server.go). The island registers evs/store marked island (syncPairingListen) while
 // its person's pairing is open, a peer is paired or a hand-off is pending.
 //
 // A downgrade's grace reaches it through the source "grace" (storage_grace_status.go; §20.7; FS-136's device notices),
@@ -319,6 +320,11 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	// the pairing route, answered by the Sidecar's pairing engine, never the keyless service (storage_pair_route.go)
 	if err := self.sidecar.mountIslandPairing(service, network); err != nil {
+		service.Close()
+		return err
+	}
+	// remote mail for paired devices, answered by the Sidecar's mail client (mail_remote_server.go)
+	if err := self.sidecar.mountMailRemote(service, network); err != nil {
 		service.Close()
 		return err
 	}
