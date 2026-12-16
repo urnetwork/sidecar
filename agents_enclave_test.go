@@ -55,7 +55,7 @@ func newTestAgentsEnclaveEnv(t *testing.T) *testAgentsEnclaveEnv {
 		first: testConfigId("agents build1 incarnation 1")}
 	world.addIncarnation(env.first, env.enclave)
 	var err error
-	if env.builder, err = world.client(env.first).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur-harness 1.0"}); err != nil {
+	if env.builder, err = world.client(env.first).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
 	return env

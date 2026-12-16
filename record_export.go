@@ -80,15 +80,6 @@ const (
 	recordExportJobVersion   = 1
 )
 
-// The Pi format's exporter (session_export_pi.go) on the legs that read sessions; nil elsewhere, where a pi export is
-// refused.
-var recordExportPi func(ctx context.Context, export *RecordExport, args *RecordExportArgs) (*RecordExported, error)
-
-// A session entry's or blob's body with its email addresses and phone numbers hashed under redactor's
-// record.redact.pii, and how many (session_export_pii.go; DESIGN-COMPUTE §24.9, D-CTXH-11); nil on a leg that reads no
-// session body, where an export of one is refused.
-var recordExportSessionPii func(redactor *Redactor, kind RecordKind, body []byte) ([]byte, int, error)
-
 var (
 	// The request names a format, a range or a kind an export does not take.
 	ErrRecordExportArgs = errors.New("record export request invalid")
@@ -142,10 +133,52 @@ func (self *RecordExportArgs) piiRedactor() (*Redactor, error) {
 
 // An export as made, its record landed.
 type RecordExported struct {
-	// One line an entry, in the log's read order, none ending in a newline.
+	// One line an entry, in the log's read order, none ending in a newline. Nil where a line carries a body past
+	// SidecarRecordSettings.ReadBodyByteCount, which WriteLines writes streaming it and WholeLines makes whole.
 	Lines [][]byte
 	// The record is read receipts alone: this device files no disclosure entry in the log.
 	ReceiptsOnly bool
+	// the lines as written, a body past ReadBodyByteCount streaming into its own; nil where Lines holds every line
+	// whole, as a pi export's
+	outs []*recordExportOut
+}
+
+// Writes every line to w, each followed by a newline, a body past ReadBodyByteCount streaming from its blob as
+// base64, never whole (owner decision 815's follow-up 17). The entries' blobs must still be open: write before the
+// log erases them.
+func (self *RecordExported) WriteLines(w io.Writer) error {
+	if self.outs == nil {
+		outs := make([]*recordExportOut, 0, len(self.Lines))
+		for _, line := range self.Lines {
+			outs = append(outs, &recordExportOut{whole: line})
+		}
+		return recordExportWriteLines(w, outs)
+	}
+	return recordExportWriteLines(w, self.outs)
+}
+
+// Every line whole, for a caller whose answer holds them whole anyway, as the daemon's record.export reply does:
+// Lines, or where a line streams its body, each line written out whole from its blob, so no line is left out. A
+// body past ReadBodyByteCount is then whole here, as the answer holds it: a caller that writes to a file streams
+// through WriteLines instead, as a follow job does. The entries' blobs must still be open; a read that fails, as
+// itself.
+func (self *RecordExported) WholeLines() ([][]byte, error) {
+	if self.Lines != nil || self.outs == nil {
+		return self.Lines, nil
+	}
+	lines := make([][]byte, 0, len(self.outs))
+	for _, out := range self.outs {
+		if out.body == nil {
+			lines = append(lines, out.whole)
+			continue
+		}
+		line := bytes.NewBuffer(make([]byte, 0, len(out.before)+base64.StdEncoding.EncodedLen(int(out.body.Size()))+len(out.after)))
+		if err := out.writeTo(line); err != nil {
+			return nil, err
+		}
+		lines = append(lines, line.Bytes())
+	}
+	return lines, nil
 }
 
 // What an export runs by: RECORD.md section 9's limits that are no SidecarRecordSettings field, which section 18 holds to
@@ -370,13 +403,22 @@ func recordExportLine(entry *RecordReadEntry, bodies bool, agentLabel string) (m
 		"header":         base64.StdEncoding.EncodeToString(entry.SignedBytes),
 		"state":          string(entry.State),
 	}
-	if entry.Body == nil || entry.State == RecordEntryErased {
+	if entry.BodySource() == nil || entry.State == RecordEntryErased {
 		return line, nil
 	}
-	fields := recordExportBodyFields(kind, entry.Body)
+	var fields map[string]any
+	if entry.Body != nil {
+		// a body in its blob past ReadBodyByteCount, a blob's content, gives no fields: they would hold it whole
+		fields = recordExportBodyFields(kind, entry.Body)
+	}
 	if bodies {
 		line["salt"] = base64.StdEncoding.EncodeToString(entry.Salt)
-		line["body"] = base64.StdEncoding.EncodeToString(entry.CommittedBody())
+		if entry.CommittedBlob != nil {
+			// streamed into the line where it is written (recordExportOut)
+			line["body"] = recordExportBodyHole
+		} else {
+			line["body"] = base64.StdEncoding.EncodeToString(entry.CommittedBody())
+		}
 		if recordEntryVersion < entry.Version {
 			// body is then what the entry's version seals, an AgentSignedBody for 2 and 3, and fields its kind's
 			// message
@@ -427,10 +469,7 @@ func recordExportSessionLine(line map[string]any, fields map[string]any, entry *
 	if entry.Body == nil || entry.State == RecordEntryErased {
 		return fields, nil
 	}
-	if recordExportSessionPii == nil {
-		return nil, fmt.Errorf("%w: this leg cannot hash a session body's addresses, so it exports none", ErrRecordExportArgs)
-	}
-	hashed, count, err := recordExportSessionPii(redactor, entry.Kind(), entry.Body)
+	hashed, count, err := sessionExportPii(redactor, entry)
 	if err != nil {
 		return nil, err
 	}
@@ -449,11 +488,17 @@ func recordExportSessionLine(line map[string]any, fields map[string]any, entry *
 }
 
 // The lines of entries in format, each as the format writes one entry.
-func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, entries []*RecordReadEntry, labels map[string]string) ([][]byte, error) {
-	lines := [][]byte{}
+func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, entries []*RecordReadEntry, labels map[string]string) ([]*recordExportOut, error) {
+	lines := []*recordExportOut{}
 	var redactor *Redactor
 	for _, entry := range entries {
 		label := labels[string(entry.Header.Header.GetRunId())]
+		large := entry.CommittedBlob != nil && entry.State != RecordEntryErased
+		if large && RecordKindPiiExempt(entry.Kind()) && (args.Bodies || args.Format != RecordExportFormatJsonl) {
+			// kinds 54 and 55 are hashed whole before they leave (D-CTXH-11), which a body past ReadBodyByteCount
+			// is not here: refused, rather than leave as written
+			return nil, fmt.Errorf("%w: entry %s's session body of %d bytes is past what its hashing reads", ErrRecordExportArgs, entry.EntryId, entry.CommittedBlob.Size())
+		}
 		line, fields := recordExportLine(entry, args.Bodies, label)
 		if RecordKindPiiExempt(entry.Kind()) && (args.Bodies || args.Format != RecordExportFormatJsonl) {
 			// kinds 54 and 55 keep addresses as written in the vault alone: every export hashes them
@@ -478,9 +523,64 @@ func (self *RecordExport) lines(auth RecordAuthView, args *RecordExportArgs, ent
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, encoded)
+		out := &recordExportOut{whole: encoded}
+		if hole := []byte(`"` + recordExportBodyHole + `"`); large && bytes.Count(encoded, hole) == 1 {
+			at := bytes.Index(encoded, hole)
+			out = &recordExportOut{before: encoded[:at+1], body: entry.CommittedBlob, after: encoded[at+len(hole)-1:]}
+		}
+		lines = append(lines, out)
 	}
 	return lines, nil
+}
+
+// What a line with a body past ReadBodyByteCount holds in its "body" until it is written: no base64 or hex value
+// holds a hyphen, so it stands once in the canonical line.
+const recordExportBodyHole = "urnetwork-export-body-streamed-here"
+
+// One line as written: whole, or around a body that streams into it as base64 as the line is written, so a body
+// past ReadBodyByteCount is never whole here (owner decision 815's follow-up 17). The JSON is the same bytes either
+// way: the canonical encoder writes base64 as is.
+type recordExportOut struct {
+	whole  []byte
+	before []byte
+	body   BlobSource
+	after  []byte
+}
+
+// Writes the line to w, no newline after it.
+func (self *recordExportOut) writeTo(w io.Writer) error {
+	if self.body == nil {
+		_, err := w.Write(self.whole)
+		return err
+	}
+	if _, err := w.Write(self.before); err != nil {
+		return err
+	}
+	encoder := base64.NewEncoder(base64.StdEncoding, w)
+	reader := NewBlobReader(self.body)
+	defer reader.Close()
+	chunk := make([]byte, blobChunkByteCount)
+	if _, err := io.CopyBuffer(encoder, struct{ io.Reader }{Reader: reader}, chunk); err != nil {
+		return err
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	_, err := w.Write(self.after)
+	return err
+}
+
+// Writes lines to w, each followed by a newline.
+func recordExportWriteLines(w io.Writer, lines []*recordExportOut) error {
+	for _, line := range lines {
+		if err := line.writeTo(w); err != nil {
+			return err
+		}
+		if _, err := w.Write([]byte{'\n'}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Files section 9's record of an export of entries and waits for it to land: a disclosure entry, or a receipt-only
@@ -510,10 +610,7 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 		return nil, err
 	}
 	if args.Format == RecordExportFormatPi {
-		if recordExportPi == nil {
-			return nil, fmt.Errorf("%w: this leg writes no pi export", ErrRecordExportArgs)
-		}
-		return recordExportPi(ctx, self, args)
+		return sessionExportPi(ctx, self, args)
 	}
 	record := self.record
 	auth := record.writer.auth()
@@ -546,7 +643,16 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 	if err != nil {
 		return nil, err
 	}
-	return &RecordExported{Lines: lines, ReceiptsOnly: receiptsOnly}, nil
+	exported := &RecordExported{ReceiptsOnly: receiptsOnly, outs: lines}
+	for _, line := range lines {
+		if line.body != nil {
+			// a line a body streams into is written by WriteLines alone
+			exported.Lines = nil
+			break
+		}
+		exported.Lines = append(exported.Lines, line.whole)
+	}
+	return exported, nil
 }
 
 // One follow job. Its fields are the export's stateLock's.
@@ -809,7 +915,7 @@ func (self *RecordExport) step(ctx context.Context, job *recordExportJob) (bool,
 		if err != nil {
 			return false, err
 		}
-		_, err = writer.Write(append(bytes.Join(lines, []byte("\n")), '\n'))
+		err = recordExportWriteLines(writer, lines)
 		if closeErr := writer.Close(); err == nil {
 			err = closeErr
 		}

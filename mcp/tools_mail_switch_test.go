@@ -92,7 +92,7 @@ func TestMcpMailSwitchHoldsForEveryHarness(t *testing.T) {
 	env := newTestMailToolEnv(t)
 	entry, read := env.message(testMailAddress("ana"), "Dinner", "Dinner on Friday.", true)
 	env.mail.setPage("", entry)
-	for _, kind := range []string{sidecartest.FakeHarnessCursor, sidecartest.FakeHarnessCodex} {
+	for _, kind := range []string{sidecartest.FakeHarnessGrok, sidecartest.FakeHarnessCodex} {
 		harness := env.harness(kind)
 		if err := harness.SessionStart(kind+" session", "startup"); err != nil {
 			t.Fatal(err)

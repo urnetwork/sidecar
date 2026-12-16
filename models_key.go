@@ -12,6 +12,7 @@
 //	              every MCP session's mail_list, mail_read, calendar_list and ur://mail while it is false (QD-1658,
 //	              S-REACH-4; mcp/tools_mail_switch.go)
 //	harness       codex's tier model; claude-code's tiers opus, sonnet and haiku: each a canonical name (§8.8)
+//	egress        default and per-provider choices for remote calls (§30.8)
 //	agents        <label>.default: an agent's default model, its label an agent label (SidecarAgentLabelSettings)
 //
 // Only the person writes it, by their own act (`ur models set` on /dev/tty, `Models().SetSettings` in an app's UI;
@@ -49,6 +50,7 @@ const (
 	harnessModelsFieldMcpMail    = "mcp_mail"
 	harnessModelsFieldHarness    = "harness"
 	harnessModelsFieldAgents     = "agents"
+	harnessModelsFieldEgress     = "egress"
 )
 
 // The harnesses and their tiers, as §16.4 and §8.8 name them.
@@ -105,6 +107,8 @@ type HarnessModelsKey struct {
 	Harness map[string]map[string]string
 	// Each agent's entry, by its label; nil for none.
 	Agents map[string]*HarnessModelsAgent
+	// Default and per-provider remote model egress choices. Nil leaves each path's default.
+	Egress map[string]ModelEgress
 }
 
 // sign_in_mail as it acts: withhold unless allow.
@@ -123,6 +127,7 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.Egress = maps.Clone(self.Egress)
 	if self.McpMail != nil {
 		on := *self.McpMail
 		clone.McpMail = &on
@@ -218,6 +223,10 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 			}
 		case harnessModelsFieldAgents:
 			if key.Agents, err = limits.agents(value(member), &warnings); err != nil {
+				return nil, nil, err
+			}
+		case harnessModelsFieldEgress:
+			if key.Egress, err = readModelEgress(value(member), settings); err != nil {
 				return nil, nil, err
 			}
 		default:
@@ -423,6 +432,14 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 			}
 		}
 	}
+	if err := checkModelEgressCount(len(key.Egress), settings); err != nil {
+		return err
+	}
+	for provider, choice := range key.Egress {
+		if err := checkModelEgressEntry(provider, choice, settings); err != nil {
+			return err
+		}
+	}
 	if settings.AgentMaxCount < len(key.Agents) {
 		return fmt.Errorf("%w: agents holds more than %d", ErrModelsKeyInvalid, settings.AgentMaxCount)
 	}
@@ -471,6 +488,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	}
 	if key.McpMail != nil {
 		add(harnessModelsFieldMcpMail, harnessModelsJson(*key.McpMail))
+	}
+	if len(key.Egress) != 0 {
+		add(harnessModelsFieldEgress, harnessModelsJson(key.Egress))
 	}
 	if key.Harness != nil {
 		add(harnessModelsFieldHarness, harnessModelsJson(key.Harness))
@@ -526,6 +546,22 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldMcpMail)
 		} else {
 			set(harnessModelsJson(*now.McpMail), harnessModelsFieldMcpMail)
+		}
+	}
+	if !maps.Equal(was.Egress, now.Egress) {
+		if len(now.Egress) == 0 {
+			set(nil, harnessModelsFieldEgress)
+		} else {
+			for _, provider := range slices.Sorted(maps.Keys(was.Egress)) {
+				if _, kept := now.Egress[provider]; !kept {
+					set(nil, harnessModelsFieldEgress, provider)
+				}
+			}
+			for _, provider := range slices.Sorted(maps.Keys(now.Egress)) {
+				if was.Egress[provider] != now.Egress[provider] {
+					set(harnessModelsJson(now.Egress[provider]), harnessModelsFieldEgress, provider)
+				}
+			}
 		}
 	}
 	harnesses := slices.Sorted(maps.Keys(harnessModelsTiers))

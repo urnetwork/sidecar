@@ -14,7 +14,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -225,7 +224,7 @@ func TestEvsStatementsOfNonWritersAndBrokenChainsRefused(t *testing.T) {
 	}
 	world.config.stateLock.Lock()
 	world.config.writers = []Id{world.signer.sidecarId}
-	world.config.identityKeys[world.signer.sidecarId] = ed25519.NewKeyFromSeed(evsTestBytes("someone else", 32)).Public().(ed25519.PublicKey)
+	world.config.identityKeys[world.signer.sidecarId] = evsTestSigningKey(evsTestBytes("someone else", bridge.SigningSeedByteCount)).PublicKey()
 	world.config.stateLock.Unlock()
 	if _, _, err := evsTestRead(t, reader, world, "a.txt"); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Fatalf("a signature by another key: %v", err)

@@ -136,6 +136,165 @@ func TestProgramStoreVersionsNewestHolds(t *testing.T) {
 	}
 }
 
+// Reads landed definitions across two devices and orders subsequent snapshots within the same store.
+func TestProgramStoreDefinitionSnapshotOrdersVerifiedVersions(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	firstRecord, secondRecord := first.open(), second.open()
+	firstStore, secondStore := testOpenProgramStore(t, firstRecord), testOpenProgramStore(t, secondRecord)
+	empty, err := firstStore.DefinitionSnapshot(t.Context())
+	if err != nil || empty == nil || len(empty.Versions) != 0 {
+		t.Fatalf("authorized empty catalog: %+v, %v", empty, err)
+	}
+
+	firstProgram, secondProgram := testVaultProgram(), testVaultProgram()
+	firstRef := testPutVaultProgram(t, firstStore, firstProgram, nil, sidecar.RecordSourceObserved)
+	secondRef := testPutVaultProgram(t, secondStore, secondProgram, nil, sidecar.RecordSourceObserved)
+	if err := firstRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := secondRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := firstStore.DefinitionSnapshot(t.Context())
+	if err != nil || initial == nil || len(initial.Versions) != 2 {
+		t.Fatalf("catalog from both writers: %+v, %v", initial, err)
+	}
+	if initial.Versions[0].Program.Id.Cmp(initial.Versions[1].Program.Id) >= 0 ||
+		!slices.ContainsFunc(initial.Versions, func(version *sidecar.ProgramVersion) bool {
+			return version.EntryId == firstRef.EntryId && version.WriterSidecarId == first.sidecarId
+		}) || !slices.ContainsFunc(initial.Versions, func(version *sidecar.ProgramVersion) bool {
+		return version.EntryId == secondRef.EntryId && version.WriterSidecarId == second.sidecarId
+	}) {
+		t.Fatal("the catalog must order both verified definitions by program id")
+	}
+	if order, comparable := empty.Cursor.Compare(initial.Cursor); !comparable || order >= 0 {
+		t.Fatal("landing definitions did not advance the local catalog revision")
+	}
+
+	world.clock.Advance(time.Second)
+	rename := *firstProgram
+	rename.Name = "Renamed on the second device"
+	renamedRef := testPutVaultProgram(t, secondStore, &rename, &firstRef.EntryId, sidecar.RecordSourceApprover)
+	if err := secondRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := firstStore.DefinitionSnapshot(t.Context())
+	if err != nil || renamed == nil || len(renamed.Versions) != 2 ||
+		!slices.ContainsFunc(renamed.Versions, func(version *sidecar.ProgramVersion) bool {
+			return version.EntryId == renamedRef.EntryId && version.Program.Id == firstProgram.Id && version.Program.Name == rename.Name
+		}) {
+		t.Fatalf("catalog after rename: %+v, %v", renamed, err)
+	}
+	if order, comparable := initial.Cursor.Compare(renamed.Cursor); !comparable || order >= 0 {
+		t.Fatal("a verified rename did not advance the local catalog revision")
+	}
+	unchanged, err := firstStore.DefinitionSnapshot(t.Context())
+	if err != nil || unchanged == nil {
+		t.Fatalf("unchanged catalog: %+v, %v", unchanged, err)
+	}
+	if order, comparable := renamed.Cursor.Compare(unchanged.Cursor); !comparable || order != 0 {
+		t.Fatal("a read of the same verified history changed its revision")
+	}
+	otherStore, err := secondStore.DefinitionSnapshot(t.Context())
+	if err != nil || otherStore == nil {
+		t.Fatalf("catalog on the second reader: %+v, %v", otherStore, err)
+	}
+	if _, comparable := renamed.Cursor.Compare(otherStore.Cursor); comparable {
+		t.Fatal("a local catalog cursor compared across readers")
+	}
+}
+
+// A late predecessor must match the already retained signed successor even when the reader has every sequence.
+func TestProgramStoreDefinitionSnapshotRequiresEveryWriterLink(t *testing.T) {
+	for _, joins := range []bool{true, false} {
+		world := newTestRecordWorld(t)
+		record, other := world.device(true).open(), world.device(true)
+		store := testOpenProgramStore(t, record)
+		program := testVaultProgram()
+		ref := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		chain := other.handChain()
+		first := chain.seal("The successor's signed predecessor.")
+		second := chain.seal("The early arriving successor.")
+		other.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{second}, nil)
+		if snapshot, err := store.DefinitionSnapshot(t.Context()); snapshot != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+			t.Fatalf("catalog while a writer sequence is missing: %+v, %v", snapshot, err)
+		}
+		if !joins {
+			first = other.handChain().seal("A different signed predecessor.")
+		}
+		other.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{first}, nil)
+		snapshot, err := store.DefinitionSnapshot(t.Context())
+		for _, id := range []sidecar.Id{first.EntryId, second.EntryId} {
+			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryLive {
+				t.Fatalf("the reader must hold both signed entries before the linkage verdict: %s", id)
+			}
+		}
+		if _, complete := record.Reader().Streams(world.vaultId); !complete {
+			t.Fatal("the writer refs must be fully read before comparing their linkage")
+		}
+		if joins {
+			if err != nil || snapshot == nil || len(snapshot.Versions) != 1 || snapshot.Versions[0].EntryId != ref.EntryId {
+				t.Fatalf("catalog with a valid late predecessor: %+v, %v", snapshot, err)
+			}
+		} else if snapshot != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+			t.Fatalf("catalog with incompatible signed writer links: %+v, %v", snapshot, err)
+		}
+	}
+}
+
+// A signed definition in an unfamiliar body format makes the complete catalog unavailable.
+func TestProgramStoreDefinitionSnapshotRefusesUnknownBodyVersion(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	firstRecord, secondRecord := first.open(), second.open()
+	store, writer := testOpenProgramStore(t, firstRecord), testOpenProgramStore(t, secondRecord)
+	program := testVaultProgram()
+	known := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	if err := firstRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); err != nil || snapshot == nil ||
+		len(snapshot.Versions) != 1 || snapshot.Versions[0].EntryId != known.EntryId {
+		t.Fatalf("catalog with the supported definition: %+v, %v", snapshot, err)
+	}
+
+	rename := *program
+	rename.Name = "Renamed by a future writer"
+	future := testPutVaultProgram(t, writer, &rename, &known.EntryId, sidecar.RecordSourceApprover)
+	entries, err := sidecar.NewRecordChainStore(second.store, second.sidecarId).Pending(world.vaultId)
+	if err != nil || len(entries) != 1 || entries[0].EntryId != future.EntryId {
+		t.Fatalf("signed pending definition: %v", err)
+	}
+	defer entries[0].Clear()
+	// Simulate a future envelope version with the same signed header, commitment and encrypted body.
+	const futureBodyVersion = 4
+	entries[0].Version = futureBodyVersion
+	second.pushHand([]uint64{1}, entries, nil)
+
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); snapshot != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Errorf("catalog with an unsupported definition: %+v, %v", snapshot, err)
+	}
+	entry, ok := firstRecord.Reader().Entry(world.vaultId, future.EntryId)
+	if !ok || entry.State != sidecar.RecordEntryLive || entry.Version != futureBodyVersion ||
+		entry.Kind() != sidecar.RecordKindProgram || !entry.BodyGeneric || entry.BodyInvalid ||
+		entry.Body != nil || len(entry.Sealed) == 0 {
+		t.Fatal("the reader must verify and open the future entry as a generic body")
+	}
+	if _, complete := firstRecord.Reader().Streams(world.vaultId); !complete {
+		t.Fatal("the writer ref listing must be complete")
+	}
+	if version, err := store.Get(t.Context(), program.Id); err != nil || version == nil || version.EntryId != known.EntryId {
+		t.Errorf("lookup lost the earlier proved version: %+v, %v", version, err)
+	}
+	if versions, err := store.List(t.Context()); err != nil || len(versions) != 1 || versions[0].EntryId != known.EntryId {
+		t.Errorf("list lost the earlier proved version: %+v, %v", versions, err)
+	}
+}
+
 func TestProgramStoreSourceApproverForPersonsActs(t *testing.T) {
 	world := newTestRecordWorld(t)
 	record := world.device(true).open()
@@ -404,11 +563,18 @@ func TestProgramStoreRefusesARootWhileHistoryAwaitsAnAuthPin(t *testing.T) {
 		t.Fatal("the fixture read a push past its authorized position")
 	}
 	store := testOpenProgramStore(t, readerRecord)
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); snapshot != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Errorf("catalog while a push awaits its authorization pin: %+v, %v", snapshot, err)
+	}
 	put := &sidecar.ProgramPutArgs{Program: program, Source: sidecar.RecordSourceObserved}
 	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
 		t.Errorf("root while its predecessor push is unjudged: %+v, %v", ref, err)
 	}
 	readerRecord.Bind(nil, world.auth.Tip)
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); err != nil || snapshot == nil ||
+		len(snapshot.Versions) != 1 || snapshot.Versions[0].EntryId != first.EntryId {
+		t.Errorf("catalog after authorization catches up: %+v, %v", snapshot, err)
+	}
 	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("root after authorization catches up: %+v, %v", ref, err)
 	}
@@ -444,6 +610,9 @@ func TestProgramStoreRejectsAJournalCopyOfAVerifiedFork(t *testing.T) {
 	}
 	if entry, ok := record.Reader().Entry(world.vaultId, first.EntryId); !ok || entry.State != sidecar.RecordEntryForked {
 		t.Fatal("the signed entry did not read as a fork")
+	}
+	if snapshot, err := store.DefinitionSnapshot(t.Context()); snapshot != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Errorf("catalog with a verified writer fork: %+v, %v", snapshot, err)
 	}
 }
 
@@ -724,6 +893,10 @@ func TestProgramStoreKeepsOnlyProvableVersionsAfterErasure(t *testing.T) {
 	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != last.EntryId {
 		t.Fatalf("the later root displaced the proved version before erasure: %+v, %v", version, err)
 	}
+	beforeErasure, err := store.DefinitionSnapshot(t.Context())
+	if err != nil || beforeErasure == nil || len(beforeErasure.Versions) != 2 {
+		t.Fatalf("catalog before erasure: %+v, %v", beforeErasure, err)
+	}
 	erase := func(id sidecar.Id) {
 		t.Helper()
 		if _, err := record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
@@ -733,6 +906,16 @@ func TestProgramStoreKeepsOnlyProvableVersionsAfterErasure(t *testing.T) {
 		}
 	}
 	erase(middle.EntryId)
+	afterEditErasure, err := store.DefinitionSnapshot(t.Context())
+	if err != nil || afterEditErasure == nil || len(afterEditErasure.Versions) != 2 ||
+		!slices.ContainsFunc(afterEditErasure.Versions, func(version *sidecar.ProgramVersion) bool {
+			return version.EntryId == first.EntryId
+		}) {
+		t.Fatalf("catalog after erased edit: %+v, %v", afterEditErasure, err)
+	}
+	if order, comparable := beforeErasure.Cursor.Compare(afterEditErasure.Cursor); !comparable || order >= 0 {
+		t.Fatal("erasing an edit did not advance the local catalog revision")
+	}
 	reopened := world.device(true).open()
 	view := testOpenProgramStore(t, reopened)
 	if version, err := view.Get(t.Context(), program.Id); err != nil || version.EntryId != first.EntryId || !version.Program.Trusted {
@@ -744,6 +927,14 @@ func TestProgramStoreKeepsOnlyProvableVersionsAfterErasure(t *testing.T) {
 		t.Errorf("edit used an unresolved predecessor: %+v, %v", ref, err)
 	}
 	erase(first.EntryId)
+	afterRootErasure, err := store.DefinitionSnapshot(t.Context())
+	if err != nil || afterRootErasure == nil || len(afterRootErasure.Versions) != 1 ||
+		afterRootErasure.Versions[0].EntryId != unrelatedRef.EntryId {
+		t.Fatalf("catalog after erased root: %+v, %v", afterRootErasure, err)
+	}
+	if order, comparable := afterEditErasure.Cursor.Compare(afterRootErasure.Cursor); !comparable || order >= 0 {
+		t.Fatal("erasing an unresolved definition did not advance the local catalog revision")
+	}
 	reopened = world.device(true).open()
 	view = testOpenProgramStore(t, reopened)
 	testProgramUnavailable(t, view, program)
@@ -1288,6 +1479,133 @@ func TestProgramStoreSkipsUnreadableVersion(t *testing.T) {
 	saved, err := store.Get(t.Context(), program.Id)
 	if err != nil || saved.EntryId != ref.EntryId {
 		t.Errorf("unreadable version replaced the previous one: %+v, %v", saved, err)
+	}
+}
+
+// Keeps the sampled consent answer stable while the caller's current authority changes.
+type testProgramReadConsent struct {
+	sidecar.RecordAuthView
+	onConsented func()
+}
+
+// Advances the fixture after the vault check has sampled consent from the old view.
+func (self *testProgramReadConsent) Consented(repoId, sidecarId sidecar.Id) bool {
+	consented := self.RecordAuthView.Consented(repoId, sidecarId)
+	if consented {
+		self.onConsented()
+	}
+	return consented
+}
+
+// Admission samples consent first, followed by the post-sync sample and the final sample.
+const (
+	testProgramPostSyncConsentCheck = 2
+	testProgramFinalConsentCheck    = 3
+)
+
+// A new authority tip can withdraw vault consent after the post-sync check sampled the prior tip.
+func TestProgramStoreReadRefusesRevokedConsent(t *testing.T) {
+	testProgramReadRetirement(t, testProgramPostSyncConsentCheck, sidecar.ErrProgramVaultUnavailable,
+		func(world *testRecordWorld, _ context.CancelFunc) {
+			world.fixture.Repos[world.vaultId].Consented = nil
+			world.publish()
+		})
+}
+
+// A new readable vault must not release a version selected from the member's previous vault.
+func TestProgramStoreReadRefusesVaultChange(t *testing.T) {
+	testProgramReadRetirement(t, testProgramPostSyncConsentCheck, sidecar.ErrProgramVaultUnavailable,
+		func(world *testRecordWorld, _ context.CancelFunc) {
+			newVaultId := sidecar.NewId()
+			world.fixture.Repos[newVaultId] = world.fixture.Repos[world.vaultId]
+			world.fixture.Vaults[world.memberId] = newVaultId
+			world.publish()
+		})
+}
+
+// Cancellation during the final authority lookup must discard the assembled result.
+func TestProgramStoreReadRefusesCancellation(t *testing.T) {
+	testProgramReadRetirement(t, testProgramFinalConsentCheck, context.Canceled, func(_ *testRecordWorld, cancel context.CancelFunc) {
+		cancel()
+	})
+}
+
+// Exercises populated and empty results from both entry points before and after interrupting the read.
+func testProgramReadRetirement(t *testing.T, retireOnConsentCheck int, wantErr error, retire func(*testRecordWorld, context.CancelFunc)) {
+	t.Helper()
+	list := func(ctx context.Context, store *sidecar.ProgramStore, _ sidecar.Id) ([]*sidecar.ProgramVersion, error) {
+		return store.List(ctx)
+	}
+	get := func(ctx context.Context, store *sidecar.ProgramStore, programId sidecar.Id) ([]*sidecar.ProgramVersion, error) {
+		version, err := store.Get(ctx, programId)
+		if version == nil {
+			return nil, err
+		}
+		return []*sidecar.ProgramVersion{version}, err
+	}
+	snapshot := func(ctx context.Context, store *sidecar.ProgramStore, _ sidecar.Id) ([]*sidecar.ProgramVersion, error) {
+		view, err := store.DefinitionSnapshot(ctx)
+		if view == nil {
+			return nil, err
+		}
+		return view.Versions, err
+	}
+	reads := []struct {
+		name          string
+		hasDefinition bool
+		emptyErr      error
+		call          func(context.Context, *sidecar.ProgramStore, sidecar.Id) ([]*sidecar.ProgramVersion, error)
+	}{
+		{name: "populated list", hasDefinition: true, call: list},
+		{name: "existing definition", hasDefinition: true, call: get},
+		{name: "empty list", call: list},
+		{name: "missing definition", emptyErr: sidecar.ErrProgramNotFound, call: get},
+		{name: "populated snapshot", hasDefinition: true, call: snapshot},
+		{name: "empty snapshot", call: snapshot},
+	}
+	for _, read := range reads {
+		world := newTestRecordWorld(t)
+		record := world.device(true).open()
+		store := testOpenProgramStore(t, record)
+		program := testVaultProgram()
+		var entryId sidecar.Id
+		if read.hasDefinition {
+			ref := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+			entryId = ref.EntryId
+			if err := record.Flush(t.Context()); err != nil {
+				t.Fatalf("%s flush: %v", read.name, err)
+			}
+		}
+		versions, err := read.call(t.Context(), store, program.Id)
+		if read.hasDefinition {
+			if err != nil || len(versions) != 1 || versions[0] == nil || versions[0].EntryId != entryId {
+				t.Fatalf("%s verified version: %+v, %v", read.name, versions, err)
+			}
+		} else if len(versions) != 0 || !errors.Is(err, read.emptyErr) {
+			t.Fatalf("%s authorized empty result: %+v, %v", read.name, versions, err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		consentChecks := 0
+		record.Bind(nil, func() sidecar.RecordAuthView {
+			return &testProgramReadConsent{
+				RecordAuthView: world.auth.Tip(),
+				onConsented: func() {
+					consentChecks++
+					if consentChecks == retireOnConsentCheck {
+						retire(world, cancel)
+					}
+				},
+			}
+		})
+		versions, err = read.call(ctx, store, program.Id)
+		cancel()
+		if consentChecks < retireOnConsentCheck {
+			t.Errorf("%s reached %d consent checks, want at least %d", read.name, consentChecks, retireOnConsentCheck)
+		}
+		if versions != nil || !errors.Is(err, wantErr) {
+			t.Errorf("%s released versions or returned the wrong refusal: %+v, %v", read.name, versions, err)
+		}
 	}
 }
 

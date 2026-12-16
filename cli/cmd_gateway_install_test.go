@@ -18,9 +18,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// GW-M12-07's commands (DESIGN-COMPUTE §8.8): ur install-harness codex --gateway against a control daemon whose model,
+// GW-M12-07's commands (DESIGN-COMPUTE §8.8): ur install codex --gateway against a control daemon whose model,
 // disclosure and gateway methods a test fakes, into a temporary home with a fake unit runner, so nothing reaches the
-// person's own files, launchd or systemd; ur uninstall-harness; and ur gateway config per harness. Every model, id and
+// person's own files, launchd or systemd; ur uninstall --gateway; and ur gateway config per harness. Every model, id and
 // path is synthetic.
 
 // The synthetic ur every test install names.
@@ -216,7 +216,7 @@ func (self *testUrGatewayWorld) file(relative string) string {
 // names the chosen model on the gateway's port.
 func TestUnmappedTierAskedOnTty(t *testing.T) {
 	world := newTestUrGatewayWorld(t, "2", sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
-	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
+	if code := world.run("install", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
 	}
 	text := world.ttyText()
@@ -259,7 +259,7 @@ func TestUnmappedTierAskedOnTty(t *testing.T) {
 func TestDisclosuresAskedForWrittenModels(t *testing.T) {
 	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
-	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
+	if code := world.run("install", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
 	}
 	world.daemon.stateLock.Lock()
@@ -280,7 +280,7 @@ func TestTaggedSidecarNamesNetworkDisclosures(t *testing.T) {
 	for _, view := range world.daemon.disclosures.Disclosures {
 		view.Scope = sidecar.ComputeDisclosureScopeNetwork
 	}
-	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
+	if code := world.run("install", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
 	}
 	if text := world.ttyText(); strings.Contains(text, sidecar.HarnessDisclosureAcknowledgment) {
@@ -300,10 +300,10 @@ func TestTaggedSidecarNamesNetworkDisclosures(t *testing.T) {
 // Cursor's gateway is refused, naming its cloud, before anything is made or written; and --default needs --gateway.
 func TestCursorGatewayRefusedByUr(t *testing.T) {
 	world := newTestUrGatewayWorld(t)
-	if code := world.run("install-harness", "cursor", "--gateway"); code == urExitOk || !strings.Contains(world.stderr.String(), "cloud") {
-		t.Errorf("cursor: exit %d, %s", code, world.stderr.String())
+	if code := world.run("install", "grok", "--gateway"); code == urExitOk || !strings.Contains(world.stderr.String(), "cloud") {
+		t.Errorf("grok: exit %d, %s", code, world.stderr.String())
 	}
-	if code := world.run("install-harness", "codex", "--default"); code == urExitOk || !strings.Contains(world.stderr.String(), "--gateway") {
+	if code := world.run("install", "codex", "--default"); code == urExitOk || !strings.Contains(world.stderr.String(), "--gateway") {
 		t.Errorf("--default alone: exit %d, %s", code, world.stderr.String())
 	}
 	if world.daemon.made != 0 || world.file(".codex/config.toml") != "" {
@@ -315,7 +315,7 @@ func TestCursorGatewayRefusedByUr(t *testing.T) {
 func TestDeclinedGatewayInstallRevokesItsGrant(t *testing.T) {
 	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "n")
 	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
-	if code := world.run("install-harness", "codex", "--gateway"); code != urExitOk {
+	if code := world.run("install", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, world.stderr.String())
 	}
 	world.daemon.stateLock.Lock()
@@ -328,7 +328,7 @@ func TestDeclinedGatewayInstallRevokesItsGrant(t *testing.T) {
 	}
 }
 
-// --default, then ur uninstall-harness codex: Codex's own config takes the gateway as its provider, then gets its own
+// --default, then ur uninstall codex --gateway: Codex's own config takes the gateway as its provider, then gets its own
 // values back, the gateway's files go, and its grant is revoked.
 func TestUninstallHarnessRestoresAndRevokes(t *testing.T) {
 	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y", "y")
@@ -340,13 +340,13 @@ func TestUninstallHarnessRestoresAndRevokes(t *testing.T) {
 	if err := os.WriteFile(config, []byte("# the person's own\nmodel = \"gpt-example\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := world.run("install-harness", "codex", "--gateway", "--default"); code != urExitOk {
+	if code := world.run("install", "codex", "--gateway", "--default"); code != urExitOk {
 		t.Fatalf("install: exit %d: %s", code, world.stderr.String())
 	}
 	if defaulted := world.file(".codex/config.toml"); !strings.Contains(defaulted, `model_provider = "ur"`) || strings.Contains(defaulted, "gpt-example") {
 		t.Fatalf("the default:\n%s", defaulted)
 	}
-	if code := world.run("uninstall-harness", "codex"); code != urExitOk {
+	if code := world.run("uninstall", "codex", "--gateway"); code != urExitOk {
 		t.Fatalf("uninstall: exit %d: %s", code, world.stderr.String())
 	}
 	restored := world.file(".codex/config.toml")
@@ -370,7 +370,7 @@ func TestUninstallHarnessRestoresAndRevokes(t *testing.T) {
 }
 
 // ur gateway config prints each Chat Completions harness's settings in the ur gateway run form, its model checked
-// against the catalog, a harness whose settings name a fixed URL with the runner's port; Codex is ur install-harness's,
+// against the catalog, a harness whose settings name a fixed URL with the runner's port; Codex is ur install's,
 // Cursor refused, and a model the catalog lacks or a harness no one knows refused.
 func TestGatewayConfigPerHarness(t *testing.T) {
 	world := newTestUrGatewayWorld(t)
@@ -389,11 +389,11 @@ func TestGatewayConfigPerHarness(t *testing.T) {
 		}
 	}
 	world.stdout.Reset()
-	if code := world.run("gateway", "config", "codex"); code != urExitOk || !strings.Contains(world.stdout.String(), "ur install-harness codex --gateway") {
+	if code := world.run("gateway", "config", "codex"); code != urExitOk || !strings.Contains(world.stdout.String(), "ur install codex --gateway") {
 		t.Errorf("codex: exit %d: %s", code, world.stdout.String())
 	}
-	if code := world.run("gateway", "config", "cursor"); code == urExitOk {
-		t.Error("cursor's config printed")
+	if code := world.run("gateway", "config", "grok"); code == urExitOk {
+		t.Error("grok's config printed")
 	}
 	if code := world.run("gateway", "config", "aider", "--model=nobody-nothing-high"); code == urExitOk {
 		t.Error("a model the catalog lacks printed")
@@ -409,7 +409,7 @@ func (self *testUrGatewayWorld) installCodex() {
 	self.daemon.stateLock.Lock()
 	self.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
 	self.daemon.stateLock.Unlock()
-	if code := self.run("install-harness", "codex", "--gateway"); code != urExitOk {
+	if code := self.run("install", "codex", "--gateway"); code != urExitOk {
 		self.t.Fatalf("install: exit %d: %s", code, self.stderr.String())
 	}
 }
@@ -600,7 +600,7 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 	}
 	checkHolds("the check once the network is hosted")
 
-	// ur install-harness runs again while a pass reads the key, mapping the tier anew: the pass's read predates it, so
+	// ur install runs again while a pass reads the key, mapping the tier anew: the pass's read predates it, so
 	// it writes nothing, and the next pass reads the key the install wrote
 	clock.Advance(settings.HarnessRefreshInterval)
 	source.during = func() {
@@ -620,7 +620,7 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 	checkHolds("the check after the install")
 }
 
-// Installs Codex's gateway settings again in world through mcp, as ur install-harness would with its tier on model.
+// Installs Codex's gateway settings again in world through mcp, as ur install would with its tier on model.
 func testUrGatewayReinstall(t *testing.T, world *testUrGatewayWorld, model string) {
 	t.Helper()
 	settings := &sidecar.InferModelsSettings{Harness: map[string]map[string]string{"codex": {"model": model}}}

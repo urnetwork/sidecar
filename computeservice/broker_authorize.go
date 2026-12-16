@@ -13,7 +13,8 @@
 //     policy's direct line pins for the model, which the adapter makes from the policy alone (model_refused, reason
 //     policy): the broker signs for nothing else;
 //  5. the network's assurance_floor and providers from the caller's verified projection, which a model labeled none
-//     must meet (model_refused naming the rule, floor or provider);
+//     must meet (model_refused naming the rule, floor or provider); on Community, which has no projection, §16.5's
+//     defaults, floor none and every provider, the network's compute block binding on its devices alone (D-CACL-9);
 //  6. K_P's signer and hotkey (capacity, reason signer), and the provider's lookups: one that failed within
 //     DirectLookupFailingHold gets no new call (capacity, reason lookup);
 //  7. the nonce: within DirectNonceMaxSkew of the broker's clock (invalid, reason nonce), then unused under K_P in the
@@ -26,7 +27,8 @@
 //     reason mismatch), then BAL's direct hold (ComputeDirectLedger): the declared model's worst case against the balance, a budget reservation
 //     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
 //     committed (§9.7), refusals answered insufficient_quota (balance, budget, held) or capacity; until BAL-M12-21's
-//     script lands the ledger refuses the path and every authorization answers capacity, reason ledger;
+//     script lands the ledger refuses the path and every authorization answers capacity, reason ledger. On Community
+//     the hold counts to the network's owner, untagged, under §16.5's default budgets alone (D-CACL-9);
 //  11. the call's record in {cmpd_<k_p>} before anything is signed: its hash by nonce for DirectHashTtl, its operation
 //     key, network, sidecar, request id, name and catalog version by nonce in the in-flight index compute_direct_settle
 //     reads, and the request's newest nonce, for DirectCallTtl, so a broker stopped after signing leaves every
@@ -102,7 +104,7 @@ type ComputeDirectHoldRequest struct {
 	RequestId sidecar.Id
 	SidecarId sidecar.Id
 	AgentId   *sidecar.Id
-	// The member it counts to: an untagged sidecar's; nil for a tagged one.
+	// The member it counts to: an untagged sidecar's, on Community the network's owner (D-CACL-9); nil for a tagged one.
 	MemberId *sidecar.Id
 	Tagged   bool
 	// The network's policy names budgets of its own, which only CACL's resolver reads (C§16.4).
@@ -258,8 +260,12 @@ func (self *computeDirectAuthorize) providers() computeDirectProviders {
 }
 
 // The caller's compute block rows as its verified projection holds them (nil before the network's compute_policy feature
-// or without a block: §16.5's defaults), and false where the caller carries no projection to read.
+// or without a block: §16.5's defaults), and false where the caller carries no projection to read. A Community caller
+// has none to read and takes the defaults, whatever a test's rows say (D-CACL-9).
 func (self *computeDirectAuthorize) rows(caller *ComputeCaller) (*protocol.AclComputeRows, bool) {
+	if caller != nil && caller.Community {
+		return nil, true
+	}
 	if test := self.engine.deps.testDirect; test != nil && test.rows != nil {
 		return test.rows(caller)
 	}

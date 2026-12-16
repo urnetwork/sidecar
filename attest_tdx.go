@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // DESIGN-COMPUTE §5.3's TDX checks (R-ATTEST-1, R-ATTEST-2, R-ATTEST-4, R-PROV-2, D-ATTEST-1, D-ATTEST-10, IC-1;
 // ATTEST-M14-01): a TD quote, version 4 or 5, verified on this device on the vendored go-tdx-guest
@@ -29,7 +29,8 @@
 //	measurement    MRTD and RTMR0-2 equal to one of the provider's tdx profiles
 //	xfam           XFAM as that profile says, where it says
 //	replay         RTMR3 equal to the profile's where it gives one, every register it replays equal to its replay
-//	               (attest_rtmr.go), RTMR3's with the scheme's tail events after the profile's
+//	               (attest_rtmr.go), RTMR3's with the scheme's tail events after the profile's; a profile that
+//	               neither gives nor replays RTMR3 refused
 //	profile_*      the profile neither expired nor revoked
 //	binding        the scheme's check of REPORTDATA, MRCONFIGID, MROWNER and MROWNERCONFIG (§5.5), ATTEST-M14-05's
 //
@@ -46,8 +47,7 @@
 // Nothing here dials out: the library's getter is attestTdxLibraryGetter, which answers only the URLs the library asks
 // for the items the collateral client verified, from their bytes, and refuses every other.
 //
-// This file does not build on js: go-tdx-guest's verify logs through github.com/google/logger, which builds no js
-// target, so the js legs take attest_tee_js.go's refusal instead. The arguments and claims are attest_tee.go's.
+// The arguments and claims are defined in attest_tee.go.
 
 package sidecar
 
@@ -276,6 +276,10 @@ func attestVerifyTdx(ctx context.Context, args *attestTdxArgs) (*AttestTdxClaims
 		}
 		if 0 < len(args.Rtmr3TailEvents) && !replaysRtmr3 {
 			return refuse(AttestTeeCheckReplay, "the scheme binds events into RTMR3, which profile %s does not replay", profile.Id)
+		}
+		if profile.Rtmr3 == "" && !replaysRtmr3 {
+			// the policy's parser refuses such a profile; one that reaches here past it would leave RTMR3 unchecked
+			return refuse(AttestTeeCheckReplay, "profile %s neither gives RTMR3 nor replays it", profile.Id)
 		}
 		return attestTeeProfileCurrent(ComputePolicyCpuTdx, policy, profile, now)
 	}

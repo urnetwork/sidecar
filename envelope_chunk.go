@@ -44,7 +44,12 @@ func chunkByteCount(totalByteCount int64, index int64) int64 {
 // A peer's own lower limit is its Hello's, and the caller's to check. The envelopes borrow body, so it
 // must not change until they are sent. Safe for concurrent use.
 func chunkBody(header *protocol.Envelope, body []byte) ([]*protocol.Envelope, error) {
-	if MaxReassemblyBodyByteCount < len(body) {
+	return chunkBodyWithin(header, body, MaxReassemblyBodyByteCount)
+}
+
+// A HeadCheckProof has its own body limit because its entry budget excludes protobuf framing.
+func chunkBodyWithin(header *protocol.Envelope, body []byte, maxBodyByteCount int64) ([]*protocol.Envelope, error) {
+	if maxBodyByteCount < int64(len(body)) {
 		return nil, errEnvelopeTooLarge
 	}
 	envelopeFor := func(flags uint32, chunk *protocol.Chunk, chunkBytes []byte) *protocol.Envelope {

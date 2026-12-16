@@ -75,7 +75,7 @@ const (
 
 // POST /tls/cert-order's body. The token names the caller, never this body (§13.15).
 type TlsCertOrderArgs struct {
-	// A PKCS #10 request in DER, by the device's own P-256 key, for its TlsIdentifierSet.
+	// A PKCS #10 request in DER, by the device's own P-384 key, for its TlsIdentifierSet.
 	Csr []byte `json:"csr"`
 	// SignTlsKeyAttestation's answer for that key and set.
 	Attestation []byte `json:"attestation"`

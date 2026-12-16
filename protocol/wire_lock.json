@@ -232,7 +232,8 @@
         {"number":3,"name":"key_id","kind":"bytes"},
         {"number":4,"name":"signature","kind":"bytes"},
         {"number":5,"name":"webauthn","kind":"message urnetwork.sidecar.WebAuthnEvidence"},
-        {"number":6,"name":"type","kind":"uint32"}
+        {"number":6,"name":"type","kind":"uint32"},
+        {"number":7,"name":"public_key","kind":"bytes"}
       ]
     },
     {
