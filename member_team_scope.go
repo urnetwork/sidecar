@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The verified local member scope an app's Team read publishes under (the sdk's SidecarTeam.MembersForMemberWithApi;
 // AN-86 of the Android needs): CaptureMemberTeamScope pins this device's committed enrollment (its network row, the
