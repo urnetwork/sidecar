@@ -40,7 +40,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 2 | [ur.io/cli: "Zero waits"](#2-uriocli-zero-waits-ui-44) | UI-44 | 2026-12-06 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 1, whose scheduler it names | folded |
 | 3 | [Deadlines, the critical first pass, and every host's resources](#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | CO-69, CO-70, CO-71 | 2026-12-06 | DESIGN-COMPUTE.md: a new §35, 104 edits across §1, §2, §6, §7, §15, §16, §18 to §20, §24, §29, §31, §33, §34 and the registers, and 10 to Appendix K; DESIGN-UI.md: 16 edits; INTEGRATION.md section 10: DUE-1 to DUE-30. It folds in after entry 1, and changes six earlier owner positions, each approved by the owner (CO-71) | folded |
 | 4 | [No work left behind: open questions and unmerged work](#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | CO-72, UI-45, CO-73 | 2026-12-07 | DESIGN-COMPUTE.md: a new §36, 69 edits across the front matter, §2, §7, §13, §15, §16, §18, §19, §24, §29, §31, §33 to §35 and the registers, and 6 to Appendix K; DESIGN-UI.md: 15 edits; INTEGRATION.md section 10: THR-1 to THR-17, with SITE-7's change for entries 2 and 5; its notes in research_notes/No work left behind/. It folds in after entries 1 and 3, and changes one earlier owner position, approved by the owner (CO-73) | folded |
-| 5 | [ur.io/cli: "No work left behind"](#5-uriocli-no-work-left-behind-ui-46) | UI-46 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 4, whose tracking it names | decided |
+| 5 | [ur.io/cli: "No work left behind"](#5-uriocli-no-work-left-behind-ui-46) | UI-46 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 4, whose tracking it names | folded |
 | 6 | [Redaction and human-only input](#6-redaction-and-human-only-input-co-74-co-76) | CO-74, CO-76, CO-75 | 2026-12-07 | DESIGN-COMPUTE.md: a new §37, 64 edits across the front matter, §2, §7, §15, §18 to §21, §24, §31, §32, §36 and the registers, and 3 to Appendix K; DESIGN.md: 3 edits to §16.7 and §16.8; RECORD.md: 3 edits to its file hashes; DESIGN-UI.md: 6 edits; INTEGRATION.md section 10: SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10, with SITE-7's change for entry 7. It folds in after entry 4, changes no earlier owner position, and records the owner's decision of Q-CTXH-10 (CO-75) | decided |
 | 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | decided |
 | 8 | [Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`](#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | CO-77, CO-81, CO-79 | 2026-12-07 | DESIGN-COMPUTE.md: a new §38, 32 edits across the front matter, §2, §7, §8, §15, §18 to §20 and the registers, and 3 to Appendix K; DESIGN.md: 10 edits to §4.10, §5.8, §16.7 and §16.16; DESIGN-UI.md: 3 edits, and the site mockup's install box; INTEGRATION.md section 10: INST-1 to INST-27, with SITE-7's change for the install box's `ur setup`; its notes in research_notes/Getting started with ur install/. It folds in after entry 6, changes no earlier owner position, and records the owner's answers (CO-79) | decided |
@@ -82,56 +82,7 @@ Folded on 2026-12-15 (QD-1838) in commit 22b6defa5: DESIGN-COMPUTE.md §36 with 
 
 ## 5. ur.io/cli: "No work left behind" (UI-46)
 
-### The owner's words
-
-> "Add "no work left behind" to the ur.io /cli "get more from your ai" points". The owner gave the name only; asked for its line, the owner chose "Stay in view until you decide (Recommended)", whose line reads "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (2026-12-07, CO-73).
-
-Decided 2026-12-07. It lands in the second pass, with entry 4 (CO-72, UI-45), whose tracking it names.
-
-### Summary
-
-The CLI page's "Get more from your AI" gains an eighth point: "No work left behind: open questions and unmerged work stay in view until you finish or drop them". It names entry 4's open threads (DESIGN-COMPUTE §36): every question a run leaves open and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each. Like "Zero waits", it states what the design does, not a measured figure, so SITE-7's rule that figures wait for the bench doesn't hold it back, and it names no other product. It goes live with entry 4, so the page never claims tracking the build doesn't have.
-
-### Changes to the current text
-
-1. **DESIGN-UI.md, owner statements.** After entry 4's UI-45 statement (its DESIGN-UI.md item 1), the line that starts `> UI-45 (2026-12-07):`, add a blank line and:
-
-```text
-> UI-46 (2026-12-07): "Add "no work left behind" to the ur.io /cli "get more from your ai" points"; asked for its line, the owner chose "Stay in view until you decide (Recommended)": "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (DESIGN-SECOND-PASS.md, entry 5; CO-73)
-```
-
-2. **DESIGN-UI.md, the CLI page.**
-   - Replace `Under it, the owner's seven points (Q-UI-109, UI-38, UI-42, UI-44):` (entry 2's text) with `Under it, the owner's eight points (Q-UI-109, UI-38, UI-42, UI-44, UI-46):`.
-   - Replace `and a wait holds only the work that depends on it. Under the points,` (entry 2's text) with:
-
-```text
-and a wait holds only the work that depends on it; and "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46), the open threads of COMPUTE §36 (CO-72): every question a run leaves open and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each. Under the points,
-```
-
-3. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
-   - In its header, replace `the headline and the owner's seven points` (entry 2's text) with `the headline and the owner's eight points`.
-   - The points' grid is entry 2's `<div class="fgrid four">`, so the eight cards sit four and four, and it needs no change.
-   - After entry 2's card whose heading is `<h3>Zero waits</h3>`, add:
-
-```html
-        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-branch"/></svg></span><div class="lab" style="color:var(--s-blue)">Follow-through</div><h3>No work left behind</h3><p>Open questions and unmerged work stay in view until you finish or drop them.</p></div>
-```
-
-4. **FOCUS-SITE-HANDOFF.md.** Replace `2. **Seven points:**` (entry 2's text) with `2. **Eight points:**`. After entry 2's bullet `   - "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44; DESIGN-COMPUTE §34's scheduler, so it goes live with the second pass)`, add:
-
-```text
-   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads, so it goes live with the second pass)
-```
-
-5. **INTEGRATION.md section 10, SITE-7.** Section 10 is generated, so entry 4's `patch16_thr.py` makes these changes in e2e-plan, and the render shows them (entry 4's Tests, "SITE-7, changed at the fold").
-   - In step 1, the page shows "the eight points", "No work left behind" named among them beside "Instant results", "Full audit trail" and "Zero waits".
-   - In its sources line, UI-46 after UI-44.
-   - In section 10.5's map, a row: UI-46, "The CLI page says "No work left behind"", pointing to SITE-7. check.py's universe then runs to UI-46, UI-43 staying outside it, as it is today.
-   - Entry 2's item 5 has no patch of its own, so `patch16_thr.py` makes it too where SITE-7 still reads "the six points"; where entry 2's change was made by hand, the patch adds this item alone.
-
-### Tests
-
-There is no new test. SITE-7 covers the point once item 5 is folded in.
+Folded on 2026-12-15 (QD-1838) in commit b2401bd0d: UI-46 among DESIGN-UI.md's owner statements and the CLI page's eighth point, "No work left behind", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`) and FOCUS-SITE-HANDOFF.md; [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-46's row in INTEGRATION.md section 10.5's map, were changed at entry 4's fold (22b6defa5); no new test.
 
 ## 6. Redaction and human-only input (CO-74, CO-76)
 
