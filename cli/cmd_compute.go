@@ -6,7 +6,9 @@
 //	                                          are on sale
 //	ur compute buy <pack>                     a Stripe pack: Checkout's url, printed and opened in the browser,
 //	                                          refused where this person may not buy or sales are closed (Q-BAL-13)
-//	ur compute buy --monthly=<credits>        Stripe's monthly plan, through Checkout as a subscription
+//	ur compute buy --tier=<mini|pro|ultra>    a compute tier on Stripe (§48.6), through Checkout as a subscription
+//	                                          that replaces the network's Pro subscription with proration, or changed
+//	                                          in place where the network's tier is on Stripe already
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
@@ -155,7 +157,7 @@ func init() {
 		{
 			words: []string{"buy"},
 			usage: "  ur compute buy <pack> [--auto-renew=<mode>] [--network=<net>]\n" +
-				"  ur compute buy --monthly=<credits> [--network=<net>]",
+				"  ur compute buy --tier=<tier> [--network=<net>]",
 			run: runUrComputeBuy,
 		},
 		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
@@ -408,13 +410,12 @@ func urComputeOffReasonText(reason string) string {
 func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	args := &sidecar.ComputeCheckoutArgs{}
-	if monthly := urOptionString(options, "--monthly"); monthly != "" {
-		credits, err := parseUrComputeCredits(monthly)
-		if err != nil {
-			return err
+	if word := urOptionString(options, "--tier"); word != "" {
+		tier, ok := sidecar.ParseComputeTier(word)
+		if !ok {
+			return fmt.Errorf("--tier=%s: a compute tier is mini, pro or ultra", word)
 		}
-		args.AutoRenew = sidecar.ComputeAutoRenewMonthly
-		args.MonthlyCredits = credits
+		args.Tier = tier
 	} else {
 		credits, err := parseUrComputeCredits(urOptionString(options, "<pack>"))
 		if err != nil {
@@ -426,7 +427,7 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 		case string(sidecar.ComputeAutoRenewThreshold):
 			args.AutoRenew = sidecar.ComputeAutoRenewThreshold
 		default:
-			return fmt.Errorf("--auto-renew=%s: a pack turns on threshold top-up alone; the monthly plan is ur compute buy --monthly=<credits>", mode)
+			return fmt.Errorf("--auto-renew=%s: a pack turns on threshold top-up alone; a compute tier is ur compute buy --tier=<mini|pro|ultra>", mode)
 		}
 	}
 	balance := &sidecar.ComputeBalance{}
@@ -459,6 +460,10 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	checkout := &sidecar.ComputeCheckout{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args}, false, checkout); err != nil {
 		return err
+	}
+	if checkout.Changed {
+		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", args.Tier.Name())
+		return nil
 	}
 	cli.printf("checkout   %s\n", checkout.Url)
 	if !checkout.ExpireTime.IsZero() {

@@ -1,8 +1,11 @@
-// Stripe purchases (DESIGN-COMPUTE §9.5, §9.8, §9.11, §14.3, D-BAL-10, CF-4; BAL-M12-08): POST api/compute/checkout's
-// ledger half, and what the Stripe webhooks' compute branch (server's ComputeStripeWebhook) asks of the ledger beside
-// ComputePurchaseCheck, ComputeCreditLot and ComputeReverseLot.
+// Stripe purchases (DESIGN-COMPUTE §9.5, §9.8, §9.11, §14.3, §48.6, §48.17, D-BAL-10, CF-4, D-TIER-18; BAL-M12-08):
+// POST api/compute/checkout's ledger half, and what the Stripe webhooks' compute branch (server's ComputeStripeWebhook)
+// asks of the ledger beside ComputePurchaseCheck, ComputeCreditLot and ComputeReverseLot.
 //
-//	ComputeCheckout               one of §9.5's Stripe packs for a person who may buy (the frame's check), refused
+//	ComputeCheckout               a compute tier (§48.6): Checkout in subscription mode, replacing the network's Pro
+//	                              subscription on Stripe with proration, which auto-renew's tier mode makes
+//	                              (RegisterComputeTierCheckout); or one of §9.5's Stripe packs for a person who may buy
+//	                              (the frame's check), refused
 //	                              while sales are closed (Q-BAL-13) and past the network's limits or the balance cap
 //	                              (ComputePurchaseCheck, before any card is known), then a Checkout session from the
 //	                              host's ComputeStripeCheckout: mode payment, the PaymentIntent captured by hand only
@@ -14,8 +17,9 @@
 //	ComputeCardSavedForAutoRenew  hands auto-renew the card a payment saved for the mode its payer turned on
 //
 // Two parts are auto-renew's (BAL-M12-11) and answer not_built until it registers them, so no card is saved for a mode
-// nothing can run and no subscription opens that nothing credits: the monthly plan alone, a Checkout in subscription
-// mode (RegisterComputeMonthlyCheckout), and the card a threshold checkout saves (RegisterComputeAutoRenewCards).
+// nothing can run and no subscription opens that nothing credits: a compute tier, a Checkout in subscription mode
+// (RegisterComputeTierCheckout), and the card a threshold checkout saves (RegisterComputeAutoRenewCards). §9.8's
+// monthly plan is the tiers now (§48.5): a checkout naming the monthly mode is refused.
 //
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the
 // checkout takes the network credential, the owner's own sign-in, which names the network's owner as the paying member;
@@ -39,6 +43,7 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 )
 
@@ -52,8 +57,11 @@ const (
 	ComputeCheckoutRefusalBalanceCap ComputeCheckoutRefusal = "balance_cap"
 	// The purchase would pass a day's load, a new account's limits among them (§9.11).
 	ComputeCheckoutRefusalDailyLimit ComputeCheckoutRefusal = "daily_limit"
-	// A part of the request auto-renew (BAL-M12-11) builds: the monthly plan, or the card threshold top-up saves.
+	// A part of the request auto-renew (BAL-M12-11) builds: a compute tier, or the card threshold top-up saves.
 	ComputeCheckoutRefusalNotBuilt ComputeCheckoutRefusal = "not_built"
+	// The network's compute tier renews through a store, where it is changed (§48.6: "Change Compute Pro in the App
+	// Store on Dana's iPhone"): Stripe sells it no second tier.
+	ComputeCheckoutRefusalStoreTier ComputeCheckoutRefusal = "store_tier"
 )
 
 var (
@@ -71,7 +79,7 @@ type ComputeCheckoutRequest struct {
 	// The paying person: the member whose Stripe customer, card and mandate the session names. On Community, the
 	// network's one member, its owner, whom the network credential names there (D-CACL-9), and every charge counts to.
 	MemberId operator.Id
-	// A pack of §9.5's, in credits; zero for the monthly plan alone.
+	// A pack of §9.5's, in credits; zero for a tier.
 	PackCredits int64
 	// The mode the payer turns on in this act, which saves their card for it; zero for none.
 	AutoRenew model.ComputeAutoRenewMode
@@ -79,14 +87,18 @@ type ComputeCheckoutRequest struct {
 	BelowNanoUsd      int64
 	TopUpPackCredits  int64
 	MonthLimitNanoUsd int64
-	// Monthly's M where AutoRenew is monthly.
-	MonthlyCredits int64
+	// A compute tier (§48.5), alone: Checkout in subscription mode, replacing the network's Pro subscription on Stripe
+	// with proration; zero for a pack.
+	Tier sidecar.ComputeTier
 }
 
-// A checkout's answer: the session, or the refusal.
+// A checkout's answer: the session, the refusal, or a tier changed in place.
 type ComputeCheckoutAnswer struct {
 	Refusal ComputeCheckoutRefusal
 	Session *ComputeStripeCheckoutSession
+	// The network's tier on Stripe moved to the one asked for on its own subscription, which Stripe prorates (§48.6,
+	// D-BAL-8): no session to open, the change made.
+	Changed bool
 }
 
 // One Checkout session the host makes (§9.5, §9.11).
@@ -141,16 +153,16 @@ type ComputeAutoRenewCards interface {
 	CardSaved(env operator.Env, ctx context.Context, saved *ComputeCardSaved) error
 }
 
-// Auto-renew's monthly plan through Checkout in subscription mode (BAL-M12-11).
-type ComputeMonthlyCheckout interface {
-	MonthlyCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error)
+// Auto-renew's compute tiers through Checkout in subscription mode (§48.6).
+type ComputeTierCheckout interface {
+	TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error)
 }
 
 var (
-	computeCheckoutLock    sync.Mutex
-	computeStripeCheckout  ComputeStripeCheckout
-	computeAutoRenewCards  ComputeAutoRenewCards
-	computeMonthlyCheckout ComputeMonthlyCheckout
+	computeCheckoutLock   sync.Mutex
+	computeStripeCheckout ComputeStripeCheckout
+	computeAutoRenewCards ComputeAutoRenewCards
+	computeTierCheckout   ComputeTierCheckout
 )
 
 // Registers the host's Stripe Checkout, once, from the host's own file at its start. A second registration, or a nil
@@ -188,18 +200,17 @@ func RegisterComputeAutoRenewCards(cards ComputeAutoRenewCards) {
 	computeAutoRenewCards = cards
 }
 
-// Registers auto-renew's monthly Checkout from its own file at init (BAL-M12-11). A second registration, or a nil one,
-// panics.
-func RegisterComputeMonthlyCheckout(checkout ComputeMonthlyCheckout) {
+// Registers auto-renew's tier Checkout from its own file at init (§48.6). A second registration, or a nil one, panics.
+func RegisterComputeTierCheckout(checkout ComputeTierCheckout) {
 	if checkout == nil {
-		panic("compute checkout: nil monthly checkout")
+		panic("compute checkout: nil tier checkout")
 	}
 	computeCheckoutLock.Lock()
 	defer computeCheckoutLock.Unlock()
-	if computeMonthlyCheckout != nil {
-		panic("compute checkout: the monthly checkout is registered once")
+	if computeTierCheckout != nil {
+		panic("compute checkout: the tier checkout is registered once")
 	}
-	computeMonthlyCheckout = checkout
+	computeTierCheckout = checkout
 }
 
 func computeRegisteredAutoRenewCards() ComputeAutoRenewCards {
@@ -208,49 +219,50 @@ func computeRegisteredAutoRenewCards() ComputeAutoRenewCards {
 	return computeAutoRenewCards
 }
 
-func computeRegisteredMonthlyCheckout() ComputeMonthlyCheckout {
+func computeRegisteredTierCheckout() ComputeTierCheckout {
 	computeCheckoutLock.Lock()
 	defer computeCheckoutLock.Unlock()
-	return computeMonthlyCheckout
+	return computeTierCheckout
 }
 
-// Checks request's shape against the settings' packs and plans, as the device's client does before it sends one:
-// a pack with threshold turned on in the same act or not, or the monthly plan alone.
+// Checks request's shape against the settings' packs and the tiers sold, as the device's client does before it sends
+// one: a pack with threshold turned on in the same act or not, or a tier alone.
 func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) error {
 	var zero operator.Id
 	if request.NetworkId == zero || request.MemberId == zero {
 		return fmt.Errorf("%w: a checkout names its network and its paying member", ErrComputeCheckoutArgs)
 	}
-	if request.BelowNanoUsd < 0 || request.TopUpPackCredits < 0 || request.MonthLimitNanoUsd < 0 || request.MonthlyCredits < 0 {
+	if request.BelowNanoUsd < 0 || request.TopUpPackCredits < 0 || request.MonthLimitNanoUsd < 0 {
 		return fmt.Errorf("%w: a negative setting", ErrComputeCheckoutArgs)
 	}
 	thresholdSet := request.BelowNanoUsd != 0 || request.TopUpPackCredits != 0 || request.MonthLimitNanoUsd != 0
+	if request.Tier != 0 {
+		if request.PackCredits != 0 || request.AutoRenew != 0 || thresholdSet {
+			return fmt.Errorf("%w: a compute tier opens alone", ErrComputeCheckoutArgs)
+		}
+		if _, ok := sidecar.ComputeStoreProductOfTier(nil, request.Tier); !ok {
+			return fmt.Errorf("%w: a compute tier is mini, pro or ultra", ErrComputeCheckoutArgs)
+		}
+		return nil
+	}
 	switch request.AutoRenew {
 	case 0, model.ComputeAutoRenewModeThreshold:
 		if !slices.Contains(settings.StripePackCredits, request.PackCredits) {
 			return fmt.Errorf("%w: a pack is one of %v credits", ErrComputeCheckoutArgs, settings.StripePackCredits)
 		}
-		if request.MonthlyCredits != 0 {
-			return fmt.Errorf("%w: a monthly plan without the monthly mode", ErrComputeCheckoutArgs)
-		}
 		if request.AutoRenew == 0 && thresholdSet {
 			return fmt.Errorf("%w: threshold settings without the threshold mode", ErrComputeCheckoutArgs)
 		}
 	case model.ComputeAutoRenewModeMonthly:
-		if request.PackCredits != 0 || thresholdSet {
-			return fmt.Errorf("%w: the monthly plan opens alone", ErrComputeCheckoutArgs)
-		}
-		if !slices.Contains(settings.MonthlyPlanCredits, request.MonthlyCredits) {
-			return fmt.Errorf("%w: a monthly plan is one of %v credits", ErrComputeCheckoutArgs, settings.MonthlyPlanCredits)
-		}
+		return fmt.Errorf("%w: the monthly plan is a compute tier (§48.5)", ErrComputeCheckoutArgs)
 	default:
-		return fmt.Errorf("%w: an auto-renew mode is threshold or monthly", ErrComputeCheckoutArgs)
+		return fmt.Errorf("%w: an auto-renew mode is threshold", ErrComputeCheckoutArgs)
 	}
 	return nil
 }
 
-// Opens request's checkout (see the file header), in this order: its shape; the monthly plan handed to auto-renew,
-// or not_built; threshold refused not_built while auto-renew takes no card; no Stripe on the host, or no payer key,
+// Opens request's checkout (see the file header), in this order: its shape; a tier handed to auto-renew, or
+// not_built; threshold refused not_built while auto-renew takes no card; no Stripe on the host, or no payer key,
 // refused before anything is read (ErrComputeStripeUnavailable, ErrComputeLedgerSecretsUnset); sales closed; the
 // network's limits and the cap; then the session, asking 3-D Secure of the network's first purchase above the settings'
 // $50.
@@ -258,12 +270,12 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 	if err := computeCheckoutCheck(settings, request); err != nil {
 		return nil, err
 	}
-	if request.AutoRenew == model.ComputeAutoRenewModeMonthly {
-		monthly := computeRegisteredMonthlyCheckout()
-		if monthly == nil {
+	if request.Tier != 0 {
+		tier := computeRegisteredTierCheckout()
+		if tier == nil {
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalNotBuilt}, nil
 		}
-		return monthly.MonthlyCheckout(env, ctx, settings, request)
+		return tier.TierCheckout(env, ctx, settings, request)
 	}
 	if request.AutoRenew == model.ComputeAutoRenewModeThreshold && computeRegisteredAutoRenewCards() == nil {
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalNotBuilt}, nil

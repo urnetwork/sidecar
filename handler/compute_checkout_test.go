@@ -105,10 +105,10 @@ func TestComputeCheckoutClosedUntilSalesOpen(t *testing.T) {
 	}
 }
 
-// A body that is not the device's ComputeCheckoutArgs, a pack §9.5 does not sell, settings of a mode not turned on and
-// a monthly plan beside a pack are refused 400; the monthly plan answers 503 where the host holds no Stripe for
-// auto-renew, and a pack with threshold on meets the sales check, auto-renew taking its card (BAL-M12-11); none
-// reaches Stripe.
+// A body that is not the device's ComputeCheckoutArgs, a pack §9.5 does not sell, settings of a mode not turned on, a
+// tier beside a pack or a mode, a tier §48.5 does not name, and the monthly mode, which the tiers replace (§48.5), are
+// refused 400; a compute tier answers 503 where the host holds no Stripe for auto-renew, and a pack with threshold on
+// meets the sales check, auto-renew taking its card (BAL-M12-11); none reaches Stripe.
 func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 	stripe := &testCheckoutStripe{}
 	route := testCheckoutRoute(t, stripe)
@@ -121,7 +121,14 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 		`{"pack_credits":25,"auto_renew":"weekly"}`,
 		`{"pack_credits":25,"below_nano_usd":5000000000}`,
 		`{"pack_credits":25,"auto_renew":"monthly","monthly_credits":25}`,
-		`{"auto_renew":"monthly","monthly_credits":30}`,
+		`{"auto_renew":"monthly","monthly_credits":25}`,
+		`{"auto_renew":"monthly"}`,
+		`{"tier":4}`,
+		`{"tier":-1}`,
+		`{"tier":"mini"}`,
+		`{"tier":1,"pack_credits":25}`,
+		`{"tier":2,"auto_renew":"threshold"}`,
+		`{"tier":3,"below_nano_usd":5000000000}`,
 		`{"pack_credits":25,"auto_renew":"threshold","below_nano_usd":-1}`,
 	} {
 		answer := route.Serve(context.Background(), owner, nil, []byte(body))
@@ -133,8 +140,9 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 		status int
 		code   string
 	}{
-		`{"auto_renew":"monthly","monthly_credits":25}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
-		`{"pack_credits":25,"auto_renew":"threshold"}`:  {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
+		`{"tier":1}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
+		`{"tier":3}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
+		`{"pack_credits":25,"auto_renew":"threshold"}`: {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
 	} {
 		answer := route.Serve(context.Background(), owner, nil, []byte(body))
 		if code, _ := testComputeApiCode(t, answer); answer.Status != want.status || code != want.code {
