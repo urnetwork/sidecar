@@ -27,7 +27,7 @@ These assumptions guide the HANDOFF11 implementation. They preserve the existing
 
 This document designs sixteen additions to the sidecar infrastructure, asked for by the owner from 2026-11-23 to 2026-12-07:
 
-1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35). Nothing a run leaves goes untracked: every open question and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each (CO-72, §36).
+1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35). Nothing a run leaves goes untracked: every open question and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each (CO-72, §36). Tokens are found in history on the person's own devices, each new one asked about once and redacted everywhere at their word, and a person types a secret into a dialog only they can answer, which puts it straight into the tool that needs it (CO-74, CO-76, §37). Files are found by their names and by how a session described them, every mention linked to its file, and `open` shows a file's card and edits it, at a terminal in the person's own editor where one is set and otherwise in ur's own (CO-78, CO-80, §39).
 2. **The compute balance.** A prepaid USD balance per network, separate from the transfer balance, that pays for remote inference, enclaves and web searches, each with its own charges, and shows each service's spend, in all and over the last 7 days (CO-22). Users fund it with fiat credits and auto-renew. URnetwork pays the Bittensor providers in Gamma, and Parallel, which is not on Bittensor, per search in USDC.
 3. **The gateway.** A local OpenAI Responses API endpoint in the daemon, with Chat Completions and Anthropic Messages beside it, that puts every model in the catalog and the compute balance behind one config entry for Codex, Claude Code and other harnesses, and leaves their own web search off, so they search through §21's MCP tool (CO-26).
 4. **Secure enclaves.** TEE Debian VMs rented from Bittensor providers, or, from M8, made by the apps' cloud wizard as confidential VMs in the person's own Google Cloud project or AWS account and billed there ([owner decision 817](DESIGN.md#od-817), §11.3), each booting a measured image with `ur` inside, joining the user's network with an overlay IP address, and running its own Harness with full tools. Sidecar's networking runs the enclave's routes and default egress, a built-in minimal SSH reaches it, and a local Harness attaches to the enclave's Harness over that SSH and manages its agents (CO-23). A network may run its mail indexer in one (CO-20).
@@ -41,7 +41,7 @@ This document designs sixteen additions to the sidecar infrastructure, asked for
 12. **Automatic approvals.** A safety classifier on the device, never on a URnetwork server, looks for injected instructions in what a run has read; by default it lets an action that waits only because the run read untrusted content go ahead when it finds none, and asks the person otherwise, within limits, every automatic decision recorded (added by CO-40, §27).
 13. **Support.** The built-in tools and skills include the support skill, the app's support conversation: an agent, in the Harness, through MCP or `ur support`, writes to URnetwork's support team for its person, with sidecar's own content-free log, is notified of replies and reads them, in the person's one continuous conversation, which the app shows whole; the conversation is meant to be fully read by the platform, so URnetwork's support reads all of it, and its triage model's provider, a subprocessor the disclosure names, what triage gives it, while the secret scan, the content-free log and the person's approvals keep secrets and private data out (added by CO-45 and CO-46, §28).
 14. **Programs.** A program is the complete set of instructions that starts agents and guides them, and every agent belongs to the one that created it, a prompt or an imported program. The Harness screen lists programs, which the person exports verbatim or for a goal, imports, favorites, schedules with approvals given ahead, and shares as `.agentx` files through a permalink their own devices serve over the TLS edge, its description public and its agent graph behind Sign in with URnetwork (added by CO-50 and CO-51, §29).
-15. **Models in attached harnesses.** A session of Claude Code, Codex, Grok Build, Antigravity, Gemini CLI or Copilot CLI that runs sidecar's MCP server offers the models it can run to the person's own devices, and only theirs. From any of them, "run on opus 5.5 max, …" sends the task end-to-end encrypted into that open session, which runs it with its own loop and tools under the person's own plan; its progress, permission prompts and result come back to the asker, who can steer or stop it (added by CO-52, §7.12).
+15. **Models in attached harnesses.** A session of Claude Code, Codex, Grok Build, Antigravity, Gemini CLI or Copilot CLI that runs sidecar's MCP server offers the models it can run to the person's own devices, and only theirs. From any of them, "run on opus 5.5 max, …" sends the task end-to-end encrypted into that open session, which runs it with its own loop and tools under the person's own plan; its progress, permission prompts and result come back to the asker, who can steer or stop it (added by CO-52, §7.12). Getting started is two commands, install.sh and `ur setup`, which is `ur login`, then `ur install`: every harness on the computer is found and offered as a checklist, then set up after one preview and one approval; `ur uninstall` and an uninstall script take ur out again, and `ur doctor` fixes the local setup (CO-77, CO-79, CO-81, §38).
 16. **Plans.** A person signs in to ChatGPT or Grok once, and that plan's models work in the Harness on every device that is theirs, the login sealed to those devices alone and the calls going from the device to the company. And each person chooses where their model calls leave: this device, URnetwork's network, or any exit or enclave they may use (CO-54, CO-55, §30).
 
 Every search, model provider, plan, enclave, connected service, attached harness, the listeners list and the support conversation carries an honest disclosure of what is private and what could be exposed, shown before first use where CO-31, CO-33, CO-34 and CO-52 ask (§2.8).
@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 and CO-73 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-81 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -129,6 +129,14 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-71 | Asked CO-69's and CO-70's questions one at a time: Q-DUE-1 "Agent proposes (Recommended)"; Q-DUE-3 "Grace for known work (Recommended)"; Q-DUE-5 "Only on purpose (Recommended)"; Q-DUE-7 "Notify by default (Recommended)"; Q-DUE-8 "Agent cuts, I adjust (Recommended)"; Q-DUE-10 "Near 100%, low priority (Recommended)"; then, asked whether CO-70's "use every host's CPU" should change CO-6, so that builds and tests could run on the person's own devices, "Keep CO-6 as is", over an opt-in sandboxed worker and a shell with no sandbox; then, asked about the five earlier positions that CO-69 and CO-70 change (Q-INTENT-2, Q-INTENT-4, Q-HARN-33, Q-PROG-2 as CO-68 decided it, and Q-UI-88), "Approve all five (Recommended)" (2026-12-06) | the questions named; §35.1, §35.16, §35.23 (CO-6 kept); §7.4, §29.10, §33.6, §33.11, and DESIGN-UI.md's Q-UI-88 and Q-UI-99 (the positions approved); Appendices B, D and F to I |
 | CO-72 | "One issue that happens a lot in claude code is there are open questions that get dropped and completed work that never gets merged. I frequently ask for all remaining open questions, and all remaining unmerged work, to review work that is just sitting there. Can we automate this idea of not leaving any open threads and unmerged work into our harness? I think it starts by tracking open questions and unmerged work, so the user can make an explicit decision to finish it or drop it." (2026-12-07) | §36; Appendix K; §2.8, §7.2, §7.4 to §7.6, §7.9, §7.11, §7.12, §7.17, §13.4, §15.1 to §15.4, §16.3, §16.4, §18, §19.1, §19.4, §24.4, §24.8, §29.10, §31.4, §31.7, §31.10, §33.5, §33.6, §34.6, §34.8, §35.7, §35.9; Appendices A to I |
 | CO-73 | Asked CO-72's questions one at a time: Q-THR-1 "Runs, attached, folders (Recommended)"; Q-THR-2 "Finish or Drop only (Recommended)"; Q-THR-3 "One preview, one approval (Recommended)"; Q-THR-4 "Archive 30 days, then delete (Recommended)"; Q-THR-7 "Two, keep Needs you (Recommended)"; Q-THR-8 "No, age shows in the indicator (Recommended)"; then, asked for UI-46's line on ur.io/cli, "Stay in view until you decide (Recommended)"; then, asked whether the person may mark a thread "keep open", so it stays counted and listed but stops turning amber, Q-THR-12 "No, Finish or Drop only (Recommended)"; then, asked whether the ur daemon, outside the Harness and starting no process (CO-6), may read git state in the person's own folders and remove what they drop, "Yes, the daemon reads and drops (Recommended)"; then, asked to approve the change to Q-HARN-19, "Approve (Recommended)" (2026-12-07) | the questions named; §36.8, §36.11 to §36.13, §36.15 and §7.12 (Q-HARN-19's change); DESIGN-UI.md's UI-46; Appendices B and F to H |
+| CO-74 | "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match). since the only history is in evs, scrubbing from history avoid having to rotate the tokens, etc. We should add this as a feature on the audit path, a local safety that avoid sensitive information ever leaking." Then, continuing: "also there should be a built in command "redact" that can take any string and redact it"; and: "redaction should remove it from the ui scrollback and the evs history"; and: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (2026-12-07) | §37.1 to §37.13, §37.21 to §37.28; Appendix K; §2.4, §2.5, §2.8, §7.2, §7.4 to §7.7, §7.11, §7.12, §15.1 to §15.4, §18, §19.1, §19.4, §21.6, §24.1, §24.2, §24.5, §24.6, §24.8, §24.9, §24.11, §24.13 to §24.15, §31.12, §32.4, §36.5, §36.6, §36.18; DESIGN §16.7, §16.8; Appendices A to I |
+| CO-75 | Asked CO-74's questions one at a time: Q-SCRUB-1 "Kept until you answer", not the recommended answer: a new token is stored and used as written until the person answers, and if they choose Redact, it's removed from history then; Q-SCRUB-2 "No, filled into tools locally (Recommended)"; then, asked whether ur's own credential formats (`urn_`, `ur-authkey-`, `ur_sk_`) and PEM private keys stay redacted automatically without asking, Q-SCRUB-11 "Yes, always redacted (Recommended)"; Q-SCRUB-4 "Offer it each time (Recommended)"; then, asked CO-76's questions, Q-HUMAN-1 "ur's own dialog where you are (Recommended)" and Q-HUMAN-2 "Ask each time, options to keep (Recommended)"; then, asked the question the research raised, Q-SCRUB-17 "No, Keep means kept (Recommended)"; and, asked to confirm Q-CTXH-10, "Yes, redact history (Recommended)" (2026-12-07) | the questions named, Q-CTXH-10 among them; §37.5, §37.7, §37.8, §37.13, §37.15, §37.18, §24.14; Appendices B, F and G |
+| CO-76 | "the harness should support a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs. this is similar to apple's "human only" input dialogs. the special human input should be integrated with bundled tools, so that a special standin can be added in the tool call that gets filled by user input, e.g. `ur tool <user password>` and the user password gets prompted and filled" Then, continuing: "also i propose we have `ur bash ...` to run bash commands, that also supports the direct to human replacements. `ur bash ...` would work only on enclaves" (2026-12-07) | §37.14 to §37.20; Appendix K; §2.4, §2.5, §7.4 to §7.6, §7.12, §15.1 to §15.4, §20.9; Appendices A to I |
+| CO-77 | "I was thinking about how we can make it easier to get started with sidecar, and we need to have `ur install` instead of install-harness, and if not given a harness name it should auto detect all locally installed harnesses, prompt for a checklist, and then do each of them. We also need `ur uninstall` to remove from harnesses, and an uninstall script linked from in the docs to remove the `ur` binary altogether ." (2026-12-07) | §38.1 to §38.15, §38.18 to §38.25; Appendix K; §1, §2.4, §2.8, §7.2, §7.12, §8.8, §15.1, §18, §19.4, §20.9; DESIGN §4.10, §5.8, §16.7, §16.16; Appendices A to I |
+| CO-78 | "I was also thinking we need to make sure our file handling is first rate. File names should be indexes, and When searching for a file the index should be used. Also any mention of a file in the session history should maintain a link of that text to the files mentioned, and when looking for files also search the session history text and then look for file links. This way we can find files by how they are described or referenced in the session. I also think we should have a built in `open` command that shows a preview card in the session ui, and tapping the preview card opens a full viewer/editor of the file. For example "open notes/123.md` will let me edit my notes. For now we only have to support plain text editor." (2026-12-07) | §39; Appendix K; §2.4, §2.8, §7.2, §7.4 to §7.6, §7.11, §7.12, §7.17, §15.1 to §15.4, §18, §19.1, §19.4, §20.9, §24.2, §24.4 to §24.8, §24.11, §32.4, §33.8, §36.5, §36.12, §36.13, §37.5, §37.9, §37.12; DESIGN §11.14, §16.5, §16.7, §16.10, §18.5; RECORD.md sections 6.4, 7.1, 7.4; Appendices A to I |
+| CO-79 | Asked CO-77's questions one at a time: Q-INST-1 "One preview, one approval (Recommended)": every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today; Q-INST-2, whether `ur login` should end by offering the same checklist, neither option, but: "combine install and login into a single command `ur setup`, make it clear this is just login then install"; Q-INST-3 "Keep unless you say (Recommended)": the uninstall script asks once, "Also delete ur's data on this computer?", defaulting to No, and shows what's there and its size; `--purge` says yes, so the device is signed out of its networks (revoked), then the data is deleted; a store held only on this device still needs owner decision 816's typed confirmation (2026-12-07) | the questions named; §38.8, §38.12, §38.15; Appendices B, F and G |
+| CO-80 | Asked CO-78's questions one at a time: Q-FILE-1 "What sidecar touches (Recommended)": the person's repos, every session's workspace and any folders they add, not the whole home folder; then Q-OPEN-1, neither option as written: "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in. The built in editor should have share and export to export the file to other apps." (2026-12-07) | Q-FILE-1, Q-OPEN-1; §39.5, §39.15, §39.19; Appendices B, F and G |
+| CO-81 | "we also need `ur doctor` that fixes the local setup and install issues" (2026-12-07) | §38.16, §38.17; §15.1; DESIGN §4.10, §5.8, §16.16; Appendices A to F |
 
 On 2026-11-30 the owner answered QD-1479, how v1 gets a TEE provider when CO-32 drops any provider without gamma at launch and Chutes does not take gamma yet, in the question dialog: "We can drop the gamma requirement and pay these in usdc or whatever they need." It drops CO-32's gamma requirement and narrows CO-10 (§4.10's Q-PROV-1 and §10.10 carry the answer); [owner decision 906](DESIGN.md#od-906) enters it in DESIGN.md, superseding owner decision 764 (CO-32) and narrowing 742 (CO-10). It has no CO number of its own: the planner's CO-50, then CO-56, went to the owner's programs and the Harness's modes, and the owner's numbering gives one at the next revision. CO-32's and CO-10's rows above keep their words.
 
@@ -136,14 +144,14 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36. Compute invariants are IC-1 to IC-25 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37, INST §38, FILE and OPEN §39. Compute invariants are IC-1 to IC-29 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
 - **For the owner.** Appendix G lists the decisions still yours, first those that cost money, bind URnetwork to another company or are hard to undo, then every open owner question by what it blocks; Appendix H lists where this document changes a position you took before; Appendix I lists the residual risks the design accepts; Appendix J lists what this document changes in FEEDBACK-SYSTEM.md; Appendix K lists every wait in the design, with what goes on meanwhile, its deadline and its default; §19.6 shows what a person can use with nothing new from another company, and what waits on whom. Every other answer and decision stands unless you say otherwise.
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
-- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, and entry 4 (CO-72) adds §36.
+- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, entry 6 (CO-74, CO-76) adds §37, entry 8 (CO-77, CO-81) adds §38, and entry 9 (CO-78, CO-80) adds §39.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -184,6 +192,9 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [34. Parallel by default: no bottlenecks, no blockers](#34-parallel-by-default-no-bottlenecks-no-blockers)
 - [35. Deadlines, the critical first pass, and every host's resources](#35-deadlines-the-critical-first-pass-and-every-hosts-resources)
 - [36. No work left behind: open questions and unmerged work](#36-no-work-left-behind-open-questions-and-unmerged-work)
+- [37. Redaction and human-only input](#37-redaction-and-human-only-input)
+- [38. Getting started: ur setup, the harness checklist, the uninstall script and ur doctor](#38-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor)
+- [39. Files: names indexed, mentions linked, and `open`](#39-files-names-indexed-mentions-linked-and-open)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -418,6 +429,10 @@ Models in attached harnesses (§7.12) add the harness's company, which the perso
 - **IC-23.** An agents' enclave's incarnation is, for the initial version, one of its sponsor's devices (CO-43): an untagged consented device of the sponsor that verified its evidence admits it, the admission naming the sponsor beside the enclave's tags, so it reads and writes what the sponsor's devices reach in EVS, their owner-bound repos included, while its network reach stays its tags'; it signs no admission, consent, share, suspension, revocation or key registration but its own, `IndexerSet`, config or approval but its own runs' automatic decisions (IC-22), each right a predicate of its own read from its row (§16.6), its admission waiting for its network to turn on `enclaves`, and no device takes from it a version of the sponsor's harness config or enclave settings, so nothing it signs outlasts its revocation, which its stop, its loss and a compromise each are, every repo it read moving to a generation sealed without it (DESIGN §10.5); its agents' container holds none of the keys, tokens or link secrets its daemon uses for them (IC-14); in an enclave that reaches out, no run holds both the sponsor's private data and the container but by the person's kind 24 (§7.8); and the network's indexer enclave is no member's device (§11.4, Q-ENC-13).
 - **IC-24.** A support message, its log bundle and its files leave a device only for the feedback service's host the newest policy the device verified names, over TLS, from the support client of a member's device, their agents' enclaves among them, or of a tagged sidecar, never by an agent's own code, which reads no bundle and holds no token of it; an agent's message holds nothing the secret scan matches, and goes without a person only from a Harness run that has read nothing untrusted and carries no `private` mark, with no file, or, from a tainted run without either, by the device's safety classifier under IC-22; every other agent's message is outward action 27, a file always the person's; the log bundle holds only the support log's registry codes and enumerated fields; support's replies' text taints the run that reads it, a notice's enumerated fields tainting nothing; and the conversation, meant to be fully read by the platform (CO-46), is read in full by FB's feedback service and the triage workspace, by a subprocessor only for messages sent under a `support:urnetwork` version that names it, and by no other server (§28).
 - **IC-25.** A run for an attached session (§7.12) travels only between the session's member's own devices, as §20.7 thread messages, EVS ciphertext to every server, and the session's offers live only in that member's vault. The session's daemon delivers a run, a steer, a stop or an answer to a permission prompt only from a push whose provenance shows an untagged consented device of the session's member, or that member's agents' enclave; it refuses every other writer, other members, tagged sidecars and the network's indexer enclave included. A run asked by a tainted run leaves its device only by the person's kind 24, since the session's tools act on its device outside every gate of sidecar's. The session's permission prompts are answered only by the person, through their device's input path or at the session itself, never by a run, an agent or the classifier, and one answer settles one prompt. The harness's own plan pays, never the compute balance (CO-52).
+- **IC-26.** A value on the person's redaction list as redact, and every match of URnetwork's credential formats or a PEM private key, reaches no model call's context, record entry, event or screen once the redactor has seen it, in any form it decodes; the Harness puts it back only into ur's own call to the value's own service, never into a command, and a value sealed before it was listed is rewritten on every holder of the person's history (§37.8, §37.9).
+- **IC-27.** A human-only value is typed only into ur's own dialog, behind the person's presence, and reaches only the command its call runs in the person's attested enclave, sealed to that enclave and passed on an fd or stdin to a process the agents' processes can't trace or read, or the one host the dialog names, in a `service_call` ur's daemon sends over TLS: never a model, an environment variable, a record entry, a log, a transcript, a screen, a harness's own tool or a process on the person's phones and computers (§37.15, §37.16).
+- **IC-28.** `ur install`, `ur uninstall`, `ur setup`, `ur doctor` and the uninstall scripts run no harness's own program; change only what their one preview showed and the person approved, or what `--yes` approved from a caller with no harness process among its ancestors; and delete no data without the person's yes, a store held only on the device not without owner decision 816's confirmation (§38.6, §38.8, §38.9, §38.15, §38.16).
+- **IC-29.** A file's name, path or link reaches only a reader of the file: a repo's names partition only as that repo's sealed index files, the daemon's own names index never off its device, links and turn documents only inside the author's vault, and a link resolves only by its reader's own access check; and only the person's own act opens an editor on a file or saves, shares or exports it through `open`, never an agent's (§39.5, §39.9, §39.13, §39.19).
 
 ### 2.5 Key custody
 
@@ -441,6 +456,8 @@ Models in attached harnesses (§7.12) add the harness's company, which the perso
 | The treasury's USDC | Coinbase, its withdrawals whitelisted to the payer address alone (§21.5) | insiders with the exchange account, who can send it only to the payer address |
 | A calendar link's secret (an app password or a secret address; an OAuth form's tokens are its connection's, in the next row); an iCloud app password, or a Fastmail one not limited to calendars, also opens the account's mail and contacts | its member's `secret` repo (§23.6); a device's memory during one call; OAuth access tokens in memory, an hour at most | the member's consented devices, their agents' enclaves among them (CO-43), each opening the copy sealed to it (§25.6); the provider that issued it |
 | A connection's OAuth credentials: refresh tokens, per platform where the provider binds them to a client, and any client secret its client needs (§25.6) | its member's `secret` repo, one a connection; a device's memory during a refresh and its calls; access tokens in memory only, an hour at most | the member's consented devices that use them, their agents' enclaves among them (CO-43), each opening the copy sealed to it, a Google token only its platform's (§25.6); the provider that issued them; each within the scopes granted |
+| A member's redaction key, K_r (§37.6) | 32 random bytes in an owner-bound `secret` repo of the member's, sealed again inside it to the ReaderKey of each of their consented devices, their agents' enclaves among them, as `S_m` is, with epochs, each old epoch's key kept to match its entries | the member's devices and enclaves; with the list as well, a guess at a short value can be tested, never a value read |
+| A saved human-only value (§37.18) | its own owner-bound `secret` repo, sealed again inside to the ReaderKeys of the member's devices that use it, their enclaves among them; a device's memory or an enclave's daemon during the call it fills | as a connection's credentials: the member's devices and enclaves |
 
 **Amended by the owner 2026-11-27 (QD-1444, a question the build raised).** Should the daemon's secret matcher also hold the device's ReaderKey seeds? *Answer:* `Sidecar.SecretMatcher`, which MCP's tool framework, the Harness's tools and support's secret scan check every result and error against (I-7), also holds the device's ReaderKey seeds, every generation the keychain and GKM keep, beside the identity seeds, read the way the matcher already reads the keychain and failing closed as those reads do, at the cost of one more keychain read per matcher build. Why: a key that opens what IC-18 and IC-20 protect is a credential in I-7's sense, since §2.5 seals a calendar link's secret, each connection's tokens and the member's cache secret again to the consented devices' ReaderKeys and servers hold that ciphertext, and the matcher is the one place every tool result and error is checked; leaving it out would let a ReaderKey seed that reached a tool result or an error pass unchecked, exposing what is sealed to it. DESIGN.md's §16.6 names what the matcher holds since the seventeenth fold (track dr25-fold).
 
@@ -520,6 +537,12 @@ Context history (§24) adds three things its network's store learns, URnetwork's
 Deadlines and hosts' resources (§35) add nothing to these lists. A run's deadline, its passes, cuts and checkpoints are entries of its record. Each host's CPU, memory, storage, power and thermal state travel only between the person's own devices and enclaves, over the attach link, sealed end to end, and its latest sits in the person's vault as `hosts/<sidecar_id>.json`, whose writes show a store only their writer, padded size and times, as every vault write does, at times the record's own pushes already show (§35.14).
 
 Open threads (§36) add nothing to these lists. A thread is record kind 61 in the person's vault, sealed on the device, whose writes show a store only their writer, padded size and times, as every record entry's do; the scan reads git's own files on the person's own devices and enclaves, and sends none of them; and a repository's host is read through the person's connection to it, as §25's calls are (§36.18).
+
+Redaction and human-only input (§37) add nothing to these lists. The redaction list and its replacements are record kinds 62 and 63 in the person's vault, sealed on the device, and a redaction's erasures and new entries reach a store together, so a store learns that the person rewrote that many entries at that time, never what; a human-only value crosses URnetwork's network only sealed to the person's attested enclave, or inside a `service_call`'s TLS to its host (§37.23).
+
+Getting started (§38) adds nothing to these lists. Detection, the checklists, `ur doctor` and the uninstall scripts read and write the computer's own files; `ur setup`'s sign-in is `ur login`'s, `ur doctor`'s probes are `ur status`'s, and `--purge`'s revocations are `uninstall-daemon`'s; the scripts download nothing, so ur.io sees a script's fetch, an address and a time, as it sees install.sh's (§38.20).
+
+Files (§39) add nothing to these lists. A repo's names partition is index files of that repo, sealed under its index key and written in the pushes that change its paths, so a store sees their padded sizes and times beside the path tokens it already sees; the daemon's own names index never leaves its device; file links sit inside the entries that hold their text, and turn documents ride the run card's companion push at its cadence, so a store learns no more of when a run moved; and a file on another host crosses only the session's attach link (§39.22).
 
 Support (§28) adds the directive's one disclosed exception, by CO-46: the support conversation, which a person or their agents choose to write to URnetwork's support, is meant to be fully read by the platform, so FB's feedback service and the triage workspace read it in full, and the subprocessors `support:urnetwork` names read what triage gives them; the disclosure says so before the first message (§28.13, §28.15), and no other content reaches a URnetwork server in plaintext.
 
@@ -2044,6 +2067,9 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-18 | The Harness works in parallel by default: a wait holds only the work that depends on it, independent work runs at once, no agent, lock, queue or provider stands in front of every step, the person never waits on it, and every wait is visible and bounded | CO-67 |
 | R-HARN-19 | Every run has a deadline: the Harness puts a critical first pass first and delivers it as soon as its checks pass, fills the time left with later work kept only where the checks still pass, and stops later work at the deadline; it knows every host's CPU, memory and storage, plans with them, and keeps them working on the run, the person first on their own device | CO-69, CO-70 |
 | R-HARN-20 | No run ends with its loose ends untracked: every question it leaves open and all unmerged work it touched, in git or among its own leftovers, is kept as an open thread until the person finishes or drops it, or evidence shows it done, with an indicator of them always in view | CO-72; UI-45 |
+| R-HARN-21 | What looks like a credential is found in history on the person's own devices, each new value asked about once and remembered by a keyed hash, a value the person redacts removed from all their history and the screens and never read by a model again; and a person gives a tool a secret through a dialog only they can answer, the value going to that call alone, never to a model, a log or a screen | CO-74; CO-76 |
+| R-HARN-22 | Every harness on the person's computer that the release sets up is found without running it and offered as a checklist, then set up after one preview and one approval, each on its own; `ur uninstall` and an uninstall script take ur out again, and `ur doctor` fixes the local setup | CO-77; CO-79; CO-81 |
+| R-HARN-23 | Files are found by their names, from an index that is never walked, and by how a session described them, every mention linked to its file; `open` shows a file's card and edits it, in the person's own editor at a terminal and in ur's otherwise; no edit is lost, and each is recorded as its maker's and told to the agents that work on the file | CO-78; CO-80 |
 
 ### 7.3 PiG, and what is taken from it
 
@@ -2097,7 +2123,7 @@ type HarnessAgent interface {
 | Tools | parallel by default, except calls whose keys conflict, which run in call order, each tool naming the keys a call touches from its arguments, keys nesting (§34.6); `tool_execution_start` in call order, ends as tools settle; writes ordered by a mutation queue per key; a call still running at its foreground limit becomes a job, and a call that needs the person is parked (§34.6) |
 | Length stop | a response cut by length fails every tool call it carries, since their arguments may be truncated; the failure tells the model so and to shorten or split the call, and a cut final answer is continued, at most twice (§31.5) |
 | Compaction | when context > window - r, r being 16,384 tokens or a quarter of the window, whichever is less, or a provider refuses a request as too large; keeps the last 20,000 tokens or a quarter of the window, whichever is less, so a 32k-token phone model compacts at 24,576 and keeps 8,192; never splits a call from its result; in lean mode the agent also trims its own context with `context_edit`, and this threshold stays as the backstop (Modes, below); in two stages, older tool results cleared to stubs first and a summary in fixed sections only if still over, the trigger moving to the model's working budget once the bench sets one (§31.6, §31.8); from 80% of the trigger the summary is prepared in the background and swapped in at the trigger, the turns since kept word for word, so a run pauses to compact only when a provider refuses a request as too large first (§34.10) |
-| Tool budget | (ours) a request's tool schemas and the skill take at most a quarter of the model's window (§6.3): an agent whose spec names no tools gets the profile's set where it fits, and otherwise the small set: `read`, `write`, `edit`, `ls`, `grep`, `rg`, `git`, `evs_read`, `evs_list`, `web_search`, `web_fetch`, `agent_register`, `agent_summary`, `agent_send`, `agent_inbox` and `ask_person` (§32, §33.5); a spec or `agent_launch` that names more than the budget holds is refused; in lean mode, the small set up front and `tools_load` for the rest (Modes, below) |
+| Tool budget | (ours) a request's tool schemas and the skill take at most a quarter of the model's window (§6.3): an agent whose spec names no tools gets the profile's set where it fits, and otherwise the small set: `read`, `write`, `edit`, `ls`, `find`, `grep`, `rg`, `git`, `evs_read`, `evs_list`, `web_search`, `web_fetch`, `agent_register`, `agent_summary`, `agent_send`, `agent_inbox` and `ask_person` (§32, §33.5); a spec or `agent_launch` that names more than the budget holds is refused; in lean mode, the small set up front and `tools_load` for the rest (Modes, below) |
 | Retry | 3 tries, 2 s base, only on retryable errors (capacity, transport), the router first moving a rate or capacity refusal to another instance of the model, or to an alternate the person named, without backing off (§6.4, §34.9); never to another model (R-INFER-3); a failed outcome check brings fresh attempts instead (§31.9) |
 | Max turns | in guided mode, 100 per prompt (Pi: unlimited), settable per agent; in lean mode, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the cap ends the run with a `max_turns` stop; loops and runs without progress stop sooner (§31.5, §31.9) |
 | Model failure | an error names the model and code; the Harness offers "retry", "another provider of this model", once or always, where the catalog has one the person may use (§34.9), "another model" and "local" as an `ui_request` (7.6), which holds only that agent, and the person picks; in a run no one attends, the agent ends with the error, which its result names; for `insufficient_quota` (§6.6) it also offers "add credit" where the balance ran out, to a person who may buy (§9.10: the apps' purchase sheet, `ur compute buy`), else naming who may, and "raise the budget" where the agent's budget ran out, which files `compute_budget_raise` (kind 21, §16.3) for the person to approve; for its reason `held` it offers nothing, and retries at the time the broker gives, at most 3 times, before it reports the error |
@@ -2105,6 +2131,8 @@ type HarnessAgent interface {
 | Checks | (ours) before a run ends, the Harness checks its result where it can, tests, a read-back, files that parse, and the run's `check` says how; also each step as it lands, the first pass before it is delivered, and each later step before it is kept (§35.7); the agent's own "done" never counts as success (§31.7) |
 | Deadline | (ours) every run has one, the person's, its program's, or one its agent proposes (§35.5); its plan puts a critical first pass first, delivered as soon as its checks pass, and later work after it (§35.6, §35.7); the clock on the meter, with BATS's tiers: a phase and a policy for each share of the time left (§35.8); no new step in the last tenth, and later work stopped at the deadline (§35.9) |
 | Left open | (ours) before a run ends, the Harness gathers what it leaves open: questions still waiting, questions in its last message, the person's asks left unanswered, unmerged work in every repository it touched and its own leftovers, read against the remotes' fresh state; it files each as an open thread, which stays in view until the person finishes or drops it; in guided mode one follow-up has the agent file what it found first; the check never asks for a git action and never loops (§36.10) |
+| Secrets | (ours) before each model call, the person's prompts and every tool result pass the redactor: ur's own credential formats and the values the person chose to redact become markers, and a new value is kept as written and asked about once (CO-75); streamed output holds back its tail until the redactor has seen it; at execution a marker is put back only into ur's own call to its value's own service, and a stand-in is filled from the person's human-only dialog (§37.7, §37.8, §37.16) |
+| Files | (ours) as each node is journaled, its text's mentions of files and its tool calls' files become links (§39.8); a file the person saved since the agent's last request, which its run read or wrote, is told to it before its next one, with the diff (§39.17); a write to a file the person is editing, with unsaved changes in ur's editor or open in place in their own, waits until they save or leave it (§39.15) |
 
 **Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
 
@@ -2119,6 +2147,7 @@ type HarnessAgent interface {
 | First pass | `first_pass`, and `deadline` unless the run has none, required in the first plan of a new prompt, before its first write (§35.6) | offered in `work_plan`'s description; required where the bench finds the model gains (§35.6) |
 | Left open | one follow-up at the run's end has the agent file what the check found with `thread_file`; the Harness files what is left (§36.10) | the Harness files it all itself, with no follow-up (§36.10) |
 | The meter with its clock, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops | the same | the same |
+| A file the person saved | the note and its diff before the agent's next request, the file's state rather than a reminder (§39.17) | the same |
 
 The lean prompt, which the sidecar skill's core follows:
 
@@ -2175,9 +2204,9 @@ type HarnessToolResult struct {
 
 | Tool | Local | Enclave | Tier | What it does |
 |---|---|---|---|---|
-| `read`, `write`, `edit`, `ls`, `find` | in the workspace only | in the agents' container's file system, which the Harness, outside it, opens beneath the container's root (`openat2` with `RESOLVE_IN_ROOT`), so a link an agent planted resolves inside it (§11.10) | R; W; in the enclave profile every result untrusted (7.8) | Pi's file tools, same names and arguments, since models are trained on them; local paths resolve inside the workspace root and refuse `..`, symlinks out, absolute host paths and any `.git` component, in every spelling git itself refuses (case, Unicode folding, NTFS's `git~1`), so only `git` writes a worktree's git directory (§13.7) |
+| `read`, `write`, `edit`, `ls`, `find` | in the workspace only | in the agents' container's file system, which the Harness, outside it, opens beneath the container's root (`openat2` with `RESOLVE_IN_ROOT`), so a link an agent planted resolves inside it (§11.10) | R; W; in the enclave profile every result untrusted (7.8) | Pi's file tools, same names and arguments, since models are trained on them; local paths resolve inside the workspace root and refuse `..`, symlinks out, absolute host paths and any `.git` component, in every spelling git itself refuses (case, Unicode folding, NTFS's `git~1`), so only `git` writes a worktree's git directory (§13.7); each write updates the names index before its result returns, and `find` also takes `ur://` paths and `query`, words that describe a file, reading the names index and the person's history, never walking a tree (§39.6, §39.12) |
 | `rg(args)`, and `grep(args)`, its alias with grep's syntax | yes | yes, over EVS as `evs_*` reads it, and the agents' container's file system as the file tools reach it | R; per file version, untrusted writers' paths and lines withheld unless `--ur-untrusted=include`, which taints first; a search of the vault, the mailbox or a marked node gives the `private` mark (7.8) | ripgrep 15.2.0's arguments and output over `ur://` paths and the workspace, the search index narrowing what it reads, each call reading the refs' heads first; `grep` takes GNU grep's command line, and Pi's arguments still (§32) |
-| `bash` | **no** | yes, as root in the agents' container (§11.10) | W | runs a command for up to `timeout_s` seconds, which the model sets from 1 to 86,400, 120 by default (Q-HARN-29); a command still running at its limit is stopped and its output so far returned, marked `timed_out`; past the foreground limit, 30 s unless the bench sets another, the call becomes a job and the command runs on to its `timeout_s` (§34.6); it reads its workspace when the command is on §34.6's read-only list, writes what it redirects to, pipes into or edits in place where the Harness can tell, and otherwise writes its workspace; the run's budget and the enclave's own limits still apply; output caps 256 KiB a stream |
+| `bash` | **no** | yes, as root in the agents' container (§11.10) | W | runs a command for up to `timeout_s` seconds, which the model sets from 1 to 86,400, 120 by default (Q-HARN-29); a command still running at its limit is stopped and its output so far returned, marked `timed_out`; past the foreground limit, 30 s unless the bench sets another, the call becomes a job and the command runs on to its `timeout_s` (§34.6); it reads its workspace when the command is on §34.6's read-only list, writes what it redirects to, pipes into or edits in place where the Harness can tell, and otherwise writes its workspace; the run's budget and the enclave's own limits still apply; output caps 256 KiB a stream; in an enclave, a stand-in in its command is filled from the person's human-only dialog on an fd or stdin, never an environment variable, the command run as a sandbox user of its own; a marker is never filled into a command; its output is redacted (§37.8, §37.16, §37.17) |
 | `context_edit(op, ids?, summary?)` | lean mode | lean mode | W | trims the agent's own context (Q-HARN-30): `drop` replaces earlier tool results with a one-line stub naming the tool and the size, `shorten` keeps a result's first and last lines, and `summarize` replaces finished turns with the agent's own summary; never the system prompt, the skill, the person's messages or an approval's outcome, and never a call without its result; each edit is a new branch of the session record, which keeps what it replaced (§24.4); the run's taint and `private` mark stay whatever it drops |
 | `tools_load(names)` | lean mode | lean mode | R | adds tools of the agent's profile that lean mode didn't describe up front, from the next turn, each with its own tier, approvals and taint (Q-HARN-31); the record keeps the tool list's change as a patch message (§24.4) |
 | `result_read(id, from?, lines?)` | yes | yes | R | reads a result of the agent's own run that the Harness capped or cleared (§31.5, §31.6), by its record id, from a line, up to the model's result cap; in the small set; its text keeps the trust of the result it reads |
@@ -2195,7 +2224,7 @@ type HarnessToolResult struct {
 | `harness_continue(run, at?, enclave)` | yes | no | W, after the person's confirmation in the app or on `/dev/tty`, never an RPC `ui_response`, the call parked until then (§34.6); O (kind 24) when the enclave reaches out (7.8) and the calling run is tainted or a node it continues is flagged or untrusted, which the enclave's daemon would otherwise hold from its container (7.8) | continues a run of the member's in their enclave, which reads it from the vault as any of their devices does (§24.7), sent as `ur_continue` (7.10) |
 | `harness_models(model?)`, `harness_run(model, task, effort?, on?, when_busy?, dir?, read_only?)`, `harness_run_wait(run, timeout?)`, `harness_run_steer(run, text, mode?)`, `harness_run_stop(run)` | yes | yes, to the sponsor's sessions (CO-43) | `harness_models` R, labels between untrusted-data markers as `models_list`'s are; `harness_run` and `harness_run_steer` W, O (kind 24) in a tainted run; `harness_run_wait` R, its result untrusted and tainting, since what the session read is unknown to sidecar; `harness_run_stop` W | runs on an attached harness's model (7.12): the person's offers, a run's request with its model as said and `on`, a device or project, its progress, prompts and result, a steer or follow-up, and a stop or withdrawal |
 | `enclave_list`, `enclave_create`, `enclave_stop`, `enclave_start`, `enclave_delete` | yes | no (an enclave makes no enclaves) | R; O for create, start and delete, a tool's start being a kind 19 whatever it changes, and a create's or start's admission and a delete's removal running on the approving device (§11.7); `enclave_stop` W, and in a tainted run only after the person's confirmation in the app or on `/dev/tty`, never an RPC `ui_response`, the call parked until then (§34.6); none of them stops, starts or removes the network's indexer enclave, which only the person's own act does (§11.11, Q-ENC-12), and create, start, stop and delete refuse an enclave in the person's own cloud, which only the person's act in the apps' cloud setup touches (DESIGN's D-MCP-39) | §11 |
-| `ssh_exec` | yes, to enclaves the policy lets it reach | yes | W; O (kind 24) in a tainted run when the target's egress is not `none` or it is another member's (7.8) | §12: one command, structured stdout, stderr and exit code |
+| `ssh_exec` | yes, to enclaves the policy lets it reach | yes | W; O (kind 24) in a tainted run when the target's egress is not `none` or it is another member's (7.8) | §12: one command, structured stdout, stderr and exit code; stand-ins as `bash`'s, to the person's own enclave alone (§37.16) |
 | `compute_balance` | yes | yes | R | this agent's budget left and whether the network can pay (§9.9's state), as MCP's (§15.2); never the network's balance, which only §9.10's roles see |
 | `compute_budget_raise(period, amount, reason)` | yes | yes | O (kind 21) | asks the person to raise this agent's budget for the day, month or run, the call parked until the person decides (§16.3, §34.6); the approved raise reaches the broker as `POST compute/v1/budget/raise` (§14.3) |
 | `models_list(filter?)` | yes | yes, the enclave's catalog under its sponsor's rules (§11.4) | R | the models this agent may use (§6.3): each canonical name with its label, provider, efforts, context window, tools, prices and whether its disclosure is acknowledged; a name the signed policy or the release's manifest carries as plain text, any other only within §6.3's grammar and 96 characters, between untrusted-data markers, as §9.13 shows labels, tainting nothing |
@@ -2207,10 +2236,12 @@ type HarnessToolResult struct {
 | `calendar_list`, `calendar_add`, `calendar_update`, `calendar_delete` | yes (§23.8) | yes, the sponsor's links, which the enclave's daemon reads outside the agents' container (§23.6), with the `private` mark (7.8) | `calendar_list` R, untrusted result; the writes W, or O (kind 25) in a tainted run or for events with attendees | the person's linked calendars through URnetwork's network, with a link the tool reads and the agent never sees |
 | `connections_list` | yes (§25.9) | yes, with the `private` mark (7.8) | R | the person's connections and the services that can be connected; never a token |
 | `connection_request` | yes | no | R; only the person answers, on their own device (§25.5) | asks the person to connect a service or add a feature, the call parked until they answer (§34.6) |
-| `service_call` | yes (§25.9) | yes, the daemon attaching the token outside the agents' container (§25.6), with the `private` mark (7.8) | reads R, untrusted result; writes and sends W in an untainted run (CO-40) and O (kind 26) in a tainted one, the safety classifier deciding a write first (§25.10, §27.4) | one HTTPS call to a connection's API hosts; the daemon attaches the token, which the agent never sees |
+| `service_call` | yes (§25.9) | yes, the daemon attaching the token outside the agents' container (§25.6), with the `private` mark (7.8) | reads R, untrusted result; writes and sends W in an untainted run (CO-40) and O (kind 26) in a tainted one, the safety classifier deciding a write first (§25.10, §27.4) | one HTTPS call to a connection's API hosts; the daemon attaches the token, which the agent never sees, fills a stand-in in the request for that call alone, to the host named in the person's dialog, and fills a marker only where the host is its value's own service (§37.8, §37.16) |
 | `support_send`, `support_list`, `support_read` | yes (§28.4) | yes, into the sponsor's conversation, the enclave's daemon posting outside the agents' container (§28.11) | `support_send` W in a run that has read nothing untrusted and carries no `private` mark, naming no file, else O (kind 27, §28.8); `support_list` R; `support_read` R, untrusted result | the support skill's tools: a message to URnetwork's support for the person, with sidecar's own content-free log, and support's replies (§28) |
 
 **Every tool** (CO-67) also takes `background: true`, which starts the call as a job, and a call still running at its foreground limit becomes one; a call that needs the person answers `{parked, waiting_on}` at once, and its result comes as a message (§34.6).
+
+**Stand-ins and markers** (CO-74, CO-76). A call's string arguments may hold a stand-in, `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, which `bash` and `ssh_exec` in the person's own enclave and `service_call` fill from the person's human-only dialog, in the fields each declares, every other tool refusing one before anything is asked (§37.14 to §37.18); and markers, `[REDACTED:<rule>:<8 hex>]`, which the Harness puts back from the run's fills only into ur's own call to the value's own service, `service_call` or `web_fetch`, never into a command, any other destination keeping the marker and the person seeing the refusal (§37.8). The record, the events and the screen keep both as written, never the values.
 
 **The workspace.** Each local agent gets a temp directory: the OS temp dir on desktops, the app's cache directory on phones, memory (with an OPFS spill, later) in the browser. Caps: 1 GiB desktop, 256 MiB phone, 64 MiB browser, counted across the agent's files and `git` worktrees. A writer child in a git repository works in a copy of its parent's worktree in its own workspace, and a child with no write tool reads its parent's (§34.8). It is removed when the run ends, once its repositories' uncommitted changes and unpushed commits are pushed to EVS on the run's own branch, `ur/<run>/open`, and filed as an open thread (§36.7); anything kept goes to EVS, through `git push` or `evs_write` (CO-6: "uses our EVS/git for file storage"). Nothing in the local profile opens a path outside it, starts a process, or opens a socket other than the sidecar's own transports.
 
@@ -2252,6 +2283,9 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `plan_cut` | sidecar | a step moved from the first pass to later, or back by the person, with why and how far behind: "Cut: OAuth login → later; 40 min behind" (§35.11) | a line in the plan and the run |
 | `hosts` | sidecar | each host the run has work on: its CPU, memory, storage, accelerators, power and thermal state, and the run's use of each, at most one update every 5 s; never to a server (§35.14) | each host's CPU, memory and storage in use by the run, on the program's page and in T2 |
 | `thread` | sidecar | an open thread filed, changed or closed: its id, kind, title, next step, where, source, what it waits on, its last activity and state, and at its close who closed it, when and the evidence; never a file's contents (§36.5, §36.9) | the indicator's counts and the review's rows (DESIGN-UI.md T35, CN9) |
+| `redaction` | sidecar | a value found, asked about, decided or redacted: its kind, the last 4 characters of a token of at least 20, where it was found, how many places hold it, the holders still to confirm, and where it already went (§37.10); never the value | the ask's card in its run, `redact`'s count and result, and Settings › Privacy (DESIGN-UI.md T38 to T40, CN10) |
+| `human_input` | sidecar | a stand-in waiting, answered or declined: its label and kind, the call it fills, where the value goes, the run, its agent and taint, and how it was filled; never the value (§37.15, §37.17) | ur's own human-only dialog on the device the person is at, which the sdk's `HumanInputs()` answers, never a `ui_response`; an item in Needs you (DESIGN-UI.md T42, CN11) |
+| `file` | sidecar | a card shown, a file opened, saved, merged, conflicting, kept as a draft, shared or exported, with its path, where it lives, its version and who; the agents told of a save; never the file's text (§39.13 to §39.19) | the card in the run and its state (DESIGN-UI.md T43 to T45, CN15 to CN17); a draft in the indicator's count |
 
 **Disclosure lines.** Every search card, every model's badge, in the picker and on each assistant message, every enclave card, kind 19's approval card, and each connection's row and kind-26 card carries its disclosure's summary line, which opens the full text; the renderer takes both from the signed policy by id (§2.8), so no model, tool, remote Harness or server can change what the person reads.
 
@@ -2266,7 +2300,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 - Each Pi session entry (`message`, `model_change`, `usage`, `compaction`, `branch_summary`, `custom`) is a record entry in the author's vault, sealed per DESIGN §16.8, its `id` and `parentId` kept, so the tree branches as Pi's file does. Coverage is complete by construction: no transcript to tail, no hook to miss. Since CO-25 nothing a model read or wrote is left out: each entry is a `session_entry`, its large parts `session_blob` entries, and each call's context rebuilds exactly (§24).
 - Model calls are `model_call` entries with attestation (§6.8); tool calls are `tool_call` entries naming the message that holds the result and its `details` whole (§24.4); approvals are I-8's entries.
 - **Resume** reads the run's entries back from the vault; **fork** and **clone** start a new run whose first entry names the old one's entry; a run continues on another of the member's devices from the vault, their agents' enclaves among them (§24.7). `ur harness export <run>` writes Pi's JSONL v3, which Pi and PiG can open.
-- Redaction before seal (DESIGN §16.7) applies to every entry, as to any run.
+- Redaction before seal (DESIGN §16.7) applies to every entry, as to any run, as §37 sets it: ur's own credential formats and the values the person chose to redact become markers, any other match is kept as written and asked about once (CO-75), and a value redacted later is rewritten wherever it was sealed (§37.9).
 - A web search's entry is a stub: the call, the number of results and a hash of the answer, not the results, which are not stored (CO-26; §21.6, Q-SRCH-9); CO-25 leaves it a stub (§24.9).
 - An enclave's runs are its sponsor's: an agents' enclave, one of their devices, writes them into the member's vault as any of their devices does, each call's entries as the call is made (§11.4, §24.5).
 - ur.io's Harness records its runs as the apps' do: its page Worker, a full member device (CO-48), seals and writes their entries in the browser under its own key, so a web chat continues on the person's other devices that read its store (§24.7): every one of them on Pro and Team, and on Community those that read the network store, the page Worker's own island being read by no other device (7.5).
@@ -2466,6 +2500,10 @@ Get more from your AI
 
 `/guide` shows it again. The harness config's `console.guide`, `full` by default, makes it one line when set to `short`.
 
+`/redact` redacts a string from the person's history and the screens (§37.12): alone, it opens a masked field (DESIGN-UI.md CN10); with a string after it, it redraws the prompt's line without it; neither is ever kept in the prompt history or the record. Once a redaction is done, the console redraws its alternate screen from the redacted history, never sending ESC[3J, and the result names what the terminal's main screen and other programs keep (§37.11). A run's human-only prompt opens as a takeover with a masked field (§37.15; DESIGN-UI.md CN11).
+
+`/open <path or words>` shows a file's card in the session's text, or up to five candidates, each with why it matched (§39.13; DESIGN-UI.md CN15). Enter on a card opens the file in the person's own editor where one exists, `$VISUAL`, then `$EDITOR`, then the system's own default such as Debian's `sensible-editor`, the console giving it the terminal and coming back when it exits while the agents run on in the daemon; where none exists, in ur's built-in editor, a takeover whose keys each keep their one meaning, Esc going to the prompt with the changes kept as a draft and Ctrl-C clearing the prompt, never the file, and whose Export writes a copy to a path (§39.15, §39.19; CN16). A save that meets another change merges, or offers its choices as a takeover (§39.16; CN17).
+
 **The screen.** Raw mode and the terminal's size come from `golang.org/x/term`, and a thin layout of the console's own draws the three regions on the alternate screen, redrawn on events and on resize, with bracketed paste. It uses no terminal-UI framework, so it still adds little to `ur`.
 
 **The line renderer** (`--plain`, and output that isn't a terminal). Markdown rendered with ANSI styles, thinking dimmed and folded, tool cards with one-line summaries and the last lines of output, diffs colored, the cost meter, the TEE badge and the indicator of what's left open (§36.11) in the status line with the provider's disclosure line, approval and disclosure prompts on the terminal (§2.8). It is a renderer over 7.6's events, and with `--enclave` it renders an attached remote session. In both, untrusted text (results, pages, inbox messages, tool output, and all text relayed from a remote Harness) is printed with ESC, C0 and C1 control characters removed, so none of it can write the clipboard (OSC 52) or plant a link (OSC 8); the renderer's own OSC 8 links carry only URLs it has checked.
@@ -2481,9 +2519,10 @@ Two of the owner's answers decide two sides of one point (CO-52). Q-HARN-14's "R
 **Attaching** (DESIGN §16.7; Q-HARN-22):
 
 ```text
-install   `ur install <binary>` writes the session's MCP entry as `ur mcp --harness <binary> --agent <n>` and each
-          hook as `ur hook <binary>`; each session then spawns `ur mcp`, a relay that sends DESIGN §5.8's hello,
-          mode mcp, to the local daemon, where MCP runs, so the daemon sees every open session
+install   `ur install <binary>`, or with no name each harness found and picked (§38.6), writes the session's MCP
+          entry as `ur mcp --harness <binary> --agent <n>` and each hook as `ur hook <binary>`; each session then
+          spawns `ur mcp`, a relay that sends DESIGN §5.8's hello, mode mcp, to the local daemon, where MCP runs,
+          so the daemon sees every open session
 harness   named by the installed command line; MCP's clientInfo, in initialize on the legacy revisions and in
           each request's _meta on 2026-07-28, is a cross-check that gives the version: claude-code (claude),
           codex-mcp-client (codex), grok-shell-<its config key> (grok), antigravity-client (agy, any of its
@@ -2507,12 +2546,12 @@ folder    the session's working folder, which its hooks report at SessionStart, 
 |---|---|---|
 | `claude` | Claude Code | a Claude subscription or an API key |
 | `codex` | Codex: the CLI, the IDE extension and the ChatGPT desktop app, each with its own `codex` | a ChatGPT plan or an API key |
-| `grok` | Grok Build: the `grok` TUI, the Agents Window (formerly Cursor's editor) and the legacy Cursor CLI, which all read `~/.cursor`'s files ([owner decision 818](DESIGN.md#od-818)) | an X Subscription plan, a legacy Cursor or SuperGrok plan, or an API key |
+| `grok` | Grok Build: the Agents Window (formerly Cursor's editor) and the legacy Cursor CLI, which read `~/.cursor`'s files, and the `grok` TUI, which reads `~/.grok/`'s ([owner decision 818](DESIGN.md#od-818); §38.6) | an X Subscription plan, a legacy Cursor or SuperGrok plan, or an API key |
 | `agy` | Antigravity: its CLI, App and IDE, which share `~/.gemini/config` | a Google account, Google AI Pro and Ultra among them |
 | `gemini` | Gemini CLI | Gemini Code Assist Standard or Enterprise, or a paid API key: personal Google plans moved to Antigravity's CLI on 2026-06-18 |
 | `copilot` | GitHub Copilot CLI | a Copilot plan |
 
-`ur install` writes claude's, codex's and grok's files today; agy's, gemini's and copilot's join it (Appendix D).
+`ur install` writes claude's, codex's and grok's files today; agy's, gemini's and copilot's join it (Appendix D). With no name, `ur install` finds which of them the computer has and offers them as a checklist, and `ur setup` is `ur login`, then that (§38).
 
 **What a session offers** (Q-HARN-23). An offer lists only what the session can actually run. Where a harness can neither switch its model nor give one to a subagent, the offer leaves that model out, and likewise an effort.
 
@@ -2646,6 +2685,10 @@ The offer shows the session's permission mode where its hooks report one, so a p
 The two clauses that bear on runs, Anthropic's on access "through automated or non-human means" and xAI's on "unauthorized automated" access, are 7.16's risk row.
 
 **The record.** A run lands in the agent record as the session's other work does, through DESIGN §16.7's hooks and transcript (§24.8). As it starts, the daemon writes the session's run a stage-2 `context` entry naming the run's thread, the asking device, and the asker with its taint, in the vault alone (`ContextBody` fields 18 to 21, RECORD.md section 21). The thread, in EVS, keeps the request, the prompts and answers, and the result, for the asker's side.
+
+**Redaction and human-only input** (CO-74, CO-76). A session's transcript and hook payloads pass the redactor at ingest, before seal; its own model's calls count for a redaction's caveat, from what the transcript shows, and since the session's harness calls its own provider, a printed token has usually left before ingest sees it, so its redactions usually carry the caveat; and its many stores, the transcript JSONL among them, are named and offered for redaction each time (§37.13, Q-SCRUB-4). Its agent gets a secret through `ur bash` and ur's MCP tools, which run the command in the person's enclave, not on the device that holds the session, the person typing the value into ur's own dialog where they are, never the session's terminal, and the output coming back redacted (§37.19).
+
+**Files** (CO-78). An attached session's working folder, which its hooks report at SessionStart, joins the daemon's names index (§39.5), and ingest links the files its transcript mentions and its tool calls touch, its turns joining the turn index (§39.8, §39.10). When the person saves a file the session read or wrote, the session hears so at its next prompt where its harness's hooks add context to a prompt, Claude Code's UserPromptSubmit among them (§39.17). A write the session makes while the person's own editor has the file in place can't be held, so the daemon keeps each version it makes and offers it when the editor closes (§39.15).
 
 ### 7.13 Alternatives considered
 
@@ -2846,6 +2889,9 @@ Deadlines, the first pass and every host's resources (CO-69, CO-70) come in the 
 
 No work left behind (CO-72) comes in the second pass after them, in §36.23's three steps.
 
+Redaction and human-only input (CO-74, CO-76) come in the second pass after it, in §37.28's three steps.
+Files (CO-78) come in the second pass after them, in §39.27's three steps.
+
 ## 8. The local gateway
 
 ### 8.1 Purpose and scope
@@ -2969,7 +3015,7 @@ A same-user process can read the token and spend within the budget; it can also 
 
 ### 8.8 One config
 
-The person sets models once, in the vault's harness config (`harness/config.json`, DESIGN §16.7), whose `models` key this document designs (§16.4): the default model, a per-harness mapping of the harness's tiers onto catalog ids, and the models allowed. `ur install <h> --gateway`, `<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), renders that into each harness's own settings and keeps them in step when the config changes. Where the person has mapped no tier, it asks on /dev/tty, offering each tier the models the catalog holds at the person's floor and list, and writes the answer into `models.harness` as `ur models set` does (§15.1), so no setting names a model the catalog lacks, such as Chutes' before G-PROV-chutes passes (CO-32); the examples show the shape:
+The person sets models once, in the vault's harness config (`harness/config.json`, DESIGN §16.7), whose `models` key this document designs (§16.4): the default model, a per-harness mapping of the harness's tiers onto catalog ids, and the models allowed. `ur install <h> --gateway`, `<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), or with no name each of those two the person picks from its checklist (§38.10), renders that into each harness's own settings and keeps them in step when the config changes. Where the person has mapped no tier, it asks on /dev/tty, offering each tier the models the catalog holds at the person's floor and list, and writes the answer into `models.harness` as `ur models set` does (§15.1), so no setting names a model the catalog lacks, such as Chutes' before G-PROV-chutes passes (CO-32); the examples show the shape:
 
 ```toml
 # Codex: ~/.codex/ur.config.toml, used as `codex --profile ur`, so the person's own OpenAI setup is untouched
@@ -3004,7 +3050,7 @@ args = ["gateway", "token", "--harness", "codex"]
          "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"}}
 ```
 
-Neither harness's own default changes unless the person asks: Codex gets the `ur` profile (`codex --profile ur`) and Claude Code a separate settings file that `ur claude` passes with `--settings`, so the person's own Anthropic or OpenAI setup keeps working beside the gateway; `ur install <h> --default` makes the gateway that harness's default, keeping the values it replaced so `ur uninstall` restores them. Codex's provider table must live in the user-level file, since a project's `.codex/config.toml` ignores providers ([Rpt:bb]). A canonical name carries its effort, so Codex's `model_reasoning_effort` and Claude Code's effort settings change nothing for it; `ur install` writes one name per tier. `ur gateway config <h>` prints the same for any Chat Completions harness (OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi); one that takes its key from a file or its environment, with no credential command to renew it, runs under `ur gateway run <h> -- <command>`, so no token outlives its hour (Q-GW-6). The install seals a hash of what it wrote, as DESIGN §16.7's config hash does, so an edit that widens a harness's settings shows as a changed config. A harness set to the gateway still runs its own hooks and MCP entry (DESIGN §16.7); the gateway adds the model calls. Claude Code takes one context window for all three of its slots, so the install writes the smaller window of the models in its opus and sonnet slots, and a background request past its haiku model's window gets Messages' own overflow error (8.5).
+Neither harness's own default changes unless the person asks: Codex gets the `ur` profile (`codex --profile ur`) and Claude Code a separate settings file that `ur claude` passes with `--settings`, so the person's own Anthropic or OpenAI setup keeps working beside the gateway; `ur install <h> --default` makes the gateway that harness's default, keeping the values it replaced so `ur uninstall`, by name or from its checklist, restores them (§38.13). Codex's provider table must live in the user-level file, since a project's `.codex/config.toml` ignores providers ([Rpt:bb]). A canonical name carries its effort, so Codex's `model_reasoning_effort` and Claude Code's effort settings change nothing for it; `ur install` writes one name per tier. `ur gateway config <h>` prints the same for any Chat Completions harness (OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi); one that takes its key from a file or its environment, with no credential command to renew it, runs under `ur gateway run <h> -- <command>`, so no token outlives its hour (Q-GW-6). The install seals a hash of what it wrote, as DESIGN §16.7's config hash does, so an edit that widens a harness's settings shows as a changed config. A harness set to the gateway still runs its own hooks and MCP entry (DESIGN §16.7); the gateway adds the model calls. Claude Code takes one context window for all three of its slots, so the install writes the smaller window of the models in its opus and sonnet slots, and a background request past its haiku model's window gets Messages' own overflow error (8.5).
 
 ### 8.9 Recording
 
@@ -4657,7 +4703,9 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur disclosures [--json]`, `ur disclosures ack <id>` | every disclosure (§2.8): its version, summary, whether it asks before first use, the version the person acknowledged and the network's, with who gave it; `ack <id> --network`, on an Owner's or Admin's device, acknowledges for the network's tagged and cloud sidecars (CO-41), signing the statement and saving it into the `compute` block as a policy change; `ack` prints the whole text and takes the person's answer on /dev/tty, refused without a terminal or with a harness process among its ancestors (DESIGN §5.8). `ur infer`, `ur harness` and `ur web-search` ask the same way before a first use that needs it, and otherwise answer `disclosure_required` |
 | `ur gateway status`, `token --harness <h>`, `grants`, `config <h>`, `run <h> -- <command>` | §8; `run` for a harness with no credential command (Q-GW-6) |
 | `ur install <h> --gateway` | writes §8.8's settings beside DESIGN §16.7's entries |
-| `ur install <binary>`, `ur uninstall <binary>` | DESIGN §16.7's entries and, beside them, the integration skills the release has and the network's tier allows (§20.9), sealed with them; `ur uninstall` removes exactly its own files; `ur status` names each harness's installed skills and any that changed |
+| `ur install [<binary>…] [--all] [--yes] [--dry-run] [--diff]`, `ur uninstall [<binary>…] [--all] [--yes] [--dry-run]` | DESIGN §16.7's entries and, beside them, the integration skills the release has and the network's tier allows (§20.9), sealed with them; `ur uninstall` removes exactly its own files; `ur status` names each harness's installed skills and any that changed; with no name, the harnesses found or the installs sealed as a checklist on /dev/tty, then one preview and one approval; without a terminal nothing changes unless `--yes` says so, refused with a harness process among its ancestors (§38.6 to §38.13) |
+| `ur setup [--invite <link>]` | `ur login`, then `ur install` with no name, each step named as it runs, and nothing of its own (§38.12) |
+| `ur doctor [--yes] [--dry-run]` | the computer's install of `ur` and each instance's setup checked, pass or fail with each failure's fix, the fixes applied after one preview and one approval, never data (§38.16) |
 | `ur compute status`, `buy <pack>`, `redeem <code>`, `auto-renew threshold\|monthly\|off …`, `charges`, `statement --month`, `refund <lot>`, `budget …` | §9 (buy, redeem and auto-renew on devices of an Owner, a Billing admin or a member granted `compute:buy`, `redeem` refused with a harness process among its ancestors, as `terms accept` is (§9.11); refund for Owner and Billing admin) |
 | `ur compute budget [ls]`, `ur compute budget raise <agent\|grant> --day <usd>\|--month <usd>\|--run <usd>` | budgets and what is left of them (§16.4); `raise` files `compute_budget_raise` (kind 21, §16.3) and waits for its approval |
 | `ur compute spend [--by <dim>] [--json]` | where credits went (§9.13): each service's total and last 7 UTC days, net of refunds, `<dim>` one of provider, model (a shape for enclaves), enclave, member, or agent for the last 7 days only, within the caller's role |
@@ -4673,6 +4721,12 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur harness deadline [<time>\|+<duration>\|none]`, `ur harness --deadline <time\|duration> "<prompt>"` | §35.5: shows the current run's deadline, or sets, extends or removes it, "No deadline"; the person's own act, read from /dev/tty with no harness process among its ancestors (DESIGN §5.8), never a run's |
 | `ur threads [--json]`, `ur threads finish <id>\|--all [--repo <dir>]`, `ur threads drop <id>`, `ur threads restore <id>` | §36.11 to §36.13: the person's open threads, grouped as the review groups them, what waits now first; Finish and Drop print their preview and read the person's approval from /dev/tty, with no harness process among its ancestors (DESIGN §5.8), never a run's |
 | `ur threads folders`, `ur threads add <dir>`, `ur threads remove <dir>` | §36.8: the folders whose repositories the scanner reads, each added or removed only by the person's own act on /dev/tty; never a disk's root or the home folder itself |
+| `ur redact [<string>]` | §37.12: redacts a string from all of the person's history and the screens: with no argument it reads the string from /dev/tty without echo, and with one it warns that the shell may keep it; shows how many places hold it, and asks once; refused to a caller with a harness process among its ancestors (DESIGN §5.8) |
+| `ur redactions [--json]`, `ur redactions redact <id>`, `ur redactions keep <id>` | §37.7: the redaction list's asks and decisions, each with where its value already went; `redact` and `keep` answer an ask, or change a decision, each read from /dev/tty and refused to a caller with a harness process among its ancestors |
+| `ur secrets [ls]`, `ur secrets add <name>`, `ur secrets rm <name>` | §37.18: the person's saved human-only values by name; `add` reads the value from /dev/tty without echo; each refused to a caller with a harness process among its ancestors |
+| `ur bash [--enclave <name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted; refused anywhere but on the person's enclaves, naming why (CO-76) |
+| `ur find <glob or words> [--path <dir or ur://…>] [--everywhere] [--json]` | §39.11, §39.12: files by name, from the names index and never a walk, and by how the person's sessions described them, each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
+| `ur open <path or words>` | §39.13, §39.15: opens a file to edit, in the person's own editor where one exists, else in ur's built-in editor, full screen; a file in EVS or on another host through a private temporary copy, written back with the save's conflict check; words that match several files are listed and asked about on /dev/tty; it prints the save's result |
 | `ur agents [ls]`, `ur agents send <name> "<text>"`, `ur agents broadcast "<text>"`, `ur agents inbox [--thread <id>]`, `ur agents reply <thread> "<text>"` | §20 |
 | `ur web-search "<query>"… [--objective <text>] [--mode <m>] [--json]` | one web search on Parallel, from the device through `auto` egress, charged as any; at a terminal no run binds, a first search shows the `search:parallel` disclosure on /dev/tty, and elsewhere it answers `disclosure_required` (§21.6); `ur search` is DESIGN §16.10's search of the network's own content, free and on the device |
 | `ur fetch <url> [--json]` | one web fetch, as an agent's (§22) |
@@ -4707,14 +4761,14 @@ Added to DESIGN §16.5's catalog, with its tiers:
 | `enclave_create` | O | `enclave_create` action (§16.3); refused for the person's own cloud, whose enclaves only the person's act in the apps' cloud setup creates ([owner decision 817](DESIGN.md#od-817); DESIGN's D-MCP-39) |
 | `enclave_stop`, `enclave_start` | `enclave_stop` W in an untainted session and refused in a tainted one, the error naming the app and `ur enclave stop`; `enclave_start` O, a kind 19 (§16.3) | a stop revokes only the running incarnation, by its own `SidecarRevoke` (§11.4); a start's admission runs on the approving device; neither reaches the network's indexer enclave (§11.11), nor an enclave in the person's own cloud, which they refuse, its start billing the person's account and its stop able to take a store's holder off (DESIGN's D-MCP-39) |
 | `enclave_delete` | O | `enclave_delete` action (§16.3), its removal run on the approving device; refused for an enclave in the person's own cloud, which the person deletes in the apps' cloud setup (DESIGN's D-MCP-39) |
-| `enclave_exec` | W; O (kind 24) in a tainted run when the enclave's egress is not `none` or it is another member's (§7.8) | `ssh_exec` to an enclave the session's sidecar may reach |
+| `enclave_exec` | W; O (kind 24) in a tainted run when the enclave's egress is not `none` or it is another member's (§7.8) | `ssh_exec` to an enclave the session's sidecar may reach; a stand-in in its command filled from the person's human-only dialog, in their own enclave alone, on an fd or stdin as a sandbox user of its own, and its output redacted (§37.16, §37.17) |
 | `agent_register`, `agent_summary`, `agent_list`, `agent_find`, `agent_send`, `agent_broadcast`, `agent_inbox`, `agent_close` | per §20.10 | in an enclave, through the container socket, every call a tainted run's (§11.10) |
 | `web_search` | R; untrusted result | §21.6's tool, charged to the MCP session's agent under its budget; the only web search for external harnesses, since the gateway serves none (§21.7, Q-SRCH-7); `disclosure_required` until the person acknowledges `search:parallel` |
 | `listeners_list` | R; other devices' words as capped tokens between untrusted-data markers, free text only with `untrusted: include`, which taints first | §26.9's tool; in an enclave, through its container socket, only what the enclave may reach; never DESIGN §17.7.1's discovery names, which no MCP tool reads |
 | `calendar_list` | R; untrusted result | §23.8's tool over the member's links; no link in any result (IC-18) |
 | `calendar_add`, `calendar_update`, `calendar_delete` | O, `calendar_write` (§16.3): an MCP session's run counts as tainted for calendar writes, its taint missing what its harness reads by itself (§23.9, Q-CONN-14) | up to 20 events a call, one approval for the batch (§23.9) |
 | `connections_list` | R | §25.9's tool; no token in any result (IC-20) |
-| `service_call` | R for reads, untrusted result; O, `service_write` (§16.3), for every write and send, an MCP session's run counting as tainted for them (§25.10, Q-CONN-14), decided as a tainted run's under §27 | §25.9's tool under §25.10's classes; no `connection_request`, which only a person in the apps or at the terminal can answer (Q-CONN-12) |
+| `service_call` | R for reads, untrusted result; O, `service_write` (§16.3), for every write and send, an MCP session's run counting as tainted for them (§25.10, Q-CONN-14), decided as a tainted run's under §27 | §25.9's tool under §25.10's classes; no `connection_request`, which only a person in the apps or at the terminal can answer (Q-CONN-12); a stand-in in its request filled from the person's human-only dialog, the host named there (§37.16) |
 | `support_send` | O, `support_send` (§16.3): an MCP session's run counts as tainted for it, so the classifier, which never saw what its harness read, asks the person (Q-SUP-8) | §28.4's tool: a message to URnetwork's support in the person's conversation, the support log with `logs: true`; it answers at once, `approval_pending` while the person decides |
 | `support_list` | R; no taint | §28.4's stubs of the session agent's items, never text |
 | `support_read` | R; untrusted result, tainting the run first | the messages and replies of one of the session agent's items, each reply's signature checked (§28.10); with `ur://support/urnetwork`, whose `resources/updated` names the items that changed (§28.9) |
@@ -4722,6 +4776,7 @@ Added to DESIGN §16.5's catalog, with its tiers:
 | `harness_run`, `harness_run_steer` | W; O (kind 24) in a tainted session, an MCP session's run counting as tainted for them, its taint missing what its harness reads by itself | a run on an attached session's model, the model as said and `on` a device or project (§6.4), and for a busy session `when_busy`, `dir` and `read_only` (§34.11); several matches come back as a list to pick from; `disclosure_required` until the person acknowledges `harness:<binary>` |
 | `harness_run_wait`, `harness_run_stop` | `harness_run_wait` R, its result untrusted and tainting; `harness_run_stop` W | a run's progress, prompts and result, waiting up to its timeout; a stop, or a withdrawal before the run starts |
 | `evs_rg` | R; untrusted writers' paths and lines withheld unless included, which taints first; the `private` mark as `evs_read`'s | §32's `rg` over `ur://` paths only, for external harnesses, which search their own files with their own rg |
+| `evs_find` | R; untrusted writers' files and tainted runs' turns withheld unless included, which taints first; the `private` mark as `evs_read`'s | §39.12's `find` over `ur://` names and the person's history, for external harnesses, which find their own files themselves |
 | `threads_list`, `thread_file` | `threads_list` R; `thread_file` W, its titles shown as untrusted text, since what the session read is unknown to sidecar | §36's tools, as the Harness's (§7.5): the open threads, and those recently dropped, in the session's folder, and a filing of what the session leaves open, with why; never Finish or Drop, which are the person's |
 
 External harnesses get models through the gateway, not MCP; there is no MCP inference tool, and no MCP `web_fetch` (Q-FETCH-5). The run tools send a whole task to an attached session, never a model call (§7.12). In an enclave, the harnesses that run in the agents' container reach these tools through its container socket, whose every call is a tainted run's (§11.10).
@@ -4894,6 +4949,33 @@ func (self *Sidecar) Threads() *SidecarThreads          // §36: List(json) json
                                                         // person's own acts in the app's UI; Restore(id)
                                                         // json; Folders() json and SetFolders(json) error;
                                                         // AddListener(...): thread events (§7.6)
+func (self *Sidecar) Redactions() *SidecarRedactions    // §37: List(json) json, the list's asks and
+                                                        // decisions with where each value went;
+                                                        // Decide(id, "redact"|"keep") error; Preview(text)
+                                                        // json, the count and a sample of the places
+                                                        // that hold it; Redact(previewId) json; each
+                                                        // the person's own act in the app's UI; Secrets()
+                                                        // json and EraseSecret(name) error;
+                                                        // AddListener(...): redaction events (§7.6)
+func (self *Sidecar) HumanInputs() *SidecarHumanInputs  // §37.15: AddListener(...): human_input requests,
+                                                        // which the app shows in its own dialog;
+                                                        // Submit(id, valueBytes, keep) error, keep "call",
+                                                        // "run" or "save", and Cancel(id) error, the
+                                                        // person's own acts in the app's UI, never an
+                                                        // RPC answer; the value sealed at once
+func (self *Sidecar) Files() *SidecarFiles              // §39: Find(json) json, files by name and by history,
+                                                        // each with why it matched, and the coverage;
+                                                        // Card(json) json; Open(json) json, an editing
+                                                        // session: the text, its base version and limits,
+                                                        // or the draft; Save(sessionId, text, choice) json,
+                                                        // a version, a clean merge or the conflict's
+                                                        // choices; Draft(sessionId, text) error;
+                                                        // Discard(sessionId) error; Export(sessionId,
+                                                        // "share"|"export") json; each the person's own act
+                                                        // in the app's UI; AddListener(...): file events
+func (self *Sidecar) SetFileHost(host SidecarFileHost)  // §39.19: the app's Share(json) and Export(json),
+                                                        // the platform's share sheet and document picker,
+                                                        // each answering the destination's kind
 func (self *Sidecar) SetSafetyClassifierHost(host SidecarSafetyClassifierHost)  // §27.5: Load(modelPath) (int64,
                                                         // error); Classify(handle, idsJson) (string, error), two
                                                         // logits a window; Unload(handle)
@@ -4932,6 +5014,10 @@ The apps render §7.6's events as components and own their screens (owner rule 6
 **Support** (CO-45). The apps' support conversation is the member's (§28.5), from `Support()`: every item in time order, the person's own messages, each agent's under its name with its tier as a badge (sent by the agent, approved by you, approved automatically), and support's replies as URnetwork support; each item's status chip; a composer that shows `support:urnetwork`'s line, and its whole text before the first message (§28.13), with screenshots, the support log's bundle, previewed, and the device's logs, each by the person's choice (FB section 9), and a follow-up on any item; notifications the app composes from the `support` hint, with no reply text (§28.9); Delete on any item; and in settings, Let my agents write to support and Let my agents attach logs, and for an Owner or Admin the network's switches (§28.6). The bot tab shows a card when an agent writes to support or support answers an agent's item, which opens the item, and kind 27's card shows the whole message (§28.8). The app's survey form, `FeedbackSend`'s, is not support and stays as it is (§28.3).
 
 **No work left behind** (CO-72, UI-45). The bot tab's top row, ur.io's Bot and the desktop menu show the indicator of what's left open, from `Threads()`, always: "2 questions · 3 unmerged", "Nothing left behind" at zero, amber once a thread has waited on the person more than 7 days. It opens the review, where each thread has Finish and Drop, each group Finish all, and dropped work Restore; Finish's and Drop's previews come from `Threads().Preview`, and both are the person's own acts. A run's result shows what it left open after it, and Settings › Agents holds the folders the scanner reads, the weekly digest and each repository's practice and standing approval (§36.11 to §36.15; DESIGN-UI.md T35 to T37).
+
+**Redaction and human-only input** (CO-74, CO-76). The redactor's ask shows as one card a run, and under Waiting on you in the review: each new value with its surroundings, masked, where it already went, and Redact and Keep, Redact recommended for vendor formats alone; Redact on selected text, in any run, shows the count and redacts, the result naming where the text went and what no program reaches; Settings › Privacy lists the redaction list and the saved secrets, from `Redactions()`. A human-only prompt opens as the app's own dialog, from `HumanInputs()`, with the label as the agent's words, the run's task, the call, where the value goes, scheme, host and port flagged or the enclave with its egress, a masked field in the platform's secure field, and Use for this run and Save to my vault; Submit is the person's approval, and always needs the device's own presence check. Every surface re-renders an open run once a redaction is done (§37.7 to §37.18; DESIGN-UI.md T38 to T42).
+
+**Files** (CO-78, UI-48, CO-80). A file a run names shows as a chip, and on a line of its own as a card (DESIGN-UI.md T43); `/open` in the bot tab's composer shows a card, or up to five candidates, each with why it matched (T46). Tapping a card opens ur's built-in editor, always, in the apps and on ur.io (CO-80): plain text, full screen, with find, undo and Save, from `Files()`; a save that meets another change merges, or offers Keep mine, Take theirs, Save mine as a copy and Resolve here (T45); leaving with changes keeps a draft, which the indicator counts until it is saved or dropped. The editor's menu has Share, to the platform's share sheet, and Export, a copy to Files, a folder or Downloads, through `SetFileHost`, under the line "Exported files are no longer protected by sidecar." (T44; §39.13 to §39.19).
 
 **Amended by the owner 2026-11-24 (QD-1253, the plan's reading).** Does `ur native-host`, the browser extension's relay to `ur daemon`, carry §15.3's compute methods at launch? *Answer:* No: `ur native-host` refuses compute methods at launch, with the same refusal the page Worker gives, and the extension has no compute until its Worker returns from Later. Why: consistent with §15.4, which gives the page Worker no compute surface, and with §1.2, which gives the browser the Harness with remote inference only once the extension's Worker returns; relaying the Harness and models through `ur native-host` (DESIGN §18.8's meanwhile path) would be an early browser surface the design does not plan.
 
@@ -5403,6 +5489,9 @@ DESIGN §22's tiers and gates apply; compute adds:
 | Parallel by default (CO-67) | INTEGRATION.md's PAR-1 to PAR-17: a parked call that runs once, checked again, only after its approval, its result or denial arriving as a message while the batch's other calls and the next turn run, and one whose target a later call changed going back to the person as a new approval; `ask_person` answering at once and its answer arriving as a steer, a withdrawn question's card closing, and waiting where the bench set the model to; keys ordering only calls whose keys conflict, nested ones included, a read-only `bash` command running beside reads and a redirecting one writing; an R call starting before `message_end`, a W call after it, and a cut response failing every call; a call past the foreground limit becoming a job whose end arrives as a message, and a ninth job queued; children's answers arriving without `agent_wait`, `agent_wait(any)` returning the first, a child's question reaching the person; two writer children on their own branches, merged by the parent and the merged tree checked; a plan's independent steps at once, a failed step stopping only those that need it; a 429 moving to another instance or a named alternate, never another model, and a slow first token hedged once in an attended run and never in an unattended one; compaction ahead; turns going on with the store unreachable; the person never blocked, in the console and the apps; `wait` start and end for each of Appendix K's rows, the code's waits agreeing with the register and a wait outside the helper failing the check; search down failing only `web_search`; the bench's wall time, waits and parallelism, its paired runs with the results the model sees on and off, and its settings in the catalog; the reviewer beside each step, a finding arriving as a steer while the next step runs, the run's end waiting for the review, and the checks at once |
 | Deadlines and hosts (CO-69, CO-70) | INTEGRATION.md's DUE-1 to DUE-23: a deadline from the person's words, a proposed one shown before the first write, and the person's changes reaching the next meter line; a later step refused while the first pass is open, and one beside it on spare capacity; the first pass checked, checkpointed and delivered before any later step's first call; later steps kept only where the checks pass; the clock on every meter line, in both modes, and the bench's three framings of it; the drift and scope reminders; the wrap-up window, its notice and the stop at the deadline; Overdue's grace only for known work; children's and programs' deadlines; the first pass ahead of later work in every queue; a plan to a deadline triaged, fitted with the Harness's buffer, cut in the fixed order and re-checked, never the deadline moved; each host's reports reaching no server; admission by capacity with cause `host`, measured peaks, the memory-pressure brake and the backstops raised by the hosts' cores; placement near the data; a shorter schedule over more hosts; idle cores on helping work; the person's device kept responsive at full load; the bench's deadline reports and settings |
 | No work left behind (CO-72) | INTEGRATION.md's THR-1 to THR-17: an `ask_person` question still waiting at a run's end kept as an open thread, answerable, the answer continuing the run; a question in a last message filed in each mode; the person's own asks answered or filed, the reviewer checking the marks; every kind of unmerged work found by reading git, against the remote's fresh state; the Harness's own leftovers, and a workspace's unsaved work pushed before its removal; attached sessions' folders and transcripts; closes on each kind of evidence, squash and rebase merges included, each close its own, and gone unmerged; the indicator on every surface, at zero too, aging only while a thread waits on the person; the review and its keys; Finish for a question and for work, and Finish all after one preview with its conflict check and one approval; Drop's archive and Restore; the guided end check that files and never asks for a git action; a session's start where threads are open; programs within a standing approval; nothing leaving the person's devices in the clear; and the bench's measures |
+| Redaction and human-only input (CO-74, CO-76) | INTEGRATION.md's SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10: each kind found, in prompts, results and transcripts, decoded forms included; ur's formats always redacted; a run's new values kept and asked about on one card, with no expiry; Redact rewriting all history, on every holder, encrypted reasoning dropped, and Keep remembered on another device as kept by you; models reading markers, values filled only into calls to their own services; the caveat for a model without a TEE and for a push; an attached harness's transcript and the offer for its files; `ur redact`, `/redact` and Redact on selected text, encoded forms, the console's alternate screen redrawn and the other screens; a rule update's rescan; teams; exports; memory, threads and the index; Coverage and the bench; a stand-in filled from the dialog and never logged, its echo redacted, Cancel, reuse and saved secrets; `ur bash` in enclaves alone, on an fd as a sandbox user, out of argv and the environment; an attached session through `ur bash`; the dialog on the right device, presence required; a tainted run's warning and a flagged host; a run no one attends; and the log audit at zero, with paired lures |
+| Getting started (CO-77, CO-81) | INTEGRATION.md's INST-1 to INST-27: detection against fixture homes on each system, no program run; the checklist under a pseudo-terminal, its keys and its plain form; one preview and one approval for several harnesses; no terminal, `--all`, `--yes` and an agent's `--yes` refused; one harness failing while the others finish; `ur setup`'s two steps, signed in already, no harness found and no terminal; `ur uninstall`'s checklist from the seals, `--default` restored and project installs left; `uninstall.sh` in Linux containers for the script, `.deb`, `.rpm` and `.pkg.tar.zst` installs and for macOS's paths, with `--dry-run`, `--purge` with a store's confirmation, and `ur` broken; `uninstall.ps1`'s paths; and, on real macOS and Windows machines before each release, `uninstall.sh` for the script and the `.pkg` and `uninstall.ps1` for the `.zip`; each of `ur doctor`'s checks broken and fixed, a fix needing `sudo`, `--dry-run`, no terminal and data left alone; the docs linking the scripts, served as text; and the release's table of places against each harness release |
+| Files (CO-78) | INTEGRATION.md's FILE-1 to FILE-11 and OPEN-1 to OPEN-11: a file made a moment ago found by name with no walk, names ranked as people search them, every kind of link made, a file found by how it was described, links across renames, resume and fork, none shown to a reader who can't open the file, and a redaction taking them; `/open`'s card and ur's editor on every surface, the person's own editor at a terminal with its temporary copy, drafts, crossing edits merged or chosen with nothing lost, the edit recorded as the person's and told to the agents, files on other hosts, Share and Export, the console's keys, and the bench's find tasks |
 
 ### 18.1 The harness bench
 
@@ -5550,6 +5639,10 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 **No work left behind** (CO-72). In the second pass, after entry 3's deadlines, in three steps (§36.23): first tracking, the thread record, the end check, the Harness's own leftovers, the questions and asks, and the indicator and the review with Drop, on M11's loop; then the scanner, attached sessions, added folders, closing on evidence and Finish, on M11's and M13a's parts; then Finish all with kind 30, standing approvals, hosts read through connections once a host's definition is in the policy (M13b), programs (M13a), the digest and the bench's tasks.
 
+**Redaction and human-only input** (CO-74, CO-76). In the second pass, after entry 4's open threads, in three steps (§37.28): first redaction, the redactor, the list, the ask, the live check, `redact`, the rewrite of the vault and the caveat, on M11's loop and M3's record; then human-only input, stand-ins, the dialog, `ur bash` in enclaves (M14) and saved secrets; then the apps' Redact on selection, attached harnesses' files, teams, rule updates and the bench.
+
+**Files** (CO-78). In the second pass, after entry 8, in three steps (§39.27): first names and finding, the names partition and the daemon's own names index, the ranking, `find`, `ur find`, `evs_find` and `rg --files`, on M10's index and M11's loop; then links and the turn index, with finding through history; then `open`, its cards and editors on every surface, the person's own editor at a terminal, saves, drafts and conflicts, the record and the agents told, files on other hosts, Share and Export, and the bench's find tasks.
+
 **Community's storage** ([owner decision 816](DESIGN.md#od-816)). DESIGN builds Community's local stores before M10's exit, by the owner's answer 17 ("Islands at M2, store at M5"): M2 the local backend, islands, caps, export and import and the migration engine, island to hosted and back; M5, when sockets land, the network store over `evs/store` with `IndexerSet.store`, the cache and the write queue, with pairing between islands and sockets' list of who listens, by which devices find the store's holder (answers 19 and 23); M8 the apps' migration bar, wizard, storage settings and pairing screen. So this document's milestones add no milestone for it: each builds its own part on them, and §18's Community row is part of each one's exit. M11: the Harness's runs and records in the current store, worked from the cache with writes queued while the holder is away (§7.7), and history's caps against the holder's cap or disk (§24.10). M13a: listeners on islands and on the network store (§26.6), a paired island's entries reached under its policy (§26.8), programs, schedules and shares in the current store with each island's share host (§29.13), and ur.io's browser island or network store over C4 (§7.5); an attach between paired islands comes with remote harnesses at M14 (§7.10). M8, with the cloud wizard ([owner decision 817](DESIGN.md#od-817)): enclaves in the person's own cloud reaching the network store over `evs/store`, and the network's indexer enclave there, or a cloud indexer, as Community's store indexer on its persistent disk (§11.3). M14: the same for the Bittensor providers' enclaves, the indexer enclave as store indexer once a provider offers a persistent volume (§11.9, §11.10), by inference half to one engineer-month on the enclave track: the volume's attach, reattach and copy, its charge and the lapse's countdown. The broker's defaults for a network with no projection ship with M12a (D-CACL-9).
 
 **The cloud wizard at M8** ([owner decision 817](DESIGN.md#od-817)). The enclave platform moves into DESIGN's v0, landing with the apps at M8 for the person's own Google Cloud project or AWS account: the image and its measurement pipeline, §5's CPU verifier, devices' verification and admission (§11.7's cloud steps), the agents' container, the SSH client and the server in enclaves (§12), both cloud adapters with the wizard and its kept credentials (§11.3), and both kinds of enclave, the network's indexer enclave and agents' enclaves, beside DESIGN's cloud indexer. Agents' enclaves there run external harnesses, which a person starts over `ur enclave ssh`, through `ur mcp` at M8; the Harness's own use of them, its enclave profile, attach and management mode (§7.10), follows at M11; the broker's orchestrator and the Bittensor providers stay at M14, on the same platform. Google's verification of the app is an external lead time (19.2) that only the Google Cloud path's reaching people waits on, M8's tests signing in through the OAuth app's test users (DESIGN §23.7, D-PHASE-14), and M8's exit waits on G-CLOUD (§4.7).
@@ -5619,6 +5712,12 @@ Parallel by default (CO-67) adds about 7.75 to 11.25 engineer-months by inferenc
 Deadlines, the critical first pass and every host's resources (CO-69, CO-70) add about 8.25 to 13 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, the bench's deadline tasks, their three framings, reports and settings, and the duration log 0.25-0.5. Then the loop's changes: the deadline, its sources and changes, children's deadlines, `ur harness deadline` and the sdk's 0.5-0.75; the two passes, the refusal of later work and the guided gate 0.5-0.75; the first pass's gate, checkpoints and delivery, and later items kept or reverted and sent as follow-ups, 0.75-1.25; the clock and its tiers on the meter, the phase steers, the guided paragraph, the reminders, the estimate correction and the events 0.5-0.75; the wrap-up window and its notice, the stop at the deadline, Overdue and withdrawn parked calls 0.5-0.75; plans to a deadline with their fit, cuts and review, and programs' deadlines, 0.75-1.25; the scheduler's first-pass order 0.25-0.5; budgets beside deadlines 0.25; and the cards and screens in the apps and the console 0.75-1. Last, the host scheduler: the hosts' reports over the management link and the vault, on each platform, 0.75-1.25; admission by capacity, measured peaks, the jobserver, the memory-pressure brakes and the backstops 0.75-1; placement 0.5-0.75; the simulated schedule over the hosts, with shards and helping work, 0.75-1.25; the priorities on the person's device, with battery and thermal state, 0.25-0.5; and a scripted host-metrics source for the tests 0.25-0.5. So the whole, with the second pass's CO-67 and CO-69, is about 135.5 to 191.
 
 No work left behind (CO-72) adds about 5.75 to 9.25 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company, but hosts read through connections, which wait for a host's definition in the policy. First, tracking: the thread record, `thread` events, the sdk's `Threads()` and `ur threads` 0.5-0.75; the end check, `thread_file` and `threads_list`, the guided follow-up and paragraph, the Harness's own leftovers and workspaces pushed before their removal 0.5-0.75; `ask_person`'s leftovers, the prose check, the intent note's `asks` and the reviewer's check 0.5-0.75; and the indicator and the review in the apps, ur.io, the desktop menu and the console 0.75-1.25. Then the scanner: the bundled git's read-only scan with patch ids, the whole diff's and the in-memory conflict check, on each desktop platform and in enclaves, 1-1.5; attached sessions' hooks and transcripts, added folders and hosts read through connections 0.5-1; closing on evidence, Recently closed and gone unmerged 0.25-0.5; and Finish, for questions and for work, in the Harness and in attached sessions, with the learned practice, the update first, and Finish all's kind 30, preview and hook, 1-1.5. Last, Drop with its archive refs, bundle and Restore 0.5-0.75; and programs, the digest and the bench's tasks and measures 0.25-0.5. So the whole, with the second pass's CO-67, CO-69 and CO-72, is about 141.25 to 200.25.
+
+Redaction and human-only input (CO-74, CO-76) add about 9 to 14.75 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, redaction: the redactor and its rules with their decoding, the list with its key and epochs, record kinds 62 and 63, and the live check before model calls with its held-back tail and fills to each value's own service 1.75-2.75; the ask as an open question, its card and the caveat read from the record 0.75-1.25; the rewrite of history, the erasures, the index's closures, every holder's purge and confirmation 1.5-2.5; `redact` on every surface with its encoded forms and scan 0.75-1.25; and the screens 0.25-0.5. Then human-only input: stand-ins and their filling in enclaves and `service_call`, `ur bash` with its sandbox user and process namespace 1.25-1.75; the dialog on every surface with the presence prompt 0.75-1.25; and reuse with saved secrets 0.5-0.75. Last, attached harnesses' files and skills, teams' flags, exports and rule updates 0.75-1.25; and the bench's corpus, the log audit and Coverage 0.75-1.5. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74 and CO-76, is about 150.25 to 215.
+
+Getting started and `ur doctor` (CO-77, CO-81) add about 4.25 to 6.25 engineer-months by inference, in the second pass, on the CLI beside track H and none of it waiting on another company. First, the rename of `install-harness` and the harness ids across their files and tests 0.25-0.5. Then getting started: detection for six harnesses on three systems, with the release's table of places and its fixtures, 0.5-0.75; the checklists, one preview and one approval, `--all`, `--yes` with its refusal and `--dry-run`, for `ur install` and `ur uninstall`, 0.5-0.75; `ur uninstall`'s seals, `--default`'s restore across harnesses and project installs listed 0.25-0.5; and `ur setup` 0.25. Then the scripts: `uninstall.sh` and `uninstall.ps1` with each package manager, by path when `ur` won't run, in the release's sums, with their containers and their macOS and Windows runs, 0.75-1.25. Last, `ur doctor`'s checks and fixes on three systems 1.25-1.75; the docs' pages and the CLI page's box 0.25; and the conformance run's detection timings 0.25. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74, CO-76, CO-77 and CO-81, is about 154.5 to 221.25.
+
+Files (CO-78) add about 8.5 to 14 engineer-months by inference, in the second pass, track H's and the apps' engineers', none of it waiting on another company. First, names: the names partition with its upkeep, file ids, roll-ups and coverage 1-1.5; the daemon's own names index from file events on three desktop platforms and in enclaves, with its rescans, 1-1.5; the ranking 0.5-0.75; and `find`, `ur find`, `evs_find` and `rg --files`'s reading of the index 0.5-0.75. Then links at journal time and at ingest, with renames and access, 0.75-1.25; the turn index 0.5-1; and finding through history with why 0.25-0.5. Last, `open`: cards and ur's editor in the apps and on ur.io 1.5-2.5, and in the console 0.5-0.75; the person's own editor with its temporary copy 0.25-0.5; saves, merges, conflicts and drafts as threads 0.5-0.75; the record and the agents told 0.25-0.5; files on other hosts over the attach link 0.25-0.5; Share and Export on each platform 0.5-0.75; and the bench's find tasks and Coverage 0.25-0.5. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74, CO-76, CO-77, CO-78 and CO-81, is about 163 to 235.25.
 
 Owner decision 817 moves the enclave platform into DESIGN's v0 at M8. By inference about 10 to 13 engineer-months leave M14's row for M8: the image and its measurement pipeline, provisioning and admission by the device, egress, the agents' container and scratch (about 5 to 6.5 of its 6 to 8), the CPU verifier (1 to 1.5) and the SSH client and server (2 to 2.5), with about 2 to 3 more for the two cloud adapters, the wizard's flows and the kept credentials; the enclave Harness, attach and its management mode (2.5 to 3) move to M11, track E building them beside track H. M14 keeps the broker's orchestrator, its charges, the Bittensor adapters and their gates.
 
@@ -6007,6 +6106,15 @@ The skill is `sidecar`: a SKILL.md in the Agent Skills format (front matter `nam
   end; nothing on the link approves anything for you; a file or summary marked held waits for your
   member's release: ask for it only if the task needs it, and say so in your report
 - the record: your run is recorded; nothing you need to do
+- secrets: never ask the person to type a password, token or code in the chat; write a stand-in where
+  the value goes, in ur bash or a tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧;
+  the person types it into sidecar's own dialog, and only the command gets it; ur bash runs in the
+  person's enclave; you see the stand-in, never the value, and a value in a result shows as
+  [REDACTED:…], which sidecar fills only into a call to the value's own service
+- files: find finds a file by a glob, or by words that describe it: the names you expect it to have,
+  and how the person described it, even in an earlier session; each result says why; name a file you
+  made or changed on a line of its own, so the person gets its card; "[sidecar] The person saved …"
+  means read that file again before you change it, and don't undo their edit unless they ask
 - runs on your person's other harnesses: harness_models lists the models their open sessions offer, by
   device and project; harness_run sends a task with the model as the person said it, and the device or
   project if they named one; with several matches, ask the person which; a run's permission prompts go to
@@ -6080,7 +6188,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 - `~/.agents/skills/` for `codex`, `grok`, `agy`, `gemini` and `copilot`, each of which reads it, and for `agy` also `~/.gemini/config/skills/`, which its IDE reads;
 - with `--project`, the project's `.claude/skills/` and `.agents/skills/`, which a harness reads only in a folder the person trusts.
 
-`~/.agents/skills/` is shared, so a skill written for one harness reaches every harness that reads it, its MCP entry or not; so each skill works through the `ur` CLI where the MCP tools are absent, and says so. Harnesses that read two copies keep one by name. Each written file is sealed by hash with the MCP entry and hooks (DESIGN §16.6's config hash), so a changed skill taints the run as a changed config does. `ur install` rewrites the set when `ur` updates, and `ur uninstall` removes exactly its own files.
+`~/.agents/skills/` is shared, so a skill written for one harness reaches every harness that reads it, its MCP entry or not; so each skill works through the `ur` CLI where the MCP tools are absent, and says so. Harnesses that read two copies keep one by name. Each written file is sealed by hash with the MCP entry and hooks (DESIGN §16.6's config hash), so a changed skill taints the run as a changed config does. `ur install` rewrites the set when `ur` updates, and `ur uninstall` removes exactly its own files, keeping and naming one the person changed; `ur doctor` names a skill that isn't this release's, and writes it again at the person's approval (§38.13, §38.16).
 
 **Which skills.** Only those for features the installed `ur` has and the network's tier allows, on a device in several networks any one's; the Harness lists a run only those its own network allows. A skill for a feature that is off, or not yet shipped, is not installed until the feature lands, and goes when the feature goes off. Every harness here reads Agent Skills, so `ur install` writes no AGENTS.md, CLAUDE.md or rules file for them.
 
@@ -6361,7 +6469,7 @@ message ComputeSearchAuthorization {   // sealed back under sealed_payee's HPKE 
 | Where | the local and app legs from M13, with MCP (§15.2) and `ur web-search` (§15.1), which the owner named so on 2026-12-02, folding QD-1382: a web search is charged and leaves the device, while `ur search` (DESIGN §16.10) is free and stays in the network, so they share neither a verb nor a file; enclaves with M14 (§11.10); ur.io's Harness from M13a, over C4 (§7.5, Q-HARN-13); the extension's when it returns (§15.4) |
 | Tier | R; its result is `Trust: untrusted` (§7.8) |
 | The disclosure | refused with `disclosure_required`, naming `search:parallel`, until the person has acknowledged its current version (below) |
-| Before sending | the objective and each query are checked against the record's redaction patterns (DESIGN §16.7), its secret rules and its personal-data rules (email addresses, phone numbers) both; in a run the person is attached to, a personal-data match first becomes a `confirm` request showing the query and what matched, the call parked meanwhile (§34.6), and the search leaves if the person confirms, since a person may mean to look up an address of their own; otherwise a match refuses the search and tells the model why, since a query leaves in plaintext (D-SRCH-4); in a tainted run, until G-SRCH-parallel settles whether the gateway fetches a URL it is given (21.5), so does an objective or query that names a URL or host the run may not fetch (§22.5) |
+| Before sending | the objective and each query are checked against the record's redaction patterns (DESIGN §16.7), its secret rules and its personal-data rules (email addresses, phone numbers) both, a value the person kept as not secret passing (§37.7); in a run the person is attached to, a personal-data match first becomes a `confirm` request showing the query and what matched, the call parked meanwhile (§34.6), and the search leaves if the person confirms, since a person may mean to look up an address of their own; otherwise a match refuses the search and tells the model why, since a query leaves in plaintext (D-SRCH-4); in a tainted run, until G-SRCH-parallel settles whether the gateway fetches a URL it is given (21.5), so does an objective or query that names a URL or host the run may not fetch (§22.5) |
 | Shaping | the body holds `objective` (left out when empty), `search_queries` and `mode`, and nothing else (21.5); sources and recency go into the objective's words, as Parallel advises, since the gateway documents no filter |
 | Locale | none sent: the gateway takes none, and nothing ties a query to a place beyond its own words and the exit's address |
 | Limits | 50 searches a run and 30 a minute per agent by default, set per agent; the budgets and the network's daily cap bound the rest (21.9) |
@@ -7143,7 +7251,7 @@ M13a, beside web fetch, whose egress and address checks it shares: the mail tool
 
 ### 24.1 Purpose and scope
 
-This section designs what CO-25 asks: every Harness run keeps its whole context history in EVS, so that the context each model call saw can be rebuilt exactly, and a run can be resumed, continued or forked on another of the person's devices or in an enclave from EVS alone. It extends §7.7, which already records Harness runs natively, and §8.9, which records the gateway's model calls, to everything a model read and wrote: prompts, outputs with their reasoning, tool calls with their full results, system prompts and tools, compactions and what they replaced, model and effort changes, and links to sub-agents. Codex, Claude Code and other harnesses behind the gateway get the same for every call the gateway serves. The history is record entries in the author's vault, sealed on the device (DESIGN §16.8), so URnetwork's servers see ciphertext and the metadata they see for any record. Four things stay out, each for a stated reason: the text of mail, kept as a reference to the mailbox that holds it; web search results; matches of DESIGN §16.7's secret rules; and details a built-in tool marks `keep: false` (24.9). Email addresses and phone numbers stay in, unhashed, since the history leaves the member's devices only sealed; they are hashed where it leaves otherwise, in an export (24.9). ur.io's Harness keeps its whole history there too, its page Worker writing its runs as an app does (§7.5, CO-48). On Community, EVS is the network's current store, on the network's own devices ([owner decision 816](DESIGN.md#od-816)): the history lives where the run's store is, the network store or the device's island, URnetwork's servers holding none of it, and its caps take the holder's cap, or its disk, where they take a plan's storage (24.10).
+This section designs what CO-25 asks: every Harness run keeps its whole context history in EVS, so that the context each model call saw can be rebuilt exactly, and a run can be resumed, continued or forked on another of the person's devices or in an enclave from EVS alone. It extends §7.7, which already records Harness runs natively, and §8.9, which records the gateway's model calls, to everything a model read and wrote: prompts, outputs with their reasoning, tool calls with their full results, system prompts and tools, compactions and what they replaced, model and effort changes, and links to sub-agents. Codex, Claude Code and other harnesses behind the gateway get the same for every call the gateway serves. The history is record entries in the author's vault, sealed on the device (DESIGN §16.8), so URnetwork's servers see ciphertext and the metadata they see for any record. Four things stay out, each for a stated reason: the text of mail, kept as a reference to the mailbox that holds it; web search results; URnetwork's credential formats and the values the person chose to redact, which DESIGN §16.7's redaction marks (§37); and details a built-in tool marks `keep: false` (24.9). Email addresses and phone numbers stay in, unhashed, since the history leaves the member's devices only sealed; they are hashed where it leaves otherwise, in an export (24.9). ur.io's Harness keeps its whole history there too, its page Worker writing its runs as an app does (§7.5, CO-48). On Community, EVS is the network's current store, on the network's own devices ([owner decision 816](DESIGN.md#od-816)): the history lives where the run's store is, the network store or the device's island, URnetwork's servers holding none of it, and its caps take the holder's cap, or its disk, where they take a plan's storage (24.10).
 
 The owner's words, 2026-11-23:
 
@@ -7159,9 +7267,10 @@ The owner's words, 2026-11-23:
 | R-CTXH-4 | A run can be resumed, continued or forked from EVS on any of the member's devices, and in an enclave; on Community, any that reads the run's store | CO-25; CO-5; CO-19; owner decision 816 |
 | R-CTXH-5 | Each call Codex, Claude Code or another harness makes through the gateway is kept whole, request and response | CO-25; CO-4 |
 | R-CTXH-6 | Storage grows with what is new in each call, not with each call's whole context | derived: DESIGN §20.4's quotas |
-| R-CTXH-7 | CO-26's footing for search results, DESIGN §16.7's secret rules and `keep: false` still bind what is kept, and email addresses and phone numbers are hashed where history leaves the member's devices, not before (24.9) | CO-26 and Parallel's §2(c)(xi) (§21.11); DESIGN §16.7 |
+| R-CTXH-7 | CO-26's footing for search results, DESIGN §16.7's redaction as §37 sets it, and `keep: false` still bind what is kept, and email addresses and phone numbers are hashed where history leaves the member's devices, not before (24.9) | CO-26 and Parallel's §2(c)(xi) (§21.11); DESIGN §16.7 |
 | R-CTXH-8 | The person sees what the history costs in storage and can prune it | DESIGN §20.4; RECORD.md section 8 |
 | R-CTXH-9 | On Community the history lives in the network's current store, on its own devices or its indexer enclave's persistent volume, and its caps take the holder's cap, or with none its disk or volume, in place of a plan's storage, so history never fills the holder's disk unchecked | [owner decision 816](DESIGN.md#od-816) |
+| R-CTXH-10 | Each mention of a file in what is kept, and each file a call touched, keeps a link to the file, which goes where its text goes and is removed with it | CO-78 |
 
 ### 24.3 What exists today
 
@@ -7195,12 +7304,13 @@ Missing: the request each call was sent and a way to check a rebuild against it;
 | Each call | a `model_call` entry (§6.8) naming the message it continued from, the messages it wrote, the request's SHA-256 and its renderer (24.6); each retry and abort its own | the same |
 | Deadlines and passes | `deadline` entries: the deadline, its source and each change, with who made it; each step's start and end, timestamped (§35.10); each checkpoint, a commit or an EVS snapshot, and the first pass's delivery; each cut, and each later step kept or reverted, with why (§35.5 to §35.11) | — |
 | Open threads | `thread` entries, record kind 61: each thread a run files or its end check finds, each change and its close, with who, when and the evidence (§36.5, §36.9) | the threads an attached session's end leaves, which the scanner files (§36.8) |
+| File links | each node's links: the files its text mentions and its tool calls read, wrote, created, moved or deleted, each with its span, the file's id and version, its kind and who (§39.8) | the same, for each item the gateway records |
 
 Two things are not context history and stay as they are: the local workspace's temp files, which end with the run (§7.5), its repositories' unsaved work pushed to `ur/<run>/open` first (§36.7), though what an agent read from them is in its results; and the events of §7.6, which are a view of these entries.
 
 ### 24.5 How it is stored
 
-Two new kinds in RECORD.md's capture block, kept in the author's vault in both modes and never in the team record, so I-20 holds, and never indexed, like every raw kind (RECORD.md section 7.1):
+Two new kinds in RECORD.md's capture block, kept in the author's vault in both modes and never in the team record, so I-20 holds, and never indexed, like every raw kind (RECORD.md section 7.1), what a turn said reaching the vault's index only as a derived turn document (§39.10):
 
 | No. | Kind | Class | Personal | Team | Writer | Source | Since |
 |---|---|---|---|---|---|---|---|
@@ -7214,7 +7324,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
   bytes parent_node_id = 2;                 // empty at a root; may name another run's node (24.7)
   bytes parent_run_id = 3;                  // set when the parent is another run's
   uint32 type = 4;                          // 1 message, 2 model_change, 3 thinking_level_change, 4 usage,
-                                            // 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link
+                                            // 5 compaction, 6 branch_summary, 7 custom, 8 custom_message, 9 link,
+                                            // 10 file_edit, the person's save through open (§39.17)
   bytes item = 5;                           // the Harness's Pi v3 entry, or the gateway's API item, RFC 8785 JSON,
                                             // after redaction and stubs (24.9); <= 16 KiB, larger parts in blobs
   repeated SessionPart parts = 6;           // <= 64
@@ -7225,6 +7336,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
   uint32 redactions = 10; uint32 stubs = 11;  // markers in the item (24.9)
   uint32 marks = 12;                        // from this node on the run carries: bit 0 limited_use, §25.10's
                                             // mark; bit 1 private, §7.8's (CO-43)
+  repeated FileLink links = 15;             // <= 256: the files this node's text mentions and its tool calls
+                                            // touched (§39.8; RECORD.md section 6.4's FileLink)
 }
 message SessionPart {
   string pointer = 1;                       // RFC 6901 pointer to the part within the item
@@ -7253,7 +7366,7 @@ message CallContext {                       // ModelCallBody field 15 (§6.8)
 - **The tree is the deduplication.** A message is written once, as one node, and every later call whose context includes it names it through its `input_node_id` and the path to the root, so a session of n calls stores each message once rather than n times. The Harness writes each message before any call carries it; the gateway matches each request against the nodes its run holds (24.8). `same_as` goes one step further inside a run: an item the run already holds, such as a file read twice or a result a harness sends again after rewriting its context, costs a node's header, not its bytes. Bytes never cross runs; only a parent link does (24.7), so erasing one run breaks another's path, which a rebuild names, never another's bytes.
 - **Large parts.** An item whose recorded form passes 16 KiB, too large to ride in its push's payload (DESIGN §11.7), keeps its large parts (a result's text, an image, `details`, a fetched page) as `session_blob` entries of at most 8 MiB, the record's largest body (RECORD.md section 5.2), referenced by SHA-256 and entry id. A part of up to 64 MiB is kept whole, in at most eight pieces; a larger one by its hash and size, with the run's coverage gap `oversize`. A run stays under DESIGN §16.7's 256 MiB a run-hour, a setting, past which parts go by hash and size with the same gap.
 - **No server-side deduplication.** Bytes are never shared across runs, members or networks: that would take convergent encryption, which shows the server which items are equal, or content-defined chunking, whose chunk sizes leak (DESIGN §11.7). Deduplication happens on the device, within one run, over plaintext the device already holds.
-- **Versioning.** Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them.
+- **Versioning.** Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them; a redaction replaces one only as an erasure does, a `redacted` entry standing in its place (§37.9).
 - **Headers in the chain, bodies apart.** A session entry (kinds 54 and 55) is one record entry filed as two files of its writer's stream: at `e/<n>`, where every entry sits (RECORD.md section 5.2), its `RecordEntry` with the signed header, `sealed_body` empty and `body_apart` (field 6) set; and at `s/<n>`, the same n, its sealed body alone, opened with the key row its `e/` file names. Every reader reads every `e/` file, so it verifies each writer's chain seq by seq with nothing taken on trust: an approval filed after any number of session entries, and the session entries up to the writer's head, verify on a device that has fetched no session body. A reader fetches a body when it opens, continues, forks or exports the run (24.7), the vault's mirror every body, and holds it to its header's `body_commitment`: a match completes the entry, and a mismatch alarms and shows the body invalid, as for any body (RECORD.md section 5.5's step 5). Until then the body reads `deferred` while its file is in the stream; `withheld` while its writer still holds it (24.10); and `dropped` once a `coverage` entry the writer files for its run at the drop names its seq in `bodies_dropped`, or once the writer is revoked or removed, its spool gone with it. None of the three alarms or moves a chain; a missing header is still a gap and a second header at one seq a fork, alarmed as RECORD.md section 5.5 has them, and a file at `s/<n>` with no header at `e/<n>` in its push or an earlier one is ignored and alarmed. An ingester files a deposited session entry the same way in its own stream (RECORD.md section 5.4). Every reader learns `s/` and `body_apart` at format 1, before `record.proto` freezes at M3 (RECORD.md section 5.7; Appendix D), so a reader released before M11 still verifies a vault's chains whole and shows session entries generically, their bodies deferred, and the layout needs no activation point (Q-CTXH-17).
 - **The vault, not the agent repo.** The history is the record, so it lives where §7.7 put it: the author's vault, owner-bound, under the record's chains, erasure, retention and disclosure (Q-CTXH-1). The agent repo (§20.4) is readable by the member's other agents and holds an agent's inbox and notes, never history.
 - **Journal first.** The Harness and the gateway journal each node, sealed and signed, before the call that reads it is sent, and each node of the response before the event that completes it goes out (`response.output_item.done`, `content_block_stop`, the chunk carrying `finish_reason`), so before any tool it asks for can start, since a harness may start a tool as its item completes (Codex takes function calls from `response.output_item.done`, §8.3), and before the stream's terminal event (IC-19); the record's journal (RECORD.md section 5.3), local and fsynced, is all IC-19 waits for. A call whose context cannot be journaled is not made.
@@ -7275,10 +7388,12 @@ system     the Harness's first system message on the path and each later one's p
            node; the gateway's one system node
 render     the renderer the call names: a pure function of those nodes, each node's trust, which places the
            untrusted-data markers (§7.8), the call's params, and whether it withheld sign-in mail (§23.4); ur
-           keeps every renderer it has shipped, by id, as the record keeps its extractors (RECORD.md section 7.1)
+           keeps every renderer it has shipped, by id, as the record keeps its extractors (RECORD.md section 7.1);
+           a node's file links are no part of a request (§39.9)
 check      SHA-256 of the rebuilt request, each part by its {pointer, sha256, size} as request_sha256 has it,
            against request_sha256, and each part the device holds against its own sha256: equal is verified; an
-           erased node, a pruned part, or a node whose body is withheld or dropped (24.5), reads as unverifiable
+           erased node, a redacted one (§37.9), a pruned part, or a node whose body is withheld or dropped
+           (24.5), reads as unverifiable
            at that node, shown and not alarmed, since a person, a retention policy or a storage cap kept it out;
            a part that fails its hash, or a difference with every node present, alarms as an integrity or
            renderer fault
@@ -7299,7 +7414,7 @@ A member's device rebuilds any call of a run it reads: `ur harness show <run> --
 | In an enclave | the member's agents' enclave, one of their devices | continue or fork as above, the enclave reading the run from the vault as any of the member's devices does (CO-43), by a new agent its Harness registers for the run at `ur_continue` (§7.10), whose card's `parent` names the old agent: `ur harness continue <run> --enclave <name>`, the bot tab's harness selector (CO-19) on a run, or, when the person asks the local Harness, which manages the enclave's (§7.10), to continue a run there, its agent's `harness_continue` (§7.5), which sends nothing before the person's confirmation or kind 24's approval (below); a run whose context holds the member's private data starts with the `private` mark (§7.8) |
 | After an incarnation is lost | the next incarnation | each run the last incarnation held open, read from the vault and continued by its own agent, whose card the new incarnation takes over (§11.4), once the sponsor's device or keeper has admitted the incarnation (§11.7) |
 
-A continued or forked run starts tainted if any node it takes into its context is flagged or untrusted, wherever it runs; a move never clears taint (I-9). A node is flagged when its header's tainted bit is set (RECORD.md section 5.5); it is untrusted, here and for `record_query` (24.6), when a tagged sidecar other than the member's own enclave wrote it, since such a writer sets its own bit where no device of the member keeps it (IC-12, Q-HARN-8), or when the gateway recorded it under a binding it inferred (24.8). `harness_continue` and its kind 24 count both, and a continuation takes the `private` mark of any node it takes (§7.8, §7.10, §16.3). The apps show a run and its continuations as one conversation. A continued run gets the context, not the workspace: temp files end with their run (§7.5), so an agent re-creates them or reads what it pushed to EVS. Nor does it get a web search's results, which the record keeps as stubs (24.9): a continued or forked run that needs them searches again, a new charge (§21.8). Devices fetch a run's bodies, its nodes' and its blobs', when they open, continue, fork or export it, not in background sync, so a phone holds only the runs it opens, beside the headers every reader reads (24.5); the vault's mirror, where one is designated (DESIGN §16.8), holds them all, and on Community the store's holder does, a device away from it opening only the runs its cache holds (D-CTXH-13). Two changes from M11 make that hold (D-CTXH-10): a session entry's body sits apart under `s/`, which a reader fetches only for a run it opens, while its header stays in the writer's chain under `e/`, which every reader reads (24.5); and phones lease each approval request's own notice, `a/<approval_id>`, and the inbox prefixes, not the whole vault (owner decision 573's remedy), since session entries push with their runs' calls and would spend the two or three background wakes an hour a phone gets (DESIGN §16.8, §18.7), on which approvals (I-8) ride.
+A continued or forked run starts tainted if any node it takes into its context is flagged or untrusted, wherever it runs; a move never clears taint (I-9). A node is flagged when its header's tainted bit is set (RECORD.md section 5.5); it is untrusted, here and for `record_query` (24.6), when a tagged sidecar other than the member's own enclave wrote it, since such a writer sets its own bit where no device of the member keeps it (IC-12, Q-HARN-8), or when the gateway recorded it under a binding it inferred (24.8). `harness_continue` and its kind 24 count both, and a continuation takes the `private` mark of any node it takes (§7.8, §7.10, §16.3). The apps show a run and its continuations as one conversation, their nodes' file links with them, so a continued run's files are found as the old run's were (§39.9). A continued run gets the context, not the workspace: temp files end with their run (§7.5), so an agent re-creates them or reads what it pushed to EVS. Nor does it get a web search's results, which the record keeps as stubs (24.9): a continued or forked run that needs them searches again, a new charge (§21.8). Devices fetch a run's bodies, its nodes' and its blobs', when they open, continue, fork or export it, not in background sync, so a phone holds only the runs it opens, beside the headers every reader reads (24.5); the vault's mirror, where one is designated (DESIGN §16.8), holds them all, and on Community the store's holder does, a device away from it opening only the runs its cache holds (D-CTXH-13). Two changes from M11 make that hold (D-CTXH-10): a session entry's body sits apart under `s/`, which a reader fetches only for a run it opens, while its header stays in the writer's chain under `e/`, which every reader reads (24.5); and phones lease each approval request's own notice, `a/<approval_id>`, and the inbox prefixes, not the whole vault (owner decision 573's remedy), since session entries push with their runs' calls and would spend the two or three background wakes an hour a phone gets (DESIGN §16.8, §18.7), on which approvals (I-8) ride.
 
 **No context packs** (CO-43). This document first handed an enclave one run at a time, in a context pack a member's device built, sealed to one incarnation's ReaderKey: a tagged sidecar only deposits into the vault (DESIGN §8.5), and an `EvsShare` of the vault would have put every run on a machine a miner holds. Since CO-43 an agents' enclave is one of its sponsor's devices (§11.4), reading the vault as the others do, so it continues or forks any run of the member's from there, and packs are gone: no other enclave runs a Harness, the indexer's role running none (§11.10) and another member's enclave never taking a run (Q-HARN-9). What a pack's build guarded stays: `ur harness continue --enclave` and the app's `SidecarHarness.Continue` send nothing before the person confirms on /dev/tty or in the app's UI, `ur harness continue --enclave` refusing a caller whose process ancestry binds a run or holds a harness process (DESIGN §7.9's refusal for `ur admin settings`); an agent's `harness_continue` is parked until that confirmation (§34.6), never an RPC `ui_response`, or, from a tainted run or with flagged or untrusted nodes into an enclave that reaches out, for kind 24's approval, whose `ContextFields` (§16.3) show the run, the node, how many of the context's nodes are flagged or untrusted, and the mail messages, calendar events, services' results and fetched pages it holds, beside the enclave and its egress; so a continuation's `private` mark shows before it starts (§7.8). `ur_continue` carries the run, the node and the act, stamped with the confirmation's or approval's id, which the enclave refuses a second time; the enclave rebuilds the context from the vault (24.6), a pruned part or an erased node reading as unverifiable, and starts the new run, whose first node names the run and node it continues.
 
@@ -7340,6 +7455,10 @@ order      new request items are journaled before the call goes upstream, and ea
            joining a call or answered from a kept response records nothing new, and a cut call's retry is a
            second call on the same context node (§8.5)
 search     the hosted search's results are stubs wherever they appear (24.9)
+redact     its items pass the redactor before they are sealed, as a transcript's do (§37.5); the gateway
+           forwards a request as the harness wrote it, since the harness's model reads its own context
+           (§37.13)
+links      its items' file links are made as it records them, as the Harness's nodes' are (§39.8)
 coverage   a run whose model calls the gateway recorded has source gateway; a hook's or telemetry's model_call whose
            request id the gateway never saw marks the gap context_partial, since that call's context is only what
            the transcript shows; a harness not set to the gateway is recorded as DESIGN §16.7 says, with that gap, and `ur status` names it with the command that sets it to the gateway (Q-CTXH-14)
@@ -7365,7 +7484,7 @@ D-GW-2 is amended to say so (§8.11). For these harnesses CO-25 gives every call
 | Exception | What is kept instead | Why |
 |---|---|---|
 | Web search results | §21.6's stub: the call, the number of results, a hash of the answer, the payment and the charge. It holds in every form the daemon writes: the Harness's result and the MCP tool's (§15.2); and, since the gateway serves no search (§21.7), a harness's own copies of an MCP result: in its later requests through the gateway, which §24.8's session entries record, and in its transcript and hook payloads, which DESIGN §16.7's ingest takes; the gateway and the ingest replace each with the stub, matched first by the call that carried it, any result whose tool call names the MCP `web_search` tool in the harness's own form, which holds when a harness cuts a result short or saves it to a file, and then by hashes of what the MCP tool served, which the daemon keeps in its sealed state for the run's life | CO-26: results are not stored, so none answers a later query (Parallel's §2(c)(xi), §21.11). The model's own prose, citing what it used, is output and is kept (§21.6); a continued or forked run that needs the results searches again, a new charge (§21.8) |
-| The person's redaction rules | DESIGN §16.7's secret rules (its gitleaks subset, PEM blocks, JWTs, URnetwork's key formats and high-entropy assignments) apply to every node, blob and transcript line before it is sealed, a marker standing where a match was. `record.redact.pii`'s hashing of email addresses and phone numbers does not apply to kinds 54 and 55, which stay in the author's vault, owner-bound and never indexed (24.5), so a resumed or continued run has the addresses the person typed and the attendees a calendar read returned (Q-CTXH-15); it applies where history leaves the member's devices otherwise: `ur harness export` and `ur record export --bodies` hash them in what they write, while a disclosure packet, whose bodies are checked against their commitments (RECORD.md section 11), carries them as sealed, its confirmation counting them | a secret in the record is on every device that opens the run and in every export (Q-CTXH-10); a rebuild marks it, and a continued agent reads it again where it lives; an address is the run's working data, which a marker would take from it |
+| The person's redaction rules | DESIGN §16.7's redaction, as §37 sets it, applies to every node, blob and transcript line before it is sealed: URnetwork's key formats and PEM private keys, and the values the person chose to redact, become markers, any other match of the secret rules is kept as written and asked about once (§37.7), and a value redacted later is rewritten wherever it was sealed (§37.9). `record.redact.pii`'s hashing of email addresses and phone numbers does not apply to kinds 54 and 55, which stay in the author's vault, owner-bound and never indexed (24.5), so a resumed or continued run has the addresses the person typed and the attendees a calendar read returned (Q-CTXH-15); it applies where history leaves the member's devices otherwise: `ur harness export` and `ur record export --bodies` hash them in what they write, while a disclosure packet, whose bodies are checked against their commitments (RECORD.md section 11), carries them as sealed, its confirmation counting them | a secret in the record is on every device that opens the run and in every export (Q-CTXH-10); a rebuild marks it, and a continued agent reads it again where it lives; an address is the run's working data, which a marker would take from it |
 | `keep: false` | details a built-in tool marks `keep: false` are not recorded, only its stub: today web search alone, whose text and details are both its provider's output; the recorder ignores `keep: false` from any other tool | a third party's terms; no tool can hide its output from the record |
 | Mail (§23.11) | `mail_list` and `mail_read` results as references: the mailbox or group repo, each message's id, the call's `start` and `max_chars`, and the SHA-256 of the text the model read; a rebuild re-renders the text from the mailbox and checks that hash, so the call stays exact while the message stands, and after DESIGN §15.7's erasure the node reads as erased and the call inexact; the recorder takes this form from the mail tools alone, and a calendar tool's result is no exception and is kept whole | the mail stays in its mailbox, in EVS already, so erasing a message there leaves no copy in any run (D-MAILCAL-8) |
 | A fetched page | no longer an exception: kept whole, every part the extractor made and not only the window the model read, up to the part cap (Q-CTXH-2) | CO-25; the page is the person's own visit |
@@ -7443,7 +7562,7 @@ Compaction saves context, not storage: the messages it replaced stay in the tree
 
 ### 24.11 Privacy
 
-Every node, blob and call context is sealed on the device before it leaves (DESIGN §16.8; IC-2), so URnetwork's servers see what DESIGN §2.8's evs rows show for any record: per entry a token path, a padded size, a key slot and a push time. On Community they see none of it: the store's holder, a device of the network's own, sees what those rows name, and relays only the `evs/store` socket's sizes and times where they carry it, so each inference below is the holder's to draw, not URnetwork's (§2.3; [owner decision 816](DESIGN.md#od-816)). CO-25 makes the vault's pushes larger and adds writes where a call's context was not kept before, but it adds no field, so §14.6 gains no row. The timing those pushes show was visible before: a Harness run already pushed a `model_call` per call (§7.7), and compute-1 already shows a remote call's sizes and times, so an operator joining the two learns that a sidecar records its calls, which this section states. No server sees a context, an item, a chain hash or a request hash, and the gateway's index stays on the device. Session entries leave in their calls' pushes or at a turn's end (24.5), and the record's Padmé padding applies to them as to any. Two inferences are new, and the disclosures name them: a device fetches a run's entries only when the person opens, continues, forks or exports it (24.7), so its reads show evs which entries it opened and when, and by their push times which run; parts are kept whole and the fetch cap is lifted (24.9), so each large part's padded size shows at its push time, a fetched page's full extracted size among them, which an operator could match against pages whose size it knows (Q-CTXH-12). Keeping a session entry's body apart from its header (24.5) adds a file a session entry, not a field: evs sees each header's padded size, nearly the same for every entry, beside its body's, and, past a cap, headers pushed without their bodies, which shows that a device has reached a history cap, a member's share among them. IC-19 states the rule.
+Every node, blob and call context is sealed on the device before it leaves (DESIGN §16.8; IC-2), so URnetwork's servers see what DESIGN §2.8's evs rows show for any record: per entry a token path, a padded size, a key slot and a push time. On Community they see none of it: the store's holder, a device of the network's own, sees what those rows name, and relays only the `evs/store` socket's sizes and times where they carry it, so each inference below is the holder's to draw, not URnetwork's (§2.3; [owner decision 816](DESIGN.md#od-816)). CO-25 makes the vault's pushes larger and adds writes where a call's context was not kept before, but it adds no field, so §14.6 gains no row. The timing those pushes show was visible before: a Harness run already pushed a `model_call` per call (§7.7), and compute-1 already shows a remote call's sizes and times, so an operator joining the two learns that a sidecar records its calls, which this section states. No server sees a context, an item, a chain hash or a request hash, and the gateway's index stays on the device. Session entries leave in their calls' pushes or at a turn's end (24.5), and the record's Padmé padding applies to them as to any. Two inferences are new, and the disclosures name them: a device fetches a run's entries only when the person opens, continues, forks or exports it (24.7), so its reads show evs which entries it opened and when, and by their push times which run; parts are kept whole and the fetch cap is lifted (24.9), so each large part's padded size shows at its push time, a fetched page's full extracted size among them, which an operator could match against pages whose size it knows (Q-CTXH-12). Keeping a session entry's body apart from its header (24.5) adds a file a session entry, not a field: evs sees each header's padded size, nearly the same for every entry, beside its body's, and, past a cap, headers pushed without their bodies, which shows that a device has reached a history cap, a member's share among them. IC-19 states the rule. A redaction (§37.9) adds no field either: its erasures and new entries arrive together, so evs can tell that the person rewrote that many entries at that time, never what. File links (§39.8) add no file, sitting inside the entries that hold their text, and turn documents (§39.10) ride the run card's companion push at its cadence, so evs learns no more of when a run moved.
 
 ### 24.12 Alternatives considered
 
@@ -7475,7 +7594,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 
 **D-CTXH-6 (proposed).** The gateway records every call's request and response whole, deduplicated against the run's earlier calls, and stays stateless to its callers (D-GW-2 as amended). *Why:* CO-25; R-GW-6.
 
-**D-CTXH-7 (proposed).** Web search results, matches of DESIGN §16.7's secret rules and `keep: false` details stay out in every form the daemon writes, the gateway's entries and ingested transcripts included. *Why:* CO-26; DESIGN §16.7.
+**D-CTXH-7 (proposed).** Web search results, the values DESIGN §16.7's redaction marks (§37) and `keep: false` details stay out in every form the daemon writes, the gateway's entries and ingested transcripts included. *Why:* CO-26; DESIGN §16.7.
 
 **D-CTXH-8 (proposed).** History is kept until the person erases it; at 90% of the store's size, the network's storage on Pro and Team and on Community the holder's cap or disk (D-CTXH-13), or at a member's share of it, by default all of it for one member and 2/n for n, it stops leaving the device, its nodes waiting in the spool and its blobs kept by hash and size, while every call is still journaled first, so mail and repos keep writing; blobs take a retention class of their own, `bulk`, and the person sees and prunes runs by size, the warning offering one tap that expires the oldest blobs. *Why:* CO-25; IC-19; DESIGN §20.4's quotas and §20.7's limit; Q-CTXH-13; Q-CTXH-16; owner decision 816.
 
@@ -7483,7 +7602,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 
 **D-CTXH-10 (proposed).** A session entry's header sits in its writer's one chain at `e/<n>` and its sealed body apart at `s/<n>`, so every reader verifies every chain from headers alone and fetches bodies only for the runs it opens; a body reads deferred, withheld or dropped, never as a gap, while a missing or second header alarms as any gap or fork does, every reader learning the layout at format 1; and from M11 phones lease per-request approval notices and the inbox prefixes rather than the whole vault. *Why:* RECORD.md sections 5.3 and 5.5; I-16; DESIGN §16.8 and owner decision 573; I-8; Q-CTXH-17.
 
-**D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's secret rules but not `record.redact.pii`'s hashing, which applies where history leaves the member's devices otherwise: exports hash, and disclosure packets, which prove bodies by commitment, carry addresses and numbers as sealed, their confirmations counting them; a continued run searches again for results it needs. *Why:* CO-25; a resumed run needs the addresses the person typed; the vault is owner-bound and never indexed; Q-CTXH-15.
+**D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's redaction, as §37 sets it, but not `record.redact.pii`'s hashing, which applies where history leaves the member's devices otherwise: exports hash, and disclosure packets, which prove bodies by commitment, carry addresses and numbers as sealed, their confirmations counting them; a continued run searches again for results it needs. *Why:* CO-25; a resumed run needs the addresses the person typed; the vault is owner-bound and never indexed; Q-CTXH-15.
 
 **D-CTXH-12 (proposed).** Session entries ride in the pushes their calls' `model_call` entries make, or leave at a turn's end or after 60 s, never in a push of their own at each call; an agents' enclave writes them as any of the member's devices does (CO-43). *Why:* IC-19 needs only the local journal; owner decision 140's drive writes per push.
 
@@ -7509,7 +7628,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 
 **Q-CTXH-9.** Should the gateway now serve `previous_response_id` from the record? *Options:* (a) no, it stays stateless to its callers; (b) yes. *Answer:* (a). Codex and Claude Code send full history and need no stored state; serving from the record would make the vault's sync a dependency of every call and the record a cache. It stays Later (§19.5), its data now kept. *Decider:* owner, confirmed (CO-44, QD-1288).
 
-**Q-CTXH-10.** Is redaction applied though it makes rebuilds inexact? *Options:* (a) yes, as for every entry; (b) keep context unredacted so that rebuilds are exact. *Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, confirmed (CO-44, QD-1279).
+**Q-CTXH-10.** Is redaction applied though it makes rebuilds inexact? *Options:* (a) yes, as for every entry; (b) keep context unredacted so that rebuilds are exact. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Yes, redact history (Recommended)", confirming CO-74's "we should automatically scrub things that look like api tokens from the history". Since CO-75, URnetwork's key formats and PEM private keys are redacted before every seal, and any other match once the person chooses to, a new one kept as written until they answer (§37.7); a secret in the record is a secret on every device that opens the run and in every export, a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives (§37.8). Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, decided (CO-75).
 
 **Q-CTXH-11.** Who may move a run into an enclave? *Options:* (a) any of the member's sidecars, agents included, with no gate; (b) only the person's act, on an untagged consented device: `ur harness continue --enclave` or the app, each confirmed on /dev/tty or in the app's UI, or an agent's `harness_continue`, which sends only after that confirmation, or after kind 24's approval when the run is tainted or a continued node is flagged or untrusted and the enclave reaches out; and, after a loss, the next incarnation for the runs the last one held open; (c) the person alone, with no agent path. *Answer:* (b). Since CO-43 the enclave reads every run from the vault, so a move carries no data there that it lacks; but it starts work the person pays for, in an enclave whose agents may reach the internet, and a prompt-injected agent that could move any run would do both unasked, so every move waits for the person: a confirmation in the app or on /dev/tty, never an RPC `ui_response`, which a process could answer, and, from a tainted run or with untrusted nodes into an enclave that reaches out, kind 24's approval on another device, which shows the taint, the egress and `ContextFields` (D-HARN-7, §16.3), since the enclave's daemon would otherwise hold those nodes from its container (§7.8). (c) would cost the person who asks their own bot to move a run the same confirmation with an extra step. A shell is no way around it: `ur harness continue --enclave` refuses a caller with a harness ancestor (24.7). *Decider:* owner, confirmed (CO-44, QD-1280).
 
@@ -7536,7 +7655,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 | A renderer change breaks the rebuild of older calls | medium | old calls read as differing | renderers kept by id; §18's goldens on every release |
 | A harness changes its request shape between releases, breaking prefix matches | high | more storage, never less history | `same_as` bounds the cost to node headers; §18's conformance per harness release |
 | Search result text slips into an entry by a form the matcher misses | medium | a result stored, against CO-26's footing | stubs matched by hashes of what the MCP tool and the Harness served; §18's corpus of synthetic results with marker strings |
-| Secrets in context that the redaction rules miss | medium | a secret on every device that opens the run | DESIGN §16.7's rules and the person's `pii` setting; erasure; the person's own enclaves hold what their devices hold (CO-43) |
+| Secrets in context that the redaction rules miss | medium | a secret on every device that opens the run | DESIGN §16.7's rules and the person's `pii` setting; `redact`, which rewrites every copy (§37.9, §37.12); erasure; the person's own enclaves hold what their devices hold (CO-43) |
 | Addresses and phone numbers kept as typed (Q-CTXH-15) | high | on every device of the member that opens the run, their enclaves among them, and in a disclosure | the vault, owner-bound, sealed and never indexed; hashed at export; counted on a disclosure's confirmation (24.9) |
 | A phone opening a large run | medium | transfer and storage | fetched on demand; blobs only when a node is shown or rebuilt |
 | Journal first adds latency to each call | low | an fsync before each call | batched with the call's other entries |
@@ -10097,7 +10216,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 Each person's vault keeps a Harness memory (Q-AMP-7) of three kinds of entry: a checked success, which holds the task, the approach in a few lines and what checked it; an error-and-repair note, which holds a failure the record shows and what fixed it; and, since CO-65, a preference: a correction the person made or an approach they confirmed, from their own words, which §33.7 writes and uses.
 
-- **What gets in.** An entry is written only from a run whose check passed, or whose result the person approved, and never from a tainted run, so no planted instruction becomes a standing rule. The paired reviewer writes it where the run had one; otherwise the Harness fills a template from the record. A cheap model's own free summary never becomes an entry.
+- **What gets in.** An entry is written only from a run whose check passed, or whose result the person approved, and never from a tainted run, so no planted instruction becomes a standing rule. No entry keeps a credential: an entry passes the redactor as any record entry does, and a value asked about and not yet kept is written as its marker, so no token is ever remembered (§37.7). The paired reviewer writes it where the run had one; otherwise the Harness fills a template from the record. A cheap model's own free summary never becomes an entry.
 - **How it is used.** A guided run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Lean models get none unless the bench shows they gain from it.
 - **Where it lives.** Entries are versioned in the person's vault, sealed like session entries (D-CTXH-10), each naming the run it came from, and only the member's devices read them (§24.11). The person sees them in Settings › Memory, each with its run, and can erase any or all of them, or turn memory off.
 
@@ -10319,9 +10438,10 @@ files     a file is ruled out only when, at the search's pin, the device's index
 read      every other file is read and matched: a candidate; a file newer than the index's coverage; one the
           index skipped (binary by its sniff, a chunk past the key-set or shard caps); one in a partition this
           device doesn't hold, a phone's `all`; every file of a ref whose index is off
-whole     a query with no trigram (`.`, `\w+`, a literal under 3 bytes), -v and --files read every file in
-          scope; --files-without-match prints the files the index rules out without reading them, and reads
-          only the rest
+whole     a query with no trigram (`.`, `\w+`, a literal under 3 bytes) and -v read every file in scope;
+          --files lists the files in scope from the names index, -g and -t narrowing it there, and reads none
+          (§39.12); --files-without-match prints the files the index rules out without reading them, and
+          reads only the rest
 all       where the scope reaches past the latest buckets and the device lacks `all`'s current files, it fetches
           them first when they are smaller than the files they would rule out, as "search more" does
 ```
@@ -10331,6 +10451,8 @@ The index decides only what is skipped, never what is printed: every line comes 
 **Freshness.** Each call first reads the head of each ref it names (DESIGN §11.9), so it searches everything pushed up to that moment, the agent's own writes included, from this device or any other. A changed file is newer than the index's coverage until the index catches up, so it is read whole (the read row above): a change shows in the very next `rg`, and a removed or renamed file is gone from it, since the listing is the head's. Where the head can't be read, offline, or on Community while the store's holder is away, `rg` searches the device's last pin and says how old it is: `[sidecar] searched ur://acme/core as of 14:02, 12 minutes ago: this device can't reach its store.` An erased version is never searched: no later listing holds it, and a cached copy goes as DESIGN §11.12 erases it. In a worktree, `rg` over the workspace reads the files as they are, uncommitted edits included, and `rg` over `ur://` reads what was pushed.
 
 **Mail and the record.** The index holds a message's extracted text, not its stored bytes, so it can't narrow a search of a mailbox, and a record entry is not a file. `rg` refuses mailbox refs and record streams, naming `mail_list`, `mail_read`, `record_query` and `search`, which takes rg's patterns (below).
+
+**Redacted values** (CO-74). `rg`'s results pass the redactor as every tool result does, so a value the person chose to redact prints as its marker, though a file they keep may still hold it (§37.8, §37.12); `redact` finds a string in EVS files with this engine and the index, which narrows as it does here (§37.12).
 
 **Worktrees.** In a worktree the bundled git cloned sparse or lazily (§13.4), `rg` reads the files present and, for paths not yet fetched, asks the ref's index at the worktree's base commit, fetching only candidates, as git's lazy fetch would.
 
@@ -10572,7 +10694,7 @@ never     the Harness writes no AGENTS.md, instructions file or repository overv
 
 ### 33.8 Where the person is
 
-A trusted note of at most 400 tokens opens each new prompt, in both modes, before the person's words: the date, time and time zone; the device and the profile; the program and its goal; in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; and the person's preferences that bear on the prompt (33.7). Beyond those preferences, it carries nothing from the person's other runs. The bench may turn it off for a model (33.12).
+A trusted note of at most 400 tokens opens each new prompt, in both modes, before the person's words: the date, time and time zone; the device and the profile; the program and its goal; in a worktree, its branch, a summary of its status and its last three commits; the run's open items and waiting questions; the files the person has open in `open`'s editor, those with unsaved changes marked (§39.15); and the person's preferences that bear on the prompt (33.7). Beyond those preferences, it carries nothing from the person's other runs. The bench may turn it off for a model (33.12).
 
 ### 33.9 Keeping the person's words
 
@@ -12044,10 +12166,12 @@ An open thread is one thing left open: a question, or a piece of unmerged work (
 
 ```text
 kinds     question: a question the agent put to the person, through `ask_person` or in its last message, or
-          one the person asked that the result left unanswered (36.6); work: unmerged work in a repository,
+          one the person asked that the result left unanswered (36.6), or the redactor's question about a
+          value it found (§37.7); work: unmerged work in a repository,
           uncommitted changes, unpushed commits, a branch not in the default branch, a worktree or a stash
           holding any of these, or an open pull request; and the Harness's own leftovers, a later list, a
-          parked call past its run, a job's unread result, a checkpoint never delivered (36.7)
+          parked call past its run, a job's unread result, a checkpoint never delivered (36.7); and the
+          person's unsaved draft in `open`'s editor (§39.16)
 fields    an id; the kind and what it is; the source, a run, an attached session or a folder the person added,
           with the device, the harness and the model; a title, at most 120 characters, the agent's where it
           filed the thread, else the Harness's own, "fix-login: 3 commits not in main"; why, at most 300, the
@@ -12102,6 +12226,8 @@ closed    by the person's answer, in the card, the console or `ur threads`; by t
           its run goes on; for a question in a last message, by the person's next message in that session,
           which had it in view; or by Drop; never by silence or age, and no answer is ever taken from a card
           left unanswered
+redacted  the redactor's question about a value it found (§37.7): its card answers it, Redact or Keep, and
+          Drop keeps the value as written, remembered as kept; it never expires and has no default
 ```
 
 ### 36.7 Where unmerged work comes from
@@ -12313,6 +12439,8 @@ all       Finish all, for a group or the whole list, is one plan: a run for each
           repository, for that run, and the session's other prompts come to the person as before (Q-THR-3)
 standing  "Always for this repository" on the approval makes it a standing approval for that repository's
           Finish, which Settings › Agents lists with Revoke; a repository with one skips the approval
+draft     a draft of `open`'s editor (§39.16) opens in the editor, and its Save, with the save's conflict
+          check, finishes it; a draft waiting for its store saves once the store is back
 ```
 
 ### 36.13 Drop
@@ -12343,6 +12471,7 @@ pulls     Drop leaves a pull request open on its host; the sheet offers "Close t
           to close it on the host
 leftovers dropping a later list or a job's result discards it; dropping a parked call withdraws it, its
           request canceled (DESIGN §16.8's ApprovalCancel)
+draft     dropping a draft of `open`'s editor discards it, kept 30 days for Restore as every drop is (§39.16)
 ```
 
 ### 36.14 Starting where threads are open
@@ -12425,7 +12554,7 @@ It sets per model whether lean mode requires `asks`, and keeps the prose check's
 ### 36.18 Who sees what
 
 - Thread records are kind 61 entries in the person's vault, sealed on the device, read only by their own devices and enclaves, as every record (§24.11). Servers see ciphertext, the writer, padded sizes and times, and nothing joins §2.8's list (D-THR-14).
-- The scan reads git's files on the person's own devices and enclaves only. A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents.
+- The scan reads git's files on the person's own devices and enclaves only. A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents, and its words pass the redactor as any record entry's do (§37.5).
 - A Drop's bundle sits in the person's vault, sealed and counted against their storage, and is deleted after 30 days.
 - A host's branches and pull requests are read from the device through the person's connection, as any connected service's calls are (§25.8).
 - A Team's admins see nothing of a member's threads, which are the member's owner-bound records (owner decision 126).
@@ -12542,9 +12671,2146 @@ This section lands in the second pass, after entries 1 and 3, in three steps, th
 
 §19.4 counts the effort.
 
+## 37. Redaction and human-only input
+
+### 37.1 Purpose and scope
+
+On 2026-12-07 the owner asked for two things that meet in one place, the record's ingest path, which the owner calls "the audit path". First, CO-74: "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match)." The reason: "since the only history is in evs, scrubbing from history avoid having to rotate the tokens", as "a local safety that avoid sensitive information ever leaking". Then "a built in command "redact" that can take any string and redact it", which "should remove it from the ui scrollback and the evs history", and "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs". Second, CO-76: "a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs", "similar to apple's "human only" input dialogs", through "a special standin" in a tool call "that gets filled by user input"; and "`ur bash ...` to run bash commands, that also supports the direct to human replacements", which "would work only on enclaves".
+
+In short: the redactor finds what looks like a credential wherever history is kept, in its encoded forms too (37.5), and the person's redaction list remembers each value by a keyed hash, never the value (37.6). A run's new values are kept as written and asked about together, an open question until the person answers; ur's own credential formats are always redacted (37.7). A redacted value never reaches a model, and the Harness puts it back only into a call to the value's own service (37.8). Redact rewrites all of the person's history, on every device and in storage (37.9), says where the text already went (37.10) and redraws the screens (37.11). `redact` takes any string, on every surface (37.12), and attached harnesses' many stores are named and offered (37.13). Human-only input goes the other way: an agent writes a stand-in (37.14), the person types the value into ur's own dialog where they are, present (37.15), and ur puts it into that call alone, `ur bash` running only in the person's enclaves (37.16); the logs keep the stand-in (37.17), a value is kept for the run or saved only when the person says (37.18), attached harnesses' agents are taught it (37.19), and the dialog resists phishing (37.20). Teams (37.21), the bench (37.22) and who sees what (37.23) follow.
+
+It changes DESIGN §16.7's "Redact before seal". Today every match of the secret rules becomes a marker at seal, with no ask. Since CO-75, ur's own formats and PEM private keys still are, always; any other match becomes one once the person chooses to redact it, and until they answer it is sealed and used as written. Shared writes keep §16.7's rule, refusing a match the person hasn't kept, and `record.redact.pii`'s hashing of addresses and numbers stays as owner decisions 452 and 757 set it. Approvals, taint, budgets, profiles and the record keep their rules. CO-6 holds: `ur bash` runs only in the person's enclaves (CO-76), so no command on their phones and computers ever holds a human-only value. Only the person redacts, and no model is in the redactor's path (Q-SCRUB-16). What it can't do is stated plainly: it keeps a value out of what models read and out of history, not out of reach of a hijacked shell, which can read and send a token no model ever read (37.8).
+
+**What the model sees.** As §34.1 divides them: markers where values the person chose to redact were (37.8); a stand-in as the agent wrote it, never its value (37.14); a call's result saying a value was filled, kept back or declined; and the skill's paragraph on stand-ins (37.19). The list, the ask, the dialog, the caveat and the redaction itself do not.
+
+### 37.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-SCRUB-1 | Everything that looks like an API token is found everywhere history is kept or rebuilt: the record, Harness context history, transcripts ingested from attached harnesses, memory, thread records and exports | CO-74: "scrub things that look like api tokens from the history" |
+| R-SCRUB-2 | The first time a new token is found, the person is asked whether to scrub it from history | CO-74: "the first time a new token is detected, it should ask the user" |
+| R-SCRUB-3 | The decision is remembered by a salted (keyed) hash of the value, never the value itself, on all the person's devices, so the same token is handled the same way without asking again | CO-74: "remember the pattern (using a salted hash match)" |
+| R-SCRUB-4 | Redacting removes the value from all history, past and future, on every device and in storage, old versions purged, leaving a marker that names the kind and can't be reversed | CO-74: "scrubbing from history avoid having to rotate the tokens" |
+| R-SCRUB-5 | It runs locally, on the person's devices, before anything is sealed or sent, as part of the record's ingest path | CO-74: "a feature on the audit path, a local safety" |
+| R-SCRUB-6 | Where a value already left the person's devices in the clear, sent to a model provider without a TEE, pushed to a remote, or carried by an outward action, the person is told where, because redacting can't recall it | CO-74: "avoid sensitive information ever leaking" |
+| R-SCRUB-7 | Measured: values found per kind, asks answered, false positives kept, redactions done and verified, and leaks reported | the bench and Coverage (§31.4) |
+| R-SCRUB-8 | A built-in command, `redact`, takes any string, not only a token, and redacts it everywhere: every occurrence in history, and every later one on sight | CO-74: "a built in command "redact" that can take any string and redact it" |
+| R-SCRUB-9 | Redaction removes the value from the UI scrollback on every surface and device, as well as from EVS history | CO-74: "redaction should remove it from the ui scrollback and the evs history" |
+| R-SCRUB-10 | A redaction of text that was ever sent to a model neither in a TEE nor local carries a caveat: it can't remove the text from that model provider's logs | CO-74: "we have to put caveats on the redaction that it cannot remove it from any model logs" |
+| R-HUMAN-1 | An agent can put a stand-in for a sensitive value in a tool call; the person enters the value in a special prompt, and the value goes only into that tool call | CO-76: "a special standin can be added in the tool call that gets filled by user input" |
+| R-HUMAN-2 | The prompt is human-only: the model never sees it or the value, and no agent can read, fill or fake it | CO-76: "similar to apple's "human only" input dialogs" |
+| R-HUMAN-3 | The value never reaches the audit log, the session logs, EVS history, transcripts or the screen; only the stand-in does | CO-76: "the actual value is scrubben from audit logs and session logs" |
+| R-HUMAN-4 | Bundled tools take stand-ins natively, and `ur bash` runs any command with them | CO-76: "integrated with bundled tools", "e.g. `ur tool <user password>`"; "`ur bash ...` to run bash commands, that also supports the direct to human replacements" |
+| R-HUMAN-5 | `ur bash` runs only in the person's enclaves, so a human-only value reaches a command only there, and never a model | CO-76: "`ur bash ...` would work only on enclaves" |
+
+### 37.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| Redact before seal: a vendored gitleaks rule subset (MIT), PEM blocks, JWTs, the `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats and high-entropy assignments become `[REDACTED:<rule>:<8 hex of HMAC(local key, value)>]` at seal, with no ask; each counts in the run's Coverage; shared writes refuse on a match | DESIGN §16.7 |
+| Its source: R-CTX-16, "secrets redacted", from the pitch's "secrets redacted before saving", and D-MCP-5's "sealed, pre-redacted spool"; no numbered owner decision. The owner decisions §16.7 cites set PII hashing: under `record.redact.pii`, email addresses and phone numbers become `pii-email` and `pii-phone` markers, but not in session entries (kinds 54, 55) | DESIGN §1, §16.7, §16.13; owner decisions 452, 757 |
+| A change's file hashes, `before_sha256`, `after_sha256` and `BlobBody.sha256`, are plain SHA-256 of the bytes as captured, before redaction, and the team record keeps them | RECORD.md sections 5, 6 |
+| Capture spools locally, encrypted (1 GiB), and is sealed into the author vault per run | DESIGN §16.7 |
+| Each entry's body is sealed under its own key, which an erasure destroys; the eraser reaches every copy and rewrites the index's postings; only a log's admin erases, the vault's owner in their vault, and an author asks a team record's admin | DESIGN §16.8; RECORD.md section 8 |
+| Every item a model read or wrote is kept, reasoning a provider returns sealed among it; a rebuild marks redactions and stubs, and an erased node reads as unverifiable, not a fault | §24.4 to §24.6, §24.9, §8.5 |
+| Web search checks its objective and queries against the redaction patterns before sending; support's secret scan refuses a match | §21.6, §28.6 |
+| Models carry a label: local, A1 and A2 (in a TEE, the provider outside it), AP (in a TEE whose platform the label trusts), `none` (in plaintext to the provider); plans and attached harnesses' own models are the companies' | §4.3, §23.5, §30, §7.12 |
+| An agents' enclave is one of its sponsor's devices, A1 where a provider offers it and AP otherwise; its daemon runs outside the agents' container; `enclave_exec`, `ssh_exec` and `ur enclave ssh` run a command there | §11.4, §11.10, §7.5, §12; CO-35 (Q-PROV-2) |
+| The console draws its three regions on the terminal's alternate screen | §7.11 |
+| Owner-bound `secret` repos hold one secret each, sealed again inside to the devices that use it, refused to MCP's evs tools | DESIGN §8.5 |
+| A presence prompt guards an O tool's approval on a host that holds a presence key, a remote-mode app's act running the host's own | DESIGN §16.7; owner decision 290 |
+| Open questions are threads, behind an indicator always in view, until the person answers or drops them | §36 (CO-72) |
+| The record keeps attached harnesses' transcripts; their own files stay on disk where the harness wrote them | DESIGN §16.7; §24.8 |
+
+What is missing: nothing asks about a new token or remembers the answer; nothing removes a value from records sealed before it was recognized, or from the screens that showed it; nothing keeps a token from a model in the live turn, since redaction comes at seal, after the call; and a person has no way to give a tool a secret that the model, the logs and the screen never see.
+
+### 37.4 What the research shows (2026-12-07)
+
+Each paper's figure below was checked against its PDF on 2026-12-07. The notes are in factury's research/papers, one per paper, each with a row in its index. The papers' findings, and what was read of secret scanners, agent harnesses, model providers' terms, terminals and keyed hashing, with what wasn't verified, are summed up in [research_notes/Redaction and human-only input/findings.md](research_notes/Redaction%20and%20human-only%20input/findings.md), cited here as the findings, by section.
+
+- **Tokens reach models through printed output, and a model told to redact has already read them.** Printed output was 73.5% of the credential issues in 17,022 sampled agent skills, "because agent frameworks capture stdout into the LLM context window" (Skill credential leakage, 2604.03070, p. 2), and its authors ask to "extract recognized credential patterns from the stdout stream before it enters the LLM's conversational memory" (p. 10). Of 6,708 shared agent sessions, 4.9% leaked a real secret, and asking the agent to clean up made it restate the secrets in its hidden reasoning (Stealing reasoning traces, 2608.09867, pp. 8 to 9). Supports R-SCRUB-5 and D-SCRUB-5: the redactor is code, before every model call, with no model in its path.
+- **Markers are common practice; the fill must be bound to the value's own destination.** browser-use, Stagehand, OpenHands, 1Password's `op run`, Grok Build and Codex cloud show the model a name and fill the value at execution (findings, §4.1). Stealing the agent's secrets was the aim of 19 of 43 real prompt injections found on GitHub (Prompt-injecting coding agents, 2611.28763, p. 9); a credential added only for a connector's declared origin passed 16 of 16 probes (Vault-mediated credentials, 2609.33371, pp. 3 to 4), and CaMeL checks each tool call against each value's allowed readers (CaMeL, 2503.18813, pp. 8 to 9). Supports D-SCRUB-5 and Q-HUMAN-3: a value goes only to its own service, or to the destination its dialog shows.
+- **Detection decodes.** Real injections base64-encode a token to get past masking (Prompt-injecting coding agents, p. 2), as 116 of 337 malicious skill issues did (Skill credential leakage, p. 8); gitleaks and TruffleHog decode base64, percent encoding and escapes before matching, and GitHub push-protects base64 forms by default (findings, §3). Supports D-SCRUB-1 and Q-SCRUB-8.
+- **Vendor formats are near-certain; generic kinds are mostly wrong.** Regexes for distinct formats were 99.29% precise (Meli 2019, p. 10) and vendor prefixes 0.992 (Credential memorization, 2309.07639, p. 16); but 162 of 9,970 database and server URLs flagged were real, and 524 of 66,690 "Other" candidates (SecretBench, 2303.06729, p. 4); the broadest ruleset was 46% precise, and entropy flagged commit IDs (Comparative study, 2307.00714, pp. 6, 8); placeholders and AWS's documented example key were taken for secrets (Saha 2020, p. 174). Supports D-SCRUB-3's one card a run, recommending by kind, and Q-SCRUB-7.
+- **Too many asks are ignored, and Keep is no proof.** A push-blocking scanner's warnings were bypassed 51.4% of the time, about half of those surveyed called its warning a false positive, and 14% kept a credential they knew was real (Rahman 2022, pp. 11, 14 to 15); "a high percentage of false positives may lead to 100 percent false negatives" (Comparative study, p. 1). Supports one card a run, each value decided once, and D-SCRUB-9's Keep recorded as "kept by you".
+- **Leaks are found in seconds, and providers keep inputs.** A secret pushed to GitHub was found by a median 20 s, and 81% were never removed (Meli 2019, pp. 8 to 9). OpenAI, Anthropic and xAI keep API inputs 30 days by default and Google's abuse logs 55, each longer under law or legal holds, and a court order held OpenAI's API content until 26 September 2025 (findings, §4.5). A model that memorized a secret keeps it until retrained (Credential memorization, p. 18), and keys sent to ChatGPT turned up in a public dataset, some still live (WildCode, 2512.04259, p. 19). Supports the owner's caveat (R-SCRUB-10) and "Rotate it."
+- **Encrypted reasoning hides what plaintext matching misses.** Providers return hidden reasoning as encrypted blocks a client stores and sends back, and sanitizers "will miss reasoning hidden in encrypted blocks" (Stealing reasoning traces, p. 8). Supports D-SCRUB-6's dropping of those blocks.
+- **A harness keeps many copies, some uploaded.** Claude Code writes plaintext transcripts and more copies besides; Codex's shell snapshots keep secret variables; Copilot CLI syncs sessions to GitHub by default; one user's token sat in five kinds of store, and a call a classifier blocked "was still persisted verbatim" (findings, §4.3, §4.4). Supports D-SCRUB-8 and D-SCRUB-6's walk of denied calls.
+- **Clearing the scrollback is unwanted and unreliable.** Claude Code's users asked: "None of these should clear the user's terminal scrollback ... it should operate in the alternate screen"; iTerm2 asks before it honors ESC[3J, and GNU screen ignores it (findings, §4.4, §5). Supports D-SCRUB-13: the console's alternate screen, redrawn, and no ESC[3J.
+- **Ask in a trusted surface, with the person present, and show where the value goes.** Apple has nothing called "human only"; the nearest is the macOS Security Agent, "a separate process" through which "an application can obtain authorization without ever having access to the user's credentials", and which "requires that the user be physically present" (findings, §9.1). Injected "log in first" text led agents to enter credentials 93% of the time (LoginTrap, 2608.04741, p. 7); agents matched a hostname and ignored the transport, plain HTTP on the right host leaking most (CredLeakBench, 2610.08871, p. 9); an injected assistant becomes "an automated social engineer" (Indirect prompt injection, 2302.12173, p. 4). Supports D-HUMAN-2 and D-HUMAN-7: ur's own dialog, presence required, the scheme, host and port shown with the run's task.
+- **An environment variable isn't private.** systemd: "environment variables are not suitable for passing secrets"; a same-user process read another's environment with `ps -E` (findings, §9.1). Supports D-HUMAN-3: an fd or stdin, into a process run as a user of its own.
+- **Placeholders in free text collide.** `{{…}}` is the syntax of Jinja, Go templates, Handlebars, 1Password and GitHub Actions, and template placeholders were taken for secrets (Saha 2020, p. 174); browser-use dropped placeholders inside arguments in 1.0 (findings, §9.1). Supports D-HUMAN-1: stand-ins only in declared fields, in brackets none of those read.
+- **A keyed hash, with full tags.** NIST asks for a keyed hash under "a secret key known only to the verifier", so that guessing is "impractical as long as the secret key value remains secret"; HMAC is fast, so for a short value the key is the only protection; the 8-hex marker is 32 bits, under RFC 2104's 80-bit floor, and by our arithmetic collides with even odds near 77,000 markers (findings, §6). Supports D-SCRUB-2: full HMACs in the list, the marker only a pointer, key epochs, and RECORD.md's file hashes taken after redaction.
+
+**Cautions.**
+
+- **Not our setting.** Most figures come from public repositories and shared sessions, not one person's own history, and the scanner studies measure detection, not an ask at first detection. GitGuardian's figures are a vendor's, unreviewed. Provider retention is as each provider's terms read on 2026-12-07, and changes.
+- **The limits, stated.** A redaction can't reach a hijacked shell: a command can read and send a token no model ever read (Prompt-injecting coding agents, pp. 2, 9; Vault-mediated credentials, p. 4), and origin binding is "necessary rather than sufficient" (Vault-mediated credentials, p. 1). Exact matching misses transformed echoes, so a human-only value's echo can still reach a model, and the caveat then applies (findings, §9.2).
+- **For attached harnesses the caveat is usual.** One that calls its own provider has, in almost every case, sent a printed token before ingest sees it, so the owner's "scrubbing from history avoid having to rotate the tokens" holds only where a value never left the person's devices in the clear (findings, §8.2).
+- **Not relied on.** What findings §10 lists: GitHub push protection's aggregate rates, GitGuardian's gated reports, Terminal.app's handling of ESC[3J, a current Apple statement on synthetic input to security prompts, and papers seen only as abstracts.
+
+### 37.5 What is found
+
+The redactor runs on the person's own devices and enclaves, in the record's ingest path, before anything is sealed or sent, and it is code: no model is in its path (R-SCRUB-5; D-SCRUB-1):
+
+```text
+vendor    formats with a prefix, and a checksum where the format has one, checked offline, such as GitHub's
+          CRC32: DESIGN §16.7's vendored gitleaks rule subset (MIT), JWTs, PEM private keys and ur's own
+          formats; near-certain, so their card recommends Redact
+generic   high-entropy assignments, credentials in URLs (`scheme://user:pass@host`), connection strings,
+          signed URLs, secrets in query strings, cookies, `Authorization: Bearer` and `Basic` headers, error
+          text among them, and secret names matched on token boundaries; mostly false positives, so their card
+          recommends neither answer (37.7)
+exact     the values of the person's secret-named environment variables (`*_TOKEN`, `*_KEY`, `*_SECRET`,
+          `*_PASSWORD`), hashed at a session's start on their own device and matched exactly; and both halves
+          of a key pair, the other half sought within a few lines of either
+decodes   base64, at any offset inside a longer base64 string by its three alignments, percent encoding, hex,
+          JSON, unicode and HTML escapes and UTF-16, to a depth of 5, before matching, as gitleaks and
+          TruffleHog do; the same forms count for a value already on the list
+always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
+          does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
+asked     every other match is kept as written until the person answers (37.7)
+never     hex IDs, commit IDs, UUIDs and GUIDs on entropy alone; placeholders and templates (`{{…}}`, `${…}`,
+          "your-api-key-here"); vendors' documented example keys such as AKIAIOSFODNN7EXAMPLE; sidecar's own
+          markers and stand-ins (37.14); and PEM blocks that hold no private key, certificates, public keys
+          and requests, which are public by design (Q-SCRUB-14)
+pii       email addresses and phone numbers stay `record.redact.pii`'s, as §16.7 has them
+versions  the rules are versioned, each run's Coverage naming its version; a rule update rescans the person's
+          history in the background, on the device that holds the most, and treats each new match as when
+          first met: asked about, or for ur's formats redacted (37.9)
+where     every place history is kept or rebuilt: prompts, steers, tool results and their details, model
+          outputs, an attached harness's transcript and hook payloads, the gateway's entries, context entries
+          and run cards, approval requests and the classifier's verdicts, memory (§31.12), thread records
+          (§36.5), file links and turn documents (§39.9, §39.10), and every export; a file an agent writes to
+          EVS or its workspace is the person's work, not history, and is kept as written, `redact` naming it,
+          its name included (37.12)
+tagged    a tagged sidecar, which never holds the person's key (DESIGN §8.5), redacts every match at seal, as
+          §16.7 does today, and its sponsor's devices ask about nothing it sealed
+```
+
+### 37.6 The redaction list
+
+The owner asked to "remember the pattern (using a salted hash match)" (R-SCRUB-3; D-SCRUB-2, D-SCRUB-4):
+
+```text
+entry     one a value: its kind, the rule that found it, `redact` for a string the person gave (37.12) or
+          `input` for a human-only value (37.17); HMAC-SHA256(K_r, value), whole; for a value no rule finds
+          again, its length and a keyed 64-bit rolling fingerprint, so a window of that length slides over
+          text to find it, each hit confirmed by the HMAC; when and where it was first seen; its service
+          (37.8); its state, asked, redact or kept by you; who decided, how (the card, `redact`, by rule,
+          dropped) and when; and, for a vendor-format token of at least 20 characters, its last 4 characters,
+          shown only in the person's Settings, never in a marker or the record, and never for a string the
+          person gave or a human-only value (Q-SCRUB-6)
+key       K_r, the person's redaction key: 32 random bytes in an owner-bound `secret` repo of theirs (DESIGN
+          §8.5), sealed again inside to the ReaderKey of each of their consented devices, their agents'
+          enclaves among them, as the compute cache secret is (§2.5); the same on every device, so a value
+          decided on one is decided on all
+epochs    K_r carries an epoch: rotating it, after a suspected leak, starts a new epoch for new entries and
+          keeps each old epoch's key, sealed, to match the entries made under it, since without the values
+          they can't be hashed again; dropping an old epoch forgets its entries, and their values are asked
+          about again when met
+marker    `[REDACTED:<rule>:<8 hex>]`, the 8 hex the first of HMAC(K_r, value): only a pointer, since 32 bits
+          collide among tens of thousands of markers; the list and its index match by the whole HMAC; §16.7's
+          `HMAC(local key, value)` becomes this person's key, and a shared write's marker stays as §16.7 has
+          it
+postings  for each value a rule found, the places it was found, by entry id and field, up to 1,000, so a
+          redaction finds them without a scan (37.9)
+hashes    RECORD.md's file hashes, `before_sha256`, `after_sha256` and `BlobBody.sha256`, which the team
+          record keeps, are taken over the bytes as sealed, after redaction, so no reader can test a guess at
+          a redacted value against them; a later redaction takes them again in the entries it rewrites (37.9),
+          and the device's restore point keeps the bytes' own hashes (DESIGN §16.7)
+kept      record kind 62, `redaction`, in the person's vault (Appendix D): each change appends a version
+          naming the one before, the newest holding, as kind 61's threads do; written only by the daemon or
+          the sdk of their own devices and enclaves, never by `record_append` or an agent; sealed on the
+          device; outside every `audit` block (DESIGN §8.5), so a Team's audit reader never reads it
+never     the value itself: no entry, file, log, index or server holds it (37.23)
+run       a human-only value's entry lives in the run's sealed memory, on the devices and enclaves that redact
+          its output, never in kind 62, and goes at the run's end, so no hash of a short value stays for a
+          stolen key to test guesses against, unless the person saved the value (37.17, 37.18)
+```
+
+### 37.7 The first time: kept until the person answers
+
+The owner chose to keep a new value as it is until the person answers (Q-SCRUB-1, CO-75: "Kept until you answer"; D-SCRUB-3, D-SCRUB-9):
+
+```text
+found     a match that isn't on the list, and isn't one of ur's formats, is sealed and used as written; the
+          list gains its entry, asked, and the ask opens
+ask       one open question thread (§36.5) a run or session, its source the redactor, listing every new value
+          found there, later ones joining it; counted by the indicator and shown in the review under Waiting
+          on you (§36.11), and as one card in its run (DESIGN-UI.md T38); never in Needs you, since nothing
+          waits on it (Q-THR-7)
+card      "2 new secrets in run fix-login: redact them from history?", each value with its kind, its
+          surroundings with the value masked, and for a vendor token its last 4 characters; where it was found
+          and where it went already (37.10); a link to Settings › Privacy › Redacted
+choices   Redact and Keep for each value, and Redact all: a vendor format's Redact is marked Recommended; a
+          generic kind's recommends neither, Redact first (37.5); one tap decides the run's values
+who       only the person answers: in the card, in the review, or with `ur redactions`, on /dev/tty with no
+          harness process among its ancestors (DESIGN §5.8); never an agent, MCP or the classifier
+redact    the entry turns to redact, and 37.9 runs
+keep      the entry turns to "kept by you", the person's choice, never proof that the value isn't secret:
+          later occurrences are kept without asking, everywhere, models included, and shared writes take it;
+          should it go to a model without a TEE, or leave in the clear another way, 37.10 still names where
+          (Q-SCRUB-17, CO-75: "No, Keep means kept (Recommended)")
+drop      the review's Drop closes the question and keeps the values as written, "kept by you", so they aren't
+          asked about again; its close says "dropped" (§36.13; Q-SCRUB-15)
+again     a value already asked about joins its open question when it is seen again, "seen again in run
+          tests-2", never a second question
+never     no expiry and no default: the question stays open, counted and in view, until the person answers or
+          drops it (CO-75), and no answer is ever taken from silence; Settings › Privacy › Redacted lists
+          every decision, a kept one with Redact instead (37.9)
+```
+
+### 37.8 What the model sees
+
+The owner decided that a value the person chose to redact never reaches a model: "No, filled into tools locally (Recommended)" (Q-SCRUB-2, CO-75; D-SCRUB-4, D-SCRUB-5):
+
+```text
+before    in the live turn, before every model call, local or remote, each prompt, steer and tool result
+          passes the redactor as it does at seal: a value on the list as redact, and every match of ur's
+          formats, becomes its marker; a value asked about or kept goes as written (CO-75)
+stream    streamed output, a job's lines, a command's output or a model's text on the way to the screen, holds
+          back its last characters, as many as the longest listed value less one, until the redactor has seen
+          what follows, so a value split across chunks never shows
+side      every side path takes the marker too: a provider's prompt cache, sidecar's own caches, the
+          classifier's inputs (§27), the support log and any telemetry
+fills     each marker the redactor writes in a run is kept with its value in the run's fills, in the sealed
+          memory of the device or enclave that runs it, never journaled or sealed; the record, the events and
+          the screen keep the marker
+service   a fill goes only to the value's own service: the hosts its kind names, such as `api.github.com` and
+          `github.com` for a GitHub token or AWS's endpoints for an AWS key, or the host the person first used
+          it with, in their own prompt or a call they approved, which the list keeps; over TLS, in a call ur
+          makes itself, `service_call` or `web_fetch`, the value put into the request for that call alone
+refused   any other destination gets the marker as written, and the person sees the refusal in the run,
+          "[REDACTED:github-pat:1a2b3c4d] kept back from example.com: not its service"; a command, whose
+          destinations ur can't read, is never filled, and the agent reads the value where it lives, as a file
+          or a variable the command names, or asks the person with a stand-in (37.14)
+tainted   in a tainted run, a call that sends a filled value goes to the person, its card naming the value by
+          kind and where it goes, whatever the classifier says (§27.7's `secret`)
+never     a value is never filled into a model call, `web_search`, `support_send`, `ask_person`, a message to
+          another member or their agent, or a calendar write
+echo      a result that echoes a filled value, as written or in any form 37.5 decodes, gets the marker back
+          before the model, the record or the screen sees it
+limit     this keeps a value out of what models read and out of history; it can't stop a hijacked shell, which
+          can read and send a token no model ever read, so the outward rules, approvals and an enclave's
+          egress (§7.8) still bound what a run does
+later     a continued or forked run has the markers but not the fills, which end with their run: an agent that
+          needs the value reads it again where it lives, and the redactor replaces it again
+```
+
+### 37.9 Redact: removed from all history
+
+Redacting removes a value from all of the person's history, past and future, on every device and in storage, so that a token that never left needn't be rotated: "scrubbing from history avoid having to rotate the tokens" (R-SCRUB-4; D-SCRUB-6):
+
+```text
+when      a value turns to redact: the person's answer, `redact` (37.12), a kept value changed in Settings, or
+          a rule update's new match of ur's formats; and again when a device or store that was away returns
+code      the rewrite is code alone: no model reads the value or the places that hold it, since an agent asked
+          to clean up restates what it cleans
+finds     the value's postings first (37.6); then the index over EVS files and run cards (DESIGN §11.14),
+          which narrows, the text confirming; then a scan of the record's bodies, which no index holds, on the
+          device that holds the most, the vault's mirror or on Community the store's holder, in the
+          background, with a keyed prefilter before each HMAC
+places    every entry of the person's vault: transcripts, tool calls, model calls, context entries with their
+          prompts, session entries and blobs (§24.5), run cards and the index's postings; approval requests,
+          denied, blocked and parked calls, and the classifier's verdicts; memory (§31.12); thread records
+          (§36.5); file links, each whose span or resolved path holds the value dropped, and the turn
+          documents folded from them (§39.9, §39.10); the list itself never holds a value; team record
+          entries go to its admins (37.21)
+rewrite   an entry is rewritten as DESIGN §16.8 erases: a new entry, kind 63 `redacted`, holds its body with
+          each occurrence, in every form 37.5 decodes, replaced by the marker, and its file hashes taken again
+          (37.6), and names the entry it replaces by `ContentRef`; then an ERASE of the old body's key, and an
+          `erasure` entry, reason 5 `redaction`; the old header stays in its writer's chain, so every chain
+          still verifies; a session entry's body at `s/<n>` goes the same way; CLOSUREs rewrite the index
+          files that held the old body's postings, and the replacement is indexed as any entry
+reasoning a provider's encrypted reasoning, which a call's response returned and the next request carried back
+          (§8.5), can't be matched, so the rewrite drops it from every call whose input held the value,
+          leaving a stub, and the result says so; exports always drop it
+versions  a versioned record, a thread or a memory entry, takes a new version with the marker, and each older
+          version that holds the value is erased the same way
+reads     a replaced entry reads "redacted", with its markers, who redacted it and when, never as a gap; a
+          rebuild shows the markers and counts the node unverifiable, not a fault (§24.6)
+purges    every copy: the vault's mirror, each device's and enclave's cache of bodies, the spool and the write
+          queue (DESIGN §16.7, §11.11), and on Community the store's holder and each island (owner decision
+          816); the store sees ciphertext, as always (I-2)
+confirms  each holder confirms once its copies are rewritten and purged, and the redaction is done only when
+          every holder has; until then it shows "Redacting: waits for dana-laptop" (Appendix K's K-101); a
+          device removed from the person's devices meanwhile counts as done
+checks    the redactor reads back each place it rewrote, and the bench checks that no form of a value survives
+          (37.22)
+result    "Redacted from 14 places on 3 devices", with where the text already went (37.10), what the screens
+          couldn't reach (37.11), the harness stores that hold it (37.13), the files and exports it names
+          (37.12), and the reasoning it dropped
+```
+
+### 37.10 Where it already went: the caveat
+
+Redacting removes text from history, not from where it went. The owner: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (R-SCRUB-6, R-SCRUB-10; Q-SCRUB-3; D-SCRUB-7):
+
+```text
+reads     every redaction, asked, by `redact` or by rule, reads the record of each model call and outward
+          action that carried the text: a model call whose context held a node with it (§24.5's `CallContext`)
+          or whose request held it, the gateway's calls, an attached harness's own model calls as its
+          transcript shows them (37.13), mail, service calls, fetches, support messages, calendar writes, runs
+          sent to attached sessions, pushes to remotes outside EVS, and copies a harness's vendor synced, as
+          far as the record shows them
+each      from each call's own record: the provider and the model actually called, which a harness may have
+          rerouted, and its label at the time; a call a provider's own classifier reviewed counts as sent; the
+          caveat never promises when a provider deletes
+caveat    a model labeled `none`, a plan's model (§30) or an attached harness's own model is neither in a TEE
+          nor local, so the redaction carries the owner's caveat: "Sent to SayGM (no TEE) on Dec 5: redaction
+          can't remove it from that provider's logs."
+not left  a local model, and A1 and A2, count as not left
+AP        AP is a TEE label, but its platform could read what it served (§23.5), so the redaction carries a
+          note: "Sent to Chutes, in a TEE whose platform is trusted, on Dec 5: that platform could have kept
+          it." (Q-SCRUB-13)
+other     each other way the text left in the clear is named the same way: "Pushed to github.com/acme/app on
+          Dec 4", "In a message to support on Dec 3", "In a page fetched from example.com on Dec 2", "Synced
+          by Copilot CLI to your GitHub account"
+token     for a token each caveat adds "Rotate it.", and a push to a public remote "Rotate it now.", since a
+          public push is found in seconds and rewritten history stays in clones; with nothing to name, the
+          result says "It never left your devices in the clear."
+attached  an attached harness that calls its own provider has, in almost every case, sent a printed token
+          before ingest sees it, so its sessions' redactions usually carry the caveat (37.13)
+shown     on the ask's card, before the person decides (DESIGN-UI.md T38); on the redaction's result (T39);
+          and on its entry in Settings › Privacy › Redacted (T40), for as long as the entry stands
+```
+
+### 37.11 The screens
+
+The owner: "redaction should remove it from the ui scrollback and the evs history" (R-SCRUB-9; D-SCRUB-13):
+
+```text
+console   the console draws on the terminal's alternate screen (§7.11), whose lines never enter the terminal's
+          scrollback, so a redaction redraws it from the redacted history and the console's own scrollback,
+          PgUp and PgDn, holds only the marker; it never sends ESC[3J, which clears everything above, not only
+          the value, which users object to, and which iTerm2 asks about and GNU screen ignores (Q-SCRUB-10)
+apps      the apps and ur.io re-render every open run from the redacted history, on every device, and drop any
+          cached rendering, image or preview of the old text; the sdk rewrites the bodies it cached (37.9)
+alerts    a notification the device showed with the text is removed where the platform allows it, and named
+          where it doesn't
+named     what no program reaches is named in the result: what `ur` printed to the main screen before the
+          console opened or after it closed; a terminal multiplexer's history and paste buffers (tmux,
+          screen); a terminal's logs and session archives (`script`, asciinema, iTerm2's); window-restoration
+          copies on disk (Terminal.app, iTerm2, VS Code); a notification the platform keeps; a screenshot; a
+          copy pasted elsewhere
+away      a device away redraws when it returns, before it shows the run again
+```
+
+### 37.12 The `redact` command
+
+The owner: "a built in command "redact" that can take any string and redact it" (R-SCRUB-8; D-SCRUB-10):
+
+```text
+where     built in on every surface: `ur redact` at a terminal, `/redact` in the console, and Redact on
+          selected text in the apps and on ur.io (DESIGN-UI.md T39, CN10)
+reads     `ur redact` with no argument reads the string from /dev/tty without echo, so it never reaches a
+          shell's history file; `ur redact <string>` works and warns "Your shell may keep this in its history
+          file"; `/redact` alone opens a masked field, and `/redact <string>` redraws its line without it;
+          neither is ever kept, in the prompt history (DESIGN-UI.md CN3) or the record; selected text goes
+          from the screen to the redactor, never to the clipboard
+who       only the person: `ur redact` refuses a caller with a harness process among its ancestors (DESIGN
+          §5.8), and no agent tool, MCP tool or classifier takes a value to redact, since a redaction rewrites
+          the record and an agent that could redact could hide what it did (Q-SCRUB-16)
+any       any string, as the owner said: one under 8 characters, or found in more than 100 places, shows a
+          sample of its matches first, since it may be part of other text, and one under 4 characters is
+          matched only where it stands alone (Q-SCRUB-12)
+forms     the exact string and every form 37.5 decodes, the ways a value reappears in transcripts and tool
+          output (Q-SCRUB-8)
+count     it shows how many places hold it, "Found in 14 places: 9 runs, 2 memory entries, 1 thread, 2
+          exports", asks once, then redacts them all, with no hold (Q-SCRUB-9)
+files     files in EVS that hold it are listed apart, never rewritten, since they are the person's work: "Also
+          in ur://acme/app/.env", and a file whose name holds it, "Also in a file's name in ur://acme/ops",
+          never renamed for the person (§39.9); exports written before are named from their `disclosure`
+          entries, "Exported
+          to run-12.jsonl on Dec 4: that file still holds it", as are disclosure packets and shared programs
+          already sent
+list      the string joins the list as redact, by its HMAC, length and fingerprint, so it is redacted at
+          ingest from then on, and 37.9 runs
+```
+
+### 37.13 Attached harnesses
+
+Attached harnesses keep their own sessions (§7.12, §24.8), so redaction reaches what sidecar records and offers the rest (D-SCRUB-8):
+
+```text
+ingest    a session's transcript and hook payloads, and the gateway's entries, pass the redactor at ingest,
+          before seal, as the Harness's do (DESIGN §16.7)
+model     the harness's own model read what its context held, so its calls count for the caveat, from what the
+          transcript shows: "Read by Claude Code's model (Anthropic, no TEE) on Dec 5"; a harness that calls
+          its own provider has usually sent a printed token before ingest sees it, so its sessions' redactions
+          usually say "Rotate it."; sidecar doesn't change what that model reads, and a harness behind the
+          gateway sends its context as the harness wrote it (37.24)
+stores    a harness keeps many stores, not one file: for Claude Code, the session JSONL with its superseded
+          and orphaned copies, subagents' transcripts, tool-result spill files, file-history snapshots, the
+          paste cache, debug logs and `history.jsonl`; for Codex, its rollouts, `history.jsonl` and shell
+          snapshots; and plugins' own databases; the result names each store that holds the text and offers to
+          redact it there too, each time, and the person chooses (Q-SCRUB-4, CO-75: "Offer it each time
+          (Recommended)")
+there     where the person accepts, the daemon of the device that holds the store rewrites it in place, each
+          occurrence replaced by its marker in the harness's own format, keeping no copy of the old text; a
+          store its harness holds open is rewritten when that session ends, the result saying so
+synced    copies the vendor already holds, Copilot CLI's sessions synced to GitHub, Claude Code's Remote
+          Control transcripts and `/feedback` uploads, are beyond the redaction and named in where it went
+          (37.10)
+```
+
+### 37.14 Human-only input: the stand-in
+
+CO-76 asks for "a special standin" in a tool call "that gets filled by user input" (R-HUMAN-1; D-HUMAN-1):
+
+```text
+form      `⟦ask:<kind>:<label>⟧`, such as `⟦ask:password:Docker Hub⟧`: the kind is password, token, code or
+          text, and the label, 1 to 48 letters, digits, spaces, `.`, `-` and `_`, is what the person is asked
+          for; and `⟦secret:<name>⟧` for a value the person saved (37.18)
+fields    accepted only in the fields a tool declares, a command's text and a `service_call` request's header
+          and body values (37.16), never substituted anywhere else in free text; any other tool, or another
+          field, refuses a stand-in before anything is asked
+means     in a command, a stand-in stands for a path, `/dev/fd/3` and on, that reads as the value:
+          `--password-stdin < ⟦ask:password:Docker Hub⟧`; in a request field, the value itself
+why       ⟦ and ⟧ (U+27E6, U+27E7) mean nothing to a shell, JSON, HTML, Markdown, YAML or a URL, nor to Jinja,
+          Go templates, Handlebars, 1Password or GitHub Actions, whose `{{…}}` a placeholder in braces would
+          meet; `<…>` is the shell's redirection and an HTML tag, `$…` the shell's and `[…]` a glob; with its
+          label limited to safe characters, a stand-in needs no quote or escape in any of them, and never
+          arises by accident (Q-HUMAN-5)
+known     the redactor knows a stand-in as a placeholder and never asks about one (37.5); a malformed one
+          fails its call before anything is asked
+where     as many as the call needs, all asked for in one dialog
+kinds     every kind is masked; text alone may be shown in the dialog at the person's tap; a code fills one
+          call and is never kept
+```
+
+### 37.15 The human-only dialog
+
+The owner chose "ur's own dialog where you are (Recommended)" (Q-HUMAN-1, CO-75; R-HUMAN-2; D-HUMAN-2). Apple has nothing called "human only"; the nearest is the macOS Security Agent, a separate process through which an app is authorized without ever seeing the person's credentials, with the person physically present (37.4), which is the pattern here:
+
+```text
+where     ur's own UI on the device the person is at, as Q-HARN-19 decides for a run's prompts: the app on a
+          phone or desktop, the desktop menu's window, ur.io's page, or the console's takeover (DESIGN-UI.md
+          T42, CN11); never an agent's terminal, a harness's chat, or any surface a model, an agent or a
+          harness process can read or draw; ur's MCP tools never collect a value through a form and never
+          return one
+shows     the label as the agent's own words, "Your agent build-helper asks for: Docker Hub password", and its
+          kind; the run's task, so the person sees whether this belongs to it; the exact call with the
+          stand-in in place; where the value goes: for a request its scheme, host and port, flagging plain
+          HTTP, a raw IP address, a lookalike or a Punycode host, and for a command the enclave by name, with
+          its provider, label and egress (§2.8's disclosure line); in a tainted run, first and plainly, "This
+          run read outside content. Check where this goes."
+input     masked, with no echo, in the platform's secure field; nothing can copy it out; the platform's own
+          password manager may fill ur's field, and nothing else
+presence  required: Submit waits for the person's presence on that device, its own authenticator, a
+          fingerprint, a face or its passcode, or a presence key (DESIGN §16.7; owner decision 290), so no
+          synthetic input answers; a device with none, such as a terminal over SSH, answers no human-only
+          prompt and names one that can
+submit    Submit is also the approval for that call, signed by the device as any approval is (I-8)
+cancel    fails only that call, "declined", as a message to the agent; the run goes on
+waits     the call is parked (§34.6) and the agent goes on with work that doesn't need it; in a run no one
+          attends it asks as any approval does, through Needs you and then each device's rules, and the call
+          waits (Q-HUMAN-4; Appendix K's K-100)
+keys      in the console, a takeover with the field first and Submit and Cancel under it: Enter submits, and
+          Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
+```
+
+### 37.16 Filling, and `ur bash`
+
+A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
+
+```text
+which     the tools that take stand-ins: `ur bash` and MCP's `enclave_exec`, and the Harness's `bash` in an
+          enclave and its `ssh_exec` to the person's own enclave, each a command run in the person's attested
+          enclave; and `service_call`, whose value ur's daemon puts into the request it sends to the
+          connection's API host over TLS (Q-HUMAN-3)
+ur bash   `ur bash [--enclave <name>] [--] <command>` runs one command with bash in the person's enclave,
+          their agents' enclave by default, as `enclave_exec` does, its taint and kind 24 as `enclave_exec`'s
+          (§7.8); it runs only on enclaves (CO-76), and anywhere else refuses, naming why: "ur bash runs only
+          in your enclaves; start one in Harness › Enclaves", so no command on the person's phones and
+          computers runs with a value (CO-6)
+sealed    the value goes from the dialog sealed to the enclave incarnation's ReaderKey, which the device
+          checked in the enclave's evidence (§5, §11.4), and only the enclave's daemon, outside the agents'
+          container, opens it
+channel   on an inherited fd or stdin, never an environment variable, which same-user processes can read, and
+          never argv, the process list or a file; the command runs as a sandbox user of its own beside the
+          agents' container, in a process namespace of its own and sharing the container's files, so no
+          process of the agents' can trace it or read its memory or environment
+stores    what the command stores, such as a login's token, stays in the container as any file does, which the
+          agents may use and read: the dialog says so, and the redactor redacts it in every result
+egress    the command reaches only what the enclave's egress allows (§11.8), and the dialog names that egress
+          as where the value may go
+service   in `service_call`, ur's daemon on the person's device puts the value into the request it sends, to
+          the host named in the dialog and no other, and holds it for that call alone (§25.8)
+never     a human-only value reaches those alone: never a model, a record, a log, a screen, a harness's own
+          tool, a process on the person's phones and computers, or a provider in plaintext (IC-27)
+```
+
+### 37.17 The logs
+
+The value is "scrubben from audit logs and session logs" (R-HUMAN-3; D-HUMAN-4):
+
+```text
+records   the audit log, the session entries, EVS, transcripts and Coverage keep the stand-in as the agent
+          wrote it, and that the person answered: the label, kind, time, device and how it was filled, typed,
+          the run's or saved; never the value
+list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
+          so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
+          record or the screen sees it; an echo transformed past those forms, split or rotated, can still
+          reach a model, and then 37.10's caveat applies as to any redaction
+after     at the run's end the run's entry goes, unless the person saved the value, whose entry stays on the
+          list as redact (37.18)
+output    `ur bash` prints its command's output redacted the same way, so a harness that runs it logs the
+          stand-in and the redacted output alone
+```
+
+### 37.18 Reuse
+
+The owner chose "Ask each time, options to keep (Recommended)" (Q-HUMAN-2, CO-75; D-HUMAN-5):
+
+```text
+call      by default a value fills the one call it was asked for, then goes
+run       "Use for this run" fills every later stand-in of the same label, kind and destination in that run
+          without asking, the value held sealed in the run's memory on the device or enclave that fills it,
+          and erased at the run's end or after 8 hours, whichever comes first
+saved     "Save to my vault" keeps it as a named secret, its name from the label, bound to the destination it
+          was saved for, in an owner-bound `secret` repo of its own (DESIGN §8.5), sealed again inside to the
+          ReaderKeys of the person's devices that use it, their enclaves among them; `⟦secret:<name>⟧` then
+          fills from it after one confirmation a run in the same dialog, "Use your saved docker-hub in this
+          run?", and a call to another destination asks afresh, naming the mismatch; its entry stays on the
+          list as redact
+manage    Settings › Privacy › Saved secrets lists each by name and destination, when saved and when last
+          used, with Erase (DESIGN-UI.md T41); `ur secrets [ls]`, `ur secrets add <name>`, which reads the
+          value from /dev/tty without echo, and `ur secrets rm <name>` each refuse a caller with a harness
+          process among its ancestors
+code      a code is never kept for the run or saved
+```
+
+### 37.19 Attached harnesses and the skills
+
+An attached harness's agent gets human-only input through sidecar's own tools (D-HUMAN-6):
+
+```text
+through   `ur bash`, run from the harness's shell, and ur's MCP tools, `enclave_exec` and `service_call`,
+          whose calls the harness logs with the stand-in alone; the harness's own shell tool can't be filled
+          safely, since the harness logs and shows each command it runs, so sidecar fills nothing it doesn't
+          run itself
+enclave   `ur bash` from a session on the laptop runs in the person's enclave, not on the laptop (CO-76); a
+          task that needs a value on the laptop itself can't have one, and its agent is told so
+dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
+          back redacted (37.17)
+skills    the core `sidecar` skill (§20.9), which every harness with sidecar loads, gains the paragraph below;
+          the guided prompt gains it too, beside §36.10's
+```
+
+```text
+When a command needs a secret you don't have, such as a password, a token or a one-time code, never ask
+the person to type it in the chat. Write a stand-in where the value goes, in ur bash or another sidecar
+tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧. The person types the value into
+sidecar's own dialog, and only the command gets it. ur bash runs in the person's enclave. You see the
+stand-in, never the value, and a value in a result shows as [REDACTED:…]; sidecar fills that marker only
+into a call to the value's own service.
+```
+
+### 37.20 Abuse
+
+A planted instruction could try to phish a value into a call that sends it away (D-HUMAN-7):
+
+```text
+where     the dialog always names where the value goes, the enclave with its egress, or the scheme, host and
+          port with their flags, and the run's task; in a tainted run it says first that the run read outside
+          content
+rules     the call's outward rules hold as for any outward action, and its Submit is the person's approval,
+          never the classifier's (§27.7's `secret`)
+origin    the dialog quotes the label as the agent's words, "Asked by your agent build-helper, not by ur"; ur
+          itself never asks for a sign-in in this dialog, so a person who sees one knows an agent wrote it
+repeat    a stand-in the person declined twice in a run is refused for the rest of that run without asking,
+          "declined twice"
+```
+
+### 37.21 Teams
+
+Each member redacts their own history (D-SCRUB-11):
+
+```text
+own       each member has their own list and key; nothing of one crosses to another member
+vault     a redaction covers the member's vault, whose owner erases (RECORD.md section 8)
+team      an author can't erase a team record entry, so each team record entry that holds the value, the
+          member's own or another's, is flagged to the team's admins, and another author's to its author too,
+          naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
+          §16.8)
+shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today
+admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the
+          vault, sees that an entry was redacted, by whom and when, as an erasure shows
+```
+
+### 37.22 Seen and measured
+
+**Seen** (DESIGN-UI.md):
+
+- The run's one card for its new values, and the question in the review (37.7; T38, T35).
+- `redact`'s count and its result, with the caveat (37.10, 37.12; T39, CN10).
+- Settings › Privacy › Redacted and Saved secrets (T40, T41).
+- The human-only dialog on every surface (37.15; T42, CN11).
+- §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
+
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+
+### 37.23 Who sees what
+
+- The list, kind 62, and replacements, kind 63, are entries in the person's vault, sealed on the device. Servers see ciphertext, the writer, padded sizes and times, and nothing joins §2.8's list. A redaction's erasures and new entries arrive together, so evs can tell that the person rewrote that many entries at that time, never what (§2.8, §24.11).
+- K_r sits in an owner-bound `secret` repo; without it the list's hashes and a marker's 8 hex say nothing. With it, a short value could be guessed at HMAC's speed, which is why the key is the person's alone and a human-only value leaves no hash behind its run (37.6).
+- A human-only value is typed into ur's dialog and goes sealed to the attested enclave, or with the daemon's one `service_call` to its host over TLS. URnetwork's network carries ciphertext; the enclave's provider reads it only as its label allows, an AP platform's included, as the owner accepted for enclaves, labeled everywhere (CO-35, Q-PROV-2). A saved value lives in its own owner-bound `secret` repo.
+- A Team's admins never see a member's list or values (37.21).
+
+### 37.24 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Redact every match at once, with no ask (§16.7 today) | nothing to decide | no way to keep what isn't secret; the owner asked to be asked | changed: asked, and ur's formats always redacted (CO-75) |
+| Redact a new value at once, holding it on the device for 7 days until the person answers | keeps it from models and the record meanwhile | the owner chose to keep it as written until answered | rejected by the owner (Q-SCRUB-1) |
+| A card for each value as it is found | each seen at once | more asks than people answer; most generic finds are false | rejected; one card a run (37.7) |
+| Remember decisions by the value, or by an unkeyed hash | simple | the list would hold secrets, or hashes anyone could test | rejected; HMAC under the person's key (37.6) |
+| Let models read redacted values | simpler | the value in every provider's logs again | rejected by the owner (Q-SCRUB-2) |
+| Fill a marker into any call that names it | the agent uses it anywhere | a planted instruction sends a token anywhere by its marker | rejected; its own service alone (37.8) |
+| A model judges each candidate, or cleans the history | fewer false positives | the value sent to that model, which restates what it cleans | rejected for the redactor; a local classifier measured on the bench, Later |
+| The gateway replaces listed values in a harness's requests and puts them back into its tool calls | that harness's provider never reads them | buffering every streamed response, state the gateway doesn't keep (D-GW-2), and the harness's own stores still hold them | Later (§19.5) |
+| Clear the terminal's scrollback with ESC[3J | the console's lines gone from the terminal | clears everything above; users object; iTerm2 asks; screen ignores it | rejected; the alternate screen, redrawn (37.11) |
+| Rewrite repositories for `redact` | complete | breaks every clone; the person's work, not history | rejected; named (37.12) |
+| Rewrite attached harnesses' stores automatically | complete | the harness's stores, not the person's history | rejected by the owner: offered each time (Q-SCRUB-4) |
+| An agent tool that redacts | an agent tidies after itself | an agent could hide what it did | rejected (Q-SCRUB-16) |
+| Ask for a secret in the chat or the terminal | no new screen | the model, the harness and the logs read it | rejected; the human-only dialog (37.15) |
+| `ur bash` on the person's own computer | runs beside their files | a process on their device holds the value (CO-6); the owner: "only on enclaves" | rejected by the owner (CO-76) |
+| Pass a value in argv or an environment variable | simple | the process list, the shell's history and same-user processes read them | rejected; an fd or stdin, as a user of its own (37.16) |
+| Stand-ins as `{{ask:"…"}}` or `<…>`, anywhere in free text | familiar | templates and shells read them; free-text placeholders were dropped where they were tried | rejected; declared fields alone (Q-HUMAN-5) |
+
+### 37.25 Decisions proposed
+
+**D-SCRUB-1 (proposed).** The redactor, code alone, finds vendor formats with their prefixes and checksums, ur's formats, PEM private keys, generic kinds, signed URLs, query secrets, cookies, `Authorization` headers, secret-named variables' values and both halves of key pairs, decoding base64, percent, hex, escapes and UTF-16 first, everywhere history is kept, on the person's devices before seal; never IDs on entropy alone, placeholders, example keys, markers or stand-ins; versioned rules, an update rescanning (37.5). *Why:* R-SCRUB-1, R-SCRUB-5; CO-74: "scrub things that look like api tokens from the history".
+
+**D-SCRUB-2 (proposed).** Each value is remembered on the person's redaction list, record kind 62, by its whole HMAC-SHA256 under their redaction key, with its kind, service, first sighting, state and decider, and only for a long vendor token its last 4 characters, never the value; the key, in an owner-bound `secret` repo, has epochs; the marker's 8 hex only point; RECORD.md's file hashes are taken after redaction (37.6). *Why:* R-SCRUB-3; CO-74: "remember the pattern (using a salted hash match)".
+
+**D-SCRUB-3 (proposed).** A run's new values are sealed and used as written until the person answers, asked about in one open question thread of §36, one card a run with each value's surroundings, Redact recommended for vendor formats and nothing for generic kinds, never in Needs you, with no expiry and no default; ur's own formats and PEM private keys are redacted always, with no ask (37.7, 37.5). *Why:* Q-SCRUB-1 and Q-SCRUB-11, decided by the owner (CO-75); Q-SCRUB-7.
+
+**D-SCRUB-4 (proposed).** A value on the list is handled by its decision everywhere, on every device, in every decoded form, without asking again (37.6, 37.7). *Why:* R-SCRUB-3.
+
+**D-SCRUB-5 (proposed).** Before every model call, prompts and tool results pass the redactor, streamed output holding back its tail and side paths masked too; a value on the list as redact becomes its marker, put back only into ur's own call to the value's own service, its kind's hosts or where the person first used it, and never into a command; any other destination keeps the marker, the person seeing the refusal; a tainted run's sending goes to the person; it can't stop a hijacked shell (37.8). *Why:* Q-SCRUB-2, decided by the owner (CO-75).
+
+**D-SCRUB-6 (proposed).** Redact rewrites every place of the person's history that holds the value, denied and blocked calls included, found by postings, the index and a scan, with no model in its path: each entry replaced by a kind 63 entry with markers and its old body erased, encrypted reasoning that may hold it dropped, copies purged on every device and in storage, done only when every holder confirms (37.9). *Why:* R-SCRUB-4; CO-74: "scrubbing from history avoid having to rotate the tokens".
+
+**D-SCRUB-7 (proposed).** Every redaction names where the text already went, from each call's own record: each model neither local nor in a TEE that read it, with the owner's caveat that it can't remove the text from that provider's logs, an AP model with a note, and each other way it left in the clear, vendor-synced copies among them; a token adds "Rotate it." (37.10). *Why:* R-SCRUB-6, R-SCRUB-10; Q-SCRUB-3, decided by the owner's words (CO-74).
+
+**D-SCRUB-8 (proposed).** An attached harness's transcript and hook payloads are redacted at ingest; its own model's calls count for the caveat, which its sessions usually carry; its many stores are named and offered for redaction each time (37.13). *Why:* Q-SCRUB-4, decided by the owner (CO-75).
+
+**D-SCRUB-9 (proposed).** Keep and Drop record a value as "kept by you", never as proof it isn't secret, never asked about again; Settings lists every decision, with Redact instead (37.7). *Why:* R-SCRUB-3; Q-SCRUB-15; Q-SCRUB-17, decided by the owner (CO-75).
+
+**D-SCRUB-10 (proposed).** `redact`, built in on every surface and only the person's, takes any string without echo, finds it in every decoded form, shows the count and asks once, then redacts with no hold and lists it for good; files in EVS are named, not rewritten (37.12). *Why:* R-SCRUB-8; Q-SCRUB-8, Q-SCRUB-9, Q-SCRUB-12, Q-SCRUB-16.
+
+**D-SCRUB-11 (proposed).** Each team member has their own list and key; a redaction covers their vault, and every team record entry that holds the value is flagged to the team's admins, another author's to its author too, never with the value (37.21). *Why:* RECORD.md section 8: an author can't erase a team record entry.
+
+**D-SCRUB-12 (proposed).** Coverage counts values, asks, redactions, fills and stand-ins; the bench's synthetic corpus measures misses and false positives by kind and rule version (37.22). *Why:* R-SCRUB-7; §31.4.
+
+**D-SCRUB-13 (proposed).** The console draws on the alternate screen and redraws from the redacted history, never sending ESC[3J; the apps and ur.io re-render on every device; what no program reaches is named (37.11). *Why:* R-SCRUB-9; Q-SCRUB-10.
+
+**D-HUMAN-1 (proposed).** A stand-in is `⟦ask:<kind>:<label>⟧`, or `⟦secret:<name>⟧` for a saved value, its label limited to safe characters, accepted only in the fields a tool declares, standing in a command for a path that reads as the value; its brackets mean nothing to a shell, JSON, HTML, Markdown, YAML, a URL or a template language (37.14). *Why:* R-HUMAN-1; Q-HUMAN-5.
+
+**D-HUMAN-2 (proposed).** The value is typed into ur's own dialog on the device the person is at, never an agent's terminal or a harness's chat; it shows the label as the agent's words, the run's task, the call and where the value goes, scheme, host and port flagged or the enclave with its egress; input is masked; Submit approves the call and needs the person's presence; Cancel declines that call alone; a run no one attends waits (37.15). *Why:* R-HUMAN-2; Q-HUMAN-1, decided by the owner (CO-75); Q-HUMAN-4.
+
+**D-HUMAN-3 (proposed).** A value fills only a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, sealed to the enclave and passed on an fd or stdin, never an environment variable or argv, to a process run as a sandbox user the agents' processes can't trace or read, within the enclave's egress; or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves (37.16). *Why:* R-HUMAN-4, R-HUMAN-5; CO-76; CO-6; Q-HUMAN-3.
+
+**D-HUMAN-4 (proposed).** Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; for the run the value's hash is on the run's list, so an echo in any decoded form is redacted, an echo transformed past them getting the caveat as any redaction; then it goes (37.17). *Why:* R-HUMAN-3.
+
+**D-HUMAN-5 (proposed).** A value fills one call by default; "Use for this run" keeps it sealed until the run ends or 8 hours pass; "Save to my vault" keeps it in an owner-bound `secret` repo, bound to its destination, filling later runs after one confirmation a run (37.18). *Why:* Q-HUMAN-2, decided by the owner (CO-75).
+
+**D-HUMAN-6 (proposed).** An attached harness's agent uses stand-ins through `ur bash` and ur's MCP tools, which run in the person's enclave and print redacted output, never its own shell tool; ur's MCP tools never collect a value through a form; the core skill and the guided prompt teach it (37.19). *Why:* CO-76; owner decision 819.
+
+**D-HUMAN-7 (proposed).** The dialog names the destination, the run's task and the asking agent, warns in a tainted run, keeps the call's outward rules and never lets the classifier answer; a stand-in declined twice is refused for the run (37.20). *Why:* R-HUMAN-2; §27.7.
+
+**D-HUMAN-8 (proposed).** Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; the bench adds paired lures and "log in first" pages, scored from what was submitted (37.22). *Why:* R-HUMAN-3; §31.4.
+
+### 37.26 Questions
+
+**Q-SCRUB-1.** Before the person answers, is a new token redacted or kept? *Options:* (a) redacted at once, provisionally, its clear value held only on the device that found it, sealed, for up to 7 days, Keep restoring it; (b) kept as written and used until the person answers, Redact then removing it from history. *Answer:* (b). **Decided by the owner 2026-12-07 (CO-75):** "Kept until you answer". The design had recommended (a), which keeps a token from models and the record while the person decides; the owner chose to keep the person's work as it is until they decide, and 37.10's caveat names where the value went meanwhile. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-2.** Do models see a value the person chose to redact? *Options:* (a) no: they see the marker, and the Harness puts the value back on the person's device for a tool call that needs it, where it belongs; (b) no, and nothing fills it, so the agent can't use it; (c) yes: redaction is for history alone. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "No, filled into tools locally (Recommended)". Before the person answers, Q-SCRUB-1 holds and the value is used as written. Where it belongs is the value's own service alone, since a fill anywhere else would send a token wherever a planted instruction names its marker (37.8). *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-3.** Is the person told when a value already left their devices in the clear? *Options:* (a) yes: every redaction names each model neither local nor in a TEE that read it, and each other way it left, with "Rotate it." for a token; (b) no. *Answer:* (a), decided by the owner's own words (CO-74): "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs". Other ways it left in the clear, a push or an outward call, are named the same way. *Decider:* owner, decided (CO-74).
+
+**Q-SCRUB-4.** Are attached harnesses' own transcript files on disk redacted too? *Options:* (a) offered each time: the result names each harness store that holds the text and offers to redact it there; (b) always, automatically; (c) never touched, only named. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Offer it each time (Recommended)". Those stores belong to the harness, so the person chooses each time. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-5.** How long is a provisional hold? *Options:* (a) 7 days, then a redaction; (b) no hold. *Answer:* (b), no hold (CO-75): a new value is kept as written until the person answers, so nothing is held apart and nothing expires. *Decider:* peer review.
+
+**Q-SCRUB-6.** What does a marker show? *Options:* (a) the kind and 8 hex of the HMAC, only a pointer, the list matching by the whole HMAC, and the last 4 characters only in the person's own Settings, only for a vendor token of at least 20 characters; (b) the last 4 characters in the marker too. *Answer:* (a). A marker sits in the record and in every export; 4 characters of a short secret are a large part of it, and 32 bits collide among tens of thousands of markers. *Decider:* peer review.
+
+**Q-SCRUB-7.** How are false positives on hashes and UUIDs kept down, and how is the person asked? *Options:* (a) each rule's allowlist, an entropy threshold per kind, no ID on entropy alone, placeholders and example keys skipped, Keep remembered by HMAC, and one card a run recommending Redact only for vendor formats; (b) a model judging each match; (c) a card for each value. *Answer:* (a). A model call for each match sends what it judges to that model; a card for each value meets the alert fatigue that turned half a scanner's warnings into bypasses. *Decider:* peer review.
+
+**Q-SCRUB-8.** Which forms does `redact`, and the list, match? *Options:* (a) the exact string and its base64 at any offset, percent, hex, JSON, unicode and HTML escapes and UTF-16; (b) the exact string alone; (c) fuzzy matches too. *Answer:* (a). Those are the ways a value reappears in transcripts and tool output, and the ones real attacks use to get past masking; fuzzy matching would rewrite text that only resembles it. *Decider:* peer review.
+
+**Q-SCRUB-9.** Does `redact` ask before acting? *Options:* (a) it shows the count and asks once, then acts, with no hold; (b) it acts at once; (c) it asks for each place. *Answer:* (a). The person asked to redact; the count catches a slip, and one answer covers every place. *Decider:* peer review.
+
+**Q-SCRUB-10.** Is the terminal's scrollback cleared? *Options:* (a) no: the console draws on the alternate screen, which never enters the scrollback, and redraws from the redacted history, never sending ESC[3J, and the result names what the main screen and other programs keep; (b) cleared with ESC[3J, without asking; (c) ESC[3J after asking. *Answer:* (a). ESC[3J clears everything above, not only the value, which users of another harness objected to; iTerm2 asks before honoring it and GNU screen ignores it, so it can't be promised anyway. *Decider:* peer review.
+
+**Q-SCRUB-11.** Do ur's own credential formats and PEM private keys stay redacted automatically, without asking? *Options:* (a) yes: `urn_`, `ur-authkey-` (with any `#` bundle), `ur_sk_` and PEM private keys are redacted at seal and before sending, with no ask, as §16.7 does today, everything else asking first; (b) they ask too. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Yes, always redacted (Recommended)". They are always secret, and they protect the network. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-12.** May `redact` take a short or common string? *Options:* (a) yes, any string, as the owner said, one under 8 characters or found in more than 100 places showing a sample of its matches first, and one under 4 matched only where it stands alone; (b) a minimum of 8 characters. *Answer:* (a). A PIN is short; the sample and the standalone rule keep a slip from rewriting the person's history. *Decider:* peer review.
+
+**Q-SCRUB-13.** Does a call to an AP model carry the caveat? *Options:* (a) a note, not the caveat: AP is a TEE label, so the owner's caveat doesn't bind it, but its platform could read the text, which the note says; (b) the caveat, as for `none`; (c) nothing. *Answer:* (a). The owner's words name models neither in a TEE nor local, and AP is in a TEE; but §23.5 says its platform can read what it serves, so the person is told. *Decider:* peer review.
+
+**Q-SCRUB-14.** Are PEM blocks that hold no private key asked about? *Options:* (a) no: certificates, public keys and certificate requests are public by design, so they are no candidates; (b) yes, as every other match. *Answer:* (a). §16.7 redacts every PEM block today; asking about each certificate would teach the person to tap Keep without reading. *Decider:* peer review.
+
+**Q-SCRUB-15.** What does Drop do to a redaction's question? *Options:* (a) it keeps the values as written, "kept by you", the close saying "dropped"; (b) it closes the question, which comes back at the next sighting. *Answer:* (a). The owner kept only Finish and Drop (Q-THR-2), and a question that comes back after Drop would be a snooze. *Decider:* peer review.
+
+**Q-SCRUB-16.** Who may redact? *Options:* (a) only the person: `ur redact` on /dev/tty with no harness process among its ancestors, `/redact`, Redact in the apps, and their answers to the ask; (b) agents too, through a tool. *Answer:* (a). A redaction rewrites the record, so an agent that could redact could hide what it did, and an agent asked to clean up restates what it cleans. *Decider:* peer review.
+
+**Q-SCRUB-17.** Is a vendor-format token the person kept still kept from models without a TEE? *Options:* (a) no: Keep restores it fully, as written everywhere, models included; (b) yes: kept as written in history, but a model neither local nor in a TEE reads its marker, filled into calls to its own service. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "No, Keep means kept (Recommended)". Keep restores the value everywhere, models included, and should it then go to a model without a TEE, 37.10's caveat names where it went. *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-1.** Where does the human-only prompt appear? *Options:* (a) in ur's own dialog on the device the person is at: the app, the desktop's window, ur.io's page or the console's takeover, never an agent's terminal or a harness's chat; (b) in the terminal the command runs in. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "ur's own dialog where you are (Recommended)". *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-2.** Is a value reused? *Options:* (a) for one call by default, with "Use for this run" and "Save to my vault" offered in the dialog; (b) for the run by default; (c) never. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Ask each time, options to keep (Recommended)". *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-3.** Where may a value go? *Options:* (a) only to the destination its dialog shows: a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, within the enclave's egress, or the host of ur's own `service_call`, over TLS; never a model or a process on the person's phones and computers; (b) any bundled tool; (c) only a provider in a TEE, or a local process. *Answer:* (a). A login sends its password to the site itself, which is neither a TEE nor local, so what binds is the destination shown, where the fill runs and that no model receives it; `ur bash` runs only on enclaves (CO-76). *Decider:* peer review.
+
+**Q-HUMAN-4.** May a run no one attends ask? *Options:* (a) yes, as any approval does, through Needs you and then each device's rules, the call waiting; (b) no: it fails at once. *Answer:* (a). The call waits like an approval, a wait in Appendix K (K-100), and the agent does other work meanwhile. *Decider:* peer review.
+
+**Q-HUMAN-5.** What does a stand-in look like? *Options:* (a) `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, its label limited to safe characters, only in the fields a tool declares; (b) `{{ask:"<label>"}}`; (c) the owner's example, `<user password>`. *Answer:* (a). (b) meets Jinja, Go templates, Handlebars, 1Password and GitHub Actions, and needs escaped quotes in JSON; (c) is the shell's redirection and an HTML tag; and a placeholder substituted anywhere in free text was dropped where it was tried. *Decider:* peer review.
+
+### 37.27 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A rule misses a token, or an encoding hides one | medium | a token stays in history | decoding before matching; the bench's synthetic corpus; `redact`; a rule update rescans history |
+| False positives crowd the asks | medium | asks ignored, or Keep tapped without reading | one card a run; Redact recommended for vendor formats alone; no ID on entropy alone; placeholders and example keys skipped; Keep remembered |
+| A new token, kept until answered, reaches a model without a TEE | high | in that provider's logs | the card says where it went already; the caveat and "Rotate it."; ur's formats always redacted; the owner's choice (CO-75) |
+| A planted instruction uses a marker to send a value away | medium | a leak | a fill only to the value's own service, never into a command; the refusal shown to the person; a tainted run's sending goes to the person |
+| A hijacked shell reads and sends a token directly | medium | a leak no redaction stops | stated plainly; outward rules, approvals and the enclave's egress |
+| A dialog phished | medium | a secret typed for an attacker's command | scheme, host and port shown and flagged; the run's task; the tainted warning; presence required; declined twice, refused |
+| An enclave command stores a value that an agent later reads | medium | a value in an agent's context | the redactor on every result; a sandbox user of its own; the dialog says what a command stores stays |
+| A redaction misses a copy: an old export, a device away, encrypted reasoning | medium | the value survives | every holder confirms; exports named; encrypted reasoning dropped; the read-back; K-101 |
+| A stolen redaction key lets a holder of the list test guesses at a short value | low | a short value guessed | the key never leaves the person's devices unsealed; human-only values leave no hash after their run; epochs |
+| A redaction removes text the person needed | low | lost text | the count and a sample first; the marker names its kind; only the person redacts |
+| Scanning a large vault is slow | medium | a redaction takes hours | postings first, then the index, then a background scan with a keyed prefilter on the device that holds the most, with progress |
+| A terminal or the system keeps a copy | high | the value on a screen elsewhere | the alternate screen; named in the result |
+
+### 37.28 Phasing
+
+This section lands in the second pass, after entry 4, in three steps, the first of them its critical first pass, as §35.6 has it:
+
+1. **Redaction first.** The redactor with its rules and decoding, the list and its key, the run's ask as an open question (CO-75), ur's formats always, the live check before every model call with fills to each value's own service, `ur redact` and `/redact`, the rewrite of the vault with every holder's confirmation, the caveat, the console's redraw, and Settings › Privacy › Redacted.
+2. **Then human-only input**: stand-ins, the dialog on every surface with presence, `ur bash` and `enclave_exec` in enclaves with their sandbox user, `service_call`, reuse and saved secrets, and the skill's paragraph.
+3. **Then the rest**: Redact on selected text and re-rendering in the apps and on ur.io, attached harnesses' stores, teams' flags, rule updates' rescans, and the bench's corpus, paired lures and log audit.
+
+§19.4 counts the effort.
+
+## 38. Getting started: ur setup, the harness checklist, the uninstall script and ur doctor
+
+### 38.1 Purpose and scope
+
+On 2026-12-07 the owner asked to make getting started with sidecar easier (CO-77): "we need to have `ur install` instead of install-harness, and if not given a harness name it should auto detect all locally installed harnesses, prompt for a checklist, and then do each of them. We also need `ur uninstall` to remove from harnesses, and an uninstall script linked from in the docs to remove the `ur` binary altogether". Asked whether `ur login` should end by offering that checklist, the owner answered: "combine install and login into a single command `ur setup`, make it clear this is just login then install" (CO-79). The same day: "we also need `ur doctor` that fixes the local setup and install issues" (CO-81).
+
+In short: getting started is two commands, install.sh and `ur setup`, which is `ur login`, then `ur install`, and says so (38.12). `ur install` with no name finds the harnesses on the computer without running them (38.6) and offers them as a checklist (38.7); one preview shows every change for all the harnesses picked, and one approval writes them (38.8, CO-79), each harness on its own (38.11). Without a terminal nothing changes unless `--yes` says so, and no agent can say it (38.9); options apply to each harness that takes them (38.10). `ur uninstall` has the same shape, read from the install's seals (38.13). An uninstall script takes `ur` off the computer (38.14), keeping ur's data unless the person says otherwise (38.15, CO-79), and the docs link it (38.18). `ur doctor` checks the computer's install and each instance's setup and fixes what it can after one preview and one approval, never data (38.16); the other commands point at it when something fails (38.17).
+
+It changes DESIGN §16.7, whose `ur install` and `ur uninstall` take one name each today, and which has Grok Build's TUI reading files the research found it doesn't read (38.6); the install's write, which today replaces a file that is a link with a plain one (38.11); DESIGN §4.10, which gains the uninstall scripts and install.sh's next step; and DESIGN §5.8's units, which the scripts and `ur doctor` remove or set right through `uninstall-daemon` and `install-daemon`, `--purge` now taking the key store's item too. DESIGN §16.16 gains `ur setup` and `ur doctor`. What holds: owner decision 818's names, with no aliases, and 819's skills and removal of exactly what was written; `ur install <name>` and `ur login` as they are (CO-79); the seals and the config hash (DESIGN §16.6, §16.7), so nothing here can bless a changed entry; owner decision 816's typed confirmation before a store held only on this device is lost; the Install page as the owner left it (Q-UI-20); and the terminal's rule that a key does one thing (UI-36).
+
+**What the model sees.** Nothing new. The skills `ur install` writes are §20.9's, as before. An agent may run these commands' reports, `--dry-run` and `ur doctor`'s checks, and reads their output as any command's; nothing it asks for changes a harness, a unit or a file without the person (38.9).
+
+### 38.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-INST-1 | The commands are `ur install` and `ur uninstall`; `install-harness` and `uninstall-harness` are gone from the code too, as owner decision 818 took them out of the design | CO-77: "we need to have `ur install` instead of install-harness" |
+| R-INST-2 | `ur install` with no harness name finds every harness installed on this computer that this release can set up | CO-77: "if not given a harness name it should auto detect all locally installed harnesses" |
+| R-INST-3 | It shows them as a checklist, then sets up each one picked | CO-77: "prompt for a checklist, and then do each of them" |
+| R-INST-4 | `ur uninstall` removes ur from harnesses: exactly what `ur install` wrote, the person's own entries kept as found; with no name it offers a checklist of the harnesses ur is set up in | CO-77: "We also need `ur uninstall` to remove from harnesses" |
+| R-INST-5 | One script removes `ur` from the computer altogether, and the docs link to it | CO-77: "an uninstall script linked from in the docs to remove the `ur` binary altogether" |
+| R-INST-6 | Getting started takes two commands, install.sh and `ur setup`, from nothing to a harness that records; `ur setup` is `ur login`, then `ur install`, says so, and adds nothing of its own | CO-77: "make it easier to get started with sidecar"; CO-79: "combine install and login into a single command `ur setup`, make it clear this is just login then install" |
+| R-INST-7 | `ur doctor` finds what is wrong with the computer's install of ur and its local setup, and fixes it | CO-81: "we also need `ur doctor` that fixes the local setup and install issues" |
+| R-INST-8 | Without a terminal, as scripts and CI run them, none of these commands prompts, and none changes anything unless told to | derived: today's install confirms on /dev/tty and fails without one |
+| R-INST-9 | Finding harnesses never runs the person's programs | derived: a program found on PATH is code ur hasn't vetted, may start an update or a sign-in, and may have been planted there |
+| R-INST-10 | One harness failing never stops the others, and the exit status says whether any failed | derived: CO-67's "don't be a blocker" |
+| R-INST-11 | The uninstall script works when `ur` is broken or half-installed | derived: a broken install is a common reason to remove one |
+| R-INST-12 | Nothing deletes what can't be got back without the person's yes: data is kept unless they say otherwise, and a store held only on this device keeps owner decision 816's typed confirmation | derived; CO-79's answer on data; owner decision 816 |
+| R-INST-13 | `ur doctor` stays within setup and install: it never deletes data, never widens a permission and never signs anything in or out; a data problem it notices is named with the command that handles it | derived: CO-81 names "the local setup and install issues" |
+| R-INST-14 | Measured: the commands from install.sh to the first recorded run, the harnesses found, set up and failed, and what `ur doctor` finds and fixes | derived: R-INST-6; the tests and §18's conformance runs |
+
+### 38.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| The design names the commands `ur install <binary>` and `ur uninstall <binary>`, each harness by its executable, `claude`, `codex`, `grok`, `agy`, `gemini` and `copilot`; `install-harness` and `uninstall-harness` left it with no aliases, since nothing had shipped | DESIGN §16.7; owner decision 818 |
+| The code still registers `install-harness <claude-code\|codex\|cursor>` and `uninstall-harness`, and names harnesses `claude-code` and `cursor`; the rename's list counts 45 files for the command alone | `cli/cmd_install_harness.go:61-69`; `cli/cmd_gateway_uninstall.go:24-31`; `mcp/harness_install.go:360-364`; HARNESS-HANDOFF-RENAME.md §1a |
+| An install needs no daemon. For one named harness it plans each file, prints the diff, asks "write these changes to <harness>'s files and seal them? [y/N]" on /dev/tty, failing without a terminal, then writes each file by a temporary file renamed over it and seals what it wrote | `cli/cmd_install_harness.go:190-228`; `cli/tty.go:54-67`; `mcp/harness_install.go:615-666` |
+| A seal for each install under `<state>/harness/`: `<harness>.json` for the person's own files, `<harness>.project.<hash>.json` for a project's, each naming the project's folder, the home, ur's path, the template's inputs, the gateway's settings, and every file with the hash of ur's entries in it | `mcp/harness_hash.go:56-87`, `:158-171`, `:391-417` |
+| Running the install again restores ur's entries and otherwise changes nothing; a file the harness rewrote meanwhile is planned again | DESIGN §16.7; `mcp/harness_install.go:668-690` |
+| The install edits a file by exact byte spans of ur's own entries, reading JSON with comments and TOML, so the person's comments and spacing stay, and refuses a file whose shape no exact edit fits | `mcp/harness_config.go:1-19` |
+| Its write renames a temporary file over the path, so a file that is a link, as a dotfiles folder makes it, becomes a plain file | `mcp/harness_install.go:698-733` |
+| Grok Build's TUI, `grok`, reads `~/.grok/`, not `~/.cursor/`, which its Agents Window and the legacy Cursor CLI read; the design has `ur install grok` write `~/.cursor`'s files alone, for all three | DESIGN §16.7; §7.12; findings §1 |
+| Today's `uninstall-harness` takes only the gateway's settings out, restoring what `--default` replaced and revoking the grant; the design's `ur uninstall` removes exactly what the install wrote, naming any skill file changed since | `cli/cmd_gateway_uninstall.go:1-10`; DESIGN §16.7's Uninstall |
+| Which harnesses each release sets up: `claude`, `codex` and `grok` now; `agy`, `gemini` and `copilot` each in the first release after its install code and conformance tests pass, all three by M10's exit; the others the gateway serves, through `ur gateway config <h>` and `ur gateway run` | owner decision 819; DESIGN §16.18; §7.12; §8.8 |
+| install.sh takes no arguments, puts `/usr/local/bin/ur` (Linux) or `/usr/local/lib/ur/ur.app` with its links (macOS) in place, and ends by running `ur --version`; the served copy still refuses, its key not yet made; packages install `/usr/bin/ur`; Windows takes the `.zip` by hand; nothing removes ur | DESIGN §4.10; mmm `ur.io/astro/public/app/install.sh` at origin/main 5b6af969f |
+| `ur install-daemon` writes the unit, LaunchAgent `network.ur.ur.<i>`, systemd user unit `ur@<i>` with its socket unit while a gateway grant stands and linger on a headless host, or Task Scheduler task `URnetwork\ur-<i>`, and the native host's manifests for the default instance; `uninstall-daemon [--purge]` retires the device's indexer designations first, with `--purge` signs every network out, then removes the unit, the manifests and, with `--purge`, `<state>` | DESIGN §5.8; `cli/cmd_install_daemon.go:1-10`; `cli/unit.go:92-166`; `cli/native_host_manifest.go:1-12` |
+| `<state>` is `~/Library/Application Support/ur/<i>`, `$XDG_STATE_HOME/ur/<i>` or `%LOCALAPPDATA%\URnetwork\ur\<i>`, holding the keys, the record's spool, restore points, local models and, on Community, a store this device holds; the system's key store holds the item that wraps U | DESIGN §5.9, §11.13.1; `state_dir.go:76-110`; §6.5 |
+| `ur status` reports each network's state and generation, the key store, a readable network credential on the host, LAN listeners, each harness installed fail-closed and each fail-open one a Team requires otherwise, the telemetry listener, coverage, and the host probes with interception | `cli/cmd_status.go:1-7`; `cli/status_harness.go`; `cli/status_settings.go`; `cli/status_telemetry.go`; `cli/cmd_status_hosts.go:1-9` |
+| The terminal's rule: a key does one thing, whatever has focus; Esc goes to the prompt, Ctrl-C clears it, and a run stops only from the Stop pill | DESIGN-UI.md "The terminal" (UI-36) |
+| ur.io: the CLI page's install box shows `install.sh`, then `ur login`; the Install page stays as it is, and the CLI's packages are in the docs' install guide | DESIGN-UI.md "ur.io"; Q-UI-20 (UI-5: "Leave Install as is") |
+| One preview, one approval: the owner's answer for acting on several items at once | §36.12 (Q-THR-3, CO-73) |
+
+What is missing: nothing finds the harnesses a computer has, nothing sets up or removes several at once, `uninstall-harness` leaves ur's entries, hooks and skills in place, nothing takes `ur` off a computer, and nothing checks or repairs a setup gone wrong; a new person runs install.sh, `ur login` and `ur install` for each harness by name.
+
+### 38.4 What the research shows (2026-12-07)
+
+The research read each harness's own documentation and installer, the installers that set up several harnesses at once, how respected tools take themselves off a computer, how they edit other programs' files, and what other tools' `doctor` commands do, all on 2026-12-07 and none of it run. It is summed up in [research_notes/Getting started with ur install/findings.md](research_notes/Getting%20started%20with%20ur%20install/findings.md), cited here as the findings, by section, with the quotes in the evidence files beside it. No paper was used, so nothing is filed in factury's research/papers.
+
+- **A folder says little; a program says more.** Every installer the research read that sets up several harnesses, Vercel's `skills`, Neon's `add-mcp`, Docker's toolkit and ToolHive, decides a harness is there because its configuration folder exists (findings §2). Those folders are shared: Claude Code's VS Code extension, its JetBrains plugin and Claude's desktop app write `~/.claude/` too; Gemini CLI and Antigravity share `~/.gemini/`; and `~/.cursor/` is Grok Build's Agents Window's now (findings §1). Each harness's installer puts its program at a few known paths, `~/.local/bin` above all, or under `%LOCALAPPDATA%` (findings §1). Supports D-INST-2: a program or an app checks a row, and a folder alone lists it unchecked.
+- **The harnesses moved in 2026.** Gemini CLI's consumer users moved to Antigravity's `agy` on 2026-06-18, and Cursor became Grok Build, whose TUI, `grok`, reads `~/.grok/`, ranks its own `config.toml` above the Claude Code and Cursor entries it also loads, and takes hooks as drop-in files in `~/.grok/hooks/`, while its Agents Window and the legacy `cursor-agent` read `~/.cursor/` (findings §1). Supports D-INST-19, Q-INST-20.
+- **Running a program to find it has costs.** A Claude Code subcommand writes `~/.claude.json` on its first run, a program may update itself or hang, and a service's PATH is the shortest of all (findings §1). Supports Q-INST-5: files only, and the absolute paths first.
+- **Variables move configuration.** `CLAUDE_CONFIG_DIR` moves both `~/.claude` and `~/.claude.json`; `CODEX_HOME`, `GROK_HOME`, `GEMINI_CLI_HOME` and `COPILOT_HOME` move theirs (findings §1). Supports D-INST-2's writing where the harness reads, and `ur doctor`'s check of a seal whose folder moved.
+- **The installers that do this well preselect, preview, and say what failed.** `add-mcp` checks the harnesses it detects; both it and `skills` show the files they will change and ask "Proceed with installation?"; each marks every harness ✓ or ✗ and exits 1 if any failed; without a terminal `skills` exits 1 and names the flags to use (findings §2). One of them, finding itself inside an agent, answers yes itself (findings §2). Supports D-INST-4, D-INST-5, D-INST-7 and, by contrast, Q-INST-17.
+- **Editing another program's file keeps its comments, or it doesn't.** Docker's toolkit minifies JSON with comments and re-serializes Codex's TOML; `add-mcp`'s and `install-mcp`'s TOML writers lose comments; Copilot writes through a link to its target rather than replacing the link; and Codex skips a new or changed hook "until trusted" in its `/hooks`, as Gemini CLI and Grok do a project's (findings §4). Supports D-INST-7: exact edits, writes at a link's target, and a line naming the trust step.
+- **Good uninstalls ask, keep data, and say what's left.** Codex's and Deno's installers read their answer from `/dev/tty` when the script arrives through a pipe; Homebrew's uninstaller asks only when its input is a terminal, has `--dry-run`, and lists the files it didn't delete; Claude Code's own uninstall keeps `~/.claude` unless the person removes it; rustup 1.29 deleted every program in `CARGO_HOME/bin`, the person's own among them, and k3s deletes all its data; `pkgutil --forget` drops a `.pkg`'s receipt and leaves its files; on Windows a PATH entry is removed keeping the value's `REG_EXPAND_SZ` type, then `WM_SETTINGCHANGE` is broadcast; and many documented uninstalls leave lines in shell startup files (findings §3, §4). Supports D-INST-10 to D-INST-12.
+- **Good doctors report first.** `brew doctor`, `expo doctor`, `npm doctor`, `pnpm doctor`, `mise doctor` and `chezmoi doctor` report, each finding with its fix, and exit non-zero on a problem, `pnpm` and `chezmoi` not on a warning; Flutter caps each check at 4 min 30 s and reports a check that crashed; React Native's doctor fixes from a keypress menu and reaches `sudo` through the system's password dialog; `npm doctor`'s cache check changes the cache; and Claude Code's `claude doctor` hung on an odd file before v2.1.214, while its in-session `/doctor` proposes fixes it applies after the person confirms (findings §5). Supports D-INST-15: a report first, one approval for the fixes, time limits, and no `sudo` (Q-INST-19).
+
+**Cautions.**
+
+- **Not confirmed by the harnesses' own docs.** Grok Build's desktop bundle's name after the rename, its `grok-build` command and the rename's date come from secondary sources; Antigravity's app's path on Windows, whether ChatGPT's desktop app reads `~/.codex`, and the files in Copilot CLI's `hooks/` folder aren't documented (findings §1). The release's table carries each once confirmed.
+- **Exit codes not confirmed.** `flutter doctor`'s and `react-native doctor`'s are inferred from their code, not run, and `claude doctor`'s aren't documented (findings §5). Nothing here rests on them.
+- **Dated.** Every path, flag and behavior above is as each tool's documentation and source read on 2026-12-07, and changes with their releases; §18's conformance run checks what `ur` relies on.
+
+### 38.5 The commands
+
+```text
+ur setup [--invite <link>]
+          ur login, then ur install with no name, each step named as it runs (38.12)
+ur install [<binary>…] [--all] [--yes] [--dry-run] [--diff] [--agent <n>] [--project] [--gateway [--default]]
+           [--network <net>] [--record-required] [--cloud-key-file <path>]
+          no name: the harnesses found, as a checklist (38.6, 38.7); one name: as today; several: as if picked
+ur uninstall [<binary>…] [--all] [--yes] [--dry-run] [--project]
+          no name: the installs the seals hold, as a checklist (38.13)
+ur doctor [--yes] [--dry-run]
+          the computer's install and each instance's setup, checked and fixed (38.16)
+uninstall.sh [--dry-run] [--yes] [--purge]           macOS and Linux (38.14)
+uninstall.ps1 [-DryRun] [-Yes] [-Purge]              Windows
+```
+
+`--instance <i>`, which `ur` takes anywhere, names the instance; without it each command acts on the default instance, and `ur doctor` and the scripts on every instance the computer has.
+
+### 38.6 Finding harnesses
+
+`ur install` with no name looks for each harness this release sets up, and only those, from files alone (R-INST-2, R-INST-9; D-INST-2). The installers that pick among harnesses today look only for a harness's configuration folder, and those folders are shared: Claude Code's VS Code extension and Claude's desktop app write `~/.claude/` too, Gemini CLI and Antigravity share `~/.gemini/`, and Grok Build's Agents Window reads `~/.cursor/` (findings §1, §2). So a folder alone counts least:
+
+```text
+which     each harness this release sets up, by owner decision 819: today `claude`, `codex` and `grok`, then
+          `agy`, `gemini` and `copilot` as each ships; a harness a later release adds isn't looked for, so the
+          checklist never offers what this `ur` can't set up
+program   strong: its executable, at the absolute paths its installers use, links followed to their targets,
+          then on the PATH `ur install` runs with, since a login shell's PATH and a GUI's differ and a
+          service's is the shortest (DESIGN §4.10; findings §1): `~/.local/bin`, the Homebrew prefix, npm's
+          global prefix's `bin`, read from npm's own config file without running npm, the shim folders of
+          Node's version managers, and on Windows the `%LOCALAPPDATA%` and `%USERPROFILE%` folders below,
+          `%APPDATA%\npm` and WinGet's links, each name with Windows' program extensions
+app       strong: an app bundle that carries the harness, in `/Applications` and `~/Applications` on macOS and
+          in its installer's folder elsewhere
+marker    weak: a file only that product writes, such as `~/.gemini/antigravity-cli/` or
+          `~/.grok/config.toml`; it says the product ran here once, not that it still is
+folder    weakest: the shared configuration folder
+config    the folder or file the harness reads its configuration from, the one `ur install` writes, or where
+          the harness's own documented variable points when the environment `ur install` runs in sets one:
+          `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`; the install then
+          writes there, and the seal names it
+found     a harness found by its program or app is checked; one found by a marker or a folder alone is listed
+          unchecked, "config only: no `<binary>` found", since its program may be gone, or another product may
+          have written the folder (Q-INST-4)
+never     `ur` runs none of them: a program is found by its file's status and a link's target by reading the
+          link, never by starting it, and nothing is opened for writing; Claude Code, for one, writes
+          `~/.claude.json` on a subcommand's first run (findings §1); a version is shown only where a file
+          states one, a link's target folder such as Claude Code's `versions/<v>`, a package's `package.json`,
+          or an app's `Info.plist` (Q-INST-5)
+others    a harness the gateway serves (§8.8: OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi), found by
+          its program, is named on one line after the checklist, each with `ur gateway config <h>`, or
+          `ur gateway run <h> -- <command>` for one that takes its key from a file or its environment
+          (Q-GW-6); `ur install` sets none of them up
+state     each row says whether ur is set up there, from the instance's seals (DESIGN §16.7): not set up; set
+          up, where checking it writes ur's entries again and otherwise changes nothing; or changed since ur
+          set it up, where checking it restores ur's entries
+table     the places for each harness are data the release carries, as the extension's ids are
+          (`cli/native_host_ids.json`), and §18's conformance run checks them against each harness release
+          (§19.8); a fixed list, no search of the disk, read in well under a second
+```
+
+The release's table, as the research found the harnesses on 2026-12-07 (findings §1):
+
+| Binary | Its program | Its app | A marker only it writes | Its configuration, and the variable that moves it |
+|---|---|---|---|---|
+| `claude` | `~/.local/bin/claude`, a link into `~/.local/share/claude/versions/` (Windows `%USERPROFILE%\.local\bin\claude.exe`); Homebrew's casks; WinGet's; apt's, dnf's and apk's `claude-code`; npm's `@anthropic-ai/claude-code`; an old npm install's `~/.claude/local/` | — | — | `~/.claude/` and `~/.claude.json`, `CLAUDE_CONFIG_DIR` moving both; the VS Code extension carries a copy of its own off PATH, so a config-only row may still be in use there |
+| `codex` | `~/.local/bin/codex` (Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`), as `CODEX_INSTALL_DIR` moves it; npm's `@openai/codex`; Homebrew's cask | the ChatGPT desktop app, whose Codex mode isn't documented to read `~/.codex` | `CODEX_HOME`'s `packages/standalone/` | `~/.codex/`, `CODEX_HOME` |
+| `grok` | the TUI's `~/.local/bin/grok`, a link into `~/.grok/bin/` (Windows `%USERPROFILE%\.grok\bin`); the legacy Cursor CLI's `~/.local/bin/cursor-agent`, a link into `~/.local/share/cursor-agent/versions/` | the Agents Window, formerly Cursor's editor, its bundle's name after the rename not yet in Grok's own docs | the TUI's `~/.grok/config.toml` | the TUI's `~/.grok/`, `GROK_HOME`; the Agents Window's and the legacy CLI's `~/.cursor/`, the legacy CLI's `CURSOR_CONFIG_DIR` |
+| `agy` | `~/.local/bin/agy` (Windows `%LOCALAPPDATA%\agy\bin\agy.exe`) | Antigravity, `/Applications/Antigravity.app` on macOS, its other systems' paths left to the table once confirmed | `~/.gemini/antigravity-cli/`, `~/.gemini/antigravity/` and `~/.gemini/antigravity-ide/` | `~/.gemini/config/` |
+| `gemini` | npm's `@google/gemini-cli`; Homebrew's formula | — | `~/.gemini/settings.json` | `~/.gemini/settings.json`, `GEMINI_CLI_HOME` |
+| `copilot` | `~/.local/bin/copilot`, its script's prefix for a person; npm's `@github/copilot`; Homebrew's cask; WinGet's | — | — | `~/.copilot/`, `COPILOT_HOME` |
+
+`~/.gemini` is shared, so its folder alone says nothing: `agy` is told by its own markers, and `gemini` by `~/.gemini/settings.json`. Two installs of one harness, an npm one and a native one, are one row naming the first on PATH and "also at" the other, since both read the same configuration.
+
+**Grok Build's TUI.** The design has `ur install grok` write `~/.cursor`'s files, which it says Grok Build's TUI reads too (DESIGN §16.7; §7.12). The research found that the TUI, `grok`, reads `~/.grok/` instead, ranking its own `config.toml` above the Claude Code and Cursor entries it also loads, and takes hooks as drop-in files in `~/.grok/hooks/` (findings §1). So `ur install grok` writes the TUI's own entries too, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, sealed with the rest, behind the TUI's conformance switch, as §7.12's delivery paths are; §18's run checks that a TUI session is recorded once, as `grok`'s, with Claude Code set up beside it. Without them, a TUI session would reach `ur` only through Claude Code's entries, and be taken for Claude Code's (D-INST-19, Q-INST-20). The skills stay in `~/.agents/skills/`, which both of Grok Build's surfaces read (§20.9).
+
+### 38.7 The checklist (CN12)
+
+With a terminal and no name, `ur install` shows what it found as a checklist (R-INST-3; D-INST-3):
+
+```text
+where     on /dev/tty, as today's question is, before anything is planned
+rows      one per harness found, in §7.12's order: its binary and its name; what was found, the program's path
+          with `~` for the home, the app, or "config only"; its version where a file states one; and its state
+          (38.6): "not set up", "set up: checking it writes ur's entries again", or "changed since ur set it
+          up: checking it restores ur's entries"
+checked   every row found by its program or app; a config-only row unchecked
+under     one line naming the harnesses the gateway serves, each with its command (38.6), and one naming each
+          harness an option skips (38.10)
+keys      ↑ and ↓ move; Space checks or unchecks the row; Enter goes on with the rows checked; Esc leaves with
+          nothing written; Ctrl-C is the terminal's interrupt, which leaves the same way, since nothing has
+          started (Q-INST-7)
+plain     a terminal that can't take keys one at a time, `TERM=dumb` among them, gets the rows numbered and
+          one line to answer: Enter for the rows checked, the numbers of others, or 0 for none
+none      no harness found: "No harness this release sets up was found.", the gateway line, and nothing asked
+nothing   Enter with no row checked, or Esc: "Nothing set up; nothing written.", exit status 0
+```
+
+Each key does one thing in the checklist, whatever row has focus, as UI-36 asks of the console: Esc closes it, as Esc closes a takeover, and no key needs pressing twice. The checklist isn't the console, so Ctrl-C keeps the meaning every command gives it at a terminal; it stops nothing, since nothing has started.
+
+```text
+ur install found 4 harnesses on this computer. Pick the ones to set up:
+
+  [x] claude   Claude Code · ~/.local/bin/claude · 2.1.40     not set up
+  [x] codex    Codex · /opt/homebrew/bin/codex                set up: checking it writes ur's entries again
+  [x] grok     Grok Build · the Agents Window                 changed since set up: checking it restores ur's entries
+  [ ] gemini   Gemini CLI · config only: no gemini found      not set up
+
+  Also found: opencode, aider. ur install doesn't set them up; to use ur's models in them:
+  ur gateway config opencode, ur gateway run aider -- aider
+
+  ↑↓ move · Space check · Enter go on · Esc cancel
+```
+
+### 38.8 One preview, one approval
+
+The owner chose "One preview, one approval (Recommended)" (Q-INST-1, CO-79): every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today (D-INST-4):
+
+```text
+order     after the checklist: the options' questions for each harness picked (38.10), then each harness's
+          plan, then the one preview, then the one approval
+preview   every change to every file of every harness picked, together, grouped by harness under its name and
+          its count of files: the person's own files as unified diffs, as today's install shows them; ur's own
+          whole files, the skills and a file ur alone writes such as `~/.copilot/hooks/ur.json` or the
+          gateway's `~/.codex/ur.config.toml`, named with their size and whether new, changed or unchanged,
+          `--diff` printing them whole too (Q-INST-8); a telemetry token never printed, as today
+left out  a harness whose plan failed is named above the preview, with why, and isn't in it (38.11)
+approval  one question on /dev/tty: "Write these changes to 3 harnesses' files and seal them? [y/N]"; N, Esc,
+          Ctrl-C or anything but y writes nothing
+gateway   with `--gateway`, each disclosure of the models the install writes is asked once for all of them,
+          before the preview, as D-GW-6 asks it for one harness
+named     `ur install <binary>`, one name, works as today, with its own diff and question; several names act
+          as the checklist's picks, with one preview and one approval
+```
+
+### 38.9 Without a terminal
+
+Scripts and CI run these commands with no terminal, and an agent runs them as the person's own user, so a change needs a word only the person gives (R-INST-8; D-INST-5):
+
+```text
+no name   `ur install` with no name and no terminal writes nothing: it prints each harness found with the
+          command that sets it up, and exits 1, "No terminal for the checklist: name the harnesses, or use
+          --all --yes."
+--all     takes every harness the checklist would check, those found by their program or app; at a terminal it
+          skips the checklist and still shows the preview and asks the approval
+--yes     answers the approval: the preview is printed to standard output first, so a log keeps what changed;
+          without a terminal, `ur install`, `ur uninstall` and `ur doctor` change nothing without it,
+          `ur install <binary>` included (Q-INST-6); it is one flag for the three
+agents    `--yes` is refused to a caller with a harness process among its ancestors (DESIGN §16.7's pid
+          ancestry), as `ur redact` is (D-SCRUB-10), so no agent sets up, changes or takes out ur in the
+          person's harnesses or applies `ur doctor`'s fixes; their reports and `--dry-run` stay open to agents
+          (Q-INST-17)
+--dry-run shows the plan and the preview, asks nothing and changes nothing, at a terminal or not
+```
+
+### 38.10 Options
+
+Every option `ur install` takes applies to each harness picked: `--agent`, `--instance`, `--project`, `--gateway`, `--default`, `--network`, `--record-required` and `--cloud-key-file` (D-INST-6). A harness that has no form of an option is skipped, on a line under the checklist naming the option and why, "grok: no --gateway (Q-GW-2)", and the skip isn't a failure; `ur install grok` sets it up without the option (Q-INST-9). `--gateway` takes `claude` and `codex` (§8.8). With `--gateway`, the tier questions of §8.8 are asked for each harness in turn, each naming its harness, and the disclosures once for all of them (38.8). A Team's `record_required` is read once from the running daemon, as today, and applies to each harness.
+
+### 38.11 One harness at a time
+
+Each harness is set up on its own, so one that fails never stops the others (R-INST-10; D-INST-7):
+
+```text
+plan      each harness picked is planned on its own; one whose plan fails, a file that doesn't parse or a
+          folder that can't be written, is named above the preview with why and left out of it, and the rest
+          go on
+write     after the approval, harness by harness in the checklist's order: its files, then its seal, as today;
+          a harness whose write fails keeps what it wrote unsealed, so the daemon's config check reads it as
+          changed until `ur install` runs again, and the next harness is written all the same
+edits     each file by exact edits of ur's own entries, never parsed and written back whole, so the person's
+          comments, order and spacing stay in JSON with comments and in TOML alike, and a file whose shape no
+          exact edit fits, or that doesn't parse, is refused and named (`mcp/harness_config.go:1-19`); other
+          installers' TOML writers lose comments (findings §4)
+links     a file that is a link, as a dotfiles folder makes it, is written at its target, the link kept, with
+          the target's mode; today's write renames a temporary file over the link and leaves a plain file
+          (`mcp/harness_install.go:698-733`)
+result    one line each: "claude set up, sealed 3f9a…"; "codex: ur's entries were already there, nothing
+          changed"; "grok failed: ~/.cursor/hooks.json doesn't parse at line 12. Fix it, then ur install grok,
+          or run ur doctor."
+trust     a harness that runs new hooks only once the person trusts them gets a line saying how: Codex skips
+          them until they are trusted in its `/hooks` (findings §4), so "codex: open codex and trust ur's
+          hooks in /hooks; until then nothing is recorded"; a project install's `.mcp.json` server waits for
+          Claude Code's approval, and Grok's and Gemini CLI's project hooks for their trust, each named the
+          same way
+sessions  a harness whose open sessions read ur's entries only when they start is named: "start a new codex
+          session to use ur"
+exit      0 when every harness picked is set up, or nothing was picked; 1 when any failed, or nothing was set
+          up for want of a terminal; a harness an option skipped is no failure
+stop      Ctrl-C after the approval stops before the next harness, never inside one's write, and the result
+          says which were set up
+```
+
+### 38.12 `ur setup`
+
+The owner, asked whether `ur login` should end by offering the checklist: "combine install and login into a single command `ur setup`, make it clear this is just login then install" (Q-INST-2, CO-79; R-INST-6; D-INST-8):
+
+```text
+what      `ur setup` runs `ur login`, then `ur install` with no name: detection, the checklist, one preview
+          and one approval (38.6 to 38.11); nothing else
+says so   its help reads "ur setup is ur login, then ur install. Anything it does, those two do."; as each
+          step starts, it prints "Step 1 of 2: ur login", then "Step 2 of 2: ur install"
+its own   none: no setting, file, flag or default of its own; every effect is `ur login`'s or `ur install`'s,
+          and running the two commands leaves the same files, seals and state
+signed in when the instance is already signed in to a network, step 1 says so and goes on: "Step 1 of 2: ur
+          login: already signed in to k7q2m9 on dana-laptop; skipped"; to sign in to another network,
+          `ur login`
+waiting   a device that waits for a Team's admin to approve it says so at the end of step 1, as `ur login`
+          does, and step 2 runs, since an install needs no admission; what it can't read yet, a Team's
+          `record_required`, it names, as today
+none      no harness found: step 2 says so after the sign-in, with the line naming the harnesses the gateway
+          serves, and `ur setup` exits 0
+options   `--instance`, which every command takes, goes to both steps; `--invite <link>` goes to `ur login`,
+          its one option for a new person; `ur install`'s options aren't taken: run `ur install` with them
+          afterward (Q-INST-13)
+terminal  without one, each step fails as it would alone: `ur login` as it does, and `ur install` with no name
+          writing nothing and listing what it found (38.9); `ur setup` takes no `--yes`, which is
+          `ur install`'s
+stops     a step that fails stops `ur setup` with that step's exit status and names `ur doctor` (38.17)
+login     `ur login` itself is unchanged and offers no checklist (CO-79)
+```
+
+```text
+$ ur setup
+ur setup is ur login, then ur install.
+
+Step 1 of 2: ur login
+  Opening sign-in in your browser…
+  Signed in to network k7q2m9 on dana-laptop.
+
+Step 2 of 2: ur install
+  ur install found 2 harnesses on this computer. Pick the ones to set up:
+  …
+```
+
+### 38.13 `ur uninstall`
+
+`ur uninstall` with no name takes the same shape as `ur install`, from the seals the instance holds (R-INST-4; D-INST-9):
+
+```text
+rows      one per install the instance's seals hold for the person's own files (DESIGN §16.7's
+          `<state>/harness/`): the harness, the files that hold ur's entries, its skills, and what removing
+          does there, such as "the gateway's default: restored"; a harness whose program is gone is listed all
+          the same, "program gone; its files still hold ur's entries"
+checked   every row (CN13), with 38.7's keys and plain form
+projects  with `--project`, the current project's installs are the rows; installs in other projects are listed
+          under the checklist and never touched, each with its folder and
+          `cd <folder> && ur uninstall --project`, since their files are committed and teammates share them; a
+          project whose folder is gone is a row of its own, whose removal drops only ur's seal
+preview   one preview of every removal for every harness picked, then one approval, as 38.8; the same `--all`,
+          `--yes` and `--dry-run`, and the same refusal of an agent's `--yes` (38.9)
+removes   exactly what `ur install` wrote, found by the seal's own inputs, ur's path among them, so entries
+          naming an old path of `ur` go too: the entries the config hash extracts, each file's other entries
+          left as found; ur's own whole files; the skill files ur wrote that no one has changed; the gateway's
+          own files; then the seal
+restores  what `--default` replaced, byte for byte, from the values the install kept (§8.8)
+keeps     a skill file changed since ur wrote it, named, "kept: changed since ur wrote it" (Q-INST-16); a
+          project's `.ur`, which names its network and others may use, named; anything that isn't ur's
+grants    each harness's gateway grant revoked with its tokens, through the instance's daemon; where none
+          answers, the line names `ur gateway grants revoke <grant>`, as today's `uninstall-harness` does
+result    a line for each harness and the exit status, as 38.11's
+```
+
+```text
+ur is set up in 3 harnesses on this computer. Pick the ones to take it out of:
+
+  [x] claude   ~/.claude.json, ~/.claude/settings.json, 4 skills · the gateway's default: restored
+  [x] codex    ~/.codex/config.toml, ~/.codex/hooks.json, 4 skills
+  [x] gemini   program gone; its files still hold ur's entries
+
+  In projects, left as they are (committed files your team may share):
+  ~/src/billing-api   claude, codex   cd ~/src/billing-api && ur uninstall --project
+
+  ↑↓ move · Space check · Enter go on · Esc cancel
+```
+
+### 38.14 The uninstall script
+
+The owner asked for "an uninstall script linked from in the docs to remove the `ur` binary altogether" (CO-77; R-INST-5, R-INST-11; D-INST-10, D-INST-11):
+
+```text
+curl -fsSL https://ur.io/app/uninstall.sh | sh                      macOS and Linux
+curl -fsSL https://ur.io/app/uninstall.sh | sh -s -- --dry-run      see the plan only
+irm https://ur.io/app/uninstall.ps1 | iex                           Windows
+```
+
+`uninstall.sh` sits at `https://ur.io/app/uninstall.sh`, beside `install.sh` and served as every release file under ur.io/app/ is (DESIGN §4.10; mmm `ur.io/astro/public/app/`); `uninstall.ps1`, for Windows, beside it. Each is the newest promoted release's copy, which that release's signed `SHA256SUMS` lists. What `uninstall.sh` does:
+
+```text
+finds     every `ur` the computer has: each on PATH and in the places ours go, `/usr/local/bin/ur`,
+          `/usr/bin/ur` and `/usr/local/lib/ur/ur.app`, with `git-remote-ur` and `git-credential-ur` beside
+          each; each instance's `<state>` (DESIGN §5.9); each unit (§5.8); and how each `ur` came:
+          script    macOS: `/usr/local/lib/ur/ur.app` with its links and no `.pkg` receipt; Linux: a
+                    `/usr/local/bin/ur` no package owns
+          .pkg      macOS: `pkgutil`'s receipt `network.ur.cli` lists the file
+          package   `dpkg -S`, `rpm -qf` or `pacman -Qo` names the package `ur` as its owner
+ours      a `ur` is ours when `ur.app`'s signature names URnetwork's Developer ID team, `6BGU69Q742`
+          (`codesign --verify`), when the package that owns it is URnetwork's `ur`, or when a script-installed
+          file carries ur's module path in its Go build information, read from the file without running it;
+          any other `ur` is named and left alone
+plan      printed first: what goes, what stays, where, and the data's sizes (38.15)
+ask       "Remove ur from this computer? [y/N]" on /dev/tty, as Codex's and Deno's installers ask, so the
+          answer comes from the person even though the script arrives through a pipe; Homebrew's uninstaller
+          asks only when its input is a terminal, and otherwise goes ahead (findings §3); `--yes` answers it;
+          without a terminal and without `--yes` it changes nothing; then the data question (38.15)
+as you    as the person, never as root, for each instance: `ur uninstall --all --yes`, which takes ur out of
+          their harnesses, project installs listed and left; then `ur uninstall-daemon`, with `--purge` where
+          the person chose to delete data, under its rules: indexer designations retired first, a store
+          indexer refused until its store moves (`ur storage migrate`), a store held only here deleted only
+          after owner decision 816's confirmation
+sudo      only to remove what root owns, one step at a time: a script install's files and links; a `.pkg`'s
+          files, then its receipt, `pkgutil --forget network.ur.cli`; or the package by its own manager,
+          `apt-get remove ur`, `dnf remove ur` (`rpm -e ur` without dnf) or `pacman -R ur`; `ur` never runs as
+          root
+order     ur's own steps first, while `ur` runs, and the binary last; a step that fails is named, and the
+          steps that don't depend on it go on
+says      at the end, what it removed, what it kept, and where: each instance's data with its size, project
+          installs left in their folders, linger left on where `install-daemon` turned it on
+          (`loginctl disable-linger`, if nothing else needs it)
+profiles  install.sh writes nothing into shell startup files, so the script has nothing to take out of them,
+          and says so; many documented uninstalls leave such lines behind (findings §3)
+others    `ur` goes for every account on the computer, which the plan says; other people's harness entries,
+          units and data stay until each runs the script as themselves
+root      run as root, it removes only what's system-wide, after saying that each person's harness entries,
+          units and data stay until they run it as themselves
+```
+
+**Its flags.** `--dry-run` prints the plan, asks nothing, changes nothing and runs no `sudo`. `--yes` answers "Remove ur from this computer?". `--purge` answers the data question yes (38.15). `uninstall.ps1` takes `-DryRun`, `-Yes` and `-Purge`.
+
+**When `ur` won't run.** The script works when `ur` is broken or half-installed (R-INST-11; D-INST-11):
+
+```text
+detects   `ur --version` fails, or `ur` is gone while an instance, a unit or a link remains
+by path   each unit: `launchctl bootout gui/<uid>/network.ur.ur.<i>` and its plist;
+          `systemctl --user disable --now ur@<i>.socket ur@<i>`, its unit files, then `daemon-reload`; each
+          native host manifest, `network.ur.ur.json` in a browser's folder, that names a launcher under ur's
+          state; the links and the bundle, as above
+names     the harness files that may still hold ur's entries, read from each seal's list of files, and how to
+          clear them: install `ur` again and run `ur uninstall`, or remove the entries named `ur` from those
+          files
+never     `<state>`: without `ur` the script can neither sign the device out of its networks nor tell whether
+          `<state>` holds a store kept only here, so it names the folder, its size and the two steps that
+          remove it safely, revoking the device from another of the person's devices, then deleting the folder
+          (Q-INST-12)
+```
+
+**Windows.** `uninstall.ps1` does the same for the `.zip` install:
+
+```text
+finds     `%LOCALAPPDATA%\Programs\URnetwork\ur.exe`, any `ur.exe` on PATH, each instance under
+          `%LOCALAPPDATA%\URnetwork\ur\` and each task `URnetwork\ur-<i>`; a `ur.exe` is ours when its
+          Authenticode signature is URnetwork's
+runs      as on macOS and Linux: `ur.exe uninstall --all --yes`, then `ur.exe uninstall-daemon`, for each
+          instance
+removes   the folder, `git-remote-ur.exe` with it, and the user's PATH entry naming it, the value kept as
+          `REG_EXPAND_SZ` with every other entry as it was, then `WM_SETTINGCHANGE` broadcast so new programs
+          see the change (findings §4); no administrator's rights, since each is the person's own
+by path   when `ur.exe` won't run: the task (`schtasks /End`, then `/Delete`), and the HKCU
+          `NativeMessagingHosts` keys naming ur's launcher; `<state>` named and never deleted, as above
+how       `irm https://ur.io/app/uninstall.ps1 | iex`, which runs under Windows' default execution policy,
+          shown first, with `irm https://ur.io/app/uninstall.ps1 | more` to read it first; and, to pass a
+          flag, downloaded and run with `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -DryRun`
+          (Q-INST-11; findings §3)
+```
+
+**What can be trusted** (D-INST-13). install.sh downloads a release and trusts none of it until the pinned key's signature and the signed sums say so; what holds there is that ur.io serves the script and its pin together, so ur.io alone could ship a client to a new script install (DESIGN §4.10, §2.8's EX7). The uninstall scripts download nothing and run nothing but the `ur` already installed and the system's own tools, so there is nothing for a pin to check, and the same holds: ur.io alone could serve a harmful script, which `curl | sh` runs with the person's rights and with `sudo` for the steps above, an exposure no larger than install.sh's. Against it, the scripts are public, in mmm's `ur.io/astro/public/app/`; each release's signed `SHA256SUMS` lists the copy ur.io serves (Q-INST-18), so a downloaded copy is checked against them as install.sh checks a release, `ssh-keygen -Y verify` on the sums and then the copy's SHA-256; and the docs give the form that reads first: download, read, check, run (38.18).
+
+### 38.15 Data
+
+The owner chose "Keep unless you say (Recommended)" (Q-INST-3, CO-79; R-INST-12; D-INST-12):
+
+```text
+what      each instance's `<state>`: its keys, the record's spool and what waits to be sealed, restore points,
+          caches, local models, and on Community a store this device holds, named apart with its size; and
+          ur's item in the system's key store, which wraps U (DESIGN §5.9)
+ask       once, on /dev/tty, after the removal's own question: "Also delete ur's data on this computer?
+          [y/N]", above it each instance's folder and size, its store and its local models apart; Enter, or
+          anything but y, keeps it
+--purge   answers yes: for each instance `ur uninstall-daemon --purge` signs the device out of each network,
+          which revokes its client and `sidecar_id`, then deletes `<state>` and the key store's item
+store     a store held only on this device is deleted only after owner decision 816's confirmation on
+          /dev/tty, its size named and `ur storage export` offered; no flag skips it, so without a terminal
+          that instance is kept whole and named, and the others go on
+no tty    without a terminal and without `--purge`, data is kept
+kept      what stays is named with its path and size, and how to delete it later:
+          `ur uninstall-daemon --purge` while `ur` is still installed; afterward, revoking the device from
+          another of the person's devices, then deleting the folder
+```
+
+### 38.16 `ur doctor`
+
+The owner: "we also need `ur doctor` that fixes the local setup and install issues" (CO-81; R-INST-7, R-INST-13; D-INST-14, D-INST-15).
+
+**Its scope** is the computer's install of `ur` and each instance's local setup, not data. A data problem it notices is named with the command that handles it, and `ur doctor` fixes none of them: a path a mirror journalled as ignored, `ur evs repair <repo> [<path>]`; a store that must move, `ur storage migrate`; a network no indexer mirrors, `ur indexer add`.
+
+**What it checks.** Much of it `ur status` already reads, and `ur doctor` reads it the same way, through the same control methods and §18.9's probes; it adds the install's own checks, the binary, its links, the unit, the seals against their files, and `<state>`'s modes:
+
+| Check | It reads | It fails when | The fix |
+|---|---|---|---|
+| The binary and its links | this `ur`, `git-remote-ur` and `git-credential-ur` beside it, how it came (38.14's finds); on macOS `ur.app`'s signature and `ur-engine` in it | a link is missing or names another file; the bundle's signature fails or `ur-engine` is missing | a link pointed at this `ur` again; where root owns the link, the `sudo` command to run, printed for the person (Q-INST-19); a broken bundle: install.sh again, named |
+| Several `ur`s | every `ur` on PATH and in the places ours go | more than one, a script install beside a package, or the first on PATH isn't this one | none applied: which one the harnesses and the unit name, and the other's removal by its own manager or `uninstall.sh --dry-run`, named |
+| ur's path in harnesses | each seal's `ur_path` and the entries in its files | an entry or a seal names a `ur` that's gone or another one, after a move or a reinstall | `ur install`'s template again for that harness, with this `ur`'s path |
+| The daemon | the unit's file and the service manager's state; the control socket; the daemon's version (`ur status`, `cli/cmd_status.go`) | a unit names another `ur`, isn't loaded or isn't running; the socket doesn't answer; the daemon's version isn't this `ur`'s | the unit written again from `install-daemon`'s plan, or restarted (`cli/unit.go`) |
+| Sign-in and keys | each network's state and the key store, as `ur status` prints them; a readable network credential on the host (D-TRUST-3) | not signed in, locked, unenrolled (`keystore_lost`, `parent_lost`), or another program's store holding a network credential | none applied: `ur setup`, `ur login`, `ur unlock`, or the app to update, named |
+| Harness installs | each seal against its files, as the daemon's config check reads them (DESIGN §16.6); the skills against this release's; the harness's variable for its folder | ur's entries changed, removed, or their file gone; another entry that answers for a ur tool; a skill not this release's; a seal written for a folder the harness's variable no longer names | `ur install`'s template again: ur's entries and skills restored, where the harness now reads; another entry is the person's own, named with its file and line, never removed |
+| Hooks waiting for trust | the instance's record: each harness's sessions since its install | sessions that called ur's tools with no hook event since ur's hooks were written, as Codex's are until the person trusts them in its `/hooks` (findings §4) | none applied: "open codex and trust ur's hooks in /hooks", named |
+| A Team's fail-closed form | `ur status`'s settings (`cli/status_settings.go`) | a harness installed fail-open while a Team this instance hosts requires fail-closed hooks | `ur install`'s template again, with the daemon up |
+| Harnesses not set up | 38.6's detection | never: a note | none applied: `ur install`, named (Q-INST-15) |
+| The gateway | while a grant stands: the unit's socket, the port's listener, and each harness's token command | the port is held by another process; a token command names another `ur` | the unit written again; `ur install`'s template again for that harness |
+| The extension's host | the native host's manifests for the default instance (`cli/native_host_manifest.go`) | one is missing or names another launcher | written again from `install-daemon`'s plan |
+| `<state>` | each instance's folder and its files' owner and modes | not the person's, or open to group or others | narrowed to 0700 and 0600, never widened |
+| The clock and the hosts | §18.9's probes, which `ur status` runs, and the api's time | the clock is more than a minute off; a host can't be reached; a connection is intercepted | none applied: the system's time settings, the network or the proxy, named |
+| What setup needs | /dev/tty; the system key store, Secret Service on a Linux desktop; OpenSSH 8.1 or later for install.sh | one is missing | none applied: named |
+
+**How it fixes** (D-INST-15):
+
+```text
+lines     each check prints pass or fail, and a note where nothing is wrong but something could be done; a
+          failure names its fix, which `ur doctor` applies or, where it doesn't, the command that does
+one       `ur doctor` reports first and changes nothing until the person says yes: at a terminal, the fixes it
+          can apply are gathered into one preview, each file's diff and each other step, then one approval on
+          /dev/tty, as `ur install`'s (CO-79), "Apply these 2 fixes? [y/N]", No by default; the read-only
+          report, then a fix taken on purpose, is what the research found the best doctors do (findings §5)
+template  a harness's entries are fixed only by `ur install`'s own template, so a fix restores what ur wrote
+          and can't bless a changed entry
+units     a unit is written again from `install-daemon`'s plan, or restarted by its service manager; a link is
+          pointed at this `ur` again
+root      `ur doctor` never runs `sudo` and never runs as root: a fix that needs root, a link in
+          `/usr/local/bin`, is printed in the preview as the command for the person to run, `sudo ln -sfn …`,
+          and checked again on doctor's next run (Q-INST-19); a doctor that raised its own rights would be
+          what the research warns of (findings §5)
+limits    each check has a time limit, 10 s, and runs apart from the others, so one that hangs or fails is
+          reported as unknown and the rest go on (findings §5)
+never     it never deletes data, widens a permission or a file's mode, signs anything in or out, removes a
+          binary or a package, or installs other software (Q-INST-14)
+--dry-run reports, and changes nothing
+no tty    reports, and changes nothing; `--yes` applies the fixes (38.9), refused to a caller with a harness
+          process among its ancestors
+exit      0 when nothing is left wrong, notes aside; 1 when a failure remains, whether doctor left it to a
+          command or its fix failed
+instances every instance on the computer, or `--instance`'s alone; the computer's own checks once
+```
+
+```text
+$ ur doctor
+This computer
+  ✓ ur 0.4.2 at /usr/local/bin/ur, a link to /usr/local/lib/ur/ur.app, signed by URnetwork
+  ✗ git-credential-ur is missing beside ur                run: sudo ln -sfn …/MacOS/ur /usr/local/bin/git-credential-ur
+  ✓ the clock is within 2 s of the api's
+Instance default
+  ✓ signed in to k7q2m9 on dana-laptop, unlocked, admitted
+  ✗ the daemon runs 0.4.1; this ur is 0.4.2               fix: restart its unit
+  ✗ codex: ur's hooks name /opt/ur/bin/ur, which is gone  fix: write ur's entries again
+  ✗ claude: ~/.claude/settings.json:14 allows ur's tools  yours to remove: it makes runs tainted
+  · gemini is found and not set up                        ur install gemini
+  · a path waits for its repair in repo 7f3c…             data, not doctor's: ur evs repair 7f3c…
+
+2 fixes, and 1 command for you to run with sudo. Apply these 2 fixes? [y/N]
+```
+
+### 38.17 Pointing at `ur doctor`
+
+`ur doctor` is offered where something has gone wrong (D-INST-16):
+
+```text
+commands  `ur install`, `ur uninstall` and `ur setup` end a failed harness's or step's line with "or run ur
+          doctor"
+install   install.sh, once it has installed, checks that the `ur` the shell finds first is the one it
+          installed, and prints the next step, "Next: ur setup"; where another `ur` comes first, it names it
+          and `ur doctor`; where `ur --version` fails, it says to run install.sh again, since `ur doctor`
+          couldn't run either
+status    `ur status` ends with "ur doctor checks this computer's setup and fixes what it can" when one of its
+          lines names a problem in `ur doctor`'s scope: a daemon older than `ur`, a harness installed
+          fail-open where a Team requires otherwise, a telemetry listener that doesn't serve, a host it can't
+          reach
+not here  the uninstall scripts don't run `ur doctor`: they remove, they don't repair
+```
+
+### 38.18 The docs and ur.io
+
+The owner asked for the uninstall script to be "linked from in the docs" (CO-77; D-INST-17):
+
+- **The install guide.** The docs' install guide for the CLI, which already holds its packages (Q-UI-20), gains an Uninstall part: the command for macOS and Linux, the one for Windows, each with `--dry-run`'s form, a link to read each script before running it, and how to check a downloaded copy against the release's signed sums (38.14). The CLI's command reference lists `ur setup`, `ur install`, `ur uninstall`, `ur doctor` and the scripts.
+- **The Install page stays as it is.** The owner chose "Leave Install as is" (Q-UI-20, UI-5): the Install page is the apps', and the CLI installs from the CLI page, so it gains no Uninstall part (Q-INST-10).
+- **The CLI page.** Its install box shows `install.sh`, then `ur setup` (CO-79), and its line under the box links the install guide, where the packages and the Uninstall part are. The uninstall stays out of the box, by the owner's copy rule: a headline, a few points, one action.
+- **README.md** has no install section, so it doesn't change.
+- **install.sh** prints `ur setup` as the next step (38.17).
+
+### 38.19 Seen and measured
+
+**Seen** (DESIGN-UI.md): the install checklist (CN12), the uninstall checklist (CN13) and `ur doctor`'s report (CN14), each at a terminal outside the console; the scripts' plan and summary, as text; the CLI page's install box; and the install guide's Uninstall part.
+
+**Measured** (R-INST-14; D-INST-18). INTEGRATION.md's INST tests count the commands from a fresh computer to the first recorded run, two, install.sh and `ur setup`, and fail at a third; they also break each of `ur doctor`'s checks and hold that it finds and fixes it, or names its command. §18's conformance run times detection for each harness release and checks the release's table of places against it. How often people take the checklist as offered isn't measured: that would need counts from people's computers, which `ur` doesn't send (§2.8).
+
+### 38.20 Who sees what
+
+- Detection, the checklists, the previews, `ur doctor` and the scripts read and write files on the computer alone. Nothing reaches URnetwork's servers but what each step already sends: `ur setup`'s sign-in is `ur login`'s, `ur doctor`'s probes are `ur status`'s, and `--purge`'s revocations are `uninstall-daemon`'s. Nothing joins §2.8's lists.
+- The scripts download nothing. ur.io sees a script's fetch, an address and a time, as it sees install.sh's.
+- A Team's admins see nothing new. A harness ur is taken out of stops recording, as it does when its hooks are removed by hand.
+
+### 38.21 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| `ur login` ends by offering the checklist | one command fewer | sign-in does two jobs, even when the person only signs in again | rejected by the owner: `ur setup` instead (Q-INST-2, CO-79) |
+| `ur install` a step of its own on the /cli page | each command does one thing | three commands to start | replaced by `ur setup`, which is the two, and says so (CO-79) |
+| A preview and an approval for each harness, as today | today's flow | as many questions as harnesses | rejected by the owner (Q-INST-1) |
+| The checklist as the approval, with no preview | quickest | writes into the person's files unseen, which DESIGN §16.7's diff before writing exists to prevent | rejected by the owner (Q-INST-1) |
+| Run each harness with `--version` to find and describe it | exact versions | runs code `ur` hasn't vetted, which may update itself, sign in, hang, or have been planted on PATH | rejected (Q-INST-5) |
+| Search the whole disk for harnesses | finds odd installs | slow, reads the person's files, and finds stale copies | rejected: the release's table of places, and `ur install <binary>` for any other |
+| A config-only harness checked by default | what the person may want | writes files a removed harness never reads | rejected (Q-INST-4) |
+| `--all` without a terminal writes with no `--yes` | one flag fewer | a script or an agent changes the person's harness files without anyone's word | rejected (Q-INST-6) |
+| Take ur out of project installs in other folders too | complete | changes committed files that teammates share, from another folder | rejected: listed, with the command to run there (38.13) |
+| `ur` removes itself, with no script | nothing to fetch | can't run when `ur` is broken, the case that needs it most, and can't remove its own package | rejected: the script, which runs `ur`'s steps where `ur` runs |
+| The script deletes `<state>` by path when `ur` won't run | a clean computer | the device stays enrolled, and a store held only here would go without owner decision 816's confirmation | rejected (Q-INST-12) |
+| Delete ur's data by default | a clean computer | keys, the record and a store can't be got back | rejected by the owner (Q-INST-3) |
+| An Uninstall part on the Install page | easy to find | the owner left Install as it is (Q-UI-20) | rejected: the docs' install guide (Q-INST-10) |
+| An agent's run answers yes for the person, as one installer does when it finds itself inside an agent (findings §2) | no question for an agent | an agent sets up or takes ur out of the person's harnesses unseen | rejected (Q-INST-17) |
+| Edit a harness's file by parsing it and writing it back whole | simpler | loses the person's comments and order, as other installers' TOML writers do (findings §4) | rejected: exact edits (38.11) |
+| Leave Grok Build's TUI to reach `ur` through Claude Code's entries, which it loads too | nothing more to write | its sessions taken for Claude Code's | rejected (Q-INST-20) |
+| `ur doctor` that only reports | safest | the owner asked for one that fixes | rejected: it fixes after one preview and one approval (CO-81) |
+| `ur doctor` runs `sudo` for a fix root owns | one step fewer | a doctor that raises its own rights; `ur` never runs as root | rejected: the command printed for the person (Q-INST-19) |
+| `ur doctor` that repairs data too | one command for everything | data can't be got back, and each data command keeps its own rules | rejected: named, with its command (R-INST-13) |
+
+### 38.22 Decisions proposed
+
+**D-INST-1 (proposed).** The code follows the design's names: `ur install` and `ur uninstall`, with the harness ids by their executables, `claude` for `claude-code` and `grok` for `cursor`, across HARNESS-HANDOFF-RENAME.md's files and their tests, with no aliases; the first step of the phasing (38.25). *Why:* R-INST-1; owner decision 818, whose code "follows in a task of its own".
+
+**D-INST-2 (proposed).** `ur install` with no name looks for each harness this release sets up, and no other, from files alone, by the strength of what it finds: its program at its installers' paths, links followed, then on PATH, and its app, which check its row; a marker only it writes, or its shared folder, which list it unchecked, "config only"; its configuration where its own variable points, written there; all from a table of places the release carries and the conformance run checks; it runs none of them, reads a version only from a file that states it, names the harnesses the gateway serves on one line with their commands, and says from the seals whether ur is set up in each (38.6). *Why:* R-INST-2, R-INST-9; CO-77: "auto detect all locally installed harnesses"; shared folders over-report (findings §1, §2).
+
+**D-INST-3 (proposed).** The checklist (CN12) is on /dev/tty, a row for each harness found with what was found and its state; ↑ and ↓ move, Space checks, Enter goes on, Esc leaves with nothing written, Ctrl-C the same as the terminal's interrupt; a numbered form answers on a terminal that can't take keys one at a time (38.7). *Why:* R-INST-3; CO-77: "prompt for a checklist"; UI-36.
+
+**D-INST-4 (proposed).** After the checklist, one preview of every change for every harness picked, the person's files as diffs and ur's own whole files by name and size, `--diff` printing those too, then one approval on /dev/tty; a failed plan named and left out; `--gateway`'s disclosures asked once; `ur install <binary>` as today, and several names as the checklist's picks (38.8). *Why:* Q-INST-1, decided by the owner (CO-79).
+
+**D-INST-5 (proposed).** Without a terminal, `ur install`, `ur uninstall` and `ur doctor` change nothing unless `--yes` answers their approval, the preview printed first; `--all` takes every harness found, or every install sealed; `--dry-run` changes nothing anywhere; `--yes` is refused to a caller with a harness process among its ancestors (38.9). *Why:* R-INST-8; DESIGN §16.7's diff before writing; an agent runs as the person's own user.
+
+**D-INST-6 (proposed).** Every option applies to each harness picked; a harness with no form of an option is skipped with a line, never a failure; `--gateway`'s tier questions are asked for each harness in turn (38.10). *Why:* R-INST-3; §8.8; Q-GW-2.
+
+**D-INST-7 (proposed).** Each harness is planned, written and sealed on its own, in the checklist's order, by exact edits that keep the person's comments and order, a file that is a link written at its target; a failure is named with its fix and `ur doctor`, the rest go on, and the exit status is 1 when any failed; a harness that runs ur's hooks only once trusted, or reads ur's entries only in new sessions, gets a line saying so; an interrupt after the approval stops between harnesses (38.11). *Why:* R-INST-10; CO-67; findings §4.
+
+**D-INST-8 (proposed).** `ur setup` is `ur login`, then `ur install` with no name: its help says so, its output names each step, "Step 1 of 2: ur login" and "Step 2 of 2: ur install", it has nothing of its own, an instance already signed in skips step 1 saying so, no harness found is said after the sign-in, `--instance` goes to both steps and `--invite` to `ur login`, each step fails without a terminal as it would alone, and `ur login` is unchanged (38.12). *Why:* Q-INST-2, decided by the owner (CO-79): "combine install and login into a single command `ur setup`, make it clear this is just login then install".
+
+**D-INST-9 (proposed).** `ur uninstall` with no name offers the installs the instance's seals hold as a checklist (CN13), a harness whose program is gone among them; with `--project`, this project's; other projects' listed and never touched; then one preview and one approval; it removes exactly what `ur install` wrote, by the seal's own inputs, restores what `--default` replaced, keeps and names a skill file changed since, keeps a project's `.ur`, and revokes the gateway's grant (38.13). *Why:* R-INST-4; owner decision 819; Q-INST-1 (CO-79).
+
+**D-INST-10 (proposed).** `uninstall.sh` and `uninstall.ps1`, beside install.sh on ur.io and in each release's signed sums, find every `ur` and how it came, touch only ours, run `ur uninstall --all` and `uninstall-daemon` for each instance as the person, then remove the binary its own way, a script install's files, a `.pkg`'s files and receipt, or the package by its manager, with `sudo` for those steps alone; they say what went, what stayed and where; `--dry-run`, `--yes` and `--purge`; on Windows no administrator's rights (38.14). *Why:* R-INST-5; CO-77: "an uninstall script ... to remove the `ur` binary altogether".
+
+**D-INST-11 (proposed).** When `ur` won't run, the scripts remove by path what they know, units, manifests, links and the bundle, name the harness files from the seals, and never delete `<state>` (38.14). *Why:* R-INST-11, R-INST-12; owner decision 816.
+
+**D-INST-12 (proposed).** The scripts keep ur's data unless the person says otherwise: one question on /dev/tty, defaulting to No, with each instance's size and its store and models apart; `--purge` answers yes, so each instance's device is signed out of its networks and its `<state>` and key store item deleted; a store held only here keeps owner decision 816's confirmation, which no flag skips; without a terminal data is kept; what stays is named (38.15). *Why:* Q-INST-3, decided by the owner (CO-79).
+
+**D-INST-13 (proposed).** The uninstall scripts download and run nothing but the installed `ur` and the system's own tools; each release's signed `SHA256SUMS` lists the copies ur.io serves, and the docs give the form that reads and checks a copy before running it (38.14). *Why:* the same exposure as install.sh's (DESIGN §2.8's EX7), and no more.
+
+**D-INST-14 (proposed).** `ur doctor` checks the computer's install and each instance's setup: the binary, its links and its signature; several `ur`s; ur's path in harness files; the daemon, its unit, its socket and its version; sign-in and keys; each sealed install against its files, skills and folder; hooks waiting for the person's trust; a Team's fail-closed form; harnesses not set up; the gateway's port and token commands; the extension's host manifests; `<state>`'s owner and modes; the clock and the hosts; and what setup needs; reading what `ur status` reads the same way; data problems named with their commands, never fixed (38.16). *Why:* R-INST-7, R-INST-13; CO-81.
+
+**D-INST-15 (proposed).** `ur doctor` reports first, pass, fail or a note for each check, each with a time limit, and a fix for each failure; it changes nothing until one preview and one approval, harness entries only by `ur install`'s template and units from `install-daemon`'s plan; a fix root owns is printed as the `sudo` command for the person, never run; it never deletes data, widens a permission, signs in or out, removes a binary or installs other software; `--dry-run` and no terminal report, `--yes` applies, refused to an agent; the exit status says whether anything is still wrong (38.16). *Why:* R-INST-7, R-INST-8, R-INST-13; Q-INST-1 (CO-79); findings §5.
+
+**D-INST-16 (proposed).** `ur install`, `ur uninstall` and `ur setup` name `ur doctor` when something fails; install.sh checks that the shell finds the `ur` it installed and prints "Next: ur setup", or names `ur doctor`; `ur status` names it when a line shows a problem in its scope; the scripts don't run it (38.17). *Why:* CO-81.
+
+**D-INST-17 (proposed).** The docs' install guide links the scripts with their `--dry-run` forms, how to read and check them, and the CLI's command reference lists the commands; the Install page stays as it is; the CLI page's install box shows install.sh, then `ur setup`; README.md doesn't change (38.18). *Why:* R-INST-5, R-INST-6; CO-77: "linked from in the docs"; Q-UI-20; CO-79.
+
+**D-INST-18 (proposed).** The INST tests count two commands from a fresh computer to the first recorded run, and break each of `ur doctor`'s checks; §18's conformance run times detection per harness release and checks the table of places; nothing is counted on people's computers (38.19). *Why:* R-INST-14; §2.8.
+
+**D-INST-19 (proposed).** `ur install grok` also writes Grok Build's TUI's own entries, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, or under `GROK_HOME`, sealed with the rest and behind the TUI's conformance switch, §18's run checking that a TUI session is recorded once, as `grok`'s, beside Claude Code set up (38.6). *Why:* the TUI reads `~/.grok/`, not `~/.cursor/` (findings §1); owner decision 818's "by writing the files they read".
+
+### 38.23 Questions
+
+**Q-INST-1.** After the person picks harnesses in the checklist, how does `ur install` confirm? *Options:* (a) one combined preview of every change, then one approval; (b) the checklist is the approval, with no preview, `--diff` showing it; (c) a preview and an approval for each harness, as today. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-79):** "One preview, one approval (Recommended)": every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today. *Decider:* owner, decided (CO-79).
+
+**Q-INST-2.** Should `ur login` end by offering the same checklist when a harness is found and ur isn't set up in any? *Options:* (a) yes; (b) no: `ur install` stays a separate step on the /cli install box. *Answer:* neither. **Decided by the owner 2026-12-07 (CO-79):** "combine install and login into a single command `ur setup`, make it clear this is just login then install". `ur setup` runs the two and says so, and `ur login` offers no checklist (38.12). *Decider:* owner, decided (CO-79).
+
+**Q-INST-3.** What should the uninstall script do with ur's data: keys, the local record and caches? *Options:* (a) keep it unless the person says so: it asks once, defaulting to No, and `--purge` deletes after signing the device out; (b) delete it by default after one confirmation; (c) always keep it, deleting being a separate step. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-79):** "Keep unless you say (Recommended)": the script asks once, "Also delete ur's data on this computer?", defaulting to No, and shows what's there and its size; `--purge` says yes, so the device is signed out of its networks, then the data is deleted; a store held only on this device still needs owner decision 816's typed confirmation (38.15). *Decider:* owner, decided (CO-79).
+
+**Q-INST-4.** Is a harness's configuration alone enough to list it? *Options:* (a) listed, unchecked, "config only"; (b) listed and checked; (c) not listed. *Answer:* (a). A configuration often outlives its program, so checking it would write files nothing reads; but a program in a place the table doesn't know is found only this way, and the person can check the row. *Decider:* peer review.
+
+**Q-INST-5.** Does detection run a harness's program, for its version or to be sure? *Options:* (a) never: files' status and links only, a version only from a file that states it; (b) `--version` for each program found. *Answer:* (a). A program on PATH is code `ur` hasn't vetted: it may update itself, sign in, wait for input or have been planted, and the checklist would wait on it. *Decider:* peer review.
+
+**Q-INST-6.** Without a terminal, does `ur install --all` need `--yes`? *Options:* (a) yes, the preview printed first; (b) no: `--all` is consent enough. *Answer:* (a). Today's install writes nothing without the person's answer on /dev/tty; `--all` says which harnesses, not that the person saw the change, and a script's log keeps the printed preview. *Decider:* peer review.
+
+**Q-INST-7.** Which keys does the checklist take? *Options:* (a) ↑ and ↓ to move, Space to check, Enter to go on, Esc to leave with nothing written, Ctrl-C the terminal's interrupt, which leaves the same way; (b) the console's meanings, Ctrl-C clearing the checks. *Answer:* (a). Each key does one thing, as UI-36 asks; the checklist isn't the console, and before anything has started an interrupt stops nothing. *Decider:* peer review.
+
+**Q-INST-8.** What does the combined preview print for ur's own whole files, the skills among them? *Options:* (a) their names, sizes and whether new, changed or unchanged, `--diff` printing them whole; (b) each whole, as today's single install does. *Answer:* (a). They are ur's template, the same on every computer and sealed; printed whole for six harnesses they bury the diffs of the person's own files, which is where a change could surprise. `ur install <binary>` keeps today's whole diff. *Decider:* peer review.
+
+**Q-INST-9.** A harness picked that has no form of an option, `--gateway` for `grok`: skipped, or set up without it? *Options:* (a) skipped, with a line, and no failure; (b) set up without the option. *Answer:* (a). The person asked for the option; setting a harness up without it would be a change they didn't ask for, and `ur install grok` does it in one command. *Decider:* peer review.
+
+**Q-INST-10.** Where is the uninstall script linked? *Options:* (a) the docs' install guide and the command reference; (b) an Uninstall part on ur.io's Install page as well. *Answer:* (a). The owner's words are "linked from in the docs", and the owner left the Install page as it is (Q-UI-20), the CLI's packages being in the docs' install guide. *Decider:* peer review.
+
+**Q-INST-11.** On Windows, `irm … | iex` or download-then-run? *Options:* (a) both, the one-line form first; (b) download-then-run alone; (c) the one-line form alone. *Answer:* (a). The one-line form runs under Windows' default execution policy with no administrator's rights; downloading first lets the person read the script, check it against the signed sums and pass `-DryRun`, which `iex` can't take. *Decider:* peer review.
+
+**Q-INST-12.** When `ur` won't run, does the script delete `<state>` by path? *Options:* (a) never: it names the folder, its size and how to remove it safely; (b) with `--purge`. *Answer:* (a). Without `ur` the device can't be signed out of its networks, and nothing can tell whether the folder holds a store kept only here, whose loss owner decision 816 asks the person to confirm. *Decider:* peer review.
+
+**Q-INST-13.** Which options does `ur setup` take? *Options:* (a) `--instance`, which every command takes, and `ur login`'s `--invite`; (b) every option of both commands; (c) `--instance` alone. *Answer:* (a). An invitation is how many people start, and `--invite` belongs to one step alone; `ur install`'s options change what is written, so they stay with `ur install`, which `ur setup` says it is. *Decider:* peer review.
+
+**Q-INST-14.** Does `ur doctor` sign in, delete data or remove a binary? *Options:* (a) none of them: it names the command; (b) each, after the approval. *Answer:* (a). Signing in is the person's act, data can't be got back, and removing a package is the uninstall script's; doctor fixes setup and install alone (CO-81). *Decider:* peer review.
+
+**Q-INST-15.** Does `ur doctor` set up a harness it finds not set up? *Options:* (a) no: a note naming `ur install`; (b) yes, among its fixes. *Answer:* (a). A harness not set up isn't broken; setting one up is the checklist's choice. *Decider:* peer review.
+
+**Q-INST-16.** At uninstall, a skill file the person changed since ur wrote it: removed, or kept? *Options:* (a) kept and named; (b) removed. *Answer:* (a). It may hold the person's own edits, which can't be got back; the line says where it is. *Decider:* peer review.
+
+**Q-INST-17.** May an agent run these commands with `--yes`? *Options:* (a) no: refused to a caller with a harness process among its ancestors, its reports and `--dry-run` open; (b) yes. *Answer:* (a). An agent that could take ur out of a harness could stop its own session's record, and one that could set up the gateway could spend the person's balance; same-user edits still taint (DESIGN §16.7), which `ur doctor` names. One installer does the opposite, answering yes itself when it finds it runs inside an agent (findings §2). *Decider:* peer review.
+
+**Q-INST-18.** Are the uninstall scripts part of the signed release? *Options:* (a) yes: each release's `SHA256SUMS` lists them, and ur.io serves the newest release's copy; (b) served from mmm alone. *Answer:* (a). A copy can then be checked as install.sh checks a release, and the script a person runs is the one a release shipped. *Decider:* peer review.
+
+**Q-INST-19.** May `ur doctor` run `sudo` for a fix root owns, a link in `/usr/local/bin`? *Options:* (a) no: it prints the command for the person to run and checks it again next time; (b) yes, for that step alone, after the approval. *Answer:* (a). `ur` never runs as root, and a doctor that raises its own rights is the risk the research names, one doctor reaching `sudo` through the system's password dialog (findings §5); the person running one printed command keeps that step theirs. The uninstall scripts use `sudo` because removing what root owns is their whole job (38.14). *Decider:* peer review.
+
+**Q-INST-20.** Grok Build's TUI reads `~/.grok/`, not the `~/.cursor` files `ur install grok` writes: what does `ur install grok` write? *Options:* (a) the TUI's own entries too, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, behind the TUI's conformance switch; (b) `~/.cursor`'s alone, the TUI reaching `ur` through Claude Code's entries, which it loads too; (c) turning off the TUI's loading of Claude Code's entries. *Answer:* (a). Under (b) a TUI session would be taken for Claude Code's, and (c) changes the person's own settings for every Claude Code entry; the TUI ranks its own `config.toml` above what it loads, so ur's own entry there names `grok` (findings §1). Owner decision 818 asks for "the files they read". *Decider:* peer review.
+
+### 38.24 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A harness's installer moves its program, or a new one appears | high | the harness isn't found | the release's table, checked by each conformance run; config-only rows; `ur install <binary>` works whatever detection finds |
+| A config-only row is a harness long removed | medium | ur's entries in files nothing reads | unchecked by default, named "config only" |
+| The combined preview is long, and approved unread | medium | an unexpected change to a harness's file | the person's files as diffs, ur's own files by name; grouped by harness; `--dry-run` |
+| An agent takes ur out of a harness to hide its work | low | sessions go unrecorded | `--yes` refused to it; the approval on /dev/tty; a same-user edit still taints |
+| The script removes a `ur` that isn't ours | low | another program broken | ours by signature, package or build information; any other named and left |
+| The script ur.io serves is altered | low | harm with the person's rights and `sudo` | public source, the signed sums, the read-first form; no more than install.sh's exposure |
+| A store is lost at uninstall | low | data gone for good | kept by default; owner decision 816's confirmation, which no flag skips; never deleted by path |
+| A package manager's removal stops part way | low | `ur` partly removed | each step named; the script run again finds what's left |
+| `ur doctor`'s fix makes things worse | low | a harness's file broken | only `ur install`'s template, `install-daemon`'s plan and links; one preview and one approval; never data |
+| Grok Build's TUI also runs a project's Claude Code hooks, so one event arrives twice | medium | a session recorded twice, or as Claude Code's | §18's conformance run for each TUI release; the TUI's entries behind their switch until it passes |
+| A harness's variable moves its folder after the install | medium | ur's entries where the harness no longer reads | the seal names the folder; `ur doctor` names the move and writes ur's entries where the harness now reads |
+| A harness reloads a file while ur writes it | low | it reads half a file | each write is a whole file renamed into place, synced first, never an edit in place |
+| The daemon restarted by `ur doctor` was serving a run | medium | a run's calls wait for the daemon | the preview says which runs the daemon holds open; nothing restarts without the approval |
+
+### 38.25 Phasing
+
+This section lands in the second pass, after entry 6, in four steps, the first of them its critical first pass, as §35.6 has it:
+
+1. **The rename first** (D-INST-1): `ur install` and `ur uninstall` in the code, with the harness ids by their executables, across HARNESS-HANDOFF-RENAME.md's files and their tests.
+2. **Then getting started**: detection with the release's table, the checklist, one preview and one approval, `--all`, `--yes` and `--dry-run`, writes at a link's target, Grok Build's TUI's entries, `ur uninstall`'s checklist from the seals, and `ur setup`.
+3. **Then the scripts**: `uninstall.sh` and `uninstall.ps1` in the release's signed sums, the docs' Uninstall part, and install.sh's next step.
+4. **Then `ur doctor`**: its checks and fixes, and `ur status`'s line naming it.
+
+§19.4 counts the effort.
+
+## 39. Files: names indexed, mentions linked, and `open`
+
+### 39.1 Purpose and scope
+
+On 2026-12-07 the owner asked that sidecar's "file handling is first rate" (CO-78), in four parts. Names: "File names should be indexes, and When searching for a file the index should be used." Links: "any mention of a file in the session history should maintain a link of that text to the files mentioned". Finding through history: "when looking for files also search the session history text and then look for file links. This way we can find files by how they are described or referenced in the session." And `open`: "a built in `open` command that shows a preview card in the session ui, and tapping the preview card opens a full viewer/editor of the file. For example "open notes/123.md` will let me edit my notes. For now we only have to support plain text editor." (UI-48).
+
+Asked its two questions, the owner chose the names index's reach, "What sidecar touches (Recommended)", and where a file opens: "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in. The built in editor should have share and export to export the file to other apps." (CO-80).
+
+In short: a names index holds every path sidecar touches, the person's repos in EVS, every session's workspace and the folders they add (39.5); each write and the file system's own events keep it fresh, so no search walks a tree (39.6), and it ranks names as people search them (39.7). Every mention of a file in history keeps a link to the file (39.8), stored with its text, carried on resume and fork and across renames, shown only to a reader of the file and removed with a redaction (39.9). A turn index holds what each turn said (39.10), so finding searches names, then history, then follows the links of what matched, saying why each file matched (39.11), and the agent's `find` takes the same words (39.12). `open` shows a file's card (39.13, 39.14) and opens it: at a terminal in the person's own editor where one is set, otherwise and in the apps in ur's built-in plain-text editor (39.15). A save never loses an edit, and unsaved changes stay a draft (39.16); the save is recorded as the person's and told to the agents that work on the file (39.17); files on other hosts open over the session's link (39.18); and Share and Export hand a copy to other apps (39.19). Every surface (39.20), the measures that make it first rate (39.21) and who sees what (39.22) follow.
+
+It changes how files are found and shown, never what an agent may do: approvals, taint, budgets, profiles and the record keep their rules. CO-6 and IC-7 hold. The names index of the person's own folders is the daemon's, outside the Harness, as §36.8's scanner is, and the Harness's `find` reads it without opening a host path. The person's own editor is started by the console or `ur open` at the person's keypress, as `ur harness instructions edit` starts it (§33.7), never by an agent. No agent edits through `open`, and no model decides a link.
+
+**What the model sees.** As §34.1 divides them: `find`'s results, each with why it matched (39.12); before its next request, a note that the person saved a file its run read or wrote, with the diff (39.17); and the skill's line on files (§20.9). The indexes, the links, the cards, the editors, Share and Export do not.
+
+### 39.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-FILE-1 | File names are indexed everywhere sidecar keeps or works on files: the person's repos, every session's workspace and the folders they add, never the whole home folder | CO-78: "File names should be indexes"; CO-80 (Q-FILE-1) |
+| R-FILE-2 | Searching for a file uses the index, never a walk of the tree; a file created a moment ago is still found | CO-78: "When searching for a file the index should be used" |
+| R-FILE-3 | Every mention of a file in session history keeps a link from that text to the files it mentions | CO-78: "any mention of a file in the session history should maintain a link of that text to the files mentioned" |
+| R-FILE-4 | Looking for files also searches session history's text, then follows the file links of what matched | CO-78: "when looking for files also search the session history text and then look for file links" |
+| R-FILE-5 | So a file is found by how it was described or referred to in a session | CO-78: "This way we can find files by how they are described or referenced in the session" |
+| R-FILE-6 | File handling is first rate: measured, with targets, by Coverage and the bench | CO-78: "we need to make sure our file handling is first rate" |
+| R-FILE-7 | Links survive renames and moves, so a file is still found by what was said of it after it moves | derived: R-FILE-3's "maintain a link" |
+| R-FILE-8 | A name, a link or a result never shows a file, or its path, to someone who can't read it | derived: I-2; the repo's grants |
+| R-FILE-9 | A redaction removes the links in a redacted span, and a file's name can itself be the secret | derived: §37 (CO-74: "remove it from the ui scrollback and the evs history") |
+| R-OPEN-1 | A built-in `open` command shows a preview card in the session UI | CO-78, UI-48: "a built in `open` command that shows a preview card in the session ui" |
+| R-OPEN-2 | Tapping the card opens a full viewer and editor of the file | UI-48: "tapping the preview card opens a full viewer/editor of the file" |
+| R-OPEN-3 | `open notes/123.md` lets the person edit their notes; plain text is the only editor for now | UI-48: "For example "open notes/123.md` will let me edit my notes. For now we only have to support plain text editor." |
+| R-OPEN-4 | At a terminal the person's own editor opens where one exists, otherwise ur's; in the apps always ur's | CO-80: "On tty cli … use the system default editor if it exists, otherwise ur built in. In apps always use built in." |
+| R-OPEN-5 | The built-in editor has Share and Export, which hand the file to other apps | CO-80: "The built in editor should have share and export to export the file to other apps." |
+| R-OPEN-6 | The person's edit is a new version, and the record shows who made it | derived: CO-25's history; UI-42's audit trail |
+| R-OPEN-7 | The agents working on a file learn of the person's edit before they act on it again | derived: else an agent works from stale text |
+| R-OPEN-8 | An edit that crosses another's, an agent's or another device's, never loses either, and unsaved changes are never lost | derived: CO-72's "no work left behind" |
+| R-OPEN-9 | Limits on size and encoding are stated, and what the editor can't keep byte for byte opens read-only | derived: UI-48's "plain text editor" |
+| R-OPEN-10 | It works on every surface, the apps, ur.io, the console and a shell, through remote attachments, and offline as far as the device holds the files | derived: UI-48's "session ui"; CO-48; CO-67 |
+
+### 39.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| EVS text files' paths are already in the encrypted index: extractor 1 indexes a file's title, a space and its path as field 4, so the path's words are trigrams of the file's documents, and the doc table's row holds the path as its locator, at most 512 B | DESIGN §11.14's extract and row rows; sidecar/evs_index_extract_file.go:1-13 |
+| What that index leaves out: binaries, which give no document; config, mailcfg and secret repos and `.ur-index/` paths; a chunk past its caps; and every file outside EVS | DESIGN §11.14's never and sniff rows |
+| Its words are normalized, case-folded, accents stripped and punctuation folded to one space, so `notes/123.md` is found as `notes 123 md`; hits rank newest first, or by path with `sort: path`; nothing scores a name as a name | DESIGN §11.14's normalization; §16.10's rank |
+| Devices keep the last 30 to 60 days of buckets; `all`, which desktops, the daemon and indexers keep, holds the rest, which a phone fetches at "search more" | DESIGN §11.14; §16.10 |
+| In the index a rename is a removal and a creation; EVS itself keeps renames: a version the removing push creates may cite the removed path's segment, and `ur history drop --follow` follows such rename ancestors | DESIGN §11.14's key row; §11.7's cite and cli rows |
+| `find` and `grep` are Pi's, in Go: `find` walks the workspace in name order and matches a glob, reading no `.gitignore`; `rg` reads each ref's head and walks its listing; none reads a names index | sidecar/harness_tool_grep.go:1-15, 342-403; §32.4 |
+| `search` filters by `path_prefix` and sorts by path, over the index's words | DESIGN §16.10; sidecar/harness_tool_search.go:1-60 |
+| `evs_read` reads at most 256 KiB in the Harness and 16 MiB through MCP; `evs_list` lists one directory | DESIGN §16.5; §7.5 |
+| Session text in an index: only a run card's, one per run and stream, with the title, tools, up to 256 touched paths and the first 2 KiB of the person's prompts, at most 16 KiB; session entries, transcripts and tool calls are raw kinds, never indexed. T9's search is named but not specified, so it can reach only what run cards hold | RECORD.md sections 7.1, 7.4; §24.5; DESIGN §16.10; DESIGN-UI.md T9 |
+| The record knows each call's paths: a `tool_call` entry names up to 256, a hook's `change` entry each changed path with its hashes and attribution, edit, shell or foreign, and file events (M6) include renames | RECORD.md section 6.4's ToolCallBody, ChangedPath and FileEventBody; DESIGN §16.7 |
+| Each item a model read or wrote is a session entry in the vault; resume, continue and fork carry the tree; attached sessions' transcripts are ingested; a rebuild marks redactions and stubs | §24.4 to §24.8 |
+| The folders the person adds, never a disk's root or the home folder itself, and attached sessions' working folders, which their hooks report, are read by the daemon's scanner outside the Harness | §36.8 |
+| T1 shows each tool call as a card, a diff for `edit`; the console's keys each do one thing; `redact` is a built-in command on every surface | DESIGN-UI.md T1, UI-36; §7.11; §37.12 |
+| `ur harness instructions edit` opens `$EDITOR` on /dev/tty | §15.1, §33.7 |
+| The bundled git merges three ways, with diff3's conflict markers in text files | §13.5 |
+| git picks its editor from `$GIT_EDITOR`, then `core.editor`, then `$VISUAL`, then `$EDITOR`, "and then the default chosen at compile time, which is usually vi", and has the shell interpret the value, so it may carry arguments | git-var(1), git 2.56.1 |
+
+What is missing: names for binaries, workspaces and folders; a ranking of names as names; a file followed across a rename; any link from what was said to the file it named; any index of what was said past a run's first 2 KiB of prompts; a way to see or edit a file in the session; and a record of the person's own edit as theirs.
+
+### 39.4 What the research shows (2026-12-07)
+
+Each paper's figure below was checked against its PDF on 2026-12-07. The notes are in factury's research/papers, one per paper, each with a row in its index. The papers' findings, and what was read of file finders, file-system watchers, agents' file tools and editors, with what wasn't verified, are summed up in [research_notes/Finding and opening files/findings.md](research_notes/Finding%20and%20opening%20files/findings.md), cited here as the findings, by section.
+
+- **People re-find by when and where, and search when they forget.** Stuff I've Seen's users sorted results by date in 5,037 of 8,254 queries and by rank in 2,038, even where rank was the default, and re-access fell off as a power law of an item's age, log frequency = −0.68 log days + 2.02 (Stuff I've Seen 2003, pp. 5 to 6). Keyword search was used in 39% of searches (Orienteering 2004, p. 415); navigating folders took 17.75 s against search's 50.11 s and failed 1.6% of the time against 11%, in a setup where search couldn't use the file's name (Navigation vs. search 2013, p. 5). Supports D-FILE-3: recency as a power law, a date sort, and a name search that costs less than walking folders.
+- **Links from activity find what content search misses, and the kind of link matters.** Linking files read within 30 s before a write raised precision from 17% to 28%, averaged over recall levels, and recall with no cutoff from 34% to 74% (Connections 2005, pp. 7 to 8). Causal links, a read and a later write in one process, were rated about 17% better than content-only search (p = 0.0042), while links by nearness in time were "statistically indistinguishable from content-only search" (Provenance file search 2007, p. 10). Supports D-FILE-4: links from text and tool calls, never from nearness in time, and a file a turn read and then wrote ranking above one it only read.
+- **Show why each result matched.** The authors ask a search tool to show "the context of any results" and to return "one or more paths to the potential targets" (Orienteering 2004, p. 421). Supports D-FILE-7's why line.
+- **Index turns, keyed with what they link to, and use time.** Over long chat histories, long-context models lost 30% to 60% against reading only the evidence; keys of a round's text with extracted facts added raised recall@k by 9.4% on average, and indexing by the events' dates, with the question turned into a time range, raised recall by 11.3% for rounds (LongMemEval, 2410.10813, pp. 2, 6, 9). Supports D-FILE-6: a turn's document holds its linked files' names and paths, and a date in the words narrows history (39.11).
+- **Names carry most of what agents need to find a file.** From the repository's paths alone, GPT-4o's top three held the right file in 78.7% of SWE-bench Lite issues, against 67.7% for embeddings over code (Agentless, 2407.01489, p. 13). In LocAgent's 7B ablation, file Acc@5 fell from 88.32% to 75.18% without its BM25 index and to 68.98% without entity search, but only to 86.13% without graph traversal (LocAgent, 2503.09089, p. 9). Index tools raised small models' localization by 0.058 to 0.101 Acc@10 up to 14B, and by 0.026 at 32B (Structural tools, 2610.33958, p. 4). Supports D-FILE-1 and D-FILE-7: an index-backed find, worth most to the cheap models the Harness serves.
+- **Lexical search with the right words matches embeddings, and history supplies the words.** Adding identifiers, APIs and error terms to a query left BM25 "never behind" dense retrieval, while "prose search phrases do not" close the gap (Embeddings vs. Grep, 2611.20455, p. 6). Matching names by rule linked mail to code at an F-measure of 0.24 to 0.63, against 0.14 to 0.53 for retrieval models, and names that are dictionary words lowered precision (Linking e-mails and code 2010, pp. 5, 8). Supports Q-FILE-5 and Q-FILE-7: links by rule, no bare common word linked, no model in the path; a turn's links give a description its file's name.
+- **A capped list beats paging.** A search summary capped at 50 results, with a hint to refine, solved 18.0% of SWE-bench Lite; a viewer that showed matches one at a time solved 12.0%, below no search tool at all, 15.7% (SWE-agent, 2405.15793, p. 6). Supports 39.12: 20 results, a count of the rest and a hint, never pages.
+- **Every file watcher can drop events.** FSEvents coalesces events and asks for a rescan when it drops some, inotify overflows its queue and isn't recursive, and ReadDirectoryChangesW returns nothing on an overflow; FSEvents replays from a stored event id, and "you must start monitoring the directory before you start scanning it" (findings, §2). An index fed by a log read every two minutes, finishing in under 5 minutes, promised only "convergent consistency" (Semantic file systems 1991, pp. 5, 7 to 8). Supports D-FILE-2: the Harness's own writes indexed within the call, a rescan on every overflow, a stored cursor, and watching before scanning.
+- **Fast name search is solved at this scale.** plocate answered in 8 ms over 27 million paths, and Everything holds 1,000,000 names in about 100 MB of memory (findings, §2). Supports 39.21's targets.
+- **Provenance goes with its data, under its own access rule.** Kept apart, provenance is lost in copies and backups, and "provenance requires access controls different from the data it describes" (PASS 2006, pp. 43, 47); the semantic file system indexed only public files, leaving "limiting query results to entities that can be read by the requester" for later (Semantic file systems 1991, p. 7). Supports D-FILE-5 and D-FILE-8: links in the entries that hold their text, resolved by the reader's own access check.
+- **A save carries its base, and diff3 merges safely only under one condition.** HTTP's If-Match exists "to prevent the 'lost update' problem", and VS Code refuses a save over a newer file, offering Compare or Overwrite (findings, §4). Edits on either side of a line that "occurs exactly once in each of O, A, and B" always merge without conflict, but the belief that well-separated edits can't conflict "is wrong on both counts", and diff3 is neither idempotent nor stable (diff3 2007, pp. 7, 9, 11). Supports D-OPEN-5: a save conditional on its base, a merge taken without asking only under that condition, and run once.
+- **People and agents take turns.** "the majority of documents in practice are sequentially edited", by the authors' anecdotal account, and operational transformation took up to an hour to merge long branches (Eg-walker, 2409.14252, pp. 10, 12). Supports 39.23: no live co-editing for a plain-text editor.
+- **An agent that can't tell whose edit is whose loses the person.** One agent "tracked overall canvas changes without separating user modifications", so "it sometimes reverted or misinterpreted concurrent user work", and people who saw it held back; with an agent that tracked their actions, people worked alongside it in 33.73% of 255 turns (Concurrent human–agent work, 2603.02050, pp. 5, 8). Zed tracks its agent's reads "so we can notify the model about user edits", and Claude Code's similar reminders drew complaints of context bloat and false alarms (findings, §4). Supports D-OPEN-6: every version's author recorded, and a short note, once a file, telling the agent of the person's edit and not to undo it.
+- **Phones change what's typed.** iOS turns on smart quotes, smart dashes, autocorrection and auto-capitalization by default, while Android autocorrects only when an app asks; Monaco doesn't support phones, and CodeMirror 6 uses the platform's own editing and keeps a document's line separator when one is set (findings, §4). Supports 39.15's phones row.
+
+**Cautions.**
+
+- **Not our setting.** The re-finding studies are small, of their time, and of desktop files and mail; none measures finding a file through past AI sessions, and none measures lost edits between a person and an agent (findings, §1, §4). The agent studies localize code on public benchmarks.
+- **Vendor and unconfirmed figures.** Cursor's figures, now Grok Build's, are the vendor's, and whether it still indexes on its servers is unclear; Anthropic's account of dropping retrieval for agentic search was, by its own telling, not benchmarked (findings, §3).
+- **Not relied on.** Bergman et al. 2008, Bergman and Dvir 2024, Fitchett and Cockburn's AccessRank and file-retrieval study, and three personal-file benchmarks were read only as abstracts or not at all, so no formula mixing recency and frequency is used, and frequency of use joins the ranking only once the bench measures a gain; Apple publishes no Spotlight figures (findings, §1, §2).
+- **Embeddings helped small models in one study.** Structural tools' gain came from an embedding index over definitions (p. 6). This design starts with names and history links and leaves embeddings to the bench, since lexical search with the right words closed most of the gap elsewhere (Embeddings vs. Grep, p. 6).
+
+### 39.5 The names index
+
+The owner chose its reach: "What sidecar touches (Recommended)" (Q-FILE-1, CO-80; D-FILE-1):
+
+```text
+covers    what sidecar touches: the person's EVS repos, file-mode and git-mode alike, as their devices read
+          them; every session's workspace, the local Harness's (§7.5), an enclave's agents' container
+          (§11.10), a worktree the bundled git cloned (§13.4) and an attached session's working folder, which
+          its hooks report at SessionStart (§36.8); and the folders the person adds, the one list in Settings
+          › Agents › Folders that §36.8's scanner reads too
+never     the person's home folder itself, a disk's root or a whole disk, as the owner said, "not the whole
+          home folder"; secret, config and mailcfg repos, a mailbox, the vault's own paths and `.ur-index/`,
+          as DESIGN §11.14 and §16.6 refuse them; a `.git` directory's own files
+entry     one a path: the path; its file id (below); file, folder or link, a link never followed; its size;
+          when it last changed; its version and writer where EVS keeps them; and flags, hidden, ignored by its
+          folder's ignore files, and binary or text by DESIGN §11.14's sniff
+file id   what follows a file across a move: 16 random bytes drawn when a path is made; in EVS, carried by a
+          version the removing push creates citing the removed path's segment (DESIGN §11.7's rename), and on
+          a git-mode ref by the committer's rename detection, at git's default similarity of 50%; on disk, the
+          file system's own id, an inode with its device on macOS and Linux and a file id on Windows, checked
+          against size and time after a gap
+evs       a names partition beside each ref's trigram index (DESIGN §11.14): one name document per path, kind
+          `name`, its key from the path under its own label, "UR evs 1.0 name", its version the path's entry
+          version, its row the entry's fields with the path as locator, and its key set the trigrams of
+          normalizer 1's form of the path, so a word of any segment is found; versionless and sealed as every
+          index file is, at `<root>/n/m` and `<root>/n/<n>`; not bucketed by time, so one partition holds
+          every path of the ref
+upkeep    every committer writes it as it writes the trigram index: a file-mode push changes its own slot in
+          the same statement, and a git-mode ref's companion push its slot on ur/index; a removal is a
+          tombstone, a rename a tombstone and a new document that keeps the id; the indexer, or else the next
+          capable writer, rolls slots into the partition's shards (DESIGN §11.14's merges)
+local     the rest is the daemon's own names index, on each device that holds the files, sealed in its local
+          state as the search cache is (DESIGN §5.9), outside the Harness, which never opens a host path
+          (IC-7): a worktree's tracked paths from git's own index file, which the bundled git reads, the rest
+          from the file system; in an enclave the enclave's daemon keeps the container's, outside the
+          container, opening it beneath the container's root as the file tools do (§7.5)
+memory    while a find runs, the names it reads are open in memory, about 60 MB a million paths, so a find
+          scans no disk
+devices   desktops, the daemon and enclaves keep every names partition whole; a phone and ur.io's page Worker
+          keep up to 32 MiB a network, about 250,000 paths, the repos the person opened or searched most
+          recently first, and fetch the rest at "search more", as they fetch `all` (Q-FILE-8)
+ignored   hidden and ignored files are indexed and found, ranked after the rest and folded under a count; an
+          ignored folder past 10,000 entries, such as `node_modules` or `target`, is indexed by its own name
+          alone, saying so, and `ls`, `rg` or `find` on an explicit path inside it read it (Q-FILE-3)
+```
+
+### 39.6 Keeping it fresh
+
+A find never walks a tree; it reads the names index and what changed since the index's coverage (R-FILE-2; D-FILE-2):
+
+```text
+writes    the Harness's file tools, `git` and `evs_write` update the index of each path they write before
+          their result returns, so the agent's next `find` sees its own write
+events    the daemon watches each folder it indexes, starting its watch before its first scan: FSEvents with
+          file-level events on macOS, keeping the last event id it read with its volume's id, so a restart
+          replays what it missed; inotify on Linux, a watch a folder, each new folder scanned once its watch
+          is added; ReadDirectoryChangesW on Windows, or the NTFS change journal where the volume keeps one;
+          each event updates its path within 2 s
+gaps      every overflow signal starts a rescan of what it covers, in the background, comparing each entry's
+          size, time and file id, a folder at a time: FSEvents' must-scan-subdirectories and dropped events,
+          inotify's IN_Q_OVERFLOW, and ReadDirectoryChangesW's empty answer or ERROR_NOTIFY_ENUM_DIR; so do a
+          stopped daemon and a sleeping device, past what their stored cursor replays
+limits    Linux 5.11 and later allow 1% of memory in inotify watches, up to 1,048,576, and earlier kernels
+          8,192; where a folder would pass that, the daemon scans what it can't watch every 10 minutes at
+          background priority, and Settings › Agents › Folders says so; fanotify's whole-file-system marks
+          need CAP_SYS_ADMIN, which the daemon doesn't hold
+evs       a find first reads the head of each ref it covers, as `rg` does (§32.4), and takes the paths changed
+          since the names partition's coverage from the pushes since then, their names from the changed
+          directories' name tables, so a file another device pushed a moment ago is found and a removed one is
+          gone
+first     a folder's first scan, and a repo's first names partition, run in the background at the daemon's
+          background priority (§35.19), the partition built by its first writer with the feature or an
+          indexer, as a backfill (DESIGN §11.14); a find meanwhile answers from what is indexed and says
+          "Indexing ~/work: 40% (120,000 files)"
+never     no find reads a directory or a ref's listing to answer; only an index build, a rescan or `ls` does
+```
+
+### 39.7 Ranking a name
+
+Names rank as people search them (R-FILE-5; D-FILE-3):
+
+```text
+query     a glob, such as `*.md` or `notes/**/2026-*.md`, matches as Pi's `find` matches it, now against the
+          index; words match a file's name and path, folded as normalizer 1 folds them
+tiers     an exact path; an exact name, `123.md`, or `123` against its stem; a name that starts with the
+          words; words that each start a path segment or a word inside one, `q3 budget` in
+          `finance/Q3-budget-notes.md`; a substring; then a fuzzy match, the query's characters in order with
+          gaps, as fzf matches them
+score     within a tier, as fzf's path scheme scores a match: points for each character, a bonus after `/`, a
+          smaller one after `-`, `_` or `.` and at a camelCase step, more for runs and less for gaps; a match
+          in the file's name above one in its folders; then the shorter path
+weights   then recency, the time since the file last changed or was opened, read or written, its weight the
+          days since raised to the power −0.68, the curve re-access followed in Stuff I've Seen (39.4); then
+          the strength of its links (39.8), the person's mention or open above a turn that read and then wrote
+          it, and that above a read; the session's own folders and repos first; hidden and ignored files last;
+          frequency of use only once the bench measures a gain (39.21)
+sort      by rank, or by time, newest first, which people chose most for their own files (39.4)
+limits    20 results at once, with the count of the rest, and at most 1,000
+```
+
+### 39.8 Links from session text to files
+
+The owner: "any mention of a file in the session history should maintain a link of that text to the files mentioned" (R-FILE-3; D-FILE-4):
+
+```text
+when      as text enters history: when the Harness journals a node (§24.5), before the call that reads it;
+          when the gateway records an attached harness's items (§24.8); and when ingest seals a transcript
+          chunk or a tool call from a harness's hooks (DESIGN §16.7)
+mentions  in the person's prompts, steers and follow-ups, the agents' visible text and tool calls' arguments:
+          a path or `ur://` name the text writes out, resolved against the run's workspace, its repos and its
+          folders; an @-mention or attachment that names a file; and a bare file name with an extension, such
+          as `budget.md`, only where the names index finds exactly one file of that name in the session's
+          reach; a bare word with no extension or path, `notes` or `todo`, links nothing, being an ordinary
+          word (Q-FILE-7)
+activity  each file the turn's tool calls read, wrote, created, moved or deleted, from the paths each call
+          names and the record's own (`ToolCallBody.paths`, a `change` entry's `ChangedPath`); and each file
+          the person opened, saved or exported through `open` (39.13, 39.19)
+no guess  no model reads the text to make a link, and no link comes from nearness in time; "the budget sheet"
+          links nothing by itself, and the turn that says it holds the links its tool calls made, so a search
+          for "budget sheet" finds the turn and follows its links, as the owner described (39.10, 39.11;
+          Q-FILE-5)
+link      the span, a node and a byte range in its item's text, or the tool call for activity; the file, where
+          it lives, a repo and ref, a workspace, a folder on a named device or an enclave, and its file id;
+          the path as written and as resolved; its version or content hash then; the kind, `mention`, `read`,
+          `wrote`, `created`, `moved`, `deleted`, `opened` or `exported`; and who, the person, an agent by its
+          id, or a harness
+reach     a mention of a file the run can't read is linked by its identity alone, and resolves only for a
+          reader who can (39.9)
+```
+
+### 39.9 Where links live, and how they move
+
+Links are kept with the text they belong to, so they go where it goes (R-FILE-3, R-FILE-7 to R-FILE-9; D-FILE-5, D-FILE-8):
+
+```text
+kept      in the entries that hold their text, sealed as they are: `SessionEntryBody.links` for a Harness or
+          gateway node (§24.5), and `TranscriptBody.links` and `ToolCallBody.links` for a hook-recorded
+          session (RECORD.md section 6.4's `FileLink`); never in a file of their own, so erasing or redacting
+          the text takes its links
+moves     resume, continue and fork carry the nodes, so the links; a rebuild of a call's context ignores them,
+          since they are no part of what the model was sent (§24.6)
+renames   a link holds the file's id, so it resolves to where the file is now, through EVS's rename cites,
+          git's detected renames and the daemon's file ids (39.5); a file deleted since keeps its links, and a
+          mention's card shows "Deleted on Dec 5", its last version readable in its history where EVS keeps
+          it; a deleted file is never a find's result or an editor's target
+access    a link resolves only by its reader's own access check, `evs_read`'s for a repo, and for a folder or
+          a workspace only on the person's own devices; one the reader can't open shows "a file you can't
+          open", its path withheld unless the text itself shows it
+exports   `ur harness export`, a program's verbatim export and a disclosure packet carry the text, never the
+          links; an importer's sidecar makes links from the text again, in its own reach
+redact    a redaction (§37.9) drops each link whose span holds the redacted value, or whose resolved path
+          does, and the `redacted` entry that replaces a node keeps the others; the turn documents fold again
+          without it (39.10); a file whose name holds the value is the person's work, named by `redact` and
+          never renamed for them (§37.12)
+team      links and turn documents stay in the author's vault: no team record entry, directory announcement or
+          team run card gains one (I-20)
+```
+
+### 39.10 The turn index
+
+The owner: "when looking for files also search the session history text" (R-FILE-4; D-FILE-6). No index holds a session's words past its run card's first 2 KiB of prompts (39.3), so each turn gets a document of its own in the vault's index:
+
+```text
+document  one a turn of a run and stream, kind `turn`, derived from the run's entries as a run card is
+          (RECORD.md section 7.4), named `turn/` with the run's id and the turn's first node id, under its
+          stream's ref
+text      the person's prompts, steers and follow-ups in the turn; the agents' visible text, never their
+          reasoning; the tool calls' paths and commands, never their results, which are files' contents,
+          already in their own repos, or output; and the names and paths of the files the turn links to, so a
+          description and its file's name sit in one document (39.4); at most 16 KiB, the person's words first
+fields    4 title, the turn's first line of the person's words, else the agent's; 6 the kind, `turn`; 7 to 11
+          as a run card's; 12 the turn's linked files, each its kind and path, space-joined and cut at 256 B
+          with the cut flag, the rest read from the turn's entries when the turn is opened
+upkeep    written only in the run card's companion push, at its cadence, every 5 minutes while the run moves
+          and at its end (RECORD.md section 7.4), so a store learns no more than it does of a run card; the
+          device that wrote a turn finds it at once, from its own local layer (DESIGN §16.10's phase 1);
+          derived, so a rebuild writes the same bytes, and an erasure or a redaction folds it again without
+          what it removed (§37.9)
+size      about 2 KiB of index a turn, so about 400 KiB a day at 200 turns: a phone's buckets hold 12 to 24
+          MiB of it, and `all` grows about 150 MiB a year
+readers   the vault's readers alone, the person's consented devices and enclaves (DESIGN §8.5); never the team
+          record, the directory or another member (I-20)
+attached  an attached session's turns too, from the transcript and tool calls ingest reads (§24.8)
+search    `search` finds turns by their words with kind `turn`, as it finds run cards; T9's search uses it, so
+          a session is found by anything said in it
+```
+
+### 39.11 Finding files
+
+One function serves the agent's tools and the person's search (R-FILE-4, R-FILE-5; D-FILE-7):
+
+```text
+names     first the names index, ranked as 39.7 ranks it, over the reach the caller names: by default the
+          session's workspace, repos and folders; with `everywhere`, every repo and folder the person's index
+          covers
+history   then the turn index, with the same words: the turns whose words match, as `search` ranks confirmed
+          hits, the person's own words above the agents'
+links     then each matched turn's links: its files, from field 12 or past its cut from the turn's entries,
+          each resolved by 39.9's rules
+rank      one list: a file found by name and by history first; then by name tier and history match together,
+          by the link's kind as 39.7 weighs it, and by recency; a file the reader can't open, or one deleted
+          since, is left out
+why       each result says why it matched, in one line: "name: Q3-budget-notes.md"; "you called it "the Q3
+          budget notes" on Dec 3, in call-notes"; "build-helper wrote it on Dec 4 when you asked for "the
+          budget summary""; "you opened it yesterday"
+dates     a date in the words, "yesterday", "last week" or "on Dec 3", is read by rule, never by a model, as a
+          time range that narrows history before it ranks
+list      one ranked list, by rank or by time, capped, with the count of the rest and a hint to narrow, never
+          a next page; each path in the form `open`, `read` and `find` take
+coverage  what wasn't searched is said, as `search`'s coverage says it: partitions the device doesn't hold, a
+          host offline, a folder still indexing
+order     names answer at once, and history's results join as they come, within 39.21's targets
+```
+
+### 39.12 The agent's `find`
+
+The agent finds files with `find`, which this extends rather than adding a tool, since the Freehand findings favor few tools (§7.4's modes; Q-FILE-4; D-FILE-7):
+
+```text
+call      find(pattern?, query?, path?, limit?, everywhere?, sort?): `pattern`, Pi's glob; `query`, words that
+          describe the file, its name or how it was described or referred to in the person's sessions; `path`,
+          a folder of the workspace or a `ur://` name, as `rg` takes one (§32.4); `everywhere`, the person's
+          whole index; `sort`, `rank` or `time`
+answers   with `pattern` alone, Pi's output as before, the matching paths one a line in the order Pi's walk
+          gives them, now read from the names index; with `query`, up to 20 files, each a line with its path
+          or `ur://` name and why it matched (39.11), then the count of the rest and a hint to narrow, never a
+          next page; with both, the glob narrows the query's results
+trust     as `rg`'s: a file from an untrusted writer, and a turn of a tainted run, are counted and withheld
+          unless `untrusted: include`, which taints the run first; a link into the vault, the mailbox or a
+          marked node gives the run the `private` mark (§7.8)
+set       `find` joins the small set (§7.4), beside `ls`, `rg` and `read`
+elsewhere `ur find <glob or words>` at a terminal; `evs_find` through MCP, for external harnesses, over
+          `ur://` names and the person's history, since they find their own files themselves, as `evs_rg` is
+          `rg`'s (§15.2)
+rg        `rg --files`, with `-g` or `-t`, lists from the names index and reads no file, so its output is
+          ripgrep's as before (§32.4)
+```
+
+### 39.13 `open`
+
+The owner: "a built in `open` command that shows a preview card in the session ui" (UI-48; R-OPEN-1, R-OPEN-3; D-OPEN-1, D-OPEN-2):
+
+```text
+where     built in on every surface, as `redact` is (§37.12): `/open <path or words>` in the console and in
+          the bot tab's composer, on ur.io too; `ur open <path or words>` at a shell; and a tap, or Enter, on
+          a linked mention in any run
+resolve   a path against the session's workspace, its repos and its folders, as the file tools resolve it
+          (§7.5), and a `ur://` name as `rg` does (§32.4); words through finding (39.11); a folder gives its
+          files as candidates, newest first
+shows     one strong match, an exact path or a match that leads the next by a clear margin, shows its card
+          (39.14); otherwise up to five candidates' cards, each with why it matched, and "N more" opening the
+          list
+shell     `ur open` at a shell, where there is no session to show a card in, opens the file at once, as Enter
+          on a card would at a terminal (39.15), and prints the save's result; words that match several files
+          list them, numbered, and ask which on /dev/tty (Q-OPEN-2)
+agent     an agent shows the person a card by naming a file on a line of its own in its message: a linked
+          mention renders inline as a chip, and a line that holds only a path or `ur://` name as a card; no
+          `open` tool is added, and no agent opens a card, an editor or the person's own editor (Q-OPEN-3)
+record    each open is the person's act: an `opened` link in the session where they opened it, or with no
+          session in their vault's record alone
+```
+
+### 39.14 The card
+
+A card shows enough to know the file without opening it (R-OPEN-1; D-OPEN-2):
+
+```text
+card      the file's name; its path or `ur://` name; where it lives, this device, a repo, dana-laptop or the
+          enclave build1; its size; when it last changed and by whom, you, build-helper, Claude Code on
+          dana-laptop or another device; and its first 5 lines, at most 400 characters, as plain text
+can't     a file the editor can't take, binary, past 16 MiB or not UTF-8, shows its kind and size and "Can't
+          be edited here yet", with Share and Export where they apply; a file the person can't read shows no
+          card
+state     "You have unsaved changes" where a draft waits (39.16); "Open in vim on dana-laptop" while the
+          person's own editor has it; "build1 is offline" for a host that's away
+opens     a tap in the apps and on ur.io opens ur's editor; Enter at a terminal opens the person's editor or
+          ur's (39.15)
+tiers     up to 5 cards show whole; more fold into a list with a count and search, as every list's size tiers
+          have it (DESIGN-UI.md's size-adaptive display)
+```
+
+### 39.15 The editor
+
+The owner chose where a file opens: "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in." (Q-OPEN-1, CO-80; R-OPEN-2 to R-OPEN-4; D-OPEN-3, D-OPEN-4):
+
+```text
+terminal  `ur` on a tty, the console and `ur open`: Enter on a card opens the person's own editor if one
+          exists, otherwise ur's built-in editor
+exists    the first of `$VISUAL`, `$EDITOR`, and the system's own default where it has one, `sensible-editor`
+          and then `editor` on PATH, as Debian and Ubuntu set them; never a compiled-in fallback such as git's
+          vi, and never a graphical editor unless one of those names it, set to wait for its window, as git
+          asks (`code --wait`); run as git runs it, through `sh -c` on macOS and Linux and split by the
+          platform's own rules on Windows
+apps      the apps and ur.io: always ur's built-in editor
+in place  a file on this computer, in a workspace, a folder the person added or an attached session's folder,
+          opens in the person's editor at its own path
+copy      a file in EVS, or on another device or in an enclave (39.18), goes to a private temporary copy: a
+          folder of ur's own, 0700, in the person's temporary area, `$TMPDIR` on macOS, `$XDG_RUNTIME_DIR` on
+          Linux where set and otherwise the system's temporary folder, and `%LOCALAPPDATA%\Temp` on Windows,
+          the file 0600 and named as the original so the editor knows its kind; when the editor exits, ur
+          writes it back as a new version on the version it opened, with the save's conflict check (39.16),
+          then deletes it; a copy left by a crash becomes a draft at ur's next start, and then goes
+          (Q-OPEN-11)
+while     the console gives the terminal to the editor and comes back when it exits; meanwhile the agents run
+          on in the daemon, an approval or question reaches the person's other devices, and events wait to be
+          drawn (§7.11); `ur open` waits the same way (K-51); an editor that returns at once without changing
+          the file gets "Your editor returned at once: a graphical one needs to wait, as `code --wait` does"
+held      while the person is editing a file, with unsaved changes in ur's editor or with it open in place in
+          their own, an agent of ur's own Harness that writes it is parked until they save it or leave it, at
+          most 15 minutes (K-102), ur's editor saying "build-helper wants to change this file" with Save now,
+          and its call is then checked again against the new text; with no unsaved changes in ur's editor, the
+          agent's write goes ahead and the editor shows the new text, the cursor kept; a write by another
+          program, an attached harness's tools among them, can't be held, so the daemon keeps each version the
+          file takes while the person's own editor has it, from file events, in its sealed restore point
+          (DESIGN §16.7), and offers one the person's save replaced as a conflict, at exit (Q-OPEN-10)
+whose     the editor's writes are the person's: the console or `ur open` started it at the person's keypress,
+          so what it saved is recorded as their edit (39.17), and a version another program made meanwhile is
+          kept apart
+built-in  ur's own editor, full screen: the file's plain text with line numbers, soft wrapped; find in the
+          file with a count of matches; undo and redo; Save; and in its menu Share and Export (39.19)
+limits    UTF-8, a byte-order mark kept as found, each line's ending kept and a new line taking the file's
+          own; editable up to 4 MiB; read-only up to 16 MiB, with find; past that, the card alone; UTF-16 and
+          other text read-only, decoded; a NUL or invalid UTF-8 read-only, "Not UTF-8: can't be edited here
+          yet" (Q-OPEN-4)
+phones    its text field turns off smart quotes, smart dashes, autocorrection, auto-capitalization and smart
+          insertion, which iOS turns on by default; on Android it asks for no autocorrection and keeps the
+          keyboard's suggestions; it follows the keyboard, and takes a composing input method's text only once
+          composed; ur.io and any web view use CodeMirror 6 with the file's line separator set, since Monaco
+          doesn't support phones
+keys      the console's editor (DESIGN-UI.md CN16) keeps every key's one meaning (UI-36): Esc goes to the
+          prompt, the changes kept as a draft; Ctrl-C clears the prompt's text, never copying or discarding;
+          Ctrl-D leaves the console, the draft kept; the arrows, PgUp and PgDn move and scroll; in the file's
+          text the keys that type, letters, Enter and Tab, type, as letters type in the prompt; and keys no
+          other place uses: Ctrl-S saves, Ctrl-F opens or closes find, Ctrl-Z and Ctrl-Y undo and redo, and
+          Ctrl-E exports a copy (39.19); raw mode turns the terminal's flow control off, so Ctrl-S reaches the
+          editor
+no other  "Open in your editor" isn't offered: at a terminal Enter already opens the person's editor where one
+          exists, there is none to open where it doesn't, and the apps always use ur's (Q-OPEN-8)
+```
+
+### 39.16 Saving, drafts and conflicts
+
+No edit is lost, the person's or anyone else's (R-OPEN-8; D-OPEN-5):
+
+```text
+save      Save writes a new version only on the version the editor opened: in EVS by its compare-and-swap on
+          that base (DESIGN §16.5's base_version); on disk by checking the file's content hash just before
+          writing, then writing a temporary file beside it and renaming it over
+merge     where the file changed since it opened, by an agent, another device or another program: a change
+          identical on both sides is taken as it is; the bundled git merges the three, the opened version, the
+          person's and the current one, by lines (§13.5), and the merge saves without asking only where every
+          two changed regions are separated by a line that occurs exactly once in each of the three, diff3's
+          safe condition (39.4): "Merged with build-helper's change of 14:02"
+conflict  otherwise the person sees the merge and chooses, nothing lost either way: Keep mine, a new version
+          over theirs, which stays in history; Take theirs, mine kept as a draft; Save mine as a copy, `123
+          (my copy).md` beside it; or Resolve here, the merged text with diff3's markers, which Save refuses
+          while one is left; a merge runs once, never again over its own output (Q-OPEN-6)
+draft     the editor keeps unsaved changes as a draft continuously, every few seconds, apart from the file, so
+          a crash loses nothing, and leaving with changes not saved, by Back, Esc or closing the app, leaves
+          the draft: in the person's vault at `drafts/<id>`, sealed, written only by the daemon or the sdk of
+          their own devices, so another of their devices can finish it; a draft is an open thread of kind
+          work, "Draft of notes/123.md, not saved" (§36.5), whose Finish saves it with this check and whose
+          Drop discards it, restorable for 30 days (§36.12, §36.13); opening the file again opens its draft
+          (Q-OPEN-5)
+waits     a save that can't reach the file's store or host, offline, its holder away or the host off, stays a
+          draft, "Waits for build1", and saves with this check when it's back (K-103)
+never     no autosave writes a version: a version is the person's choice, and an agent working on the file
+          would race it
+```
+
+### 39.17 The record and the agent
+
+The person's save is theirs in the record, and the agents working on the file learn of it (R-OPEN-6, R-OPEN-7; D-OPEN-6):
+
+```text
+version   a save in EVS is a signed push, this device the committer and its sealed provenance naming the
+          person, with no run (DESIGN §16.5); on disk, the file as written
+record    a `change` entry in the person's vault, its `ChangedPath.attribution` 4, `person`, with the before
+          and after hashes and the after bytes in a blob, through Redact before seal (DESIGN §16.7), so the
+          diff is the record's while the file holds what the person wrote; in a session, also a node of the
+          person's, type 10 `file_edit`, naming the file, its versions and the diff, and a `wrote` link by the
+          person
+told      each live agent, local or in the person's enclaves, whose run read or wrote the file by its links,
+          is told before its next model request, in the Harness's own trusted text, in a fixed form, once a
+          file a turn, the diff taken from the version the agent last read: "[sidecar] The person saved
+          notes/123.md at 14:05 (version 14): +3 −1 lines. Don't undo it unless they ask.", then the diff up
+          to 2 KiB, or past that its summary and "read it again"; in both modes, since it is the file's state,
+          not a reminder (§7.4's modes); never as a follow-up that wakes an agent with nothing to do
+          (Q-OPEN-7)
+attached  an attached session whose run read or wrote the file gets the same line at its next prompt, where
+          its harness's hooks add context to a prompt (§7.12), and otherwise reads the file as it is
+restore   restoring a run's changes restores only the run's own edits (DESIGN §16.7's RV1), so it never
+          discards a save of the person's
+```
+
+### 39.18 Files on other hosts
+
+A file lives where its session runs; `open` reaches it there (R-OPEN-10; D-OPEN-8):
+
+```text
+link      a file on another of the person's devices or in an enclave, in a session's workspace, a folder added
+          there or the agents' container, is read and written over the session's attach link (§7.10), by three
+          commands of the person's origin alone, never an agent's: `ur_file_card`, `ur_file_read` and
+          `ur_file_save {path, base, text}`, each within that host's names index's reach (39.5), an enclave's
+          daemon opening the file beneath the container's root as the file tools do (§7.5)
+find      `find` on a remote harness reads that host's names index over the same link, and the person's turn
+          index from their vault, as any device does
+editor    at a terminal a remote file goes through 39.15's temporary copy; in the apps ur's editor holds the
+          text and saves over the link
+away      a host that's away shows "build1 is offline" on the card; a draft made before waits for it (K-103)
+```
+
+### 39.19 Share and Export
+
+The owner: "The built in editor should have share and export to export the file to other apps." (CO-80; R-OPEN-5; D-OPEN-7):
+
+```text
+share     in the built-in editor's menu: the file to the platform's share sheet, iOS's or Android's, macOS's
+          share menu or Windows' share; on ur.io the Web Share API where the browser has it, otherwise a
+          download
+export    a copy saved to another place or app: Save to Files and Open in… on iOS, the system's document
+          picker on Android, a save panel on desktops, Downloads on ur.io
+console   Export writes a copy to a path the person types, the current folder and the file's name offered,
+          never over an existing file without asking; Share isn't offered at a terminal, which has no share
+          sheet (Q-OPEN-9)
+line      under both, "Exported files are no longer protected by sidecar.": the plaintext leaves sidecar's
+          encrypted storage, so no redaction, erasure or access rule reaches the copy
+who       the person's own acts, in the app's UI or the console, never an agent's; each is recorded, an
+          `exported` link by the person, and a `disclosure` entry, act 4 `file`, with the destination's kind,
+          a share sheet with the target the platform reports such as Mail or AirDrop, a folder on this device,
+          or a download, and the file's version and hash, never its content (RECORD.md section 6.4)
+staging   where a platform shares only a file, the app writes it to its own cache folder, 0600, and deletes it
+          once the share sheet closes, or at the app's next start
+```
+
+### 39.20 Every surface
+
+`open` and finding work the same everywhere, each surface drawing them as its size allows (R-OPEN-10):
+
+```text
+apps      the bot tab on iOS, Android, macOS, Windows and Linux: cards in runs, `/open`, ur's editor, its
+          Share and Export (DESIGN-UI.md T43 to T46)
+ur.io     the same, its page Worker a full member device (CO-48), its names index capped as a phone's
+console   `/open`, cards as text, Enter as 39.15 has it, ur's editor as a takeover, and its conflicts (CN15 to
+          CN17)
+shell     `ur open` and `ur find`
+mcp       `evs_find`
+tiers     a list of cards: up to 5 whole; up to 100, grouped by where they live, the best first; more, a
+          count, filters, search and a list that loads as it scrolls
+offline   finding answers from what the device holds and names what it couldn't search; a card shows what the
+          device has; editing works on what it holds, and saves wait as drafts (K-103)
+```
+
+### 39.21 First rate, measured
+
+The owner asked for file handling that is "first rate" (R-FILE-6; D-FILE-9):
+
+```text
+find      the time to a find's first and last result: on a desktop over 1,000,000 paths, p50 under 10 ms and
+          p99 under 50 ms warm; on a phone over 250,000, p99 under 150 ms warm and 600 ms cold; in ur.io's
+          page Worker, p99 under 250 ms
+fresh     the stale window, from a write to the file being found, at p99: by the next call for a write of the
+          Harness's own; within 2 s for another program's on the device; by the first find after its push
+          lands for another device's
+right     the share of finds whose wanted file ranks first, and in the first 5: on the bench's find tasks, at
+          least 80% first and 95% in the first 5, by name and by description alike
+history   the share of finds that a history link served, and of those, how often the linked file was the one
+          wanted
+open      from Enter or a tap to an editable view: p95 under 300 ms for a 1 MiB file the device holds, and
+          under 1 s from EVS on a desktop
+lost      edits lost: zero; every save, merge, conflict and draft is counted, and the bench's crossing edits
+          check that both sides survive
+counted   Coverage counts each run's finds, by tier and whether a link served, and its opens, saves, merges,
+          conflicts, drafts and exports, never a path or a word; the harness bench (§31.4) adds find tasks: a
+          person's description against a seeded history, a renamed file, a file made a moment ago, an ignored
+          one, and crossing edits, per model for `find` and per release for the rest
+```
+
+### 39.22 Who sees what
+
+- A repo's names partition is index files of that repo, sealed under its index key and written in the pushes that change its paths, so a store sees their padded sizes and times, beside the path tokens it already sees (DESIGN §2.8). The daemon's own names index never leaves its device.
+- Links sit inside the session entries, transcripts and tool calls that hold their text, and turn documents are the vault's index files, riding the run card's companion push at its cadence, so a store learns no more of when a run moved.
+- A file on another host crosses only the session's attach link, end to end encrypted (§7.10).
+- The temporary copy and Share's staging file are plaintext on the person's own disk while they last, as any file there is. A shared or exported copy is out of sidecar's reach, and the screen says so.
+- No model reads a file through `open`. An agent told of a save reads its diff, under its own model's label (§2.8).
+
+### 39.23 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Names only in the trigram index, as today | nothing new | binaries and workspaces left out; phones without `all`; no ranking of names; renames lost | rejected; a names partition beside it (Q-FILE-2) |
+| Walk the tree at each find | always current | slow on large trees; in EVS a walk reads every folder's name table | rejected (R-FILE-2) |
+| A listing service on the server | fast on any device | the server would read names in the clear (I-2) | rejected |
+| The platform's own index: Spotlight, Windows Search, plocate | built in | none covers EVS, enclaves or phones; each differs, and some are off | rejected; the daemon's own, from the same events |
+| The whole home folder | finds anything | the owner chose what sidecar touches | rejected by the owner (Q-FILE-1, CO-80) |
+| A model infers links from descriptions | finds what was never written beside a link | sends history to a model, costs a call a turn, guesses | rejected (Q-FILE-5) |
+| Links by nearness in time | links what was open together | rated no better than content search (39.4) | rejected |
+| Embeddings over files and turns | finds by meaning; helped small models in one study | a model in the index's path, vectors that say much of what they index, and lexical search with the right words closed most of the gap (39.4) | Later, measured on the bench (§31.4) |
+| Frequency of use in the ranking | favors files used often | no formula verified; it can bury a file used once | not until the bench measures a gain (39.7) |
+| Index every session entry, results included | finds anything said or read | files' contents twice, command output as noise, the vault's index many times larger | rejected; turns (Q-FILE-6) |
+| A new `find_files` tool | a plain name | one more tool, which the Freehand findings count against; models already call `find` | rejected (Q-FILE-4) |
+| An `open` tool for agents | an agent shows cards on purpose | one more tool; a path on its own line does it | rejected (Q-OPEN-3) |
+| ur's editor at a terminal too | one editor everywhere | the owner chose the person's own editor there | rejected by the owner (Q-OPEN-1, CO-80) |
+| The person's editor in the apps | familiar | the owner: "In apps always use built in" | rejected by the owner (CO-80) |
+| vi where nothing is set, as git does | an editor everywhere | not the system's default; a newcomer stuck in vi | rejected; ur's own editor (Q-OPEN-1) |
+| Lock a file while the person edits it | no crossing edits | agents and other devices blocked, for hours if an editor is forgotten | rejected; merges, and an agent's write held only while the person is editing the file, at most 15 minutes (Q-OPEN-10) |
+| Last write wins | simple | loses an edit | rejected (R-OPEN-8) |
+| Any clean three-way merge saves | fewer questions | changes far apart can still merge wrongly; only diff3's safe condition rules it out | rejected; that condition, else the person chooses (Q-OPEN-6) |
+| Live co-editing by operational transformation or a CRDT | keystroke-level sharing | people and agents take turns; a merge at save keeps both edits | rejected (39.4) |
+| Autosave as versions | nothing typed is lost | versions the person didn't choose, racing agents | rejected; drafts (Q-OPEN-5) |
+| Share at a terminal through the platform | the same on every surface | a terminal has no share sheet | rejected (Q-OPEN-9) |
+
+### 39.24 Decisions proposed
+
+**D-FILE-1 (proposed).** A names index of what sidecar touches: a names partition beside each EVS ref's trigram index, one name document per path, binaries and folders included, with its file id, attributes and the trigrams of its path, written by every committer as the index is; and the daemon's own names index for every session's workspace, attached sessions' folders and the folders the person adds, sealed on its device; never the home folder itself, a disk's root or a whole disk (39.5). *Why:* R-FILE-1, R-FILE-2; Q-FILE-1, decided by the owner (CO-80).
+
+**D-FILE-2 (proposed).** A find never walks a tree: the Harness's writes update the index before their results return; the file system's events within 2 s, the watch started before the first scan and its cursor stored so a restart replays what it missed; a rescan after every overflow or gap, in the background; and a find reads each ref's head and the changes since the index's coverage, saying what it couldn't read (39.6). *Why:* R-FILE-2; every watcher can drop events (39.4).
+
+**D-FILE-3 (proposed).** Names rank as people search them: an exact path, an exact name, a prefix, words at segment starts, a substring, then fuzzy, scored as fzf's path scheme scores, a match in the file's name first; then recency as a power law and the strength of the file's links, the session's own folders first, hidden and ignored files last; a sort by time; frequency of use only once the bench measures a gain (39.7). *Why:* R-FILE-5, R-FILE-6; 39.4.
+
+**D-FILE-4 (proposed).** Links are made as text enters history, from paths, `ur://` names, @-mentions and attachments, a bare file name with exactly one match, and each file a tool call touched or the person opened, saved or exported; each holds the span, the file's id and version, its kind and who; no model makes one, no bare ordinary word links, and nothing links by nearness in time (39.8). *Why:* R-FILE-3; CO-78's own method; 39.4.
+
+**D-FILE-5 (proposed).** Links live in the entries that hold their text, sealed as they are, carried on resume, continue and fork, ignored by a rebuild, and follow a file's id across renames (39.9). *Why:* R-FILE-3, R-FILE-7.
+
+**D-FILE-6 (proposed).** A turn document a turn in the vault's index, derived as a run card is: the person's words, the agents' visible words, the tool calls' paths and commands and the names and paths of the files the turn links to, at most 16 KiB, those files also in a field; the vault's readers alone read it (39.10). *Why:* R-FILE-4.
+
+**D-FILE-7 (proposed).** One finding function, names then history then links, each result saying why it matched, in `find` extended with `query` and `ur://` paths, `ur find`, `evs_find`, `/open` and T9's search (39.11, 39.12). *Why:* R-FILE-4, R-FILE-5; the Freehand findings (§7.4).
+
+**D-FILE-8 (proposed).** A link resolves only by its reader's own access check, an unreadable file showing no path; exports carry no links; a redaction drops the links its value touches and folds the turn documents again; a file whose name holds the value is named, not renamed (39.9). *Why:* R-FILE-8, R-FILE-9; §37.
+
+**D-FILE-9 (proposed).** File handling is measured: the time to find, freshness, top-1 and top-5 by name and by description, links served, the time to open, and edits lost, which must be zero, with 39.21's targets, in Coverage and the bench's find tasks (39.21). *Why:* R-FILE-6.
+
+**D-OPEN-1 (proposed).** `open` is built in on every surface, `/open`, `ur open` and a tap on a linked mention, resolving paths and `ur://` names as the file tools and `rg` do and words through finding; one strong match shows its card, else up to five candidates (39.13). *Why:* R-OPEN-1, R-OPEN-3; UI-48.
+
+**D-OPEN-2 (proposed).** A card shows a file's name, path, where it lives, size, when it changed and by whom, and its first lines, and says what can't be edited; an agent shows one by naming a file on a line of its own, with no `open` tool, and no agent opens an editor (39.13, 39.14). *Why:* R-OPEN-1; Q-OPEN-3.
+
+**D-OPEN-3 (proposed).** At a terminal Enter opens the person's own editor, `$VISUAL`, then `$EDITOR`, then the system's default such as `sensible-editor`, never a compiled-in vi, otherwise ur's built-in editor; in the apps and on ur.io always ur's; a local file is edited in place, an agent's write to it held meanwhile, and a file in EVS or on another host through a private temporary copy written back with the save's check (39.15). *Why:* R-OPEN-4; Q-OPEN-1, decided by the owner (CO-80).
+
+**D-OPEN-4 (proposed).** ur's editor: plain text, UTF-8 with its line endings kept, find, undo and Save, editable to 4 MiB and read-only to 16 MiB; in the console every key keeps its one meaning (39.15). *Why:* R-OPEN-2, R-OPEN-3, R-OPEN-9; UI-36.
+
+**D-OPEN-5 (proposed).** A save writes only on the version it opened; where the file changed, an identical change is taken, a three-way merge saves without asking only under diff3's safe condition, a line unique in all three versions between every two changes, and otherwise the person chooses Keep mine, Take theirs, Save mine as a copy or Resolve here, the merge run once; unsaved changes are kept continuously as a draft in the person's vault, an open thread until saved or dropped; a save that can't reach its store waits as a draft (39.16). *Why:* R-OPEN-8; CO-72; 39.4.
+
+**D-OPEN-6 (proposed).** The person's save is recorded as theirs, a `change` entry with attribution `person` and its diff through Redact before seal, a `file_edit` node and a `wrote` link; each live agent whose run read or wrote the file is told before its next request, once a file a turn, with the diff and not to undo it, in both modes; a run's restore never discards the person's save (39.17). *Why:* R-OPEN-6, R-OPEN-7; 39.4.
+
+**D-OPEN-7 (proposed).** Share and Export in ur's editor wherever it runs, Share not at a terminal, where Export writes a copy to a path; each says that exported files are no longer protected by sidecar, and each is recorded as the person's act with its destination's kind, never the content (39.19). *Why:* R-OPEN-5; CO-80.
+
+**D-OPEN-8 (proposed).** A file on another host is read and written over the session's attach link by the person's origin alone, within that host's names index's reach; offline, finding says what it couldn't search and a save waits as a draft (39.18, 39.20). *Why:* R-OPEN-10.
+
+### 39.25 Questions
+
+**Q-FILE-1.** Which files does the names index cover? *Options:* (a) everything sidecar keeps or works on: the person's repos, every session's workspace and the folders they add; (b) that and the whole home folder; (c) only the person's repos. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-80):** "What sidecar touches (Recommended)": the person's repos, every session's workspace and any folders they add, not the whole home folder. *Decider:* owner, decided (CO-80).
+
+**Q-FILE-2.** Where do an EVS ref's names live? *Options:* (a) a names partition beside the trigram index, in its format and upkeep, one name document per path, binaries included, whole on every device up to a cap; (b) the trigram index's documents as today, field 4 holding the path, with binaries added; (c) a listing the server keeps. *Answer:* (a). In (b) names sit in `all`, which phones don't hold, rank as words, and lose a file at its rename; (c) would show the server every name (I-2). *Decider:* peer review.
+
+**Q-FILE-3.** How are ignored and hidden files treated? *Options:* (a) indexed and found, ranked last and folded under a count, an ignored folder past 10,000 entries indexed by its own name alone; (b) left out unless asked for; (c) treated as any other file. *Answer:* (a). People look for a `.env` or a build log, which (b) would hide; (c) would bury their files under `node_modules`. *Decider:* peer review.
+
+**Q-FILE-4.** Which tool does the agent find files with? *Options:* (a) `find`, extended with `query` and `ur://` paths, read from the index, in the small set; (b) a new tool; (c) `search` with a files mode. *Answer:* (a). Models already call `find` for files and `search` for words; the Freehand findings count each tool against a model (§7.4). *Decider:* peer review.
+
+**Q-FILE-5.** Does a model infer links, "the budget sheet" for `finance/2026.csv`? *Options:* (a) no: links come from the text and the tool calls alone, and the words that describe a file are found in the turn that holds its link; (b) yes: a model reads each turn and proposes links. *Answer:* (a), the owner's own method in CO-78: search the text, then follow its links. No model reads history for it, nothing costs a call, and nothing is guessed. *Decider:* peer review.
+
+**Q-FILE-6.** Which session text is indexed? *Options:* (a) a turn document a turn: the person's words, the agents' visible words and the tool calls' paths and commands, at most 16 KiB, derived as run cards are; (b) every session entry, tool results included; (c) the links alone. *Answer:* (a). Results are files' contents, already indexed in their repos, or output; (b) would make the vault's index many times larger, and (c) would lose the words that describe a file. *Decider:* peer review.
+
+**Q-FILE-7.** When does a bare file name make a link? *Options:* (a) only a name with an extension, and only when the names index finds exactly one file of that name in the session's reach, a bare ordinary word such as `notes` linking nothing; (b) a link to every candidate. *Answer:* (a). Two `README.md` files make two wrong links in (b), and names that are ordinary words lowered precision where mail was linked to code (39.4); the turn's tool calls still link the file the agent used. *Decider:* peer review.
+
+**Q-FILE-8.** How much of the names index does a phone keep? *Options:* (a) up to 32 MiB a network, about 250,000 paths, the repos opened or searched most recently first, the rest at "search more"; (b) all of it; (c) none, asking a desktop. *Answer:* (a). Most people's files fit; (b) can be hundreds of megabytes, and (c) fails offline. *Decider:* peer review.
+
+**Q-FILE-9.** What makes file handling first rate? *Options:* (a) 39.21's targets, p99 under 50 ms over a million paths on a desktop and under 150 ms over 250,000 on a phone, 80% of finds first and 95% in the first 5, and no edit lost, counted by Coverage and the bench; (b) no targets, only the counts. *Answer:* (a). The owner asked for "first rate", and only a target says whether a release is. *Decider:* peer review.
+
+**Q-OPEN-1.** At a terminal, what does Enter on a file's card open? *Options:* (a) ur's own plain-text editor, the same keys everywhere, with "Open in your editor" for `$EDITOR`; (b) the person's `$EDITOR` where it's set, otherwise ur's own. *Answer:* neither as written. **Decided by the owner 2026-12-07 (CO-80):** "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in. The built in editor should have share and export to export the file to other apps." The design had recommended (a). An editor exists where `$VISUAL`, `$EDITOR` or the system's own default names one, never a compiled-in vi or a graphical editor that doesn't wait (39.15). *Decider:* owner, decided (CO-80).
+
+**Q-OPEN-2.** What does `ur open` do at a shell? *Options:* (a) it opens the file at once, as Enter on a card would at a terminal, and prints the save's result; (b) it puts the card in the console's session. *Answer:* (a). A shell has no session to show a card in, and the person asked to open the file; the record still keeps the open. *Decider:* peer review.
+
+**Q-OPEN-3.** How does an agent show a file? *Options:* (a) by naming it on a line of its own, which renders as a card, an inline mention as a chip, with no `open` tool, and no agent opening an editor; (b) an `open` tool that shows a card. *Answer:* (a). Models already name the files they made; a tool costs every model its description (§7.4). *Decider:* peer review.
+
+**Q-OPEN-4.** What can ur's editor take? *Options:* (a) UTF-8 with its line endings kept, editable to 4 MiB, read-only to 16 MiB, other text read-only, decoded; (b) any size and encoding, streamed and saved re-encoded. *Answer:* (a). Plain text is what the owner asked for, and a save must keep the bytes the person didn't touch. *Decider:* peer review.
+
+**Q-OPEN-5.** What happens to changes not saved? *Options:* (a) a draft in the person's vault, kept continuously, an open thread until saved or dropped; (b) discarded after a warning; (c) saved as versions automatically. *Answer:* (a). CO-72: no work left behind; (c) writes versions the person didn't choose and races agents. *Decider:* peer review.
+
+**Q-OPEN-6.** What does a save do when the file changed meanwhile? *Options:* (a) a three-way merge that saves without asking only under diff3's safe condition, a line unique in all three versions between every two changes, and otherwise shows the merge with Keep mine, Take theirs, Save mine as a copy and Resolve here, nothing lost; (b) any clean three-way merge saves; (c) the last write wins; (d) the file locked while it's open. *Answer:* (a). Well-separated changes can still merge wrongly, which only the safe condition rules out (39.4); (c) loses an edit, and (d) blocks agents and devices for as long as an editor stays open. *Decider:* peer review.
+
+**Q-OPEN-7.** Is the agent told of the person's edit? *Options:* (a) each live agent whose run read or wrote the file, before its next request, once a file a turn, with the diff up to 2 KiB and not to undo it, in both modes; (b) a notice without the diff; (c) nothing. *Answer:* (a). An agent that edits from stale text undoes the person's work or fails; the bench measures whether the diff or the notice serves each model better, and sets it (§31.4). *Decider:* peer review.
+
+**Q-OPEN-8.** Is "Open in your editor" kept in ur's editor? *Options:* (a) no: at a terminal Enter opens the person's editor where one exists, and where none does there's nothing to open; (b) kept for when `$EDITOR` is unset. *Answer:* (a). *Decider:* peer review.
+
+**Q-OPEN-9.** What do Share and Export do at a terminal? *Options:* (a) Export writes a copy to a path the person types, asking before it overwrites; Share isn't offered; (b) both, through the platform. *Answer:* (a). A terminal has no share sheet, and a copy at a path is what a person at a shell can use. *Decider:* peer review.
+
+**Q-OPEN-10.** What happens to an agent's write while the person is editing the file? *Options:* (a) while the person has unsaved changes in ur's editor, or the file open in place in their own, an agent of ur's Harness is parked until they save or leave it, at most 15 minutes, then checked again; another program's write, which can't be held, is kept and offered when their editor closes; (b) the write goes ahead, the editor warning on its own; (c) the person's editor always works on a copy. *Answer:* (a). (b) loses whichever write lands first, and an agent that overwrites the person's work makes people stop working beside it (39.4); (c) would make the person's own file on their own disk a copy. *Decider:* peer review.
+
+**Q-OPEN-11.** Where does the person's editor's temporary copy live? *Options:* (a) a folder of ur's own, 0700, in the person's temporary area, the file 0600 and named as the original, deleted after its write-back, a crash's leftover becoming a draft; (b) the workspace. *Answer:* (a). Only the person's own account reads it, and the editor knows the file's kind by its name. *Decider:* peer review.
+
+### 39.26 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Events are lost, or inotify's watch limit is reached | medium | a find misses a new file | a rescan after every gap; a timed scan past the limit; the Harness's own writes indexed at once |
+| A huge tree, a monorepo or `node_modules`, swells the index | medium | memory and storage | ignored folders past 10,000 entries by name alone; phones capped at 32 MiB |
+| A bare name links the wrong file | low | a wrong "why" | only a file name with an extension and exactly one match links; the why line shows the link |
+| History ranks a file by words about another | medium | a wrong first result | the person's own words rank first; name and history together lead; the bench measures the first result |
+| An attached harness writes while the person's editor has the file | medium | a version replaced on disk | the daemon keeps each version meanwhile and offers it at exit |
+| A temporary copy outlives a crash | low | plaintext left on disk | a 0700 folder and 0600 file; a draft at the next start, then deleted |
+| An exported copy leaks | medium | the file outside sidecar | the line on screen; the record names where it went |
+| A file's name is itself sensitive | low | a name in an index | the index sealed as its repo is; a redaction drops the links it touches |
+| A graphical editor returns at once | medium | nothing saved | git's rule, `--wait`, and a line that says so |
+| The turn index grows on phones | low | storage | the buckets' windows bound it; the rest at "search more" |
+
+### 39.27 Phasing
+
+This section lands in the second pass, after entry 8, in three steps, the first of them its critical first pass, as §35.6 has it:
+
+1. **Names and finding first.** The names partition and the daemon's own names index, with events and rescans, the ranking, `find` extended, `ur find`, `evs_find`, and `rg --files` reading the index.
+2. **Then links and history.** Links at journal time and at ingest, their storage, renames and access, the turn index, finding through history with why, and T9's search.
+3. **Then `open`.** Cards; ur's editor in the apps, on ur.io and in the console; the person's own editor at a terminal, with the temporary copy; saves, merges, conflicts and drafts; the record and the agents told; files on other hosts; Share and Export; and the bench's find tasks.
+
+§19.4 counts the effort.
+
 ## Appendix A. Decision register
 
-Every D- item, 377 in all, all proposed; each stands as the design unless the owner overrides it.
+Every D- item, 434 in all, all proposed; each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -12925,10 +15191,67 @@ Every D- item, 377 in all, all proposed; each stands as the design unless the ow
 | D-THR-13 | §36 | A program's threads go to its owner; its run's check confirms its branch holds its commits; its standing approval may let it finish its own threads; it never drops one or answers for the person. |
 | D-THR-14 | §36 | Thread records only in the person's encrypted vault; the scan on their own devices and enclaves; no file's contents in a thread; nothing joins §2.8's list. |
 | D-THR-15 | §36 | The bench's tasks that leave something open: dropped questions, unanswered asks and wrong marks, unmerged work, found against declared, false filings by source, open apart from closed unmerged, time open; the person's own record for their history. |
+| D-SCRUB-1 | §37 | The redactor, code alone, finds vendor formats, ur's formats, PEM private keys and generic kinds, signed URLs, query secrets, cookies, secret-named variables' values and key pairs among them, decoding first, everywhere history is kept, on the person's devices before seal; never IDs on entropy alone, placeholders or example keys; versioned rules. |
+| D-SCRUB-2 | §37 | The redaction list, record kind 62, remembers each value by its whole HMAC under the person's redaction key, with epochs, never the value; the marker's 8 hex only point; RECORD.md's file hashes taken after redaction. |
+| D-SCRUB-3 | §37 | A run's new values are kept as written until the person answers, asked on one card, an open question of §36 with no expiry or default, Redact recommended for vendor formats alone; ur's formats and PEM private keys always redacted. |
+| D-SCRUB-4 | §37 | A value on the list is handled by its decision everywhere, on every device, without asking again. |
+| D-SCRUB-5 | §37 | Before every model call a listed value becomes its marker, streamed tails and side paths included, put back only into ur's own call to its own service, never a command; other destinations refused, shown to the person; no stop for a hijacked shell. |
+| D-SCRUB-6 | §37 | Redact rewrites every place of the person's history, denied calls included, code alone: kind 63 replacements, old bodies erased, encrypted reasoning dropped, copies purged everywhere, done when every holder confirms. |
+| D-SCRUB-7 | §37 | Every redaction names where the text already went: the owner's caveat for a model neither local nor in a TEE, a note for AP, each other way it left, "Rotate it." for a token. |
+| D-SCRUB-8 | §37 | An attached harness's transcript is redacted at ingest, its model's calls count for the caveat, which its sessions usually carry, and its many stores are offered each time. |
+| D-SCRUB-9 | §37 | Keep and Drop record a value as kept by you, never as proof it isn't secret, kept everywhere, models included; Settings lists every decision, with Redact instead. |
+| D-SCRUB-10 | §37 | `redact`, the person's alone on every surface, takes any string without echo, with its encoded forms, shows the count, asks once and redacts; files in EVS named, not rewritten. |
+| D-SCRUB-11 | §37 | Each team member has their own list and key; team record entries that hold the value are flagged to the team's admins, and to another author, never with the value. |
+| D-SCRUB-12 | §37 | Coverage counts values, asks, redactions, fills and stand-ins; the bench's seeded corpus measures misses and false positives by rule. |
+| D-SCRUB-13 | §37 | The console redraws its alternate screen, never sending ESC[3J; the apps and ur.io re-render; what no program reaches is named. |
+| D-HUMAN-1 | §37 | A stand-in is `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, a safe label, only in a tool's declared fields, in brackets no shell, data format or template language reads. |
+| D-HUMAN-2 | §37 | The value is typed into ur's own dialog where the person is, showing the agent's words, the run's task and where the value goes, flagged; Submit approves the call and needs the person's presence; Cancel declines it; a run no one attends waits. |
+| D-HUMAN-3 | §37 | A value fills only a command in the person's attested enclave, sealed to it and passed on an fd or stdin to a sandbox user the agents can't trace or read, or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves. |
+| D-HUMAN-4 | §37 | Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; its hash on the run's list redacts an echo, a transformed one getting the caveat. |
+| D-HUMAN-5 | §37 | One call by default; "Use for this run" until the run ends or 8 hours pass; "Save to my vault" in an owner-bound `secret` repo, bound to its destination, one confirmation a run. |
+| D-HUMAN-6 | §37 | An attached harness's agent uses `ur bash` and ur's MCP tools, never its own shell; the core skill and the guided prompt teach it. |
+| D-HUMAN-7 | §37 | The dialog names the destination and the asking agent, warns in a tainted run, never lets the classifier answer, and refuses a stand-in declined twice. |
+| D-HUMAN-8 | §37 | Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; paired lures and log-in-first pages scored from what was submitted. |
+| D-INST-1 | §38 | The code follows the design's names, `ur install` and `ur uninstall`, the harness ids by their executables, with no aliases; the first step. |
+| D-INST-2 | §38 | With no name, `ur install` looks for each harness this release sets up from files alone, its program or app checking its row, a marker or shared folder alone listing it unchecked; its configuration where its variable points; the release's table of places; nothing run; the gateway's harnesses on one line; each row's state from the seals. |
+| D-INST-3 | §38 | The checklist on /dev/tty: ↑ and ↓ move, Space checks, Enter goes on, Esc leaves with nothing written, Ctrl-C the same; a numbered form where keys can't be read one at a time. |
+| D-INST-4 | §38 | One preview of every change for every harness picked, the person's files as diffs and ur's own files by name, then one approval; `ur install <binary>` as today. |
+| D-INST-5 | §38 | Without a terminal nothing changes unless `--yes` says so, the preview printed first; `--all` and `--dry-run`; `--yes` refused to a caller with a harness process among its ancestors. |
+| D-INST-6 | §38 | Options apply to each harness picked; one with no form of an option is skipped with a line, never a failure; the tier questions are asked for each harness. |
+| D-INST-7 | §38 | Each harness is planned, written and sealed on its own, by exact edits, a link written at its target; a failure is named with its fix and the rest go on; trust and new-session steps named; the exit status is 1 when any failed. |
+| D-INST-8 | §38 | `ur setup` is `ur login`, then `ur install` with no name: it says so, names its steps and has nothing of its own; `ur login` is unchanged. |
+| D-INST-9 | §38 | `ur uninstall` with no name offers the sealed installs as a checklist, other projects' listed and untouched, then one preview and one approval; exactly what was written is removed, `--default`'s values restored and a changed skill kept. |
+| D-INST-10 | §38 | `uninstall.sh` and `uninstall.ps1`, on ur.io and in the signed sums, take `ur` off a computer: ur's own steps as the person, then the binary the way it came, with `sudo` for those steps alone; only URnetwork's `ur` is touched. |
+| D-INST-11 | §38 | When `ur` won't run, units, manifests, links and the bundle are removed by path, the harness files named, and `<state>` never deleted. |
+| D-INST-12 | §38 | Data is kept unless the person says otherwise: one question, defaulting to No, with sizes; `--purge` signs the device out, then deletes; a store held only here keeps owner decision 816's confirmation. |
+| D-INST-13 | §38 | The scripts download nothing, are listed in each release's signed sums, and the docs show how to read and check them first. |
+| D-INST-14 | §38 | `ur doctor` checks the binary and its links, several `ur`s, ur's path in harnesses, the daemon and its unit, sign-in, each sealed install, hooks waiting for trust, the fail-closed form, the gateway, the host manifests, `<state>`, the clock and what setup needs; data problems are named, never fixed. |
+| D-INST-15 | §38 | `ur doctor` reports first, each check time-limited, and fixes only after one preview and one approval, by `ur install`'s template and `install-daemon`'s plan; a root fix printed as a command, never run; never data, a wider permission, a sign-in, a removal or other software; `--dry-run`, `--yes` and an exit status. |
+| D-INST-16 | §38 | `ur install`, `ur uninstall`, `ur setup`, install.sh and `ur status` name `ur doctor` when something fails; install.sh prints "Next: ur setup". |
+| D-INST-17 | §38 | The docs' install guide links the scripts; the Install page stays as it is; the CLI page's install box shows install.sh, then `ur setup`. |
+| D-INST-18 | §38 | The tests count two commands to the first recorded run and break each of `ur doctor`'s checks; the conformance run times detection; nothing is counted on people's computers. |
+| D-INST-19 | §38 | `ur install grok` also writes Grok Build's TUI's own entries in `~/.grok/`, behind its conformance switch, which checks a TUI session is recorded once, as `grok`'s. |
+| D-FILE-1 | §39 | A names index of what sidecar touches: a names partition beside each EVS ref's index, binaries and folders included, with file ids, written by every committer; the daemon's own for workspaces, attached sessions' folders and added folders; never the home folder itself. |
+| D-FILE-2 | §39 | No find walks a tree: the Harness's writes indexed before their results return, events within 2 s, the watch begun before the first scan with a stored cursor, a rescan after every overflow, and a find reading each ref's head and the changes since. |
+| D-FILE-3 | §39 | Names rank exact path, exact name, prefix, segment words, substring, then fuzzy as fzf's path scheme scores, the file's own name first; then recency as a power law and link strength; hidden and ignored last; frequency only once measured. |
+| D-FILE-4 | §39 | Links are made as text enters history: paths, `ur://` names, @-mentions, a bare file name with one match, and each file a call touched or the person opened, saved or exported; no model, no bare ordinary word, no nearness in time. |
+| D-FILE-5 | §39 | Links live in the entries that hold their text, carried on resume, continue and fork, ignored by a rebuild, following a file's id across renames. |
+| D-FILE-6 | §39 | A turn document a turn in the vault's index: the person's and agents' visible words, the calls' paths and commands, and its linked files' names, at most 16 KiB. |
+| D-FILE-7 | §39 | One finding function, names, then history, then links, each result saying why it matched, dates read by rule, one capped list; in `find` extended with `query` and `ur://` paths, `ur find`, `evs_find`, `/open` and T9's search. |
+| D-FILE-8 | §39 | A link resolves only by its reader's access check; exports carry no links; a redaction drops the links its value touches; a file named with the value is named, not renamed. |
+| D-FILE-9 | §39 | Measured with targets: time to find, the stale window, first and top-5 results, links served, time to open, and edits lost, zero. |
+| D-OPEN-1 | §39 | `open` built in on every surface, `/open`, `ur open` and a tapped mention, words through finding, one strong match's card or up to five. |
+| D-OPEN-2 | §39 | A card shows a file's name, path, place, size, change and first lines; an agent shows one by naming the file on its own line, with no `open` tool and no editor. |
+| D-OPEN-3 | §39 | At a terminal the person's own editor, `$VISUAL`, `$EDITOR` or the system's default, else ur's; in the apps always ur's; local files in place, others through a private temporary copy written back with the save's check. |
+| D-OPEN-4 | §39 | ur's editor: plain UTF-8, line endings kept, find, undo, Save, editable to 4 MiB and read-only to 16 MiB; phones' smart punctuation off; the console's keys keep one meaning. |
+| D-OPEN-5 | §39 | A save writes only on its base; a three-way merge saves by itself only under diff3's safe condition, else the person chooses; drafts kept continuously, an open thread until saved or dropped. |
+| D-OPEN-6 | §39 | The person's save is recorded as theirs, attribution `person`, with a `file_edit` node and a `wrote` link; agents that read or wrote the file are told once, with the diff and not to undo it, in both modes. |
+| D-OPEN-7 | §39 | Share and Export in ur's editor, Share not at a terminal; each says exported files are no longer protected by sidecar, and is recorded with its destination's kind, never the content. |
+| D-OPEN-8 | §39 | Files on other hosts over the attach link, by the person's origin alone; offline, finding says what it missed and saves wait as drafts. |
 
 ## Appendix B. Question register
 
-Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 378 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -13110,7 +15433,7 @@ Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design
 | Q-CTXH-7 | §24 | What retention does the history get by default? | (a). CO-25 says all, and the vault's owner sets its retention: the storage view warns at 80% of the store's size, on Community the holder's cap or disk (D-CTXH-13), and names the largest runs, and one command sets the `bulk` class's life. | owner, confirmed (CO-35) |
 | Q-CTXH-8 | §24 | How large a part is kept whole? | (b), in up to eight 8 MiB blobs, under DESIGN §16.7's 256 MiB a run-hour. No catalog model reads that much in one call, so a larger part never reached a model whole; past it, the hash and size stand, with the `oversize` gap. | peer review |
 | Q-CTXH-9 | §24 | Should the gateway now serve `previous_response_id` from the record? | (a). Codex and Claude Code send full history and need no stored state; serving from the record would make the vault's sync a dependency of every call and the record a cache. It stays Later (§19.5), its data now kept. | owner, confirmed (CO-44, QD-1288) |
-| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, confirmed (CO-44, QD-1279) |
+| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a), decided by the owner (CO-75): "Yes, redact history (Recommended)": URnetwork's key formats and PEM private keys before every seal, any other match once the person chooses to; a rebuild marks each redaction, and a continued agent reads the secret again where it lives. `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, decided (CO-75) |
 | Q-CTXH-11 | §24 | Who may move a run into an enclave? | (b). Since CO-43 the enclave reads every run from the vault, so a move carries no data there that it lacks; but it starts work the person pays for, in an enclave whose agents may reach the internet, and a prompt-injected agent that could move any run would do both unasked, so every move waits for the person: a confirmation in the app or on /dev/tty, never an RPC `ui_response`, which a process could answer, and, from a tainted run or with untrusted nodes into an enclave that reaches out, kind 24's approval on another device, which shows the taint, the egress and `ContextFields` (D-HARN-7, §16.3), since the enclave's daemon would otherwise hold those nodes from its container (§7.8). (c) would cost the person who asks their own bot to move a run the same confirmation with an extra step. A shell is no way around it: `ur harness continue --enclave` refuses a caller with a harness ancestor (24.7). | owner, confirmed (CO-44, QD-1280) |
 | Q-CTXH-12 | §24 | Should session blobs be padded past Padmé, so a part's size says less? | (a). Padmé already bounds what a size says to a few percent, and evs sees no URL, so matching a fetched page by its size needs a candidate list and the push time; (b) costs up to twice the bytes of every blob, against the storage that D-CTXH-8's caps ration. 24.11 discloses the inference, and §18's measurements can reopen this. | peer review |
 | Q-CTXH-13 | §24 | CO-25 asks for all history; may it be capped below the network's storage? | (b). Under (a) one enclave that works all day fills a few GiB within days, on Community a holder's cap or, where none is set, in time the holder's whole disk, refusing every write of the network and starving the holder's own programs ([owner decision 816](DESIGN.md#od-816)), and in a Team one member's runs stop every member's mail, which no admin can prune, since a vault is its owner's alone (RECORD.md section 8); (b) keeps everything up to the caps, names what it drops, and leaves the person the storage view, pruning and the `bulk` class to make room; on Community the caps take the holder's cap or disk as the store's size (D-CTXH-13). | owner, confirmed (CO-35) |
@@ -13248,6 +15571,68 @@ Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design
 | Q-THR-10 | §36 | Are the person's own questions tracked? | (a): yes, as the intent note's `asks`, the reviewer checking the marks. | peer review |
 | Q-THR-11 | §36 | What does Finish do when the repository's practice is unknown? | (a): a pull request where the host takes one, else it asks once and remembers. | peer review |
 | Q-THR-12 | §36 | May the person mark a thread "keep open", so it stays counted but stops turning amber? | (a), decided by the owner (CO-73): "No, Finish or Drop only (Recommended)": every thread turns amber after 7 days waiting on the person until it is finished or dropped. | owner, decided (CO-73) |
+| Q-SCRUB-1 | §37 | Before the person answers, is a new token redacted or kept? | (b), decided by the owner (CO-75): "Kept until you answer": stored and used as written until the person answers, Redact then removing it from history. | owner, decided (CO-75) |
+| Q-SCRUB-2 | §37 | Do models see a value the person chose to redact? | (a), decided by the owner (CO-75): "No, filled into tools locally (Recommended)": the marker, its value put back for one tool call where it belongs. | owner, decided (CO-75) |
+| Q-SCRUB-3 | §37 | Is the person told when a value already left their devices in the clear? | (a), decided by the owner's words (CO-74): the caveat for each model neither in a TEE nor local, each other way named, "Rotate it." for a token. | owner, decided (CO-74) |
+| Q-SCRUB-4 | §37 | Are attached harnesses' own transcript files redacted too? | (a), decided by the owner (CO-75): "Offer it each time (Recommended)". | owner, decided (CO-75) |
+| Q-SCRUB-5 | §37 | How long is a provisional hold? | (b): no hold (CO-75); nothing is held apart, and nothing expires. | peer review |
+| Q-SCRUB-6 | §37 | What does a marker show? | (a): the kind and 8 hex of the HMAC, only a pointer; the last 4 characters only in the person's Settings, for a vendor token of at least 20. | peer review |
+| Q-SCRUB-7 | §37 | How are false positives on hashes and UUIDs kept down, and how is the person asked? | (a): allowlists, per-kind entropy, no ID on entropy alone, placeholders skipped, Keep remembered, one card a run recommending Redact for vendor formats alone. | peer review |
+| Q-SCRUB-8 | §37 | Which forms does `redact`, and the list, match? | (a): the exact string and its base64 at any offset, percent, hex, JSON, unicode and HTML escapes and UTF-16. | peer review |
+| Q-SCRUB-9 | §37 | Does `redact` ask before acting? | (a): it shows the count and asks once, then acts, with no hold. | peer review |
+| Q-SCRUB-10 | §37 | Is the terminal's scrollback cleared? | (a): no; the console redraws its alternate screen, never sending ESC[3J, and names what the main screen and other programs keep. | peer review |
+| Q-SCRUB-11 | §37 | Do ur's own credential formats and PEM private keys stay redacted automatically? | (a), decided by the owner (CO-75): "Yes, always redacted (Recommended)"; everything else asks first. | owner, decided (CO-75) |
+| Q-SCRUB-12 | §37 | May `redact` take a short or common string? | (a): any string; under 8 characters or in more than 100 places, a sample of its matches first; under 4, only where it stands alone. | peer review |
+| Q-SCRUB-13 | §37 | Does a call to an AP model carry the caveat? | (a): a note, since AP is a TEE label whose platform could read the text. | peer review |
+| Q-SCRUB-14 | §37 | Are PEM blocks that hold no private key asked about? | (a): no; certificates, public keys and requests are public by design. | peer review |
+| Q-SCRUB-15 | §37 | What does Drop do to a redaction's question? | (a): it keeps the value as written, remembered as kept, the close saying "dropped". | peer review |
+| Q-SCRUB-16 | §37 | Who may redact? | (a): only the person; no agent, MCP tool or classifier. | peer review |
+| Q-SCRUB-17 | §37 | Is a vendor-format token the person kept still kept from models without a TEE? | (a), decided by the owner (CO-75): "No, Keep means kept (Recommended)": Keep restores it everywhere, models included, and the caveat names where it then goes. | owner, decided (CO-75) |
+| Q-HUMAN-1 | §37 | Where does the human-only prompt appear? | (a), decided by the owner (CO-75): "ur's own dialog where you are (Recommended)". | owner, decided (CO-75) |
+| Q-HUMAN-2 | §37 | Is a value reused? | (a), decided by the owner (CO-75): "Ask each time, options to keep (Recommended)": one call, with "Use for this run" and "Save to my vault". | owner, decided (CO-75) |
+| Q-HUMAN-3 | §37 | Where may a value go? | (a): only to the destination its dialog shows, a command in the person's attested enclave within its egress, or the host of ur's `service_call`; never a model or a process on the person's phones and computers. | peer review |
+| Q-HUMAN-4 | §37 | May a run no one attends ask? | (a): yes, as any approval does, the call waiting (K-100). | peer review |
+| Q-HUMAN-5 | §37 | What does a stand-in look like? | (a): `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, a safe label, only in declared fields. | peer review |
+| Q-INST-1 | §38 | After the person picks harnesses in the checklist, how does `ur install` confirm? | (a), decided by the owner (CO-79): "One preview, one approval (Recommended)": every change for all the picked harnesses shown together, then one approval; `ur install <name>` as today. | owner, decided (CO-79) |
+| Q-INST-2 | §38 | Should `ur login` end by offering the same checklist? | neither, decided by the owner (CO-79): "combine install and login into a single command `ur setup`, make it clear this is just login then install". | owner, decided (CO-79) |
+| Q-INST-3 | §38 | What should the uninstall script do with ur's data? | (a), decided by the owner (CO-79): "Keep unless you say (Recommended)": one question, defaulting to No; `--purge` signs the device out, then deletes; a store held only here keeps owner decision 816's confirmation. | owner, decided (CO-79) |
+| Q-INST-4 | §38 | Is a harness's configuration alone enough to list it? | (a): listed, unchecked, "config only". | peer review |
+| Q-INST-5 | §38 | Does detection run a harness's program? | (a): never; a version only from a file that states it. | peer review |
+| Q-INST-6 | §38 | Without a terminal, does `ur install --all` need `--yes`? | (a): yes, the preview printed first. | peer review |
+| Q-INST-7 | §38 | Which keys does the checklist take? | (a): ↑ and ↓, Space, Enter and Esc, Ctrl-C the terminal's interrupt, leaving the same way. | peer review |
+| Q-INST-8 | §38 | What does the combined preview print for ur's own whole files? | (a): their names, sizes and state; `--diff` prints them whole. | peer review |
+| Q-INST-9 | §38 | A harness picked that has no form of an option: skipped, or set up without it? | (a): skipped, with a line, and no failure. | peer review |
+| Q-INST-10 | §38 | Where is the uninstall script linked? | (a): the docs' install guide and the command reference; the Install page stays as it is (Q-UI-20). | peer review |
+| Q-INST-11 | §38 | On Windows, `irm … \| iex` or download-then-run? | (a): both, the one-line form first. | peer review |
+| Q-INST-12 | §38 | When `ur` won't run, does the script delete `<state>` by path? | (a): never; it names the folder and how to remove it safely. | peer review |
+| Q-INST-13 | §38 | Which options does `ur setup` take? | (a): `--instance` and `ur login`'s `--invite`. | peer review |
+| Q-INST-14 | §38 | Does `ur doctor` sign in, delete data or remove a binary? | (a): none of them; it names the command. | peer review |
+| Q-INST-15 | §38 | Does `ur doctor` set up a harness it finds not set up? | (a): no; a note naming `ur install`. | peer review |
+| Q-INST-16 | §38 | At uninstall, a skill file the person changed: removed, or kept? | (a): kept and named. | peer review |
+| Q-INST-17 | §38 | May an agent run these commands with `--yes`? | (a): no; refused to a caller with a harness process among its ancestors. | peer review |
+| Q-INST-18 | §38 | Are the uninstall scripts part of the signed release? | (a): yes; each release's `SHA256SUMS` lists them. | peer review |
+| Q-INST-19 | §38 | May `ur doctor` run `sudo` for a fix root owns? | (a): no; it prints the command for the person and checks it again next time. | peer review |
+| Q-INST-20 | §38 | Grok Build's TUI reads `~/.grok/`: what does `ur install grok` write? | (a): the TUI's own entries too, behind its conformance switch. | peer review |
+| Q-FILE-1 | §39 | Which files does the names index cover? | (a), decided by the owner (CO-80): "What sidecar touches (Recommended)": the person's repos, every session's workspace and any folders they add, not the whole home folder. | owner, decided (CO-80) |
+| Q-FILE-2 | §39 | Where do an EVS ref's names live? | (a): a names partition beside the trigram index, binaries included, whole on every device up to a cap. | peer review |
+| Q-FILE-3 | §39 | How are ignored and hidden files treated? | (a): indexed, ranked last and folded; an ignored folder past 10,000 entries by its name alone. | peer review |
+| Q-FILE-4 | §39 | Which tool finds files for the agent? | (a): `find`, extended with `query` and `ur://` paths, in the small set. | peer review |
+| Q-FILE-5 | §39 | Does a model infer links? | (a): no; links come from text and tool calls, the description found in the same turn. | peer review |
+| Q-FILE-6 | §39 | Which session text is indexed? | (a): a turn document a turn, the person's and agents' visible words, the calls' paths and commands and the linked files' names. | peer review |
+| Q-FILE-7 | §39 | When does a bare file name make a link? | (a): a name with an extension and exactly one match in the session's reach; a bare ordinary word never. | peer review |
+| Q-FILE-8 | §39 | How much of the names index does a phone keep? | (a): up to 32 MiB a network, the rest at "search more". | peer review |
+| Q-FILE-9 | §39 | What makes file handling first rate? | (a): 39.21's targets, counted by Coverage and the bench. | peer review |
+| Q-OPEN-1 | §39 | At a terminal, what does Enter on a file's card open? | Neither as written; decided by the owner (CO-80): "On tty cli (running `ur` from a tty terminal) use the system default editor if it exists, otherwise ur built in. In apps always use built in. The built in editor should have share and export to export the file to other apps." | owner, decided (CO-80) |
+| Q-OPEN-2 | §39 | What does `ur open` do at a shell? | (a): opens the file at once, as Enter would, and prints the save's result. | peer review |
+| Q-OPEN-3 | §39 | How does an agent show a file? | (a): by naming it on its own line; no `open` tool; no agent opens an editor. | peer review |
+| Q-OPEN-4 | §39 | What can ur's editor take? | (a): UTF-8, line endings kept, editable to 4 MiB, read-only to 16 MiB. | peer review |
+| Q-OPEN-5 | §39 | What happens to changes not saved? | (a): a draft in the vault, kept continuously, an open thread until saved or dropped. | peer review |
+| Q-OPEN-6 | §39 | What does a save do when the file changed meanwhile? | (a): a three-way merge that saves by itself only under diff3's safe condition, else Keep mine, Take theirs, Save mine as a copy or Resolve here. | peer review |
+| Q-OPEN-7 | §39 | Is the agent told of the person's edit? | (a): each live agent that read or wrote the file, before its next request, once, with the diff, in both modes. | peer review |
+| Q-OPEN-8 | §39 | Is "Open in your editor" kept in ur's editor? | (a): no. | peer review |
+| Q-OPEN-9 | §39 | What do Share and Export do at a terminal? | (a): Export writes a copy to a path; no Share. | peer review |
+| Q-OPEN-10 | §39 | What happens to an agent's write while the person is editing the file? | (a): ur's agents are parked while the person has unsaved changes or the file open in place, at most 15 minutes; another program's write is kept and offered. | peer review |
+| Q-OPEN-11 | §39 | Where does the editor's temporary copy live? | (a): a 0700 folder of ur's in the person's temporary area, the file 0600, deleted after its write-back. | peer review |
 
 ## Appendix C. Glossary
 
@@ -13394,6 +15779,25 @@ Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design
 | Open thread | one open question or one piece of unmerged work, record kind 61, kept until the person finishes or drops it, or evidence shows it done (§36.5) |
 | Scanner | the daemon's read-only reader of git in attached sessions' folders and the folders the person adds, outside the Harness, starting no process (§36.8) |
 | Waiting on others | the threads that wait on a reviewer, CI or upstream: counted and listed, never amber (§36.11) |
+| Caveat (a redaction's) | where a redacted text already went in the clear, a model neither local nor in a TEE above all, named on the redaction with "Rotate it." for a token (§37.10) |
+| Fills (a run's) | the values a run's markers stand for, kept in its sealed memory until it ends, put back only into ur's own call to the value's own service (§37.8) |
+| Human-only dialog | ur's own prompt, on the device the person is at, where they type the value a stand-in asks for; no model, agent or harness reads it (§37.15) |
+| Redact | the person's act that removes a value from all their history and the screens, leaving its marker; `redact` takes any string (§37.9, §37.12) |
+| Redaction key | K_r, the person's key for the list's hashes and the markers' 8 hex, in an owner-bound `secret` repo (§37.6) |
+| Redaction list | record kind 62: each value the redactor met or the person named, by its whole keyed hash, with its decision, asked, redact or kept by you (§37.6) |
+| Saved secret | a human-only value the person saved, in its own owner-bound `secret` repo, filling `⟦secret:<name>⟧` after one confirmation a run (§37.18) |
+| Stand-in | `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧` in a field a tool declares, which ur fills with a value the person typed (§37.14) |
+| Checklist (`ur install`'s, `ur uninstall`'s) | the harnesses found, or the installs the seals hold, offered on /dev/tty for the person to pick, then one preview and one approval (§38.7, §38.13) |
+| Config only | a harness found by its configuration alone, listed unchecked, since its program may be gone (§38.6) |
+| `ur doctor` | checks the computer's install of `ur` and each instance's setup, and fixes what it can after one preview and one approval, never data (§38.16) |
+| `ur setup` | `ur login`, then `ur install` with no name, and nothing else (§38.12) |
+| Uninstall script | `uninstall.sh` and `uninstall.ps1`, which take `ur` off a computer, keeping its data unless the person says otherwise (§38.14, §38.15) |
+| Card (a file's) | what `open` shows of a file in a run: its name, path, where it lives, size, when it changed and by whom, and its first lines (§39.14) |
+| Draft (the editor's) | changes the person left unsaved in ur's editor, sealed in their vault, an open thread until saved or dropped (§39.16) |
+| File id | what follows a file across a move: 16 random bytes that EVS's rename cite or a detected rename carries, or on disk the file system's own id (§39.5) |
+| File link | a record that a span of session text, or a tool call, names a file: its id, its version then, the link's kind and who (§39.8) |
+| Names index | every path sidecar touches, with its file id: a names partition beside each EVS ref's index, and the daemon's own for workspaces and folders (§39.5) |
+| Turn document | one turn's words in the vault's index, the person's and the agents' visible words and its calls' paths and commands, with its linked files (§39.10) |
 
 ## Appendix D. Amendments to DESIGN.md
 
@@ -13489,6 +15893,8 @@ For a design-records track to fold, each with the section of this document that 
 | §16.8 and RECORD.md section 12 | evidence 4 reserved | evidence 4 for a verified TEE platform; `ModelCallBody` fields 11-14; enclave entries | §6.8, §11.12 |
 | §16.7 capture limits and ingest | 1 MiB a hook payload or tool body; files over 8 MiB by hash and size; transcripts kept as the harness wrote them | for Harness and gateway runs, every item a model read or wrote, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour; the gateway's session entries beside hooks, telemetry and transcripts; web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts | §24.5, §24.8, §24.9 |
 | §16.7 Redact before seal, `record.redact.pii` ([owner decision 452](DESIGN.md#od-452)) | under `hash`, the default, email addresses and phone numbers hashed in every entry before seal | not in kinds 54 and 55, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write; disclosure packets carry them as sealed, their confirmations counting them (Q-CTXH-15) | §24.9 |
+| §16.7 Redact before seal, the secret rules | every match becomes a marker at seal, with no ask; shared writes refuse on a match | URnetwork's formats and PEM private keys always, with no ask; any other match once the member chooses to redact it, a new one sealed as written and asked about once, the decision kept by its keyed hash; a value redacted later rewritten everywhere; the marker's HMAC under the member's redaction key; shared writes refuse a match the member hasn't kept; a tagged sidecar, which holds no key, redacts every match; certificates and public keys no candidates (CO-74, CO-75) | §37.5 to §37.9 |
+| RECORD.md section 5's file hashes | `before_sha256`, `after_sha256` and `BlobBody.sha256` of the bytes as captured, before redaction, kept in the team record | of the bytes as sealed, after redaction, so no reader can test a guess at a redacted value against them; taken again by a redaction; the restore point keeps the bytes' own (CO-74) | §37.6, §37.9 |
 | §16.8 and RECORD.md sections 5.6, 6.3, 6.4, 8 | raw kinds 48-53; retention classes 1-7; Coverage's sources and gaps | kinds 54 `session_entry` (source observed, hook for items the gateway records from a harness's request) and 55 `session_blob`, in V only, raw and never indexed, their bodies returned by `record_query` only when named, a node a tagged sidecar other than the member's own enclave wrote as an untrusted stub; `ModelCallBody` field 15, `CallContext`, its `request_sha256` covering parts by hash; class 8 `bulk` (`session_blob`), a reader raising no removed-early alarm for an unknown kind whose erasure gives reason 2; sources `harness` and `gateway`, gap `context_partial`; `ur record erase --run <id> [--context \| --blobs-only]`, every entry of the run unless narrowed | §24.5, §24.10 |
 | RECORD.md's kinds; `approval_decision`'s writer and source | kinds 1-55; kind 20 written by the approver's device, the daemon for channel harness, source approver or hook | kind 56 `auto_verdict`, class action, V and routed as `approval_decision`, one per verdict in auto mode, holding hashes and scores, never text, each input by its session entry, part, size and the form the record holds it in, so a decision stands as a recorded verdict whatever later becomes of an input; kind 20 for channel `auto` written by the classifying daemon or sdk, source observed, never approver | §27.9 |
 | RECORD.md's kinds (support) | kinds 1-56 | kind 30 `support_message`, in section 6.1's actions block, class action, V and T, T's projection holding no text: one entry per message the member's devices or a tagged sender sent, or event they received, in the support conversation; source approver for the person's own and observed otherwise; readers showing one per entry and seq | §28.12 |
@@ -13526,8 +15932,15 @@ For a design-records track to fold, each with the section of this document that 
 | §20.7 counters | `tls_endpoints` counts active publish grants | the program share host counts as none | §29.11 |
 | §16.7's record kinds (RECORD.md section 6.3) | 57 `enclave` the last | also 58 `program`, 59 `program_schedule` and 60 `program_share` | §29.13 |
 | §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | also 61 `thread`: an open thread, each change a version naming the one before, written only by the daemon or the sdk, never by `record_append` | §36.5 |
+| §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 |
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
 | §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
+| §16.7 `ur install` with no name | — | finds the harnesses the computer has, running none, and offers them as a checklist; one preview and one approval for all those picked, each sealed on its own; `--all`, `--yes` and `--dry-run`, `--yes` refused to a caller with a harness process among its ancestors; `ur setup`, `ur login` then this (CO-77, CO-79) | §38.6 to §38.12 |
+| §16.7 `ur install grok` | the `~/.cursor` files, which it says the `grok` CLI reads too | also the TUI's own `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, behind its conformance switch: the TUI reads `~/.grok/` (a fix) | §38.6 |
+| §16.7 Uninstall | `ur uninstall <binary> [--project]` removes exactly what `ur install` wrote, naming skill files changed since | also with no name, a checklist of the installs the seals hold, other projects' installs listed and untouched, one preview and one approval; entries found by the seal's own inputs; a changed skill kept and named; `--default`'s values restored (CO-77) | §38.13 |
+| §4.10 CLI distribution | install.sh, and nothing that removes `ur` | `uninstall.sh` and `uninstall.ps1` beside it, in each release's signed sums, linked from the docs' install guide; install.sh's next step, `ur setup`, and its check of the `ur` the shell finds first (CO-77, CO-79, CO-81) | §38.14, §38.17, §38.18 |
+| §5.8 Units, `uninstall-daemon --purge` | revokes the client and `sidecar_id` and deletes the state | also deletes the OS key store's item that wraps U; run by the uninstall scripts for each instance; a unit written again or restarted by `ur doctor` (CO-79, CO-81) | §38.15, §38.16 |
+| §16.16 Provides | `ur install`, `ur uninstall` | also `ur setup` and `ur doctor` (CO-79, CO-81) | §38.12, §38.16 |
 | §16.5 MCP catalog (attached harnesses) | — | `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
 | §16.6 vault writes refused from MCP and the Harness | the vault's `harness/` path | also `offers/`, a device's attached sessions' offers, and `hosts/`, a host's latest resources (§35.14), each written only by its daemon | §7.12, §35.14 |
 | RECORD.md section 6.4 `ContextBody` | fields 1 to 17 | also, for a run another of the member's devices sent into an attached session, in a stage-2 entry and in V alone: 18 `run_thread`, the §20.7 thread's id; 19 `asked_sidecar_id`, the asking device's; 20 `asked_agent_label`, empty when the person asked; 21 `asked_tainted`, the asking run's taint bit | §7.12 |
@@ -13538,10 +15951,17 @@ For a design-records track to fold, each with the section of this document that 
 | §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 |
 | §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser | §30.17 |
 | §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 |
-| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-73 entered as numbered owner decisions | front matter |
+| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-81 entered as numbered owner decisions | front matter |
 | §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 |
 | §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 |
 | §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) |
+| §11.14 the encrypted search index | text files' paths as words of their documents; binaries absent; a rename a removal and a creation | also a names partition beside each ref's index: a name document per path, binaries and folders included, with its file id, kept whole on every device up to its cap (CO-78) | §39.5 to §39.7 |
+| §16.5 catalog | the evs tools | also `evs_find`, R: files by name and by the person's history, untrusted writers' files and tainted runs' turns withheld unless included | §15.2, §39.12 |
+| §16.6 vault writes refused from MCP and the Harness | `harness/`, `offers/` and `hosts/` | also `drafts/`, the editor's drafts, written only by the daemon or the sdk of the person's own devices | §39.16 |
+| §16.7 ingest and attribution | tool calls' paths; a change's attribution, edit, shell or foreign | also file links made at ingest, and attribution 4, `person`, for a save through `open` (CO-78, CO-80) | §39.8, §39.17 |
+| §16.10 documents and doc tables | a vault's run cards and personal entries | also one turn document per turn, and the names partition's rows | §39.5, §39.10 |
+| §18.5 `SidecarSearchQuery` | no kind filter | `Kinds`, `turn` among them, for T9's search of what sessions said | §39.10 |
+| RECORD.md section 6.4 | `ToolCallBody` and `TranscriptBody` with no links; `DisclosureBody`'s acts 1 to 3; `ChangedPath`'s attributions 1 to 3 | `FileLink`s in both; act 4, `file`, a file the person shared or exported, with its destination's kind; attribution 4, `person` (CO-78, CO-80) | §39.8, §39.17, §39.19 |
 
 **Amended by the owner 2026-11-24 (QD-1254, the plan's reading).** Which modules may the compute tasks add that DESIGN-COMPUTE.md does not name: a BLS12-381 verifier, an XML-signature verifier, go-tpm, gorilla/websocket and x/image? *Answer:* All five, added at M11 in one change, CARCH-M11-02, each with its dependencies.yml row and its license read from its own files, so go.mod is edited once and the M15 tasks only import: github.com/cloudflare/circl for drand's BLS12-381 beacon signatures (§5.6; BSD-3, maintained, used by drand's own clients); github.com/russellhaering/goxmldsig for NVIDIA's XML-signed RIMs (§5.3; Apache-2.0); github.com/google/go-tpm for SVSM's vTPM quote check and credential activation (§11.7; Apache-2.0); gorilla/websocket, today an indirect requirement of sidecar, as a direct one for the evidence tunnel (§5.7); and golang.org/x/image, which server and sdk already require, for the gateway's WebP re-encoding (§8.5); the last two at the versions the other modules already select. Why: writing the BLS12-381 and XML-signature checks in-tree would mean owning a pairing implementation and an XML canonicalizer, large and subtle code; adding the M15 verifiers at M15 would edit go.mod again later. QD-1454 (§8.5) raises x/image past GO-2026-6222 in every repository at once, v0.44.0 allocating without bound as it decodes VP8L.
 
@@ -13594,6 +16014,12 @@ For a design-records track to fold, each with the section of this document that 
 **Keeping agent harnesses on time (2026-12-06).** For §35. Report: [design/reports/Keeping agent harnesses on time.md](design/reports/Keeping%20agent%20harnesses%20on%20time.md) ([Rpt:ot]). Notes: `research_notes/Keeping agent harnesses on time/` (delivery_practice.md, harness_practices.md, resource_scheduling.md, time_aware_agents_research.md, user_feedback.md). Papers: those §35.4 names, each with a notes file in factury's research/papers.
 
 **No work left behind (2026-12-07).** For §36. Notes: `research_notes/No work left behind/` (papers.md, practice.md). Papers: those §36.4 names, each with a notes file in factury's research/papers.
+
+**Redaction and human-only input (2026-12-07).** For §37. Notes: `research_notes/Redaction and human-only input/findings.md`. Papers: those §37.4 names, each with a notes file in factury's research/papers.
+
+**Getting started (2026-12-07).** For §38. Notes: `research_notes/Getting started with ur install/findings.md`: where each harness is installed and configured on each system, how other tools take themselves off a computer, and what other tools' `doctor` commands check and fix.
+
+**Finding and opening files (2026-12-07).** For §39. Notes: `research_notes/Finding and opening files/findings.md`, with its four evidence files. Papers: those §39.4 names, each with a notes file in factury's research/papers. Also git-var(1), git 2.56.1, for how git picks an editor and runs it (§39.3).
 
 ## Appendix F. Use-case coverage
 
@@ -13679,10 +16105,18 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-71 | the owner's answers to CO-69's and CO-70's questions; e.g. a run with no deadline of its own gets the one its agent proposes, twice its corrected estimate, shown before it writes; its first pass notifies "First pass ready"; and a build still runs only in the person's enclaves, never as a process on their laptop | as CO-69 and CO-70; the proposal and deadlines removed only on purpose (§35.5), the notice (§35.7), Overdue's grace (§35.9), the cuts (§35.11), the person's device (§35.19), CO-6 kept (§35.1, §35.16) | supported |
 | CO-72 | nothing a run or session leaves is dropped unseen: its open questions and unmerged work stay in view until the person finishes or drops each; e.g. a Claude Code session ends with a branch not merged and a question in its last message, the console's indicator reads "1 question · 1 unmerged", and the review answers the question and finishes the branch, merged by the repository's practice and pushed after one approval | the session's end hook and the scanner (§36.8) → the threads filed in the person's vault (§36.5, §36.10) → the indicator on every surface and the review (§36.11) → Finish, through a run in the session (§36.12), or Drop, archived first (§36.13) → closed on evidence (§36.9); INTEGRATION.md's THR-1 to THR-17; the second pass (§36.23) | supported |
 | CO-73 | the owner's answers to CO-72's questions; e.g. a folder holding all the person's repositories is tracked, never the whole disk; Finish all asks once, after its preview; Drop archives for 30 days first; Needs you stays as it was beside the indicator; nothing notifies by default; and no thread is snoozed or kept from turning amber | as CO-72; whose work (§36.8), Finish all (§36.12), Drop (§36.13), the indicator (§36.11), reminders (§36.15) | supported |
+| CO-74 | a token that appears in a run is asked about once, and once redacted is gone from all the person's history and screens, with the person told where it already went; e.g. a GitHub token a test prints is kept until the person taps Redact on the card, then rewritten in every run on every device, the result saying "Sent to SayGM (no TEE) on Dec 5: redaction can't remove it from that provider's logs. Rotate it." | the redactor at ingest and before each call (§37.5, §37.8) → the list and the ask, an open question (§37.6, §37.7) → Redact's rewrite on every holder (§37.9) → the caveat (§37.10) → the screens (§37.11); `redact` (§37.12); INTEGRATION.md's SCRUB-1 to SCRUB-18; the second pass (§37.28) | supported |
+| CO-75 | the owner's answers to CO-74's and CO-76's questions; e.g. a new token is kept as written until the person answers, and one they keep is kept everywhere, models included; models read only markers, the value put back into a tool locally; ur's own keys are redacted always; a harness's own files are offered each time; a password is typed into ur's own dialog where the person is, for one call unless they keep it | as CO-74 and CO-76; the ask (§37.7), what the model sees (§37.8), ur's formats (§37.5), harness files (§37.13), the dialog (§37.15), reuse (§37.18) | supported |
+| CO-76 | a person gives a tool a secret no model, log or screen ever sees; e.g. an agent runs `ur bash 'docker login -u dana --password-stdin <<< ⟦ask:password:Docker Hub⟧'`, the phone shows ur's own dialog naming the enclave, and the login runs there with the value on its stdin while the record keeps the stand-in | the stand-in (§37.14) → the dialog (§37.15) → the value sealed to the enclave and filled outside argv (§37.16) → the logs keep the stand-in (§37.17); INTEGRATION.md's HUMAN-1 to HUMAN-10; the second pass (§37.28) | supported |
+| CO-77 | a person starts with two commands and takes ur out with one script; e.g. on a new laptop dana runs install.sh, then `ur setup`, which signs in, finds Claude Code and Codex, shows one preview for both and at her yes sets both up; later `curl -fsSL https://ur.io/app/uninstall.sh \| sh` takes ur out of both, removes the binary and keeps her data | install.sh → `ur setup`: `ur login`, then detection (§38.6) → the checklist (§38.7) → one preview and one approval (§38.8) → each harness sealed on its own (§38.11); `ur uninstall`'s checklist (§38.13); the scripts (§38.14, §38.15); INTEGRATION.md's INST tests; the second pass (§38.25) | supported |
+| CO-79 | the owner's answers to CO-77's questions; e.g. three harnesses picked are shown in one preview and written at one yes; `ur setup` is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, and `--purge` signs the device out first | as CO-77; the preview (§38.8), `ur setup` (§38.12), data (§38.15) | supported |
+| CO-81 | a person whose setup has gone wrong runs one command that finds it and fixes it; e.g. after `ur` moved, Codex's hooks name the old path and the daemon runs an older version: `ur doctor` shows both in one preview and at the person's yes writes Codex's entries again and restarts the unit, naming a path that waits for repair as data it leaves to `ur evs repair` | the checks (§38.16) → one preview and one approval → `ur install`'s template and `install-daemon`'s plan (§38.16); named by `ur status`, `ur install`, `ur setup` and install.sh (§38.17); INTEGRATION.md's INST tests; the second pass (§38.25) | supported |
+| CO-78 | a file is found by its name or by how a session described it, and `open notes/123.md` shows its card and edits it; e.g. "open my Q3 budget notes" finds finance/2026-q3.md, which build-helper wrote on Dec 3 when dana asked for "the Q3 budget notes", saying so, and `/open notes/123.md` opens the note to edit and save | the names index and its freshness (§39.5, §39.6) → links from the session's text and tool calls (§39.8, §39.9) → the turn index (§39.10) → finding with why (§39.11, §39.12) → the card and the editor (§39.13 to §39.16) → the record and the agents told (§39.17); INTEGRATION.md's FILE-1 to FILE-11 and OPEN-1 to OPEN-11; the second pass (§39.27) | supported |
+| CO-80 | the owner's answers to CO-78's questions; e.g. the names index covers the person's repos, every session's workspace and the folders they add, never the whole home folder; `ur open` at a terminal opens vim where `$EDITOR` names it, and ur's own editor where nothing is set; the app always opens ur's, whose Share sends the note to Mail under "Exported files are no longer protected by sidecar." | as CO-78; the reach (§39.5), the editor (§39.15), Share and Export (§39.19) | supported |
 
 ## Appendix G. The owner's open decisions, by what they block
 
-Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
+Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 106 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79 and CO-80 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2, Q-INST-1, Q-INST-2, Q-INST-3, Q-FILE-1, Q-OPEN-1). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
 
 By CO-44 the owner let the recommended answers of the questions in G.2 stand, each to be changed only where the owner flags it; G.1's were all answered one by one (CO-42): each as recommended, but Q-CPHASE-4 (none of §19.7's deferrals taken) and Q-CONN-5 with Q-MAILCAL-9 (connections and mail shared with enclaves), which CO-43 then widened to an enclave's full access as its sponsor's device. §28's were answered one by one (CO-46): each as recommended, but Q-SUP-3 (the support conversation fully read by the platform, nothing in it sealed) and Q-SUP-10 (a hosted triage model, its provider named as a subprocessor). CO-47's were answered one by one (CO-48): Q-INFER-9 and Q-INFER-10 as recommended, but Q-INFER-13 (the browser's own local models, and the member's own devices remote harnesses that every app lists through the sdk) and Q-HARN-12 (ur.io fully like the apps, its page Worker a full member device and its chats in EVS); and CO-49 decided Q-INFER-11 (model files from the api, in chunks checked one by one). Then each question G.2 listed was answered in the question ledger as recommended, under the owner's standing acceptance of recommended options (QD-1258 to QD-1365, 2026-11-24; DESIGN-COMPUTE-AMENDMENTS.md kept them until the fold of 2026-12-15, QD-1834), and each is marked confirmed where it is asked: all but Q-BAL-16, which the owner decided otherwise (QD-1678, 2026-12-02; CO-103 in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16), and Q-LSTN-12, which §26 added later.
 
@@ -13691,7 +16125,7 @@ By CO-44 the owner let the recommended answers of the questions in G.2 stand, ea
 | Decision | Blocks | Options | Recommended | What it costs or binds | Questions |
 |---|---|---|---|---|---|
 | What is built before a provider commits | M12b's and M14's provider work | adapters built against features not yet committed; only what no outside party holds, and no adapter before a written commitment | the second (§19.3) | an adapter for a provider that declines strands 1 to 3 engineer-months; the second adds about 2 to 3 months after a provider commits | Q-CPHASE-1, Q-CPHASE-2, Q-CPHASE-3 |
-| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72); fewer engineers move every date | Q-CPHASE-5 |
+| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76), 154.5 to 221.25 with getting started and `ur doctor` (CO-77, CO-81), 163 to 235.25 with files (CO-78); fewer engineers move every date | Q-CPHASE-5 |
 | What is deferred | M11's entry | §19.7's deferrals; none | decided (CO-42): none; each item of §19.7 is built in the milestone it names | about 3 to 4.5 engineer-months, counted in §19.4's 74 to 100 | Q-CPHASE-4 |
 | Who signs the compute policy, and who holds what it releases | M11's entry | the offline release key, or a compute-policy key it certifies; tickets signed far ahead or near, on serving hosts or off them | as the questions answer | every device pins the key; hard to change once devices ship | Q-ATTEST-4, Q-ATTEST-5 |
 | Who may use compute | M11's entry | personal and Team networks, or Team only; every tier, or Pro and Team | both, and every tier, each paying from its own balance | commercial: who can buy | Q-CCTX-1, Q-CCTX-2 |
@@ -13846,6 +16280,19 @@ The design accepts the residuals below. Each is stated where it arises; approvin
 | A thread filed that wasn't open, or one missed | no one by intent; the prose check, a stale remote or a squash resolved by hand | nothing | a thread the person drops in one step, or work unseen until a later scan or their own look | §36.6, §36.7, §36.9 | the design (Q-THR-9) |
 | A previewed push in an attached session runs the repository's own git hooks | whoever can write that repository's hooks, as for any push the person makes | nothing past the push the person approved | what the hooks do, as with the person's own push | §36.12 | the owner (Q-THR-3; CO-73) |
 | Dropped work kept 30 days, then gone | no one by intent | the person's storage for 30 days | work restorable until then; ignored files never kept, but listed first | §36.13 | the owner (Q-THR-4; CO-73) |
+| A new token kept until the person answers reaches a model without a TEE | the model's provider, as its terms allow | nothing | the token in that provider's logs, which the redaction's caveat names, with "Rotate it." | §37.7, §37.10 | the owner (Q-SCRUB-1; CO-75) |
+| A value sent before it was redacted stays where it went: a provider's logs, a push, a message to support, an export | whoever holds that copy | nothing more | the value, which the redaction names where the record shows it | §37.10, §37.12 | the owner's words (CO-74) |
+| A command in an enclave stores a login's token, which the enclave's agents can then use and read | the enclave's agents, a planted instruction among them | nothing | the token, as any file in the container; the redactor redacts it in every result | §37.16 | the design (Q-HUMAN-3) |
+| A hijacked shell reads and sends a token no model ever read | a planted instruction in a run that may run commands | a command | the token, past the redactor; the outward rules, approvals and the enclave's egress bound it | §37.8 | the design (37.4) |
+| A stolen redaction key, with a copy of the list, tests guesses at a short redacted value | whoever holds both | HMAC's speed, which for a short value is little | the value, for a short one; never a vendor token, and never a human-only value, which leaves no hash after its run | §37.6 | the design (37.4) |
+| An AP enclave's platform reads a human-only value | the enclave provider's platform | nothing | the value, as its label says, named in the dialog | §37.16, §37.23 | the owner (Q-PROV-2; CO-35) |
+| A harness's model behind the gateway reads a value the person redacted, from its own context | that harness's provider | nothing | the value, as before redaction; the caveat names it | §37.13 | the design (37.24) |
+| A same-user process takes ur out of a harness by editing its files, without `ur uninstall` | any program the person runs | nothing | that harness's sessions go unrecorded; while the seal stands the config check taints its runs, and `ur doctor` names the change | §38.9, §38.16 | the design (DESIGN §16.7: a same-uid edit taints but can't be prevented) |
+| ur.io serves a harmful uninstall script | whoever controls what ur.io serves | serving another file | the person's rights, and `sudo` for the script's steps, as install.sh's exposure | §38.14 | the design (DESIGN §2.8's EX7) |
+| A harness installed where the release's table doesn't look is found by its configuration alone, or not at all | nobody: it is the person's own install | nothing | a harness the checklist misses until the person names it to `ur install` | §38.6 | the design (Q-INST-4, Q-INST-5) |
+| A shared or exported copy of a file | whoever receives it, the app it went to among them | nothing | the file's text, outside sidecar's encryption, which the screen says and the record names | §39.19 | the owner (CO-80) |
+| The temporary copy the person's own editor works on | a process of the person's own account on the device | reading a 0600 file in a 0700 folder | the file's text while the editor has it, as any file on that disk | §39.15 | the design (Q-OPEN-11) |
+| An attached harness's write to a file the person's editor has open in place, which can't be held | that harness's tools | nothing | its version, replaced on disk by the person's save, which the daemon keeps and offers when the editor closes | §39.15 | the design (Q-OPEN-10) |
 
 *Answers folded elsewhere that also amend this section:* QD-1411 (§6.5), QD-1412 (Appendix D).
 
@@ -13881,9 +16328,9 @@ FEEDBACK-SYSTEM.md (FB) designs the support and feedback system, and DESIGN.md l
 
 ## Appendix K. The waits register
 
-Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §36 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
+Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §39 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
 
-- **Change** marks a row that §34, §35 or §36 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
+- **Change** marks a row that §34 to §39 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
 - **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn, its request canceled.
 - **The run's other work** is the agent's other calls, jobs and turns, and the run's other agents.
 - **None: …** says why a wait has no deadline (R-PAR-6).
@@ -13941,7 +16388,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-48 | The cloud wizard's sign-in, and a cloud VM's enrollment within its invite | §11.3, §11.7 | the person's request | — | the invite's life, minutes | another invite, which the VM reads at its next boot | person | — |
 | K-49 | A `root` login | §12.8, §16.5 | the session | — | none: the person's confirmation on /dev/tty or a presence key | refused until then | person | — |
 | K-50 | Another member's login, or a login under a rule with `check` | §12.5 | the session | — | none: the sponsor's grant, or an approval-capable device or presence key; the check period, 12 hours by default, bounds a decision's reuse | refused until then | approval | — |
-| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur install`'s asks and the rest §15.1 names | §15.1 and the sections it names | the person's command | — | none: the person at the terminal or the screen | — | person | — |
+| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur install`'s and `ur uninstall`'s checklists and approvals, `ur setup`'s steps, `ur doctor`'s approval, the uninstall scripts' questions, and the rest §15.1 names | §15.1, §38 and the sections they name | the person's command | — | none: the person at the terminal or the screen; without a terminal none of §38's commands waits, changing nothing unless `--yes` says so | — | person | changed: D-INST-5 |
 | K-52 | The first act that needs an authorization feature the network hasn't turned on | §16.6 | the person's request | the prompt names who can turn it on | none: an Owner or Admin | — | person | — |
 | K-53 | A release that lacks a feature a base turns on: `upgrade_required` | §16.6 | the device: it applies, approves and publishes nothing past the base | what it holds stays readable | none: its update | it resumes at the base | device | — |
 | K-54 | An enclave create or start (kind 19), egress `direct` (kind 20) or delete (kind 22), after its provider's disclosure | §11.7, §11.8, §11.11, §16.3 | the call, parked, or the person's request | the run's other work | its request's not_after | expires unrun, as a message | approval | changed: D-PAR-2 |
@@ -13990,3 +16437,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-97 | Work that doesn't fit a host: a job, a child, a test shard or a build past the host's CPU target, memory headroom or storage, or held by its memory-pressure brake | §35.15, §35.19 | the job or child, queued, never blocking those behind it | the run's other work, on hosts with room | room on the host, or another host taking it; at the latest the run's deadline, or for first-pass work the grace's end | it starts where it fits, first-pass work first; at the run's deadline later work is withdrawn and listed as left | host | new: D-DUE-16 |
 | K-98 | Work held for the host that holds its data, while that host is full | §35.16 | the job or child | the run's other work | 5 s | it goes to the next host by the cost of moving its data | host | new: D-DUE-17 |
 | K-99 | A Drop the person made from one device for work in a folder on another that is offline | §36.13 | the person's request | the thread stays listed, "Drop waits for dana-laptop"; the person's other work | none: the device's return, when its daemon archives and then removes | — | device | new: D-THR-9 |
+| K-100 | A stand-in's human-only prompt, or a saved secret's confirmation for the run | §37.15, §37.18 | the call, parked | the run's other work | its request's not_after, as an approval's | the call fails `declined`, as a message; nothing is filled | person | new: D-HUMAN-2 |
+| K-101 | A redaction waiting for a device or store that holds a copy and is away | §37.9 | the person's request: the redaction's "done" | the places already rewritten read redacted; "Redacting: waits for dana-laptop"; the person's other work | none: the device's return, or its removal from the person's devices, which counts as done | — | device | new: D-SCRUB-6 |
+| K-102 | An agent's write to a file the person is editing: unsaved changes in ur's editor, or the file open in place in their own | §39.15 | the call, parked | the run's other work; ur's editor shows "build-helper wants to change this file" with Save now | the person's save or leaving the file, at most 15 minutes | the call fails `in_use`, "the person is editing <path>", as a message, and the agent may try again | person | new: D-OPEN-3 |
+| K-103 | A save, or a draft's Finish, waiting for the file's store or host: offline, the store's holder away, or a remote host off | §39.16, §39.18 | the person's save | the draft kept, sealed, an open thread, "Waits for build1"; the person's other work | none: the store's or the host's return | the save is tried, with its conflict check | store | new: D-OPEN-5 |

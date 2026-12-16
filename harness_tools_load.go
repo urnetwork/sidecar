@@ -38,8 +38,10 @@ type harnessToolLoadProjection struct {
 	input, system             Id
 	chain                     [sha256.Size]byte
 	saltLine, instructions    string
-	budget                    Id
-	maxOutput                 int
+	// The person's standing instructions the run started with (§33.7), empty for none.
+	personInstructions string
+	budget             Id
+	maxOutput          int
 }
 
 // Read one inline, same-writer path from a verified SessionReader view. Require both
@@ -221,6 +223,9 @@ func (self *harnessToolLoadProjection) matchesSections(items []*SessionRenderNod
 			return false
 		}
 		remaining[skill.Name] = skill.Text
+	}
+	if self.personInstructions != "" {
+		remaining[harnessPersonInstructionsSection] = self.personInstructions
 	}
 	if self.instructions != "" {
 		remaining[sessionHarnessSectionLast] = self.instructions

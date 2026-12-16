@@ -185,6 +185,8 @@ type EvsClient struct {
 	epochs    *evsClientEpochs
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
+	// One private installer, including its last admitted call during retirement.
+	receiptOwner *evsReceiptOwner
 	// RefHeads' rotation (evs_witness.go)
 	witnessCursors evsWitnessCursors
 	// the local tier's mount registry, an *EvsMounts on desktop legs (evs_local_mount.go), nil in head mode

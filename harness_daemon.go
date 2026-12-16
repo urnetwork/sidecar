@@ -25,7 +25,7 @@
 //	                    alone; a disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
 //	harness.respond_question {agent, run, response}: the person's answer to the waiting question in that run
 //	harness.close       {agent}: ends the agent's run for good, its card staying (§20.7), the person's alone. The
-//	                    reply names the closed work run and can carry its final plan if the view missed its events
+//	                    reply names the closed work run and can carry its final plan or clear if the view missed its events
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -72,6 +72,8 @@ var (
 	ErrHarnessPersonOnly = errors.New("this is the person's own act, from a terminal or the app with no harness process among its ancestors")
 	// No model was named, and the catalog recommends none for this device.
 	ErrHarnessModelUnnamed = errors.New("name a model: this device's catalog recommends none (ur models lists them)")
+	// A run budget that is not a positive amount of whole cents, or one an open agent does not have.
+	ErrHarnessRunBudgetInvalid = errors.New("a run budget is a positive amount of USD in whole cents, and an open agent keeps its own")
 )
 
 // harness.agent's params.
@@ -84,6 +86,10 @@ type HarnessAgentParams struct {
 	Model string `json:"model,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
+	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
+	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
+	// another is refused, its budget raised only by kind 21.
+	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
 }
 
 // harness.agent's reply.
@@ -94,6 +100,8 @@ type HarnessAgentReply struct {
 	Model   string `json:"model"`
 	Created bool   `json:"created"`
 	Running bool   `json:"running"`
+	// The agent's budget for its run, in nano-USD; 0 for none.
+	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
 }
 
 // harness.prompt's params.
@@ -136,7 +144,8 @@ type HarnessEventsReply struct {
 	Questions []*HarnessQuestionRequest `json:"questions,omitempty"`
 	// The current private work state for a person's view opening or recovering the log.
 	Work *HarnessWorkUpdate `json:"work,omitempty"`
-	// Measured activity for a person's view of a run with a current plan or question.
+	// Measured activity for the person's view after the run reports work, including after a clear, or while a question
+	// waits for the person.
 	Activity *AgentWorkActivity `json:"activity,omitempty"`
 	// A paced time-only refresh for the person's caught-up view.
 	WorkEstimate *HarnessWorkEstimateSample `json:"work_estimate,omitempty"`
@@ -180,7 +189,7 @@ type HarnessCloseParams struct {
 	Agent   string `json:"agent"`
 }
 
-// A planned close leaves a terminal work view to drain for this exact run.
+// A reported run leaves a terminal work view to drain for this exact run.
 type HarnessCloseReply struct {
 	WorkRunId Id                 `json:"work_run"`
 	Work      *HarnessWorkUpdate `json:"work,omitempty"`
@@ -285,35 +294,54 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		model = inner.currentModel()
 	}
 	return &HarnessAgentReply{
-		Agent:   agent.Id().String(),
-		Name:    agent.Name(),
-		Run:     agent.Run().Id().String(),
-		Model:   model,
-		Created: created,
-		Running: agent.Running(),
+		Agent:            agent.Id().String(),
+		Name:             agent.Name(),
+		Run:              agent.Run().Id().String(),
+		Model:            model,
+		Created:          created,
+		Running:          agent.Running(),
+		RunBudgetNanoUsd: harnessAgentRunBudget(agent),
 	}
 }
 
-// Whether the run still has a current reported plan.
-func harnessDaemonHasWorkPlan(run *HarnessRun) bool {
-	run.work.stateLock.Lock()
-	defer run.work.stateLock.Unlock()
-	return run.work.current != nil
+// A new agent's budget for its run from harness.agent's run_budget_usd: nil for none, else a budget of its own id
+// capping only the run.
+func harnessDaemonRunBudget(usd string) (*HarnessBudget, error) {
+	if usd == "" {
+		return nil, nil
+	}
+	nanoUsd, ok := computeUsdNanoUsd(json.Number(usd))
+	if !ok {
+		return nil, ErrHarnessRunBudgetInvalid
+	}
+	return &HarnessBudget{Id: NewId(), RunNanoUsd: uint64(nanoUsd)}, nil
 }
 
-// Questions contribute attention even when the run has no Work plan.
-func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) *AgentWorkActivity {
+// The agent's budget for its run in nano-USD, 0 for none.
+func harnessAgentRunBudget(agent HarnessAgent) uint64 {
+	inner, ok := agent.(*harnessAgent)
+	if !ok || inner.spec == nil || inner.spec.Budget == nil {
+		return 0
+	}
+	return inner.spec.Budget.RunNanoUsd
+}
+
+// Measures a run that reported work, a clear included, or whose person has a question waiting (questions contribute
+// attention even when the run has no Work plan), and indicates whether it still has a plan to estimate.
+func harnessDaemonWorkActivity(harness *Harness, agent HarnessAgent) (*AgentWorkActivity, bool) {
 	run := agent.Run()
+	run.work.stateLock.Lock()
+	reported, hasPlan := run.work.revision != 0, run.work.current != nil
+	run.work.stateLock.Unlock()
 	activity, err := harness.WorkActivity(agent.Id(), run.Id())
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	if !harnessDaemonHasWorkPlan(run) &&
-		(activity.Oldest == nil || activity.Oldest.Kind != AgentWorkAttentionQuestion) &&
+	if !reported && (activity.Oldest == nil || activity.Oldest.Kind != AgentWorkAttentionQuestion) &&
 		len(harness.PendingQuestions(agent.Id(), run.Id())) == 0 {
-		return nil
+		return nil, false
 	}
-	return &activity
+	return &activity, hasPlan
 }
 
 // Samples time-left through the same projection and cursor as the work view.
@@ -333,24 +361,14 @@ func harnessDaemonWorkEstimate(harness *Harness, agent HarnessAgent) *HarnessWor
 	}
 }
 
-// Reads this agent's frozen terminal work after its close, even if it was
+// Closes this agent and returns its frozen terminal work, even if it was
 // already settled before the view began keeping events.
-func harnessDaemonClosedWork(harness *Harness, agent *harnessAgent, run *HarnessRun) *HarnessCloseReply {
-	if !harnessDaemonHasWorkPlan(run) {
+func harnessDaemonClosedWork(agent *harnessAgent) *HarnessCloseReply {
+	update, reported := agent.closeWithWorkReport()
+	if !reported {
 		return nil
 	}
-	agent.waitWorkClosed()
-	at := harness.clock.Now()
-	update := run.workUpdate(at, harness.workSettings())
-	if update == nil || update.Work == nil {
-		return nil
-	}
-	reply := &HarnessCloseReply{WorkRunId: run.Id()}
-	update.ProgressRevision = agent.projectWorkSnapshot(update.Work, at)
-	if update.Work.Progress != nil && update.Work.Progress.Ended != nil {
-		reply.Work = update
-	}
-	return reply
+	return &HarnessCloseReply{WorkRunId: agent.Run().Id(), Work: update}
 }
 
 // The methods over source.
@@ -389,7 +407,15 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
+				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
+				if err != nil {
+					return nil, err
+				}
 				if agent != nil {
+					if runBudget != nil && harnessAgentRunBudget(agent) != runBudget.RunNanoUsd {
+						// an open agent's budget changes only through kind 21
+						return nil, fmt.Errorf("%w: the open agent's run budget is another", ErrHarnessRunBudgetInvalid)
+					}
 					if params.Model != "" {
 						if !person(ctx, call) {
 							return nil, ErrHarnessPersonOnly
@@ -410,7 +436,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal})
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					Budget: runBudget})
 				if err != nil {
 					return nil, err
 				}
@@ -529,8 +556,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 							reply.Pending = harness.UiBroker().Pending(agent.Run().Id())
 							if personView {
 								reply.Questions = harness.PendingQuestions(agent.Id(), agent.Run().Id())
-								reply.Activity = harnessDaemonWorkActivity(harness, agent)
-								if reply.Activity != nil && params.After != 0 && !read.gap && !read.closed &&
+								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
+								reply.Activity = activity
+								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {
 									reply.WorkEstimate = harnessDaemonWorkEstimate(harness, agent)
@@ -657,12 +685,12 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				run := agent.Run()
-				agent.Close()
 				if native, ok := agent.(*harnessAgent); ok {
-					if reply := harnessDaemonClosedWork(harness, native, run); reply != nil {
+					if reply := harnessDaemonClosedWork(native); reply != nil {
 						return reply, nil
 					}
+				} else {
+					agent.Close()
 				}
 				return nil, nil
 			},

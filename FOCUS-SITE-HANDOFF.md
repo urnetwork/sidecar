@@ -13,7 +13,7 @@ The owner also asked for minimal messages and pages (UI-43): a headline, the few
 Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
 
 1. **The headline:** "Get more from your AI".
-2. **Seven points:**
+2. **Nine points:**
    - "10x value from API tokens by pairing smaller models with a larger mentor"
    - "5x fewer deviations: a goal-focused harness keeps models focused on delivering value"
    - "Zero lock-in: mix and match any model and coordinate across machines, including private inference in verified hardware"
@@ -21,6 +21,8 @@ Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` 
    - "Instant results: continuously deploy and support users"
    - "Full audit trail: every action is logged in your encrypted storage for review and compliance"
    - "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44; DESIGN-COMPUTE §34's scheduler, so it goes live with the second pass)
+   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads, so it goes live with the second pass)
+   - "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47; DESIGN-COMPUTE §37's human-only input and redaction, so it goes live with the second pass)
 3. **Works with:**
    - Models: OpenAI, Grok, Claude\* and Antigravity\*, with the footnote "\* API plans only".
    - Enclaves: AWS and GCP.

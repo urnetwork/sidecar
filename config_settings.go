@@ -19,7 +19,7 @@
 // record_cost is RecordCostMode, whose zero reads as on, since a bool's zero cannot say on (SelfAdmitMode's pattern).
 // Where the head cannot be opened, each reads its closed value through ConfigTeamSettings: mail_strict off, so no mail
 // claims strict_custom_mx; record_cost off, so cost stays in the vault; record_required off, so nothing requires
-// fail-closed hooks on a head this device cannot read, and ur install-harness and ur status say it is not known.
+// fail-closed hooks on a head this device cannot read, and ur install and ur status say it is not known.
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg.
 
@@ -194,7 +194,7 @@ type ConfigTeamSettings struct {
 	// Per-run cost totals go to the team record as well as the vault (RECORD.md section 6.3's row 28): on unless the
 	// head turns it off (owner decision 302).
 	RecordCost bool
-	// Each member's ur install-harness writes fail-closed hooks, and the daemon's config check reads a fail-open install
+	// Each member's ur install writes fail-closed hooks, and the daemon's config check reads a fail-open install
 	// as changed (§16.7; owner decision 305): off unless the head sets it.
 	RecordRequired bool
 }

@@ -623,6 +623,13 @@ enum TlsChargeBindStatus {
 enum AclVisitorPays {
   ACL_VISITOR_PAYS_UNSPECIFIED = 0; ACL_VISITOR_PAYS_OFF = 1; ACL_VISITOR_PAYS_ASK = 2; ACL_VISITOR_PAYS_REQUIRED = 3;
 }
+// DESIGN-COMPUTE.md §29.12's programs.share, which the design names as words alone: the numbers
+// compute-plan-prog-team-setting gives them (QD-1521; prog-m13-14), unspecified reading as anyone, until design-records
+// writes the enum into §16.4's fence beside AclComputeRows.programs_share.
+enum ProgramsShareMode {
+  PROGRAMS_SHARE_MODE_UNSPECIFIED = 0; PROGRAMS_SHARE_MODE_ANYONE = 1; PROGRAMS_SHARE_MODE_TEAM = 2;
+  PROGRAMS_SHARE_MODE_OFF = 3;
+}
 
 // sidecar/protocol/core.proto
 // plan-CORE-core-hint-body #1's CoreHint and its kinds, PushHint.hint's body on topic core, and QD-159's agent subkey
@@ -1079,6 +1086,7 @@ message ProgramBody {
   bool trusted = 12;
   bool favorite = 13;
   bytes manifest_sha256 = 14;
+  bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
 }
 
 message ProgramAgentBody {
@@ -1204,6 +1212,10 @@ var testFenceAdditions = []struct {
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
+	// DESIGN-COMPUTE.md §29.12's programs.share, projected as the compute block's other checked fields are (PROG-M13-14)
+	{message: "AclComputeRows", field: testFenceField{name: "programs_share", number: 8, typeName: "ProgramsShareMode"}, question: "compute-plan-prog-team-setting (QD-1521)"},
+	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
+	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
 	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
 }
@@ -1267,6 +1279,7 @@ var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ProposalKind", name: "PROPOSAL_KIND_ENCLAVE", number: 5, question: "enc-m14-01-enclave-admit-cosign (QD-1533)"},
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE", number: 28, question: "DESIGN-COMPUTE §29.11"},
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE", number: 29, question: "DESIGN-COMPUTE §29.10"},
+	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE", number: 30, question: "sdk-ui-mail-unsubscribe-gate (QD-1753)"},
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 }
 
@@ -1296,6 +1309,77 @@ var testFenceRenames = []struct {
 }{
 	// a Delegation's row holds its key's hash, as every other row does (owner decision 821; D-TEAM-44)
 	{message: "DelegationRow", from: "pubkey", to: "pubkey_sha256", number: 9, question: "sig-plan-delegation-row-key (QD-1729)"},
+}
+
+// Fields a folded entry of DESIGN-SECOND-PASS.md writes into a message the design fences, ahead of the second pass's
+// implementation, each with its entry. On 2026-12-15 the owner folded every entry into the design, whose folded text
+// governs from then on, and each entry is still built in the second pass (QD-1838). Each is held to the fence as
+// written, then left out of the copy the two-way comparison reads, so the current wire is held exact to the rest; a
+// file that declares one early fails, and so does a fence that stops writing it, until its line here leaves, as
+// testOwner821Fields' do.
+var testSecondPassFields = []struct {
+	message string
+	future  testFenceField
+	entry   string
+}{
+	// entry 9, files: links from history to files (DESIGN-COMPUTE.md §39.8, §39.9; RECORD.md section 6.4), and a file
+	// the person shared or exported (§39.19); SessionEntryBody's at 15, past QD-1516's program_id and schedule_id
+	{"TranscriptBody", testFenceField{name: "links", number: 5, typeName: "FileLink", repeated: true}, "entry 9"},
+	{"ToolCallBody", testFenceField{name: "links", number: 11, typeName: "FileLink", repeated: true}, "entry 9"},
+	{"DisclosureBody", testFenceField{name: "destination", number: 12, typeName: "uint32"}, "entry 9"},
+	{"DisclosureBody", testFenceField{name: "target", number: 13, typeName: "string"}, "entry 9"},
+	{"DisclosureBody", testFenceField{name: "file", number: 14, typeName: "FileLink"}, "entry 9"},
+	{"SessionEntryBody", testFenceField{name: "links", number: 15, typeName: "FileLink", repeated: true}, "entry 9"},
+}
+
+// Messages a folded entry of DESIGN-SECOND-PASS.md writes whole ahead of the second pass's implementation, each with
+// the file its fence places it in and its entry. Each must stay undeclared until its line here leaves.
+var testSecondPassMessages = []struct {
+	name  string
+	path  string
+	entry string
+}{
+	// entry 9, files (DESIGN-COMPUTE.md §39.8; RECORD.md section 6.4)
+	{"FileLink", "protocol/record.proto", "entry 9"},
+}
+
+// Holds testSecondPassFields and testSecondPassMessages to the fences as written and returns the copy the two-way
+// comparison reads: the pending fields left out of their messages, and the pending messages marked so.
+func testSecondPassWireFences(fences *testFences) (*testFences, []string) {
+	current := *fences
+	current.messages = maps.Clone(fences.messages)
+	findings := []string{}
+	for _, gap := range testSecondPassFields {
+		message := current.messages[gap.message]
+		if message == nil {
+			findings = append(findings, fmt.Sprintf("second-pass %s: the fence for %s is missing", gap.entry, gap.message))
+			continue
+		}
+		index := slices.IndexFunc(message.fields, func(field testFenceField) bool {
+			return field.name == gap.future.name && field.number == gap.future.number &&
+				field.typeName == gap.future.typeName && field.repeated == gap.future.repeated
+		})
+		if index < 0 {
+			findings = append(findings, fmt.Sprintf("second-pass %s: %s.%s differs from the folded field at %d, or the design no longer writes it: drop or correct its line in testSecondPassFields",
+				gap.entry, gap.message, gap.future.name, gap.future.number))
+			continue
+		}
+		copy := *message
+		copy.fields = slices.Delete(slices.Clone(message.fields), index, index+1)
+		current.messages[gap.message] = &copy
+	}
+	for _, pending := range testSecondPassMessages {
+		message := current.messages[pending.name]
+		if message == nil || message.path != pending.path {
+			findings = append(findings, fmt.Sprintf("second-pass %s: no fence writes %s in %s: drop or correct its line in testSecondPassMessages",
+				pending.entry, pending.name, pending.path))
+			continue
+		}
+		copy := *message
+		copy.pendingEntry = pending.entry
+		current.messages[pending.name] = &copy
+	}
+	return &current, findings
 }
 
 // Fields owner decision 821 writes ahead of the named implementation tracks. The current name is empty for an

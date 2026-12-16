@@ -20,9 +20,273 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A path read binds main to its derived id and retains the signed mode even if the service's summary disagrees.
+func TestEvsHeldMainRefModesFromSignedReads(t *testing.T) {
+	for _, mode := range []protocol.EvsRefMode{protocol.EvsRefMode_EVS_REF_GIT, protocol.EvsRefMode_EVS_REF_FILE} {
+		world := newEvsTestWorld(t)
+		world.mode = mode
+		world.push(&evsTestChange{path: "example.txt", content: []byte("example")})
+		world.headOverride = world.headSummaryWithLock()
+		switch mode {
+		case protocol.EvsRefMode_EVS_REF_GIT:
+			world.headOverride.RefMode = protocol.EvsRefMode_EVS_REF_FILE
+		case protocol.EvsRefMode_EVS_REF_FILE:
+			world.headOverride.RefMode = protocol.EvsRefMode_EVS_REF_GIT
+		}
+		reader := world.reader(t, world.signer.sidecarId)
+		repoIds := []Id{world.repoId, evsTestId("a repo with no read")}
+		if modes := reader.client.HeldMainRefModes(repoIds); len(modes) != 0 {
+			t.Fatalf("before a read: %v", modes)
+		}
+		if _, _, err := evsTestRead(t, reader, world, "example.txt"); err != nil {
+			t.Fatal(err)
+		}
+		head, err := reader.client.Repo(world.repoId).readHeadAlone(context.Background(), world.refId, false)
+		if err != nil || len(head.Statements) != 0 {
+			t.Fatalf("same-pin refresh: %v %v", head, err)
+		}
+		reader.client.args.Gkm = newGkmRefusingClient()
+		reader.client.http.transport = &evsTestTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("a held-mode lookup tried to read from evs")
+			w.WriteHeader(http.StatusInternalServerError)
+		})}
+		if modes := reader.client.HeldMainRefModes(repoIds); len(modes) != 1 || modes[world.repoId] != mode {
+			t.Fatalf("signed main mode %v, want %s", modes, mode)
+		}
+	}
+}
+
+// A signed branch is no evidence of main. A pin loaded without the signed mode gives no mode after a restart.
+func TestEvsHeldMainRefModesNeedsTheSignedMain(t *testing.T) {
+	world := newEvsTestWorld(t)
+	branch := world.otherRef([]byte("other"))
+	branch.push(&evsTestChange{path: "example.txt", content: []byte("branch")})
+	reader := world.reader(t, world.signer.sidecarId)
+	repoIds := []Id{world.repoId}
+	assertMissing := func() {
+		t.Helper()
+		if modes := reader.client.HeldMainRefModes(repoIds); len(modes) != 0 {
+			t.Fatalf("main mode with only a branch or pin summary: %v", modes)
+		}
+	}
+	if _, err := reader.client.Repo(world.repoId).ReadHead(context.Background(), &EvsReadArgs{
+		RefName: []byte("other"), Path: "example.txt",
+	}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing()
+	world.push(&evsTestChange{path: "example.txt", content: []byte("main")})
+	if _, _, err := evsTestRead(t, reader, world, "example.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if modes := reader.client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+		t.Fatalf("main mode: %v", modes)
+	}
+	// Keep the durable pin and lose only the ref's in-memory evidence.
+	reader.client.forgetRefHead(world.repoId, world.refId, 1)
+	if _, _, err := evsTestRead(t, reader, world, "example.txt"); err != nil {
+		t.Fatal(err)
+	}
+	assertMissing()
+}
+
+// An observation can only be used while its pin, freshness and authenticated read access still stand.
+func TestEvsHeldMainRefModesChecksStateAtReply(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		fail func(*testing.T, *evsTestWorld, *EvsClient)
+	}{
+		{name: "newer hint", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			hint, err := proto.Marshal(&protocol.EvsHeadChanged{RefId: world.refId.Bytes(), Version: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.ReceiveHint(world.repoId, 2, hint)
+		}},
+		{name: "newer pin", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			next := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: 2, PinnedAt: client.clock.Now()}
+			if err := client.pins.Raise(next); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "newer own push", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			client.epochs.noteCommitted(world.repoId, world.refId, 2)
+		}},
+		{name: "push floor moved to the same pin", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			client.epochs.noteCommitted(world.repoId, world.refId, 1)
+		}},
+		{name: "reseed cleared the memo", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			client.forgetRefHead(world.repoId, world.refId, 0)
+		}},
+		{name: "read permission revoked", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			world.config.stateLock.Lock()
+			defer world.config.stateLock.Unlock()
+			world.config.pinVersion = 2
+			world.config.readers = nil
+		}},
+		{name: "identity cleared", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			client.args.Identity = func() *SidecarIdentity { return nil }
+		}},
+		{name: "client id changed", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			identity := client.args.Identity().clone()
+			identity.ClientId = evsTestId("next client")
+			client.args.Identity = func() *SidecarIdentity { return identity }
+		}},
+		{name: "client generation changed", fail: func(t *testing.T, world *evsTestWorld, client *EvsClient) {
+			identity := client.args.Identity().clone()
+			identity.Generation++
+			client.args.Identity = func() *SidecarIdentity { return identity }
+		}},
+	} {
+		world, reader := newEvsHeldModeReader(t)
+		client := reader.client
+		repoIds := []Id{world.repoId}
+		if modes := client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+			t.Fatalf("%s before the change: %v", change.name, modes)
+		}
+		calls := 0
+		client.args.Config = func() GkmAuthView {
+			calls += 1
+			if calls == 2 {
+				change.fail(t, world, client)
+			}
+			return world.config
+		}
+		if modes := client.HeldMainRefModes(repoIds); calls != 2 || len(modes) != 0 {
+			t.Fatalf("%s after authorization began: %v (config reads %d)", change.name, modes, calls)
+		}
+	}
+}
+
+func newEvsHeldModeReader(t *testing.T) (*evsTestWorld, *evsTestClient) {
+	t.Helper()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "example.txt", content: []byte("example")})
+	reader := world.reader(t, world.signer.sidecarId)
+	if _, _, err := evsTestRead(t, reader, world, "example.txt"); err != nil {
+		t.Fatal(err)
+	}
+	return world, reader
+}
+
+type evsHeldModeExpiringConfig struct {
+	GkmAuthView
+	expiresAt time.Time
+}
+
+func (self *evsHeldModeExpiringConfig) RepoReadersAt(repoId Id, now time.Time) []Id {
+	if !now.Before(self.expiresAt) {
+		return nil
+	}
+	return self.GkmAuthView.RepoReadersAt(repoId, now)
+}
+
+// Grant expiry while the current configuration is read takes effect at the same signed authorization pin.
+func TestEvsHeldMainRefModesHonorExpiryAtReply(t *testing.T) {
+	world, reader := newEvsHeldModeReader(t)
+	client := reader.client
+	repoIds := []Id{world.repoId}
+	state := &evsHeldModeExpiringConfig{GkmAuthView: world.config, expiresAt: reader.clock.Now().Add(time.Second)}
+	client.args.Config = func() GkmAuthView { return state }
+	if modes := client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+		t.Fatalf("before the grant expired: %v", modes)
+	}
+	calls := 0
+	client.args.Config = func() GkmAuthView {
+		calls++
+		if calls == 2 {
+			reader.clock.advance(time.Second)
+		}
+		return state
+	}
+	if modes := client.HeldMainRefModes(repoIds); calls != 2 || len(modes) != 0 {
+		t.Fatalf("after the grant expired: %v (config reads %d)", modes, calls)
+	}
+}
+
+// A client for one network cannot use the current identity of another network, even with the same sidecar id.
+func TestEvsHeldMainRefModesChecksClientNetwork(t *testing.T) {
+	world, reader := newEvsHeldModeReader(t)
+	client := reader.client
+	repoIds := []Id{world.repoId}
+	if modes := client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+		t.Fatalf("modes under the client's network identity: %v", modes)
+	}
+	identity := client.args.Identity().clone()
+	identity.NetworkId = evsTestId("another network")
+	client.args.Identity = func() *SidecarIdentity { return identity }
+	if modes := client.HeldMainRefModes(repoIds); len(modes) != 0 {
+		t.Fatalf("modes under another network's identity: %v", modes)
+	}
+}
+
+type evsHeldModePinCommitStore struct {
+	SidecarStore
+	path        string
+	afterCommit func()
+}
+
+func (self *evsHeldModePinCommitStore) Create(name string) (SidecarStoreWriter, error) {
+	writer, err := self.SidecarStore.Create(name)
+	if err != nil || name != self.path {
+		return writer, err
+	}
+	return &evsHeldModePinCommitWriter{SidecarStoreWriter: writer, afterCommit: self.afterCommit}, nil
+}
+
+type evsHeldModePinCommitWriter struct {
+	SidecarStoreWriter
+	afterCommit func()
+}
+
+func (self *evsHeldModePinCommitWriter) Commit() error {
+	if err := self.SidecarStoreWriter.Commit(); err != nil {
+		return err
+	}
+	self.afterCommit()
+	return nil
+}
+
+// After the pin write commits and before the cache swaps, the old cached pin cannot authorize a mode.
+func TestEvsHeldMainRefModesWithholdDuringPinCommit(t *testing.T) {
+	world, reader := newEvsHeldModeReader(t)
+	client := reader.client
+	repoIds := []Id{world.repoId}
+	if modes := client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+		t.Fatalf("modes before the pin commit: %v", modes)
+	}
+	store := client.pins.store
+	committed := false
+	client.pins.store = &evsHeldModePinCommitStore{
+		SidecarStore: store,
+		path:         evsPinDirectory + world.repoId.String(),
+		afterCommit: func() {
+			committed = true
+			durable, ok, err := NewEvsPinStore(store, client.settings).Pin(world.repoId, world.refId)
+			if err != nil || !ok || durable.Version != 2 {
+				t.Fatalf("durable pin while the writer is busy: %v %v", durable, err)
+			}
+			cached, ok, err := client.pins.Pin(world.repoId, world.refId)
+			if err != nil || !ok || cached.Version != 1 {
+				t.Fatalf("cached pin while the writer is busy: %v %v", cached, err)
+			}
+			if modes := client.HeldMainRefModes(repoIds); len(modes) != 0 {
+				t.Fatalf("modes from the superseded cached pin: %v", modes)
+			}
+		},
+	}
+	next := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: 2, PinnedAt: client.clock.Now()}
+	if err := client.pins.Raise(next); err != nil || !committed {
+		t.Fatalf("pin commit hook called %t, error %v", committed, err)
+	}
+}
 
 // Moves one path's entry to the current epoch as the copy does, before its directory's rows are translated.
 func (self *evsTestWorld) moveEntry(path string) {

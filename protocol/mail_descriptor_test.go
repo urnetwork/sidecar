@@ -113,6 +113,12 @@ var testMailMessageFields = map[string][]string{
 		"1 bytes entry_id", "2 string address", "3 string title", "4 string username", "5 string password",
 		"6 repeated string password_history", "7 VaultTotp totp", "8 repeated string urls", "9 string notes",
 		"10 repeated VaultUsedAt used_at", "11 uint64 created", "12 uint64 updated", "13 VaultEntryState state",
+		"14 VaultPasskey passkey",
+	},
+	// AN-8's passkeys (sdk-ui-mail-passkeys)
+	"VaultPasskey": {
+		"1 bytes credential_id", "2 string rp_id", "3 bytes user_handle", "4 string user_name", "5 bytes private_key",
+		"6 uint64 created",
 	},
 	"VaultTotp": {
 		"1 bytes secret", "2 VaultTotpAlgorithm algorithm", "3 uint32 digits", "4 uint32 period",

@@ -58,6 +58,7 @@ type agentxWrittenManifest struct {
 	Entry       string            `json:"entry"`
 	Inputs      []ProgramInput    `json:"inputs"`
 	Files       map[string]string `json:"files"`
+	Work        jsontext.Value    `json:"work,omitzero"`
 }
 
 // Keeps the entered graph order and the declared edges.
@@ -259,7 +260,7 @@ func agentxCountQuotedText(remaining *int64, values ...string) error {
 }
 
 // Bounds the whole archive before validation, staging or reading prepared Blob bytes.
-func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers, settings *ProgramSettings) (int64, int, error) {
+func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers, work []byte, settings *ProgramSettings) (int64, int, error) {
 	if program == nil || settings.AgentMaxCount < len(program.Agents) ||
 		settings.EdgeMaxCount < len(program.Edges) || settings.InputMaxCount < len(program.Inputs) {
 		return 0, 0, agentxRefusal("archive program definition")
@@ -288,6 +289,13 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 	}
 	allowance := settings.ExpandedMaxByteCount - endBytes - int64(memberCount)*memberHeaderBytes
 	remaining := allowance
+	if work != nil {
+		size := int64(len(`,"work":`)) + int64(len(work))
+		if remaining < size {
+			return 0, 0, agentxRefusal("expanded archive bytes")
+		}
+		remaining -= size
+	}
 	if err := agentxCountQuotedText(&remaining, string(program.Kind), program.Name, program.Description, program.Source, program.Entry); err != nil {
 		return 0, 0, err
 	}
@@ -373,12 +381,28 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		settings = DefaultProgramSettings()
 	}
 	limits := *settings
-	allowance, memberCount, err := agentxDefinitionAllowance(program, prepared, &limits)
+	// The definition's starting plan (§29.4), never a run's progress: the same canonical bytes the signed body and the
+	// execution manifest carry, so the archive measures and writes exactly what a standing approval covers.
+	var work []byte
+	if program != nil {
+		var err error
+		work, err = programWorkBytes(program, &limits)
+		if err != nil {
+			return agentxRefusal("archive declared work")
+		}
+	}
+	allowance, memberCount, err := agentxDefinitionAllowance(program, prepared, work, &limits)
 	if err != nil {
 		return err
 	}
 	if err := program.Validate(&limits); err != nil {
 		return agentxRefusal("archive program definition")
+	}
+	// A declaration needs an exact execution digest. A legacy archive may still carry a wider budget.
+	if work != nil {
+		if _, err := programManifestSha256WithWork(program, work); err != nil {
+			return agentxRefusal("archive execution manifest")
+		}
 	}
 	createdText, err := created.UTC().MarshalText()
 	if created.IsZero() || err != nil {
@@ -430,7 +454,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 	manifest := agentxWrittenManifest{
 		Format: 1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
-		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1),
+		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,
 	}
 	if program.Parent != nil {
 		parent := program.Parent.String()
