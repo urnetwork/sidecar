@@ -82,6 +82,46 @@ func TestSubprotocolRequiredRpcAfterTheIdentityCheck(t *testing.T) {
 	}
 }
 
+// Each side's calls ride its own client-role session with the other, and its answers the session the call came on, so
+// the two sessions of a pair are each proved by their initiator's Hello and its HelloResult (§6.4's session proof,
+// D-PROTO-28): a calls b, then b calls a, each answered over the real connect sessions between them, the exporters
+// both ends compute matching at each.
+func TestSubprotocolEachSideProvesTheSessionItCallsOn(t *testing.T) {
+	_, a, b, _, runs := newTestSubprotocolPair(t)
+	runsAtA := make(chan []byte, 16)
+	if _, err := a.Subprotocol().Handle(testSubprotocolCallType, func(ctx context.Context, request *sidecar.SubprotocolRequest) ([]byte, error) {
+		select {
+		case runsAtA <- bytes.Clone(request.Body):
+		default:
+		}
+		return bytes.Clone(request.Body), nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from *SubprotocolSidecar
+		to   *SubprotocolSidecar
+		body []byte
+		runs chan []byte
+	}{{from: a, to: b, body: []byte("a to b"), runs: runs}, {from: b, to: a, body: []byte("b to a"), runs: runsAtA}, {from: a, to: b, body: []byte("a to b again"), runs: runs}} {
+		answer, err := c.from.Subprotocol().Call(t.Context(), sidecar.Id(c.to.ClientId()), testSubprotocolCallType, c.body, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		if !bytes.Equal(answer, c.body) {
+			t.Errorf("%s: answered %q", c.body, answer)
+		}
+		if run := <-c.runs; !bytes.Equal(run, c.body) {
+			t.Errorf("%s: the handler read %q", c.body, run)
+		}
+	}
+	for _, side := range []*SubprotocolSidecar{a, b} {
+		if stats := side.Subprotocol().Stats(); stats.PanicCount != 0 {
+			t.Errorf("%s: stats %+v", side.Name, stats)
+		}
+	}
+}
+
 // Nothing reaches a handler from a sidecar the network's state does not admit: its Hello is refused, and
 // its call fails UNAUTHENTICATED.
 func TestSubprotocolNothingBeforeAVerifiedHello(t *testing.T) {

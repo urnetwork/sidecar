@@ -62,7 +62,7 @@ message HarnessAttachOrigin {
 // §6.5: each result has its request's fields.
 message HelloResult {
   uint32 min_version = 1; uint32 max_version = 2; uint32 secure_version = 3; uint64 features = 4;
-  uint32 max_body_byte_count = 5; uint32 initial_window = 6; bytes binding = 7;
+  uint32 max_body_byte_count = 5; uint32 initial_window = 6; bytes binding = 7; bytes session_proof = 8;
 }
 message HeadCheckResult {
   bytes network_id = 1; AuthPin auth = 2; repeated GroupHead groups = 3; repeated GenHead gens = 4;
@@ -1420,7 +1420,6 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"Hello", testFenceField{name: "session_proof", number: 8, typeName: "bytes"}, "", "sig-session-proof"},
 	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 }
 
@@ -1453,22 +1452,5 @@ func testOwner821WireFences(fences *testFences) (*testFences, []string) {
 		current.messages[gap.message] = &copy
 	}
 
-	// sig-session-proof adds the entire SessionProof declaration.
-	proofFields := []testFenceField{
-		{name: "network_id", number: 1, typeName: "bytes"},
-		{name: "sidecar_id", number: 2, typeName: "bytes"},
-		{name: "client_id", number: 3, typeName: "bytes"},
-		{name: "peer_client_id", number: 4, typeName: "bytes"},
-		{name: "exporter", number: 5, typeName: "bytes"},
-	}
-	proof := current.messages["SessionProof"]
-	if proof == nil || proof.path != "protocol/envelope.proto" || !slices.Equal(proof.fields, proofFields) ||
-		len(proof.reservedNumbers) != 0 || len(proof.reservedNames) != 0 {
-		findings = append(findings, "owner decision 821: SessionProof differs from the planned declaration (sig-session-proof)")
-	} else {
-		copy := *proof
-		copy.pendingTrack = "sig-session-proof"
-		current.messages["SessionProof"] = &copy
-	}
 	return &current, findings
 }
