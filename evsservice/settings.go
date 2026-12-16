@@ -302,9 +302,15 @@ type EvsSettings struct {
 	// The keys one LIST of a shred's delete pass or a reconciliation's walk returns, 1,000. Positive.
 	ShredListPageCount int
 
-	// §11.12's Migration: the objects one page of GET .../objects or GET /evs/v1/store/objects lists, 1,000, the
-	// design's bound. Positive, at most 1,000.
+	// §11.12's Migration: the objects one page of GET .../objects or GET /evs/v1/store/objects lists, 1,000.
+	// Positive, at most ObjectListMaxCount.
 	ObjectListPageCount int
+	// The list and store rows' bound on one page (§11.12's Migration), 1,000: the most a page holds, whatever
+	// ObjectListPageCount says. Positive.
+	ObjectListMaxCount int
+	// The longest key GET /evs/v1/store/object/<key> names or a store list's ?after= carries: the backends' key rule
+	// (§11.8; sidecar.StorageFormatSettings.KeyMaxByteCount), 1,024 bytes. Positive.
+	StoreObjectKeyMaxByteCount int
 	// The bytes one object of GET /evs/v1/store/object/<key> or one listed object's hash streams through, at a time:
 	// 64 KiB, inside §11.15's 4 MiB working set. Positive.
 	ObjectStreamChunkByteCount int
@@ -507,6 +513,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ShredListPageCount:       1000,
 
 		ObjectListPageCount:        1000,
+		ObjectListMaxCount:         1000,
+		StoreObjectKeyMaxByteCount: sidecar.DefaultStorageFormatSettings().KeyMaxByteCount,
 		ObjectStreamChunkByteCount: 64 * 1024,
 		ShredHoldRecheckInterval:   24 * time.Hour,
 
@@ -691,8 +699,9 @@ func (self *EvsSettings) Validate() error {
 	if self.LeaseKeyTtl <= self.LeaseLife {
 		return fmt.Errorf("%w: leases kept %s in a hash that lives %s", ErrEvsSettings, self.LeaseLife, self.LeaseKeyTtl)
 	}
-	if self.ObjectListPageCount <= 0 || evsObjectListMaxCount < self.ObjectListPageCount || self.ObjectStreamChunkByteCount <= 0 {
-		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk not positive", ErrEvsSettings, evsObjectListMaxCount)
+	if self.ObjectListMaxCount <= 0 || self.ObjectListPageCount <= 0 || self.ObjectListMaxCount < self.ObjectListPageCount ||
+		self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 {
+		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk or a store key bound not positive", ErrEvsSettings, self.ObjectListMaxCount)
 	}
 	if self.RepoTransitionRetryCount <= 0 || self.ShredListPageCount <= 0 || self.ShredHoldRecheckInterval <= 0 {
 		return fmt.Errorf("%w: a transition's retry count, a shred's list page and its hold recheck must be positive", ErrEvsSettings)
