@@ -240,6 +240,9 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	if err != nil || len(sendResult.Domains) != 2 || sendResult.Domains[0].Outcome != SmtpOutcomeQueued || !bytes.Equal(sendResult.EffectKey, effectKey) {
 		t.Fatalf("E's send_result %+v: %v", sendResult, err)
 	}
+	if _, err := device.SendResult(ctx, NewId()); !errors.Is(err, ErrMailSendUnknown) {
+		t.Fatalf("E's send_result of no send: %v", err)
+	}
 	check, err := device.CheckSend(ctx, testMailRemoteProverSend())
 	if err != nil || check == nil {
 		t.Fatalf("E's check_send %+v: %v", check, err)

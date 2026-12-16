@@ -70,6 +70,8 @@ const (
 	mailRemoteCodeNotFiled = "not_filed"
 	// A send asks a template's uses, which remote mail does not build.
 	mailRemoteCodeGated = "gated"
+	// No send of the member's has the send_id named.
+	mailRemoteCodeUnknownSend = "unknown_send"
 	// An address is taken, or absent, or this device may not change it.
 	mailRemoteCodeTaken     = "taken"
 	mailRemoteCodeNoAddress = "no_address"
@@ -300,6 +302,8 @@ func mailRemoteCodeError(code string) error {
 		return fmt.Errorf("%w: %w", ErrMailRemoteNotFiled, ErrMailRemoteRefused)
 	case mailRemoteCodeGated:
 		return ErrMailRemoteSendGated
+	case mailRemoteCodeUnknownSend:
+		return fmt.Errorf("%w: %w", ErrMailSendUnknown, ErrMailRemoteRefused)
 	case mailRemoteCodeTaken:
 		return fmt.Errorf("%w: %w", ErrMailConfigAddressTaken, ErrMailRemoteRefused)
 	case mailRemoteCodeNoAddress:
@@ -335,6 +339,9 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusConflict, mailRemoteCodeBurned
 	case errors.Is(err, ErrMailConfigGroupChanged):
 		return http.StatusConflict, mailRemoteCodeGroupChanged
+	case errors.Is(err, ErrMailConfigUncertain), errors.Is(err, ErrMailSendUncertain):
+		// first: an act that may have happened never reads as a refusal before it ran, whatever it wraps
+		return http.StatusServiceUnavailable, mailRemoteCodeUncertain
 	case errors.Is(err, ErrMailClientInvalid), errors.Is(err, ErrMailViewArgsInvalid), errors.Is(err, ErrMailRecipientInvalid),
 		errors.Is(err, ErrMailSendInvalid), errors.Is(err, ErrMailConfigInvalid), errors.Is(err, ErrMailLocalPartInvalid),
 		errors.Is(err, ErrMailLocalPartReserved), errors.Is(err, ErrMailVaultEntryInvalid), errors.Is(err, ErrMailReposInvalid),
@@ -353,7 +360,7 @@ func mailRemoteErrorCode(err error) (int, string) {
 	case errors.Is(err, ErrMailRemoteSendGated):
 		return http.StatusForbidden, mailRemoteCodeGated
 	case errors.Is(err, ErrMailSendUnknown):
-		return http.StatusNotFound, mailRemoteCodeAbsent
+		return http.StatusNotFound, mailRemoteCodeUnknownSend
 	case errors.Is(err, ErrMailConfigAddressTaken):
 		return http.StatusConflict, mailRemoteCodeTaken
 	case errors.Is(err, ErrMailConfigAddressAbsent):
@@ -362,8 +369,6 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusForbidden, mailRemoteCodeNoGrant
 	case errors.Is(err, ErrSidecarEffectNotDone):
 		return http.StatusConflict, mailRemoteCodeNotDone
-	case errors.Is(err, ErrMailConfigUncertain), errors.Is(err, ErrMailSendUncertain):
-		return http.StatusServiceUnavailable, mailRemoteCodeUncertain
 	case errors.Is(err, ErrMailUnbound), errors.Is(err, ErrMailNoMailbox), errors.Is(err, ErrMailNoConfig),
 		errors.Is(err, ErrMailConfigNotSynced), errors.Is(err, ErrMailReposNoState):
 		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable

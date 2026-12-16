@@ -26,7 +26,6 @@
 //	          offline, and a read the cache lacks answers EVS_HOLDER_OFFLINE
 //	unpair    the place is looked at each call: once this island no longer lists the receiver among its paired peers,
 //	          the cache is purged and every call answers MAIL_ON_RECEIVER, so remote mail ends at once
-//
 //	sends     an internet send, or a tainted run's, passes this device's own gate as one mail_send action and goes by
 //	          the route mailRemoteSendModeFor answers: the receiver's outbox, or this desktop proving it while the
 //	          receiver files its copies (mail_remote_prover.go; STORAGE-814.md T77)
