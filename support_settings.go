@@ -75,6 +75,10 @@ type SupportSettings struct {
 	FileMaxCount int
 	// One file's bytes: 10 MiB (§28.7, FB section 9).
 	FileMaxByteCount int64
+	// The longest place of a file a message reads from storage, a name relative to its root (AN-39,
+	// support_send_files.go): 1,023 bytes, the smaller native path limit, macOS's 1,024 less its terminating NUL, so
+	// the same name opens on every platform and the descriptor walk it bounds stays shallow.
+	FilePathMaxByteCount int
 	// An agent's messages: 5 an hour and 20 a day (§28.14).
 	AgentHourMaxCount int
 	AgentDayMaxCount  int
@@ -159,6 +163,7 @@ func DefaultSupportSettings() *SupportSettings {
 		MessageMaxByteCount:      DefaultCanonicalActionSettings().SupportTextMaxByteCount,
 		FileMaxCount:             DefaultCanonicalActionSettings().SupportFileMaxCount,
 		FileMaxByteCount:         10 * 1024 * 1024,
+		FilePathMaxByteCount:     1023,
 		AgentHourMaxCount:        5,
 		AgentDayMaxCount:         20,
 		NetworkDayMaxCount:       50,

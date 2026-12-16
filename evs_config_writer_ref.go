@@ -25,6 +25,12 @@ func (self *EvsConfigHeadReader) ConfirmedAclConfigRef() ConfigHeadRef {
 
 // Builds the exact signed push on version. Only its encrypted objects may be staged until CommitConfigHead.
 func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *ConfigHead, version uint64) (*ConfigHeadPush, error) {
+	return self.prepareConfigHeadChecked(ctx, head, version, nil, nil)
+}
+
+// Builds the push with the same scope check at signing and at each send.
+func (self *evsConfirmedAclRef) prepareConfigHeadChecked(ctx context.Context, head *ConfigHead, version uint64,
+	guard *evsFileWriteGuard, admitted func()) (*ConfigHeadPush, error) {
 	tip, err := self.CurrentConfigHeadTip(ctx)
 	if err != nil {
 		return nil, err
@@ -89,9 +95,13 @@ func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *Con
 	if err := repo.uploadSegments(ctx, sealed, pushId); err != nil {
 		return nil, err
 	}
-	attempt, err := repo.buildPush(ctx, sealed, pushId)
+	attempt, err := repo.buildPushChecked(ctx, sealed, pushId, guard)
 	if err != nil {
 		return nil, err
+	}
+	multipart := len(attempt.built.Parts) != 0
+	if !multipart {
+		attempt.beforeSend = evsConfigCommitAdmission(attempt.beforeSend, admitted)
 	}
 	// held to its deliver, which may come again, so its parts leave their blobs
 	if err := attempt.built.hold(); err != nil {
@@ -103,6 +113,9 @@ func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *Con
 		SignedPush: bytes.Clone(statement), deliver: func(ctx context.Context, networkId Id, repoId Id) error {
 			if networkId != repo.client.NetworkId() || repoId != repo.repoId {
 				return ErrConfigHeadConflict
+			}
+			if multipart && admitted != nil {
+				ctx = context.WithValue(ctx, evsConfigCommitAdmissionKey{}, admitted)
 			}
 			reply, err := repo.sendPush(ctx, attempt)
 			switch {
@@ -117,6 +130,25 @@ func (self *evsConfirmedAclRef) PrepareConfigHead(ctx context.Context, head *Con
 			return nil
 		},
 	}, nil
+}
+
+// Carries the commit observer to a multipart push's seal. Parts stage data only.
+type evsConfigCommitAdmissionKey struct{}
+
+// Records an authorized commit attempt after its scope check, immediately before it is sent.
+func evsConfigCommitAdmission(check func() error, admitted func()) func() error {
+	if admitted == nil {
+		return check
+	}
+	return func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		admitted()
+		return nil
+	}
 }
 
 // A config head changes the paths whose contents differ, told by size and SHA-256, including creation and deletion

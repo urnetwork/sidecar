@@ -52,6 +52,32 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The queue names the plan, never the entry bodies. Only a remote Community binding assigns a queue id.
+type recordPlanOrder struct {
+	QueueId  Id                 `json:"queue_id"`
+	Source   recordReceiptStore `json:"source"`
+	Existing *Id                `json:"existing,omitempty"`
+}
+
+// The writer pump alone offers batches for deferred delivery. Direct deposits, including required read receipts,
+// and approval notice writes still need an immediate answer from the holder.
+type recordQueueBinding interface {
+	bindRecordQueue(*recordWriter)
+	newRecordOrder(context.Context) (context.Context, *recordPlanOrder, error)
+	bindRecordOrder(context.Context, *recordPushPlan) (context.Context, error)
+	confirmRecordAnswer(*recordWriter, *recordPushPlan) error
+	dispatchRecord(context.Context, *recordWriter, *recordPushPlan) error
+}
+
+// Only installed on a private writer before its first bind. These
+// operations never invoke an observer, take a writer lock or wait for
+// admitted work. The existing ordinary writer has no admission owner.
+type recordQueueAdmission interface {
+	observeBinding(RecordStreams)
+	enter(RecordStreams) bool
+	leave()
+}
+
 // One log's entries on their way to evs. Fields are the writer's stateLock's.
 type recordLogQueue struct {
 	logId Id
@@ -281,6 +307,7 @@ func (self *recordWriter) queueLogIds() []Id {
 // Carries journals to evs under the record's run lock, calling tend at each pass before pumping. A wake taken as ctx
 // ends starts no pass, so nothing is tended, drained from the spool or planned past the end.
 func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context)) {
+	var captureDelay time.Duration
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
 		if tend != nil {
@@ -298,6 +325,13 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 			// a writer that ended as the pass ran asks the clock for nothing
 			return
 		}
+		if self.captureBlocksPump() {
+			// An unresolved capture stops load before any log can advance. There may be no queue
+			// yet, or a queue already due whose deadline would wake this loop continuously.
+			captureDelay = self.waitCaptureRetry(ctx, captureDelay)
+			continue
+		}
+		captureDelay = 0
 		stop := func() bool { return false }
 		if wakeAt, ok := self.nextWake(); ok {
 			// for that time itself (QD-1425); signal never blocks, so a time already reached may signal here
@@ -308,6 +342,44 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 		case <-self.wake:
 		}
 		stop()
+	}
+}
+
+// Sample outside the queue lock. No writer lock is held while waiting on the clock.
+func (self *recordWriter) captureBlocksPump() bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	return self.capturePending
+}
+
+// Use the push retry bounds, doubling without overflowing a duration. Ordinary writer calls can
+// still resolve the capture immediately. A wake from the failed attempt itself cannot skip the wait.
+func (self *recordWriter) waitCaptureRetry(ctx context.Context, previous time.Duration) time.Duration {
+	delay, limit := self.settings.PushCoalesce, self.settings.DepositInterval
+	if delay <= 0 {
+		delay = defaultSidecarRecordSettings().PushCoalesce
+	}
+	if limit <= 0 {
+		limit = delay
+	}
+	if previous > 0 {
+		delay = previous + min(previous, limit-previous)
+	}
+	delay = min(delay, limit)
+	due := make(chan struct{})
+	stop := ClockAfterFuncAt(self.clock, self.clock.Now().Add(delay), func() { close(due) })
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-due:
+			return delay
+		case <-self.wake:
+			if !self.captureBlocksPump() {
+				return 0
+			}
+		}
 	}
 }
 
@@ -383,6 +455,12 @@ func (self *recordWriter) Flush(ctx context.Context) error {
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
+	if owner := self.privateQueue; owner != nil {
+		if !owner.enter(self.boundStreams()) {
+			return ErrRecordStreamsUnavailable
+		}
+		defer owner.leave()
+	}
 	if err := self.load(); err != nil {
 		return err
 	}
@@ -451,15 +529,34 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		plan = built
 	}
-	commit, err := self.send(ctx, plan)
-	if err != nil {
-		self.refused(plan, err)
-		return false, err
-	}
-	if err := self.committed(plan, commit); err != nil {
+	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
+		if err := binding.dispatchRecord(ctx, self, plan); err != nil {
+			return false, err
+		}
+	} else if plan.Order != nil {
+		self.backoff(logId)
+		return false, ErrRecordStreamsUnavailable
+	} else if err := self.sendDirect(ctx, plan); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// Hosted, local and test bindings use the writer's ordinary refusal and commit paths.
+func (self *recordWriter) sendDirect(ctx context.Context, plan *recordPushPlan) error {
+	commit, err := self.send(ctx, plan)
+	if err != nil {
+		self.refused(plan, err)
+		return err
+	}
+	return self.committed(plan, commit)
+}
+
+// The writer's pump serializes changes to an installed plan.
+func (self *recordWriter) currentPlan(logId Id) *recordPushPlan {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.queueWithLock(logId).plan
 }
 
 // Reconciles the verified stream head and resends all already signed work before enabling fresh signatures. The
@@ -472,7 +569,18 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 	}() {
 		return nil
 	}
-	read, err := self.chain.readWriterStream(ctx, self.boundStreams(), logId, self.identityPublicKey)
+	streams := self.boundStreams()
+	plan := self.currentPlan(logId)
+	if binding, ok := streams.(recordQueueBinding); ok {
+		var err error
+		ctx, err = binding.bindRecordOrder(ctx, plan)
+		if err != nil {
+			return err
+		}
+	} else if plan != nil && plan.Order != nil {
+		return ErrRecordStreamsUnavailable
+	}
+	read, err := self.chain.readWriterStream(ctx, streams, logId, self.identityPublicKey)
 	raised := false
 	if err == nil && read.head != nil {
 		raised, err = func() (bool, error) {

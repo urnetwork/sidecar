@@ -249,6 +249,8 @@ type ListenersAppList struct {
 	// all: every device's stored list; own: a Community island's (D-LSTN-14)
 	Lists   string                `json:"lists"`
 	Devices []*ListenersAppDevice `json:"devices"`
+	// More visible subnets than this answer can carry. The optional column is left out whole.
+	SubnetsIncomplete bool `json:"subnets_incomplete,omitempty"`
 }
 
 // One device of List's answer.
@@ -274,8 +276,10 @@ type ListenersAppDevice struct {
 	Waiting   string `json:"waiting,omitempty"`
 	Truncated bool   `json:"truncated"`
 	// admitted and suspended: its list is ignored
-	Suspended bool                 `json:"suspended,omitempty"`
-	Entries   []*ListenersAppEntry `json:"entries"`
+	Suspended bool `json:"suspended,omitempty"`
+	// A listed peer's subnet routes at the view's pin, in the form a sender addresses. No reach is implied.
+	Subnets []string             `json:"subnets,omitempty"`
+	Entries []*ListenersAppEntry `json:"entries"`
 }
 
 // One entry of List's answer.
@@ -431,12 +435,16 @@ func (self *ListenersComponent) AppList(ctx context.Context, options *ListenersA
 	if err != nil {
 		return nil, err
 	}
-	view, err := viewer.List(ctx)
+	subnets := &listenersAppSubnets{maxCount: self.settings.ViewSubnetMaxCount}
+	defer func() { *subnets = listenersAppSubnets{} }()
+	view, err := viewer.List(context.WithValue(ctx, listenersAppSubnetsKey{}, subnets))
 	if err != nil {
 		return nil, err
 	}
 	disclosure := ListenersAppDisclosureOf(self.publishVerdict(ctx))
-	return ListenersAppListOf(view, disclosure, options, self.overlayNow(), self.settings), nil
+	answer := ListenersAppListOf(view, disclosure, options, self.overlayNow(), self.settings)
+	subnets.addTo(answer, self)
+	return answer, nil
 }
 
 // §26.8's List answer over a view (the file's list row). Pure.

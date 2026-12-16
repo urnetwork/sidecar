@@ -80,7 +80,7 @@ type SidecarInstanceArgs struct {
 	// SidecarMachineId on a desktop. Empty on a host with none, where restored or copied state cannot
 	// be told.
 	MachineId []byte
-	// Read for its KeychainSettings, its service urls and its Log.
+	// Read for KeychainSettings, the service URLs, Log and SupportLog.
 	Settings *SidecarSettings
 }
 
@@ -94,6 +94,8 @@ type SidecarInstance struct {
 	urls      sidecarStateUrls
 	settings  *SidecarKeychainSettings
 	log       Logger
+	// The host's process ring, which the host also closes.
+	supportLog SupportLogWriter
 	// seams, so a test runs on its own clock and bytes
 	now    func() time.Time
 	after  func(timeout time.Duration) <-chan time.Time
@@ -120,6 +122,9 @@ type SidecarInstance struct {
 	// through with its directory sync failing, and so does a file a killed process left, which this one
 	// never wrote. Nothing goes under a key such a file names until it is written again (keys_rotate.go).
 	durableWrapPaths map[string]bool
+	// Native private record claims under stateLock. Each attempt owns its
+	// network's durable record prefix until its completion channel closes.
+	recordStoreClaims map[Id]<-chan struct{}
 }
 
 // Reads sidecar.json and sweeps a kill's temp files. An instance that cannot read its state comes back
@@ -149,6 +154,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		urls:               stateUrlsFromSettings(args.Settings),
 		settings:           args.Settings.KeychainSettings,
 		log:                loggerOrDefault(args.Settings.Log),
+		supportLog:         args.Settings.SupportLog,
 		now:                now,
 		after:              after,
 		random:             random,

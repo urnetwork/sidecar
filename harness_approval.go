@@ -111,6 +111,10 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 // The native tool loop tracks only the intervals in which this call actually waits. A pending card that does not
 // hold the loop, such as support outbox mail, is not itself evidence of inactivity.
 func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorizeRequest, approvalWait func(bool)) (*SidecarOutcome, error) {
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		// a tool's own Authorize from its Execute: the call's result records an approval's outcome (harness_context_edit.go)
+		call.gated.Store(true)
+	}
 	if request == nil || request.Action == nil || request.Action.Action == nil || request.Effect == nil {
 		return nil, ErrSidecarActionInvalid
 	}

@@ -82,6 +82,28 @@ func sessionExportPi(ctx context.Context, export *RecordExport, args *RecordExpo
 	return &RecordExported{Lines: exported.Lines, ReceiptsOnly: exported.ReceiptsOnly}, nil
 }
 
+// The opened run supplies the bodies. Take a separate snapshot for the export's record, keeping every matching
+// header's entry ID in read order, even where the body is absent. No reader lock crosses an authorization lookup.
+func (self *RecordReader) sessionPiExportIds(args *RecordExportArgs) ([]Id, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[args.LogId]
+	if log == nil {
+		return nil, nil
+	}
+	if log.payloadReserved {
+		// SessionReader.Open requires an ordinary log. Never include a reserved log's unpublished suffix.
+		return nil, errRecordPayloadMode
+	}
+	var ids []Id
+	for _, entry := range log.ordered {
+		if args.takes(entry) {
+			ids = append(ids, entry.EntryId)
+		}
+	}
+	return ids, nil
+}
+
 // Exports args' run: see the file header. Nothing is read before the confirmation is checked, and no line is returned
 // before the export's record lands.
 func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportArgs) (*SessionPiExported, error) {
@@ -112,14 +134,14 @@ func (self *SessionPiExport) Export(ctx context.Context, args *SessionPiExportAr
 		LogId: vaultId, RunId: &runId, Kinds: []RecordKind{RecordKindSessionEntry, RecordKindSessionBlob}, Bodies: true,
 		Format: RecordExportFormatPi, Confirmed: true,
 	}
-	taken := []*RecordReadEntry{}
-	for _, entry := range self.record.reader.Entries(vaultId) {
-		if recordArgs.takes(entry) {
-			taken = append(taken, entry)
-		}
+	taken, err := self.record.reader.sessionPiExportIds(recordArgs)
+	if err != nil {
+		return nil, err
 	}
 	// the export's record lands before any line exists
-	receiptsOnly, err := self.record.export.recordExport(ctx, recordArgs, taken)
+	receiptsOnly, err := self.record.export.recordExportIds(ctx, recordArgs, len(taken), func(index int) Id {
+		return taken[index]
+	})
 	if err != nil {
 		return nil, err
 	}
