@@ -287,32 +287,30 @@ func TestEnclaveRetainedFirstIntervalChecksFenceAfterAttribution(t *testing.T) {
 
 func TestEnclaveRetainedFirstIntervalDiscardsUnfencedResult(t *testing.T) {
 	for _, name := range []string{"lease lost", "BAL error"} {
-		t.Run(name, func(t *testing.T) {
-			fixture := newTestEnclaveFirstInterval(t)
-			running := testEnclaveAdvanceMilestones(t, fixture.orchestrator, fixture.joining(t), enclaveRunning)
-			removed, _ := fixture.remove(t, running)
-			key, start := fixture.slot(t, running.StateTime)
-			want := ErrEnclaveLease
-			if name == "lease lost" {
-				fixture.projection.onVerify = func(ctx context.Context) error {
-					return fixture.orchestrator.redis.Delete(ctx, []string{ComputeEnclaveRedisKey(removed.Ref.EnclaveId) + ":lease"})
-				}
-			} else {
-				want = errors.New("synthetic BAL verification error")
-				fixture.projection.onVerify = func(context.Context) error { return want }
+		fixture := newTestEnclaveFirstInterval(t)
+		running := testEnclaveAdvanceMilestones(t, fixture.orchestrator, fixture.joining(t), enclaveRunning)
+		removed, _ := fixture.remove(t, running)
+		key, start := fixture.slot(t, running.StateTime)
+		want := ErrEnclaveLease
+		if name == "lease lost" {
+			fixture.projection.onVerify = func(ctx context.Context) error {
+				return fixture.orchestrator.redis.Delete(ctx, []string{ComputeEnclaveRedisKey(removed.Ref.EnclaveId) + ":lease"})
 			}
-			txs := fixture.db.transactions
-			answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
-			if answer != nil || !errors.Is(err, want) || fixture.db.transactions != txs+1 {
-				t.Fatalf("failed retained transfer: %+v, %v, %d BAL attempts", answer, err, fixture.db.transactions-txs)
-			}
-			fixture.projection.onVerify = nil
-			answer, err = fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
-			if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalTransferred ||
-				answer.OpKey != key || !answer.StartTime.Equal(start) || fixture.db.transactions != txs+2 || fixture.db.inserts != 1 {
-				t.Fatalf("explicit retained retry: %+v, %v", answer, err)
-			}
-		})
+		} else {
+			want = errors.New("synthetic BAL verification error")
+			fixture.projection.onVerify = func(context.Context) error { return want }
+		}
+		txs := fixture.db.transactions
+		answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+		if answer != nil || !errors.Is(err, want) || fixture.db.transactions != txs+1 {
+			t.Fatalf("%s: failed retained transfer: %+v, %v, %d BAL attempts", name, answer, err, fixture.db.transactions-txs)
+		}
+		fixture.projection.onVerify = nil
+		answer, err = fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+		if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalTransferred ||
+			answer.OpKey != key || !answer.StartTime.Equal(start) || fixture.db.transactions != txs+2 || fixture.db.inserts != 1 {
+			t.Fatalf("%s: explicit retained retry: %+v, %v", name, answer, err)
+		}
 	}
 }
 

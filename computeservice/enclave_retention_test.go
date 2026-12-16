@@ -338,48 +338,46 @@ func TestEnclaveRetainedAccountingUsesExactClosedWindow(t *testing.T) {
 
 func TestEnclaveRetainedAccountingRejectsWrongScope(t *testing.T) {
 	for _, name := range []string{"another network", "unknown incarnation", "live root", "live target", "never ready", "open window", "invalid journal"} {
-		t.Run(name, func(t *testing.T) {
-			orchestrator, db, _, anchor, target := newTestEnclaveRetention(t)
-			targetRecord := db.data.lifecycle.records[target]
-			want := ErrEnclaveNotFound
-			wantAcquire := false
-			switch name {
-			case "another network":
-				target.NetworkId = sidecar.Id{3}
-			case "unknown incarnation":
-				target.Incarnation++
-			case "live root":
-				db.data.lifecycle.records[anchor].RemovedTime = time.Time{}
-			case "live target":
-				targetRecord.RemovedTime = time.Time{}
-			case "never ready", "open window":
-				states := []protocol.EnclaveState{enclaveRequested, enclaveCreating, enclaveAttesting, enclaveProvisioned, enclaveJoining}
-				if name == "never ready" {
-					states = append(states, enclaveDeleting, enclaveDeleted)
-				} else {
-					states = append(states, enclaveRunning)
-				}
-				delete(db.data.lifecycle.events, target)
-				testEnclaveProjectionCommit(&db.data.lifecycle, target, targetRecord.CreatedTime, states...)
-				db.data.lifecycle.records[target].RemovedTime = targetRecord.RemovedTime
-				want, wantAcquire = ErrEnclaveConflict, true
-			case "invalid journal":
-				db.data.lifecycle.events[target][2].sequence++
-				want, wantAcquire = ErrEnclaveInvalid, true
+		orchestrator, db, _, anchor, target := newTestEnclaveRetention(t)
+		targetRecord := db.data.lifecycle.records[target]
+		want := ErrEnclaveNotFound
+		wantAcquire := false
+		switch name {
+		case "another network":
+			target.NetworkId = sidecar.Id{3}
+		case "unknown incarnation":
+			target.Incarnation++
+		case "live root":
+			db.data.lifecycle.records[anchor].RemovedTime = time.Time{}
+		case "live target":
+			targetRecord.RemovedTime = time.Time{}
+		case "never ready", "open window":
+			states := []protocol.EnclaveState{enclaveRequested, enclaveCreating, enclaveAttesting, enclaveProvisioned, enclaveJoining}
+			if name == "never ready" {
+				states = append(states, enclaveDeleting, enclaveDeleted)
+			} else {
+				states = append(states, enclaveRunning)
 			}
-			acquired := false
-			orchestrator.redis = &testEnclaveRetentionRedis{Redis: orchestrator.redis, beforeAcquire: func(string) error {
-				acquired = true
-				return nil
-			}}
-			err := orchestrator.withRetainedAccounting(t.Context(), target, func(context.Context, EnclaveRunWindow, func() error) error {
-				t.Fatal("an ineligible target reached accounting")
-				return nil
-			})
-			if !errors.Is(err, want) || acquired != wantAcquire || db.data.fences[anchor] != 7 {
-				t.Fatalf("ineligible scope returned %v, acquired %v, fence %d", err, acquired, db.data.fences[anchor])
-			}
+			delete(db.data.lifecycle.events, target)
+			testEnclaveProjectionCommit(&db.data.lifecycle, target, targetRecord.CreatedTime, states...)
+			db.data.lifecycle.records[target].RemovedTime = targetRecord.RemovedTime
+			want, wantAcquire = ErrEnclaveConflict, true
+		case "invalid journal":
+			db.data.lifecycle.events[target][2].sequence++
+			want, wantAcquire = ErrEnclaveInvalid, true
+		}
+		acquired := false
+		orchestrator.redis = &testEnclaveRetentionRedis{Redis: orchestrator.redis, beforeAcquire: func(string) error {
+			acquired = true
+			return nil
+		}}
+		err := orchestrator.withRetainedAccounting(t.Context(), target, func(context.Context, EnclaveRunWindow, func() error) error {
+			t.Fatalf("%s: an ineligible target reached accounting", name)
+			return nil
 		})
+		if !errors.Is(err, want) || acquired != wantAcquire || db.data.fences[anchor] != 7 {
+			t.Fatalf("%s: ineligible scope returned %v, acquired %v, fence %d", name, err, acquired, db.data.fences[anchor])
+		}
 	}
 }
 
@@ -503,87 +501,83 @@ func TestEnclaveSweepSkipsRetainedAccountingOwner(t *testing.T) {
 
 func TestEnclaveSweepContinuesPastBusyCandidates(t *testing.T) {
 	for _, busyCount := range []int{1, 2} {
-		t.Run(fmt.Sprintf("%d busy enclaves", busyCount), func(t *testing.T) {
-			orchestrator, db, _, oldest, child := newTestEnclaveRetention(t)
-			history := &db.data.lifecycle
-			delete(history.records, child)
-			delete(history.events, child)
-			orchestrator.settings.SweepMaxCount = 1
-			unrelated := oldest
-			for i := range busyCount {
-				unrelated.EnclaveId = sidecar.Id{byte(3 + i)}
-				record := *history.records[oldest]
-				record.Ref = unrelated
-				history.records[unrelated] = &record
-				history.events[unrelated] = slices.Clone(history.events[oldest])
+		orchestrator, db, _, oldest, child := newTestEnclaveRetention(t)
+		history := &db.data.lifecycle
+		delete(history.records, child)
+		delete(history.events, child)
+		orchestrator.settings.SweepMaxCount = 1
+		unrelated := oldest
+		for i := range busyCount {
+			unrelated.EnclaveId = sidecar.Id{byte(3 + i)}
+			record := *history.records[oldest]
+			record.Ref = unrelated
+			history.records[unrelated] = &record
+			history.events[unrelated] = slices.Clone(history.events[oldest])
+		}
+		if busyCount == 2 {
+			key := ComputeEnclaveRedisKey(sidecar.Id{3}) + ":lease"
+			if err := orchestrator.redis.Set(t.Context(), key, []byte("synthetic-owner"), orchestrator.settings.LeaseLifetime); err != nil {
+				t.Fatalf("%d busy enclaves: %v", busyCount, err)
 			}
+		}
+		err := orchestrator.withRetainedAccounting(t.Context(), oldest, func(ctx context.Context, _ EnclaveRunWindow, _ func() error) error {
 			if busyCount == 2 {
-				key := ComputeEnclaveRedisKey(sidecar.Id{3}) + ":lease"
-				if err := orchestrator.redis.Set(t.Context(), key, []byte("synthetic-owner"), orchestrator.settings.LeaseLifetime); err != nil {
-					t.Fatal(err)
-				}
-			}
-			err := orchestrator.withRetainedAccounting(t.Context(), oldest, func(ctx context.Context, _ EnclaveRunWindow, _ func() error) error {
-				if busyCount == 2 {
-					count, err := orchestrator.SweepRemoved(ctx)
-					if err != nil || count != 0 || db.data.lifecycle.records[unrelated] == nil {
-						return fmt.Errorf("sweep exceeded two busy candidate pages: count %d, error %v", count, err)
-					}
-				}
 				count, err := orchestrator.SweepRemoved(ctx)
-				if err != nil || count != 1 || db.data.lifecycle.records[oldest] == nil ||
-					db.data.lifecycle.records[unrelated] != nil || db.data.lifecycle.events[unrelated] != nil {
-					return fmt.Errorf("sweep did not progress while the oldest lease held: count %d, error %v", count, err)
+				if err != nil || count != 0 || db.data.lifecycle.records[unrelated] == nil {
+					return fmt.Errorf("sweep exceeded two busy candidate pages: count %d, error %v", count, err)
 				}
-				return nil
-			})
-			if err != nil {
-				t.Fatal(err)
 			}
-			count, err := orchestrator.SweepRemoved(t.Context())
-			if err != nil || count != 1 || db.data.lifecycle.records[oldest] != nil {
-				t.Fatalf("sweep did not return to the skipped oldest enclave: count %d, error %v", count, err)
+			count, err := orchestrator.SweepRemoved(ctx)
+			if err != nil || count != 1 || db.data.lifecycle.records[oldest] == nil ||
+				db.data.lifecycle.records[unrelated] != nil || db.data.lifecycle.events[unrelated] != nil {
+				return fmt.Errorf("sweep did not progress while the oldest lease held: count %d, error %v", count, err)
 			}
+			return nil
 		})
+		if err != nil {
+			t.Fatalf("%d busy enclaves: %v", busyCount, err)
+		}
+		count, err := orchestrator.SweepRemoved(t.Context())
+		if err != nil || count != 1 || db.data.lifecycle.records[oldest] != nil {
+			t.Fatalf("%d busy enclaves: sweep did not return to the skipped oldest enclave: count %d, error %v", busyCount, count, err)
+		}
 	}
 }
 
 func TestEnclaveSweepRevalidatesExpiredCandidate(t *testing.T) {
 	for _, name := range []string{"target renewed", "anchor renewed", "live enclave", "new child"} {
-		t.Run(name, func(t *testing.T) {
-			orchestrator, db, clock, anchor, target := newTestEnclaveRetention(t)
-			acquired := false
-			orchestrator.redis = &testEnclaveRetentionRedis{Redis: orchestrator.redis, beforeAcquire: func(key string) error {
-				acquired = true
-				if !db.mu.TryLock() {
-					return errors.New("sweep began Redis acquisition inside SQL")
-				}
-				defer db.mu.Unlock()
-				if key != ComputeEnclaveRedisKey(target.EnclaveId)+":lease" {
-					return fmt.Errorf("unexpected sweep key %q", key)
-				}
-				switch name {
-				case "target renewed":
-					db.data.lifecycle.records[target].RemovedTime = clock.Now()
-				case "anchor renewed":
-					db.data.lifecycle.records[anchor].RemovedTime = clock.Now()
-				case "new child":
-					record := *db.data.lifecycle.records[anchor]
-					record.Ref = target
-					db.data.lifecycle.records[target] = &record
-				}
-				return nil
-			}}
-			if name == "live enclave" {
-				db.data.lifecycle.records[target].RemovedTime = time.Time{}
-			} else if name == "new child" {
-				delete(db.data.lifecycle.records, target)
+		orchestrator, db, clock, anchor, target := newTestEnclaveRetention(t)
+		acquired := false
+		orchestrator.redis = &testEnclaveRetentionRedis{Redis: orchestrator.redis, beforeAcquire: func(key string) error {
+			acquired = true
+			if !db.mu.TryLock() {
+				return errors.New("sweep began Redis acquisition inside SQL")
 			}
-			count, err := orchestrator.SweepRemoved(t.Context())
-			if err != nil || count != 0 || acquired != (name != "live enclave") || len(db.data.lifecycle.records) != 2 || db.data.fences[anchor] != 7 {
-				t.Fatalf("sweep failed revalidation: count %d, error %v, acquired %v", count, err, acquired)
+			defer db.mu.Unlock()
+			if key != ComputeEnclaveRedisKey(target.EnclaveId)+":lease" {
+				return fmt.Errorf("unexpected sweep key %q", key)
 			}
-		})
+			switch name {
+			case "target renewed":
+				db.data.lifecycle.records[target].RemovedTime = clock.Now()
+			case "anchor renewed":
+				db.data.lifecycle.records[anchor].RemovedTime = clock.Now()
+			case "new child":
+				record := *db.data.lifecycle.records[anchor]
+				record.Ref = target
+				db.data.lifecycle.records[target] = &record
+			}
+			return nil
+		}}
+		if name == "live enclave" {
+			db.data.lifecycle.records[target].RemovedTime = time.Time{}
+		} else if name == "new child" {
+			delete(db.data.lifecycle.records, target)
+		}
+		count, err := orchestrator.SweepRemoved(t.Context())
+		if err != nil || count != 0 || acquired != (name != "live enclave") || len(db.data.lifecycle.records) != 2 || db.data.fences[anchor] != 7 {
+			t.Fatalf("%s: sweep failed revalidation: count %d, error %v, acquired %v", name, count, err, acquired)
+		}
 	}
 }
 

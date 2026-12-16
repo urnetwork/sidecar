@@ -123,29 +123,27 @@ func TestComputeExpiredRunningIntervalCannotConfirmDuringSqlOutage(t *testing.T)
 
 func TestComputeRunningIntervalRestoresDurablePartialAfterSweep(t *testing.T) {
 	for _, balance := range []int64{6000, 0} {
-		t.Run(strconv.FormatInt(balance, 10), func(t *testing.T) {
-			env := newTestEnclaveStoreEnv()
-			projection := env.useReplayProjection(3901)
-			ctx := context.Background()
-			settings := model.DefaultComputeLedgerSettings()
-			request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRunning)
-			projection.confirmUnavailable = true
-			first, err := ComputeHoldInterval(env, ctx, settings, request)
-			if err != nil || first == nil || first.Admitted || env.store.inserts != 1 ||
-				projection.held != 3901 || projection.confirmed {
-				t.Fatalf("first partial hold: %+v, %v, Redis %+v", first, err, projection)
-			}
+		env := newTestEnclaveStoreEnv()
+		projection := env.useReplayProjection(3901)
+		ctx := context.Background()
+		settings := model.DefaultComputeLedgerSettings()
+		request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRunning)
+		projection.confirmUnavailable = true
+		first, err := ComputeHoldInterval(env, ctx, settings, request)
+		if err != nil || first == nil || first.Admitted || env.store.inserts != 1 ||
+			projection.held != 3901 || projection.confirmed {
+			t.Fatalf("balance %d: first partial hold: %+v, %v, Redis %+v", balance, first, err, projection)
+		}
 
-			projection.held = 0 // The original tentative reservation aged out before the retry.
-			projection.balance = balance
-			projection.confirmUnavailable = false
-			replayed, err := ComputeHoldInterval(env, ctx, settings, request)
-			if err != nil || replayed == nil || !replayed.Admitted || replayed.IntervalRowPending ||
-				!replayed.BalanceLimited || replayed.AffordableSeconds != 390 || replayed.ReserveNanoUsd != 3901 ||
-				projection.held != 3901 || !projection.confirmed || env.store.inserts != 1 {
-				t.Fatalf("durable partial was lost after room changed: %+v, %v, Redis %+v", replayed, err, projection)
-			}
-		})
+		projection.held = 0 // The original tentative reservation aged out before the retry.
+		projection.balance = balance
+		projection.confirmUnavailable = false
+		replayed, err := ComputeHoldInterval(env, ctx, settings, request)
+		if err != nil || replayed == nil || !replayed.Admitted || replayed.IntervalRowPending ||
+			!replayed.BalanceLimited || replayed.AffordableSeconds != 390 || replayed.ReserveNanoUsd != 3901 ||
+			projection.held != 3901 || !projection.confirmed || env.store.inserts != 1 {
+			t.Fatalf("balance %d: durable partial was lost after room changed: %+v, %v, Redis %+v", balance, replayed, err, projection)
+		}
 	}
 }
 
