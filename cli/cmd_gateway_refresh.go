@@ -13,6 +13,8 @@
 //	order    the key and the catalog are read on the refresher's own goroutine, so no check, and no hook behind one,
 //	         waits on a read of the vault; only the compare and the write hold the order lock, as each check does, so no
 //	         check reads a file written under a seal not yet written
+//	skills   the same refresher, and its order lock, keep the skills ur install wrote in step with the release's set
+//	         (cmd_install_refresh.go): their step runs first at each wake, whether or not the daemon runs the gateway
 //	not now  a network the daemon does not host now, as at its start before the networks are unlocked, and a seal ur
 //	         install wrote again between the read and the write, whose key the read may predate: nothing is
 //	         written or said, and the next wake reads again
@@ -54,10 +56,12 @@ type urGatewayRefresherArgs struct {
 	Settings       *sidecar.GatewaySettings
 	// ur's own absolute path: a seal naming another ur is left as it is.
 	Executable func() (string, error)
-	// The hosted network of an id, false for none.
+	// The hosted network of an id, false for none. Nil for a daemon that runs no gateway: only the skills' step runs.
 	Network func(networkId sidecar.Id) (urGatewayModelsSource, bool)
-	Clock   sidecar.Clock
-	Log     sidecar.Logger
+	// The skills' step, run before the gateway's under the same order lock (cmd_install_refresh.go). Nil for none.
+	Skills *urSkillRefresher
+	Clock  sidecar.Clock
+	Log    sidecar.Logger
 }
 
 // The daemon's refresh of the gateway's harness settings: see the file header.
@@ -193,8 +197,14 @@ func (self *urGatewayRefresher) refresh(ctx context.Context, seal *mcp.HarnessSe
 	}
 }
 
-// Refreshes every harness whose install set it to the gateway, where it is due.
+// Refreshes the installed skills, then every harness whose install set it to the gateway, each where it is due.
 func (self *urGatewayRefresher) refreshAll(ctx context.Context) {
+	if self.args.Skills != nil {
+		self.args.Skills.refresh(ctx, &self.orderLock)
+	}
+	if self.args.Network == nil {
+		return
+	}
 	seals, _, err := mcp.ReadHarnessSeals(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
 	if err != nil {
 		return
@@ -220,37 +230,45 @@ func (self *urGatewayRefresher) check(check mcp.HarnessConfigCheck) mcp.HarnessC
 	}
 }
 
-// Refreshes at once, then at each wake and every interval, until ctx ends.
+// Refreshes at once, then at each wake and, for a daemon that runs the gateway, every interval, until ctx ends.
 func (self *urGatewayRefresher) run(ctx context.Context) {
 	for {
 		self.refreshAll(ctx)
+		var every <-chan time.Time
+		if self.args.Network != nil {
+			every = self.args.Clock.After(self.args.Settings.HarnessRefreshInterval)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-self.wake:
-		case <-self.args.Clock.After(self.args.Settings.HarnessRefreshInterval):
+		case <-every:
 		}
 	}
 }
 
-// The daemon's config check waking the gateway's refresh, which runs on its own until ctx ends (see the file header):
-// for a daemon that runs the gateway.
-func urGatewayConfigCheck(ctx context.Context, daemon *sidecar.Daemon, stateDirectory string, settings *sidecar.SidecarSettings, log sidecar.Logger, check mcp.HarnessConfigCheck) mcp.HarnessConfigCheck {
-	refresher := newUrGatewayRefresher(&urGatewayRefresherArgs{
+// The daemon's config check waking the refresh of the installed skills and, for a daemon that runs the gateway
+// (gateway), of the gateway's harness settings, which runs on its own until ctx ends (see the file header).
+func urHarnessRefreshConfigCheck(ctx context.Context, daemon *sidecar.Daemon, gateway bool, stateDirectory string, settings *sidecar.SidecarSettings, log sidecar.Logger, check mcp.HarnessConfigCheck) mcp.HarnessConfigCheck {
+	args := &urGatewayRefresherArgs{
 		StateDirectory: stateDirectory,
 		Ingest:         settings.Ingest,
 		Settings:       settings.Gateway,
 		Executable:     urHarnessExecutable,
-		Network: func(networkId sidecar.Id) (urGatewayModelsSource, bool) {
+		Skills:         newUrDaemonSkillRefresher(stateDirectory, settings, log),
+		Clock:          settings.ClockOrReal(),
+		Log:            log,
+	}
+	if gateway {
+		args.Network = func(networkId sidecar.Id) (urGatewayModelsSource, bool) {
 			network, ok := daemon.SidecarForNetwork(networkId)
 			if !ok {
 				return nil, false
 			}
 			return network, true
-		},
-		Clock: settings.ClockOrReal(),
-		Log:   log,
-	})
+		}
+	}
+	refresher := newUrGatewayRefresher(args)
 	go refresher.run(ctx)
 	return refresher.check(check)
 }

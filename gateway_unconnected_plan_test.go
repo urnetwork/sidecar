@@ -47,8 +47,8 @@ func TestGatewayUnconnectedPlanDoesNotListOrFallBack(t *testing.T) {
 	}
 
 	grants := []*GatewayGrant{world.grant}
-	for _, view := range world.make(&GatewayGrantsParams{Harness: "claude-code"}).Grants {
-		if view.Grant != nil && view.Grant.Harness == "claude-code" {
+	for _, view := range world.make(&GatewayGrantsParams{Harness: "claude"}).Grants {
+		if view.Grant != nil && view.Grant.Harness == "claude" {
 			grants = append(grants, view.Grant)
 		}
 	}

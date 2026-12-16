@@ -1291,9 +1291,9 @@ func TestHarnessRgWholeCallPreflight(t *testing.T) {
 		argv []string
 		text string
 	}{
-		{argv: []string{"--files", "ur://net/repo"}, text: "EVS paths require EVS search"},
-		{argv: []string{"needle", "a.txt", "ur://net/repo"}, text: "EVS paths require EVS search"},
-		{argv: []string{"--files", "ur://net/repo", "a.txt"}, text: "EVS paths require EVS search"},
+		{argv: []string{"--files", "ur://network.example/repo"}, text: "EVS paths require EVS search"},
+		{argv: []string{"needle", "a.txt", "ur://network.example/repo"}, text: "EVS paths require EVS search"},
+		{argv: []string{"--files", "ur://network.example/repo", "a.txt"}, text: "EVS paths require EVS search"},
 		{argv: []string{"needle", "a.txt", "-"}, text: "standard input is unavailable"},
 		{argv: []string{"--files", "-", "a.txt"}, text: "standard input is unavailable"},
 		{argv: []string{"needle", "--", "-"}, text: "standard input is unavailable"},

@@ -33,14 +33,14 @@ func TestRgTypeFiltersOrder(t *testing.T) {
 			filters: []rgArgsTypeFilter{
 				{Name: "c"}, {Name: "cpp", Exclude: true},
 			},
-			decisions: map[string]rgWalkIgnoreMatch{"src.c": include, "shared.H.in": exclude, "other.cc": exclude, "jvm": exclude},
+			decisions: map[string]rgWalkIgnoreMatch{"src.c": include, "shared.H.in": exclude, "other.cpp": exclude, "jvm": exclude},
 		},
 		{
 			name: "overlapping inclusion wins",
 			filters: []rgArgsTypeFilter{
 				{Name: "cpp", Exclude: true}, {Name: "c"},
 			},
-			decisions: map[string]rgWalkIgnoreMatch{"src.c": include, "shared.H.in": include, "other.cc": exclude, "jvm": exclude},
+			decisions: map[string]rgWalkIgnoreMatch{"src.c": include, "shared.H.in": include, "other.cpp": exclude, "jvm": exclude},
 		},
 		{
 			name: "alias and case",
@@ -85,17 +85,16 @@ func TestRgTypeFiltersOrder(t *testing.T) {
 			decisions: map[string]rgWalkIgnoreMatch{".bashrc": exclude, "bad\xff.go": include, "fixture.unclassified": exclude},
 		},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			match, err := rgCompileTypeFilters(fixture.filters)
-			if err != nil || match == nil {
-				t.Fatalf("compile check failed: %v", err)
+		match, err := rgCompileTypeFilters(fixture.filters)
+		if err != nil || match == nil {
+			t.Errorf("%s: compile check failed: %v", fixture.name, err)
+			continue
+		}
+		for name, want := range fixture.decisions {
+			if got := match(name); got != want {
+				t.Errorf("%s: %q: decision %v, want %v", fixture.name, name, got, want)
 			}
-			for name, want := range fixture.decisions {
-				if got := match(name); got != want {
-					t.Errorf("%q: decision %v, want %v", name, got, want)
-				}
-			}
-		})
+		}
 	}
 }
 

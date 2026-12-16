@@ -4,7 +4,9 @@
 // Antigravity only while each hook runs. The warning names the harness and the project's directory. Separate skill
 // lines describe the files visible to each adapter and identify projects by their paths relative to home (QD-1643);
 // a harness keeping a copy of its skills in more than one directory, Antigravity's ~/.agents/skills and its IDE's
-// ~/.gemini/config/skills (D-SKILL-16), has a line per copy, naming its directory.
+// ~/.gemini/config/skills (D-SKILL-16), has a line per copy, naming its directory. A harness's line names the skills of
+// this release's set (sidecar.SkillSet, as ur install takes it) its install lacks: a project's, which the daemon never
+// rewrites (cmd_install_refresh.go), until it is installed again, and a person's where the daemon left a file.
 
 package main
 
@@ -12,9 +14,11 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 )
 
@@ -35,6 +39,7 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		return
 	}
 	executable, _ := urHarnessExecutable()
+	release := sidecar.SkillSet(urHarnessSkillSettings())
 	for _, status := range mcp.InspectHarnessSkills(ctx, home, executable, stateDirectory, cli.ingest) {
 		if ctx.Err() != nil {
 			return
@@ -69,8 +74,26 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		if len(status.Missing) != 0 {
 			fmt.Fprintf(cli.stdout, ", missing (%s)", strings.Join(status.Missing, ", "))
 		}
+		if lacks := urStatusSkillsLacked(status, release); status.Harness != "" && len(lacks) != 0 {
+			fmt.Fprintf(cli.stdout, ", lacks this release's (%s)", strings.Join(lacks, ", "))
+		}
 		fmt.Fprintln(cli.stdout)
 	}
+}
+
+// The names of release's skills status's line names in none of its lists, in release's order.
+func urStatusSkillsLacked(status mcp.HarnessSkillStatus, release []*sidecar.SidecarSkill) []string {
+	lacks := []string{}
+	for _, skill := range release {
+		named := false
+		for _, names := range [][]string{status.Installed, status.Changed, status.Different, status.Missing} {
+			named = named || slices.Contains(names, skill.Name)
+		}
+		if !named {
+			lacks = append(lacks, skill.Name)
+		}
+	}
+	return lacks
 }
 
 func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {

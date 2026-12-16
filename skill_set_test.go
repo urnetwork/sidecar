@@ -83,7 +83,7 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 	settings := DefaultSidecarSettings()
 	settings.Support.ServiceEnabled = true
 	expect(t, settings, SkillName, SkillGitName)
-	settings.Skill.Installed = []string{SupportSkillName, SkillGitName, "sidecar-network", SkillName}
+	settings.Skill.Installed = []string{SupportSkillName, SkillGitName, "sidecar-future", SkillName}
 	for _, tier := range []string{"free", "pro", "team"} {
 		settings.Skill.NetworkTiers = []string{tier}
 		expect(t, settings, SkillName, SkillGitName, SupportSkillName)
@@ -141,13 +141,19 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		const want = "- Read `sidecar-git` for repository discovery, Git access, and file-mode storage.\n" +
-			"- Read `sidecar-programs` for saved program Favorites and the person's schedule approvals.\n" +
+			"- Read `sidecar-approvals` for outward actions and pending approvals.\n" +
+			"- Read `sidecar-network` for private names and addresses, port forwards, subnet routes, and the listeners list.\n" +
+			"- Read `sidecar-sharing` for listening on a socket name and sharing files by link.\n" +
+			"- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n" +
+			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
 			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
 		}
 		withoutAreas, err := SkillTextForSet(profile, nil)
-		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-programs`") ||
+		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-approvals`") ||
+			strings.Contains(withoutAreas, "`sidecar-network`") || strings.Contains(withoutAreas, "`sidecar-sharing`") ||
+			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-programs`") ||
 			strings.Contains(withoutAreas, "`sidecar-support`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
 		}

@@ -1,0 +1,359 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page
+
+// The stack record (D-ENC-21; STORAGE-814 T65): cloud/<stack id>.json on the main file-mode ref of the member's vault,
+// <stack id> in 32 lowercase hex digits, one file per stack, so every device of the member sees the stacks the person
+// made and create resumes from it on the device that began it (QD-1669: never across devices for an enclave's
+// provisioning).
+//
+//	holds    the cloud, account, region and kind, the plan's shape, machine type and disk, the resources' names, the
+//	         last of create's steps done, the invites minted and when the last one lapses, the VM's sidecar and safety
+//	         number once its boot line was read, the admission approval opened for it, and each device's CA
+//	         certificate fingerprint; never a key, a token, an invite or a credential
+//	format   UTF-8 JSON, one object, "version": 1, at most CloudSettings.StackRecordMaxByteCount; a field this build does
+//	         not know makes it unreadable, so no write drops what a newer release wrote
+//	readers  the newest version a consented, untagged device of the member wrote (MemberHarnessConfigAuthority's
+//	         ConfigWriter); a version another writer pushed is passed over and alarmed, as enclaves/<id>.json is read
+//	writes   one base-versioned write of the whole file on the version its read saw, a compare-and-set: of two devices
+//	         writing at once one lands and the other is refused CLOUD_CONFLICT and reads again
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"unicode/utf8"
+)
+
+// The record's directory on the member's vault's main ref, and its one version.
+const (
+	cloudStackDirectory = "cloud/"
+	cloudStackVersion   = 1
+)
+
+// Create's steps, in order (STORAGE-814 T65): each done step is kept in the record, and a rerun resumes after it.
+const (
+	CloudStepNone      = ""
+	CloudStepInvite    = "invite"
+	CloudStepCreate    = "create"
+	CloudStepBoot      = "boot"
+	CloudStepEnroll    = "enroll"
+	CloudStepEvidence  = "evidence"
+	CloudStepAdmit     = "admit"
+	CloudStepDesignate = "designate"
+)
+
+// The steps in their order.
+var cloudSteps = []string{CloudStepNone, CloudStepInvite, CloudStepCreate, CloudStepBoot, CloudStepEnroll, CloudStepEvidence, CloudStepAdmit, CloudStepDesignate}
+
+// The record does not read: not of its format, past its bound, or no version among the newest a member's device wrote.
+var ErrCloudStackUnreadable = errors.New("the cloud stack record does not read")
+
+// cloud/<stack id>.json, <stack id> in 32 lowercase hex digits.
+func CloudStackPath(stackId Id) string {
+	return cloudStackDirectory + hex.EncodeToString(stackId[:]) + ".json"
+}
+
+// A device the cloud trusts for the stack: its sidecar and its CA certificate's SHA-256.
+type CloudStackDevice struct {
+	SidecarId         Id     `json:"sidecar_id"`
+	CertificateSha256 string `json:"certificate_sha256"`
+}
+
+// One stack (the file's comment). Nothing here is a secret.
+type CloudStackRecord struct {
+	Version int    `json:"version"`
+	StackId Id     `json:"stack_id"`
+	Cloud   string `json:"cloud"`
+	Kind    string `json:"kind"`
+	// The plan the stack was made to.
+	Shape       string `json:"shape"`
+	Region      string `json:"region"`
+	MachineType string `json:"machine_type"`
+	DataDiskGiB int64  `json:"data_disk_gib"`
+	// The services and store the designation names, for the indexer kinds.
+	Services []string `json:"services,omitempty"`
+	Store    bool     `json:"store,omitempty"`
+	// The resources' names, once the create step found or made them.
+	Resources *CloudStackResources `json:"resources,omitempty"`
+	// The last step done.
+	Step string `json:"step"`
+	// The device that began create, which alone resumes it (QD-1669).
+	CreatorSidecarId Id `json:"creator_sidecar_id"`
+	// How many invites were minted, and when the newest lapses, ms since the epoch.
+	InviteCount     int   `json:"invite_count"`
+	InviteExpiresMs int64 `json:"invite_expires_ms,omitempty"`
+	// The VM's sidecar and safety number, once its boot line was read and its identity verified.
+	SidecarId    *Id    `json:"sidecar_id,omitempty"`
+	SafetyNumber string `json:"safety_number,omitempty"`
+	// The admission approval opened for the VM, the person's card.
+	ApprovalId *Id `json:"approval_id,omitempty"`
+	// Each device the cloud trusts for the stack.
+	Devices []CloudStackDevice `json:"devices"`
+}
+
+// The step index of step, -1 for none of create's.
+func cloudStepIndex(step string) int {
+	return slices.Index(cloudSteps, step)
+}
+
+// Whether the record is of its form within settings' bounds.
+func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
+	switch {
+	case self.Version != cloudStackVersion:
+		return fmt.Errorf("%w: version %d", ErrCloudStackUnreadable, self.Version)
+	case self.StackId != stackId || stackId == (Id{}):
+		return fmt.Errorf("%w: another stack's", ErrCloudStackUnreadable)
+	case cloudStepIndex(self.Step) < 0:
+		return fmt.Errorf("%w: an unknown step", ErrCloudStackUnreadable)
+	case self.Resources != nil && self.Resources.StackId != stackId:
+		return fmt.Errorf("%w: another stack's resources", ErrCloudStackUnreadable)
+	case settings.StackDeviceMaxCount < len(self.Devices):
+		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
+	case self.InviteCount < 0 || self.DataDiskGiB < 0:
+		return fmt.Errorf("%w: a negative count", ErrCloudStackUnreadable)
+	}
+	return nil
+}
+
+// The record's bytes: one JSON object within the bound.
+func marshalCloudStackRecord(record *CloudStackRecord, settings *CloudSettings) ([]byte, error) {
+	if err := record.check(record.StackId, settings); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return nil, err
+	}
+	if settings.StackRecordMaxByteCount < len(data) {
+		return nil, fmt.Errorf("%w: past %d bytes", ErrCloudStackUnreadable, settings.StackRecordMaxByteCount)
+	}
+	return data, nil
+}
+
+// The record data holds for stackId: UTF-8, one JSON object and nothing after it, no field this build does not know.
+func parseCloudStackRecord(data []byte, stackId Id, settings *CloudSettings) (*CloudStackRecord, error) {
+	if settings.StackRecordMaxByteCount < len(data) || !utf8.Valid(data) {
+		return nil, ErrCloudStackUnreadable
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	record := &CloudStackRecord{}
+	if err := decoder.Decode(record); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCloudStackUnreadable, err)
+	}
+	if decoder.More() {
+		return nil, fmt.Errorf("%w: data after the object", ErrCloudStackUnreadable)
+	}
+	if err := record.check(stackId, settings); err != nil {
+		return nil, err
+	}
+	return record, nil
+}
+
+// One read of a stack's record.
+type CloudStackRead struct {
+	StackId Id
+	// The record, nil where none was written or the newest one taken is a removal.
+	Record *CloudStackRecord
+	// the path's newest version, which a write is made on, and the vault read
+	base    uint64
+	vaultId Id
+}
+
+// Where the wizard keeps its stack records.
+type CloudStackStore interface {
+	Read(ctx context.Context, stackId Id) (*CloudStackRead, error)
+	// Writes record on the version read saw, CLOUD_CONFLICT where another write landed after it; nil removes it.
+	Write(ctx context.Context, read *CloudStackRead, record *CloudStackRecord) (*CloudStackRead, error)
+}
+
+// What a vault store runs on: the member harness config store's judgments and vault calls, as enclaves/<id>.json's.
+type CloudVaultStackStoreArgs struct {
+	// This sidecar's id; an error reads and writes nothing.
+	Self func() (Id, error)
+	// The judgments at the newest verified state.
+	Authority func() (MemberHarnessConfigAuthority, error)
+	// The vault's calls by its repo id; nil reads and writes nothing.
+	Vault func(repoId Id) MemberHarnessConfigVault
+	// record_alarm's sink for a version passed over; nil drops it.
+	Alarm func(alarm *RecordAlarm)
+	// Nil is DefaultCloudSettings.
+	Settings *CloudSettings
+}
+
+// The member vault's stack records. Safe for concurrent use.
+type cloudVaultStackStore struct {
+	args     *CloudVaultStackStoreArgs
+	settings *CloudSettings
+
+	stateLock sync.Mutex
+	// the pushes whose versions were alarmed on, each once
+	alarmedPushIds map[Id]bool
+}
+
+// A store over the member's vault.
+func NewCloudVaultStackStore(args *CloudVaultStackStoreArgs) (CloudStackStore, error) {
+	if args == nil || args.Self == nil || args.Authority == nil {
+		return nil, fmt.Errorf("%w: a stack store needs its sidecar and its authority", ErrCloud)
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultCloudSettings()
+	}
+	return &cloudVaultStackStore{args: args, settings: settings, alarmedPushIds: map[Id]bool{}}, nil
+}
+
+// The member's vault and the judgments this sidecar reads it by.
+func (self *cloudVaultStackStore) place() (*enclaveSettingsPlace, error) {
+	sidecarId, err := self.args.Self()
+	if err != nil {
+		return nil, err
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return nil, err
+	}
+	memberId, member := authority.Member(sidecarId)
+	if !member {
+		return nil, fmt.Errorf("%w: a sidecar that reads no member's vault", ErrCloud)
+	}
+	vaultId, held := authority.Vault(memberId)
+	if !held {
+		return nil, fmt.Errorf("%w: the member holds no vault", ErrCloud)
+	}
+	var vault MemberHarnessConfigVault
+	if self.args.Vault != nil {
+		vault = self.args.Vault(vaultId)
+	}
+	if vault == nil {
+		return nil, fmt.Errorf("%w: no evs client", ErrCloud)
+	}
+	return &enclaveSettingsPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil
+}
+
+// The stack's record as this sidecar reads it now: the newest version a member's device wrote.
+func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
+	place, err := self.place()
+	if err != nil {
+		return nil, err
+	}
+	path := CloudStackPath(stackId)
+	read := &CloudStackRead{StackId: stackId, vaultId: place.vaultId}
+	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return read, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if 0 < len(history.Versions) {
+		read.base = history.Versions[0].Version
+	}
+	for i, version := range history.Versions {
+		if self.settings.StackReadVersionMaxCount <= i {
+			return nil, fmt.Errorf("%w: no version among the newest %d is one a member's device wrote", ErrCloudStackUnreadable, self.settings.StackReadVersionMaxCount)
+		}
+		if version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
+			if !version.Ignored {
+				self.alarm(place.vaultId, version)
+			}
+			continue
+		}
+		if version.Removed {
+			return read, nil
+		}
+		buffer := &harnessConfigBuffer{maxByteCount: self.settings.StackRecordMaxByteCount}
+		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+			if errors.Is(err, errHarnessConfigOversize) {
+				return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrCloudStackUnreadable, version.Version, self.settings.StackRecordMaxByteCount)
+			}
+			return nil, err
+		}
+		record, err := parseCloudStackRecord(buffer.data, stackId, self.settings)
+		if err != nil {
+			return nil, fmt.Errorf("version %d: %w", version.Version, err)
+		}
+		read.Record = record
+		return read, nil
+	}
+	if !history.Whole {
+		return nil, fmt.Errorf("%w: the versions the read reached hold none a member's device wrote", ErrCloudStackUnreadable)
+	}
+	return read, nil
+}
+
+// record_alarm path_rule for a version another writer pushed, once a push.
+func (self *cloudVaultStackStore) alarm(vaultId Id, version *EvsHistoryVersion) {
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.alarmedPushIds[version.PushId] {
+			return false
+		}
+		self.alarmedPushIds[version.PushId] = true
+		return true
+	}()
+	if !first || self.args.Alarm == nil {
+		return
+	}
+	writerId := version.SignerSidecarId
+	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: vaultId, SidecarId: &writerId})
+}
+
+// One base-versioned write of the whole record, or its removal for nil.
+func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRead, record *CloudStackRecord) (*CloudStackRead, error) {
+	if read == nil {
+		return nil, fmt.Errorf("%w: a write is made on a read", ErrCloud)
+	}
+	place, err := self.place()
+	if err != nil {
+		return nil, err
+	}
+	if !place.authority.ConfigWriter(place.sidecarId, place.memberId) {
+		return nil, fmt.Errorf("%w: this device writes no stack record of its member", ErrCloud)
+	}
+	if place.vaultId != read.vaultId {
+		return nil, cloudRefusal(CloudCodeConflict, "a read of another vault")
+	}
+	write := &EvsPathWrite{Path: CloudStackPath(read.StackId), IfBaseVersion: &read.base}
+	var data []byte
+	if record != nil {
+		if record.StackId != read.StackId {
+			return nil, fmt.Errorf("%w: another stack's record", ErrCloud)
+		}
+		if data, err = marshalCloudStackRecord(record, self.settings); err != nil {
+			return nil, err
+		}
+		write.Content = bytes.NewReader(data)
+	} else {
+		write.Remove = true
+	}
+	key := hex.EncodeToString(read.StackId[:])
+	testHookBarrier("cloud.stack.write.before", key)
+	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	testHookBarrier("cloud.stack.write.after", key)
+	var conflict *EvsPathConflictError
+	if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
+		return nil, cloudRefusal(CloudCodeConflict, "another device's write of the stack record landed first")
+	}
+	if err != nil {
+		return nil, err
+	}
+	written := &CloudStackRead{StackId: read.StackId, vaultId: place.vaultId}
+	if record != nil {
+		// the caller's record is copied, so a later change of it changes nothing written
+		if written.Record, err = parseCloudStackRecord(data, read.StackId, self.settings); err != nil {
+			return nil, err
+		}
+	}
+	if result != nil && 0 < len(result.PathVersions) {
+		written.base = result.PathVersions[0]
+	}
+	return written, nil
+}

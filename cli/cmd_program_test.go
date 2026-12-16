@@ -213,7 +213,7 @@ func TestUrProgramLsJson(t *testing.T) {
 	}
 }
 
-// ur program registers ls, show, favorite, stop and notify in its subcommand table, rejects anything else, relays
+// ur program registers ls, show, run, favorite, stop and notify in its subcommand table, rejects anything else, relays
 // nothing through the native host, and asks on /dev/tty for a person's act only where the daemon refuses it unconfirmed.
 func TestUrProgramSubcommandTable(t *testing.T) {
 	words := []string{}
@@ -224,7 +224,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"favorite", "ls", "notify", "show", "stop"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "ls", "notify", "run", "show", "stop"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -236,8 +236,8 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		registerUrProgramSubcommand(&urProgramSubcommand{words: []string{"ls"}, usage: "  ur program ls", run: runUrProgramLs})
 	}()
 	for _, method := range []string{sidecar.DaemonMethodProgramList, sidecar.DaemonMethodProgramShow,
-		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramNotify,
-		sidecar.DaemonMethodProgramFinishes} {
+		sidecar.DaemonMethodProgramFavorite, sidecar.DaemonMethodProgramStop, sidecar.DaemonMethodProgramRun,
+		sidecar.DaemonMethodProgramNotify, sidecar.DaemonMethodProgramFinishes} {
 		if slices.Contains(nativeHostRelayedMethods, method) {
 			t.Fatalf("native-host relays %s", method)
 		}
