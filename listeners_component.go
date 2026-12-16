@@ -138,6 +138,9 @@ type ListenersComponentArgs struct {
 	Emit SidecarEventFunction
 	// What the viewer asks a host live with (listeners_ask.go). Nil leaves the viewer no live ask.
 	Ask ListenersAsker
+	// What Bridge's blocked endpoint plans a rule over and adds it with (listeners_rule_plan.go). Nil plans and adds
+	// none.
+	Rules ListenersRules
 }
 
 // A host's binding: what Bind started. Bind sets every field before it publishes the binding, and none changes after, so
@@ -186,6 +189,8 @@ type ListenersComponent struct {
 	watchRoundsBegun uint64
 	watchRoundsEnded uint64
 	watchRoundEnded  chan struct{}
+	// the rules PlanRule planned and AddRule has not taken, by plan id (listeners_rule_plan.go)
+	rulePlans map[string]*listenersRulePlanHeld
 }
 
 // A component over args, bound to no host yet.
@@ -278,6 +283,7 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 		ViewFiles:       &listenersSidecarViewFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		Emit:            sidecar.emitEvent,
 		Ask:             &listenersSidecarAsker{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
+		Rules:           &listenersSidecarRules{sidecar: sidecar},
 	})
 }
 
