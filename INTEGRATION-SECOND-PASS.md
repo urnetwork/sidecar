@@ -126,23 +126,23 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [PAR-1](DESIGN-SECOND-PASS.md#par-1) | An approval waits, and the work goes on | **P0** | second pass, on M11; budget raises on M12a, the classifier and schedules on M13a | stack (ScriptedModel) |
-| [PAR-2](DESIGN-SECOND-PASS.md#par-2) | A question doesn't stop the run | P1 | second pass, on M11; the bench's setting on M12a | stack (ScriptedModel) |
-| [PAR-3](DESIGN-SECOND-PASS.md#par-3) | Calls run at once unless they touch the same thing | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [PAR-4](DESIGN-SECOND-PASS.md#par-4) | A read starts before the answer ends | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [PAR-5](DESIGN-SECOND-PASS.md#par-5) | A slow command becomes a job | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [PAR-6](DESIGN-SECOND-PASS.md#par-6) | Children's answers arrive on their own | P1 | second pass, on M11; alternates on M12b, readers on M14 | stack (ScriptedModel) |
-| [PAR-7](DESIGN-SECOND-PASS.md#par-7) | Each writer works on its own branch, and the merge is checked | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [PAR-8](DESIGN-SECOND-PASS.md#par-8) | A plan runs as a graph | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [PAR-9](DESIGN-SECOND-PASS.md#par-9) | A busy provider gives way, but only to one I named | P1 | second pass, on M12b | stack |
-| [PAR-10](DESIGN-SECOND-PASS.md#par-10) | The summary is ready before it's needed | P2 | second pass, on M11; the working budget's trigger on M12a | stack (ScriptedModel) |
-| [PAR-11](DESIGN-SECOND-PASS.md#par-11) | A slow store never stalls a turn | P1 | second pass, on M11 | stack (hosted, store) |
-| [PAR-12](DESIGN-SECOND-PASS.md#par-12) | The person is never blocked | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, recorded harnesses) |
-| [PAR-13](DESIGN-SECOND-PASS.md#par-13) | Every wait is seen, named and timed | P1 | second pass, on M11; each wait from its section's milestone | stack (ScriptedModel) |
-| [PAR-14](DESIGN-SECOND-PASS.md#par-14) | Every wait is in the register | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [PAR-15](DESIGN-SECOND-PASS.md#par-15) | Web search down, and the run goes on | P1 | second pass, on M13b; enclaves on M14 | stack |
-| [PAR-16](DESIGN-SECOND-PASS.md#par-16) | The bench measures time and waits, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [PAR-17](DESIGN-SECOND-PASS.md#par-17) | The reviewer works beside the agent, and the checks run at once | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+| [PAR-1](INTEGRATION.md#par-1) | An approval waits, and the work goes on | **P0** | second pass, on M11; budget raises on M12a, the classifier and schedules on M13a | stack (ScriptedModel) |
+| [PAR-2](INTEGRATION.md#par-2) | A question doesn't stop the run | P1 | second pass, on M11; the bench's setting on M12a | stack (ScriptedModel) |
+| [PAR-3](INTEGRATION.md#par-3) | Calls run at once unless they touch the same thing | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-4](INTEGRATION.md#par-4) | A read starts before the answer ends | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-5](INTEGRATION.md#par-5) | A slow command becomes a job | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [PAR-6](INTEGRATION.md#par-6) | Children's answers arrive on their own | P1 | second pass, on M11; alternates on M12b, readers on M14 | stack (ScriptedModel) |
+| [PAR-7](INTEGRATION.md#par-7) | Each writer works on its own branch, and the merge is checked | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [PAR-8](INTEGRATION.md#par-8) | A plan runs as a graph | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [PAR-9](INTEGRATION.md#par-9) | A busy provider gives way, but only to one I named | P1 | second pass, on M12b | stack |
+| [PAR-10](INTEGRATION.md#par-10) | The summary is ready before it's needed | P2 | second pass, on M11; the working budget's trigger on M12a | stack (ScriptedModel) |
+| [PAR-11](INTEGRATION.md#par-11) | A slow store never stalls a turn | P1 | second pass, on M11 | stack (hosted, store) |
+| [PAR-12](INTEGRATION.md#par-12) | The person is never blocked | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, recorded harnesses) |
+| [PAR-13](INTEGRATION.md#par-13) | Every wait is seen, named and timed | P1 | second pass, on M11; each wait from its section's milestone | stack (ScriptedModel) |
+| [PAR-14](INTEGRATION.md#par-14) | Every wait is in the register | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-15](INTEGRATION.md#par-15) | Web search down, and the run goes on | P1 | second pass, on M13b; enclaves on M14 | stack |
+| [PAR-16](INTEGRATION.md#par-16) | The bench measures time and waits, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PAR-17](INTEGRATION.md#par-17) | The reviewer works beside the agent, and the checks run at once | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
 
 ### Entry 3: Deadlines and hosts (CO-69, CO-70)
 
