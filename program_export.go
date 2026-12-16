@@ -26,11 +26,15 @@ type programExportSettings struct {
 	definitionMaxByteCount int64
 	// Candidate spans, including overlapping encodings. Zero disallows any removal.
 	matchMaxCount int
+	// Reviews one Sidecar holds for their Export at once. Zero holds none, so no export is possible.
+	reviewMaxCount int
 }
 
 // A definition fits in one record body. Limit the span index independently of text size.
 func defaultProgramExportSettings() programExportSettings {
-	return programExportSettings{definitionMaxByteCount: int64(DefaultRecordBodySettings().BlobByteCount), matchMaxCount: 64 * 1024}
+	return programExportSettings{
+		definitionMaxByteCount: int64(DefaultRecordBodySettings().BlobByteCount), matchMaxCount: 64 * 1024, reviewMaxCount: 8,
+	}
 }
 
 // Display fields only. The controller renders these as untrusted plain text.
@@ -122,13 +126,16 @@ func (self *Sidecar) reviewProgramExportDefinition(ctx context.Context, scope *M
 // retains the leased stage for cleanup retries, discards the sink on any error, and rechecks
 // authorization at publication. A newly sensitive field requires a fresh review.
 func (self *programExportReview) writePrivate(ctx context.Context, scope *MemberTeamScope, stage *agentxStaging, output io.Writer) error {
-	if self == nil || scope != self.scope || stage == nil || stage.store == nil || output == nil || !self.current(ctx) {
+	if self == nil || scope != self.scope || stage == nil || output == nil || !self.current(ctx) {
 		return errProgramExportUnavailable
 	}
-	store, ok := stage.store.SidecarStore.(*sealedStore)
-	if !ok || !store.scratch || store.class != agentxStagingDirectory || store.instance != scope.host.instance ||
-		store.networkId == nil || *store.networkId != scope.NetworkId() {
-		return errProgramExportUnavailable
+	// Without a native disk backend the staging is memory alone, bounded by ArchiveMemoryMaxByteCount.
+	if stage.store != nil {
+		store, ok := stage.store.SidecarStore.(*sealedStore)
+		if !ok || !store.scratch || store.class != agentxStagingDirectory || store.instance != scope.host.instance ||
+			store.networkId == nil || *store.networkId != scope.NetworkId() {
+			return errProgramExportUnavailable
+		}
 	}
 	testHookBarrier("program.export.claim.before", "")
 	if !self.used.CompareAndSwap(false, true) {
