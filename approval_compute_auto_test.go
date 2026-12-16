@@ -375,6 +375,9 @@ func TestAutoCapableEnclaveOwnRunsOnly(t *testing.T) {
 		"past its not_after": func(fixture *aclTestFixture, enclaveId Id) {
 			fixture.admission(enclaveId).Row.NotAfter = nowMs
 		},
+		"before its admission": func(fixture *aclTestFixture, enclaveId Id) {
+			fixture.admission(enclaveId).Row.AdmittedTimeMs = nowMs + 1
+		},
 		"its sponsor removed": func(fixture *aclTestFixture, enclaveId Id) { delete(fixture.view.members, world.member) },
 		"read_only": func(fixture *aclTestFixture, enclaveId Id) {
 			fixture.admission(enclaveId).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
@@ -424,6 +427,12 @@ func TestAutoCapableEnclaveOwnRunsOnly(t *testing.T) {
 		at(world.laptop), states, nil), SpendRefusalSigner)
 	testSpendExpect(t, "on the harness channel", Spendable(decide(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, world.member, enclaveId),
 		at(enclaveId), states, nil), SpendRefusalSigner)
+	// at a state whose time lies before the admission's entry (testPredicateEnclave admits at aclTestNow), its own run's
+	// decision is refused at the signer step
+	before := &testAutoStates{ApprovalStates: states.ApprovalStates, capable: func(sidecarId Id, memberId Id) bool {
+		return acl.AutoCapable(sidecarId, memberId, aclTestNow.UnixMilli()-1)
+	}}
+	testSpendExpect(t, "at a state before its admission", Spendable(own, at(enclaveId), before, nil), SpendRefusalSigner)
 }
 
 // The network's switch admits auto by default (DESIGN-COMPUTE §27.10, QD-1676): no document, a document writing no
