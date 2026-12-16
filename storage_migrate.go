@@ -504,6 +504,8 @@ type StorageMigrationEngine struct {
 	mergeSettings *StorageMergeSettings
 	// Ordinary endpoint clients can share a config follower. A listeners run requires its own two store views.
 	openListenerStores func(context.Context, StorageStoreRef, StorageStoreRef) (*storageMigrationListenerStores, error)
+	// what the parts moving with a repo registered (storage_migrate_hook.go)
+	hooks storageMigrationHooks
 
 	stateLock sync.Mutex
 	loaded    bool
@@ -1619,6 +1621,10 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
 	for !repo.Finished() {
+		if repo.Step == SidecarMigrationStepPlaced {
+			// the copy rounds are next (storage_migrate_hook.go)
+			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
+		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
 		if errors.Is(err, errStorageMigrateReviewWait) {
@@ -1640,6 +1646,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		}
 		if err := self.save(); err != nil {
 			return err
+		}
+		if point := storageMigrationHookPointAfter(next); point != "" {
+			self.engine.runHooks(ctx, self.migration, repo, point)
 		}
 		if barrier := storageMigrateBarrierAfter(next); barrier != "" {
 			if err := self.barrier(ctx, barrier, repo.RepoId); err != nil {
