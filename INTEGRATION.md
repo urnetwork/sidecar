@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 390 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 400 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -46,8 +46,9 @@ This document refers to it rather than repeating it.
   added the same day for files and `open` (CO-78), MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner mail's
   email-security records (CO-86, CO-88), PICK-1 to PICK-18, added the same day for the model picker (CO-89,
   CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), HSTR-1 to HSTR-19,
-  added the same day for strong and weak harnesses (CO-95, CO-96), and IMP-1 to IMP-23, added on 2026-12-09 for
-  import and Featured skills (CO-98 to CO-102), which gate the second pass instead (section 10.7).
+  added the same day for strong and weak harnesses (CO-95, CO-96), IMP-1 to IMP-23, added on 2026-12-09 for
+  import and Featured skills (CO-98 to CO-102), and OVR-1 to OVR-10, added the same day for direct-call overruns
+  (CO-103, CO-104), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -572,7 +573,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **390 tests** in 35 areas: 150 P0, 225 P1 and 15 P2. It assumes the first version is all of
+This section plans **400 tests** in 36 areas: 157 P0, 228 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -632,7 +633,11 @@ PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a
 reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
 Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
 Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
-to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them.
+to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
+joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
+whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
+the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
+hold and its sources.
 
 ### 10.1 What a test is, and is not
 
@@ -1337,6 +1342,21 @@ parentheses.
 | [IMP-22](#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
 | [IMP-23](#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
 
+**OVR.** Direct-call overruns: charged to the network, the person asked, and watched (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [OVR-1](#ovr-1) | A direct call is charged past its budget, in full | P0 | second pass, on M12b | stack |
+| [OVR-2](#ovr-2) | At most $5 passes a network's budgets at once | P0 | second pass, on M12b | stack |
+| [OVR-3](#ovr-3) | The network's admins are asked whether to keep using the provider | P0 | second pass, on M12b | stack |
+| [OVR-4](#ovr-4) | Stop using takes the provider off the direct path, and Use again brings it back | P0 | second pass, on M12b | stack |
+| [OVR-5](#ovr-5) | With no answer, a second overrun pauses that provider alone | P0 | second pass, on M12b | stack |
+| [OVR-6](#ovr-6) | After Keep using, a notice at most once a day | P1 | second pass, on M12b | stack |
+| [OVR-7](#ovr-7) | Overruns counted by provider and model, never by network | P0 | second pass, on M12b | stack |
+| [OVR-8](#ovr-8) | The monitor raises overruns, WARN and PAGE, naming no network | P0 | second pass, on M12b | stack |
+| [OVR-9](#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
+| [OVR-10](#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1432,7 +1452,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4) |
 | CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
@@ -1452,18 +1472,18 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
 | CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
 | CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6) |
-| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5) |
+| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
 | CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4), [IMP-9](#imp-9) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
 | CO-39 | Every use case supported whole | every test |
 | CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8) |
-| CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4) |
+| CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
 | CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
-| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3) |
+| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5) |
 | CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20) |
 | CO-44 | Process: the remaining recommendations stand | *not a test: a process statement* |
 | CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1) |
@@ -1524,6 +1544,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-100 | Import from the CLI and the apps: a variant of agentx for every skill repo, with no copy and paste | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-23](#imp-23) |
 | CO-101 | The owner's answers on import: a one-time notice, then one tap; Claude Code, labeled, for packs built for it; Claude Code and Codex at launch, then Grok Build and Copilot CLI; writes only to an import's own branches without a tap; the network's default internet after setup; a warning when a featured skill is pulled; and the researched twenty | [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-23](#imp-23) |
 | CO-102 | An import checks its licence against the expected one only at install and upgrade, never after | [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-23](#imp-23) |
+| CO-103 | Direct calls charged past their budgets, in full, with URnetwork absorbing nothing | [MODEL-3](#model-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-10](#ovr-10) |
+| CO-104 | Ask whether to keep a provider that charged past a budget; a dashboard and a monitor signal for overruns | [MODEL-3](#model-3), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
+| CO-106 | The owner's answer on direct-call overruns: built in the second pass, on M12b, which until then builds the absorption and the second-mismatch refusal the current design describes | [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1580,6 +1603,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-49 | A regular check of the mail records, and a prompt in Burner settings to tap to fix | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19) |
 | UI-50 | N× tags beside the recommended model combinations, so a 30× one is easy to choose | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-10](#pick-10) |
 | UI-51 | A Featured skills panel, like an app store: the top 20 skill repos, each summarized, installed in one tap | [IMP-1](#imp-1), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+| UI-52 | Alert the person when a provider charges past a budget, asking whether to keep using it | [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1689,21 +1713,21 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 139 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21) |
+| `NewHarness` | 145 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8) |
 | `GetApprovals` | 97 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22) |
-| `Models` | 63 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6) |
+| `Models` | 64 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4) |
 | `Programs` | 55 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23) |
 | `GetMail` | 45 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
+| `Compute` | 30 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
 | `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
-| `Compute` | 21 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `Disclosures` | 15 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11) |
 | `AckDisclosure` | 14 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1) |
+| `AddEventListener` | 14 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6) |
 | `RemoteHarnesses` | 13 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [IMP-7](#imp-7) |
-| `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | `Enclaves` | 9 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5) |
@@ -1767,7 +1791,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
 | `calendar_list` | 1 | [TOOL-3](#tool-3) |
 | `calendar_update` | 1 | [TOOL-3](#tool-3) |
-| `compute_balance` | 4 | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-3](#pay-3), [PAY-4](#pay-4) |
+| `compute_balance` | 9 | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-10](#ovr-10) |
 | `compute_spend` | 1 | [PAY-1](#pay-1) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
 | `directory_list` | 1 | [TEAM-6](#team-6) |
@@ -1850,8 +1874,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
 | `calendar_list` | 2 | [TOOL-3](#tool-3), [PAR-15](#par-15) |
 | `calendar_update` | 1 | [TOOL-3](#tool-3) |
-| `compute_balance` | 1 | [PAY-4](#pay-4) |
-| `compute_budget_raise` | 2 | [PAY-4](#pay-4), [PAR-1](#par-1) |
+| `compute_balance` | 4 | [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-10](#ovr-10) |
+| `compute_budget_raise` | 3 | [PAY-4](#pay-4), [PAR-1](#par-1), [OVR-1](#ovr-1) |
 | `compute_spend` | 1 | [PAY-1](#pay-1) |
 | `connection_request` | 1 | [TOOL-4](#tool-4) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
@@ -1916,11 +1940,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur admin` | 5 | [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [SAFE-3](#safe-3) |
 | `ur agents` | 4 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | `ur approvals` | 1 | [SAFE-1](#safe-1) |
-| `ur approve` | 9 | [TEAM-6](#team-6), [MAIL-4](#mail-4), [NET-2](#net-2), [REC-2](#rec-2), [PAY-4](#pay-4), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4) |
+| `ur approve` | 10 | [TEAM-6](#team-6), [MAIL-4](#mail-4), [NET-2](#net-2), [REC-2](#rec-2), [PAY-4](#pay-4), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [OVR-1](#ovr-1) |
 | `ur bash` | 4 | [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-10](#human-10) |
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | `ur calendar` | 1 | [TOOL-3](#tool-3) |
-| `ur compute` | 10 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22) |
+| `ur compute` | 18 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
 | `ur connect` | 4 | [START-3](#start-3), [TEAM-3](#team-3), [REC-7](#rec-7), [TOOL-4](#tool-4) |
 | `ur connections` | 1 | [TOOL-4](#tool-4) |
 | `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
@@ -1952,7 +1976,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 8 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 44 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| `ur models` | 45 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
@@ -1970,7 +1994,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
-| `ur status` | 10 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
+| `ur status` | 12 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [OVR-3](#ovr-3), [OVR-9](#ovr-9) |
 | `ur storage` | 7 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `ur support` | 1 | [HELP-1](#help-1) |
 | `ur threads` | 15 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
@@ -1992,12 +2016,12 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 349 |
-| evs | 278 |
-| compute | 153 |
+| api | 359 |
+| evs | 280 |
+| compute | 163 |
 | connect | 87 |
 | gkm | 59 |
-| push | 40 |
+| push | 43 |
 | dns | 34 |
 | sockets | 34 |
 | taskworker | 32 |
@@ -2019,7 +2043,7 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
 | FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
@@ -2041,6 +2065,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a complaint feed | [LIFE-2](#life-2) |
 | a copier that follows each backup service's rules | [HOME-11](#home-11) |
 | a delegated test zone | [TEAM-7](#team-7) |
+| a fake Slack | [OVR-8](#ovr-8) |
 | a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23) |
 | a fake of Anthropic's API | [HSTR-13](#hstr-13) |
 | a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
@@ -2056,7 +2081,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
 | a process monitor | [HSTR-18](#hstr-18) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9) |
 | a reports feed | [LIFE-1](#life-1) |
 | a request recorder | [IMP-13](#imp-13), [IMP-20](#imp-20) |
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
@@ -2077,6 +2102,7 @@ Names of `ur` in the designs that no test uses, and why:
 | fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25), [IMP-18](#imp-18), [IMP-21](#imp-21) |
 | fixture packs | [IMP-16](#imp-16) |
 | fixture scanners | [IMP-23](#imp-23) |
+| promtool | [OVR-7](#ovr-7) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
@@ -2091,6 +2117,7 @@ Names of `ur` in the designs that no test uses, and why:
 | the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | the legal tool | [LIFE-3](#life-3) |
 | the mail and CalDAV fakes | [SAFE-4](#safe-4) |
+| the monitor | [OVR-8](#ovr-8) |
 | the platform mailbox | [LIFE-1](#life-1) |
 
 **The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
@@ -2124,10 +2151,10 @@ itself (10.1).
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17), [IMP-1](#imp-1), [IMP-13](#imp-13) |
 | Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19) |
-| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
-| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
+| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6) |
 | Bot | T8 | [BOT-3](#bot-3), [HSTR-2](#hstr-2) |
 | Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12), [FILE-4](#file-4) |
 | Bot | T10 | [BOT-4](#bot-4) |
@@ -2180,6 +2207,7 @@ itself (10.1).
 | Bot | T57 | [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-7](#imp-7), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-22](#imp-22) |
 | Bot | T58 | [IMP-12](#imp-12), [IMP-13](#imp-13) |
 | Bot | T59 | [IMP-1](#imp-1), [IMP-11](#imp-11) |
+| Bot | T60 | [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -2231,7 +2259,7 @@ itself (10.1).
 | Console | CN3 | [BOT-13](#bot-13), [SCRUB-9](#scrub-9) |
 | Console | CN4 | [BOT-13](#bot-13) |
 | Console | CN5 | [BOT-13](#bot-13) |
-| Console | CN6 | [BOT-13](#bot-13), [BOT-14](#bot-14), [PAR-2](#par-2) |
+| Console | CN6 | [BOT-13](#bot-13), [BOT-14](#bot-14), [PAR-2](#par-2), [OVR-3](#ovr-3) |
 | Console | CN7 | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | Console | CN8 | [BOT-13](#bot-13) |
 | Console | CN9 | [THR-9](#thr-9) |
@@ -2264,8 +2292,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 150 |
-| P1 | every other use case, at its milestone | 225 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 157 |
+| P1 | every other use case, at its milestone | 228 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2280,7 +2308,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §43 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §44 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2295,8 +2323,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 669 `stack` leg-runs take at most 89 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 59 shards a night and 67 a week at the bounds,
+All 679 `stack` leg-runs take at most 90 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 60 shards a night and 68 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2306,8 +2334,9 @@ and fewer once the first runs measure real times.
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
-  HSTR-19 and IMP-1 to IMP-23 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit
-  waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+  HSTR-19, IMP-1 to IMP-23 and OVR-1 to OVR-10 gate the second pass alone, by the same rule: neither version 0 nor a
+  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
+  orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -2363,7 +2392,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23 and OVR-1 to OVR-10, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -4402,7 +4431,7 @@ services: api, evs.
 
 ##### MODEL-3. A remote model, after an honest warning
 
-*P0 · M12b · stack; live (engy, SayGM) · from CO-18, CO-28, CO-33, CO-34, CF-15, CO-3*
+*P0 · M12b · stack; live (engy, SayGM) · from CO-18, CO-28, CO-33, CO-34, CF-15, CO-3, CO-103, CO-104*
 
 A person picks a remote model that isn't in a TEE, reads what is exposed, accepts once, and pays for exactly what they
 used.
@@ -4411,7 +4440,8 @@ used.
 
 1. Dana picks the model: the disclosure's full text shows, and Dana accepts, chats, stops an answer, and retries a
    dropped one.
-2. The provider's answer names another model twice. Its usage lookup fails for an hour.
+2. The provider's answer names another, costlier model twice, each time past the call's budget reservation, which a
+   budget near its cap left small. Its usage lookup fails for an hour.
 
 **Holds**
 
@@ -4419,8 +4449,9 @@ used.
   agent.
 - The hold is the declared model's worst case, the charge is what the provider used, and no one is charged twice for a
   retry.
-- The first mismatch is charged and flagged, the second refuses that network's direct calls. A hold with no answer is
-  released in its time.
+- Each is charged in full, past the budget, and shown on its call; the first asks Dana whether to keep using the
+  provider, and the second, unanswered, pauses that provider alone, never her other direct calls. A hold with no
+  answer is released in its time.
 - The provider sees the prompt and an exit's address, and URnetwork's servers see neither prompt nor answer.
 
 **Also:** A new version of the text asks again. The person says Not now. The broker restarts between the hold and the
@@ -4431,7 +4462,7 @@ settlement.
 FakeInferenceProvider.
 
 *In* `user_model_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
-`TestDirectSecondMismatchRefusesDirectCallsOnly`.
+`TestDirectSecondUnansweredOverrunPausesProviderOnly`.
 
 <a id="model-4"></a>
 
@@ -4849,7 +4880,7 @@ A network that runs out of credit is warned, pauses what costs money, keeps what
 
 ##### PAY-4. An agent hits its budget
 
-*P0 · M12a; direct models at M12b · stack · from CO-35, CO-41, CO-11*
+*P0 · M12a; direct models at M12b · stack · from CO-35, CO-41, CO-11, CO-103*
 
 An agent stops at its daily budget, the person raises it once, and the work continues.
 
@@ -4862,7 +4893,8 @@ An agent stops at its daily budget, the person raises it once, and the work cont
 
 - The refusal names which line stopped it. The raise is one approval, stored once however often it is sent, and lifts
   only its subject.
-- No cap is passed by parallel calls, and no one is charged past one: a costlier receipt is absorbed and shown.
+- No cap is passed by parallel calls; a direct call's costlier receipt is charged in full, past its cap, and shown,
+  and the cap it passed refuses the next call until it is raised.
 - No agent can raise a budget.
 
 **Also:** The raise is approved after the day rolls over. A child spends its parent's budget.
@@ -15778,6 +15810,379 @@ commit.
 *In* `user_import_test.go`, `TestE2eUserImp23`. *Builds on* DESIGN-COMPUTE §43.14, §43.15 (D-IMP-13, D-IMP-20,
 Q-IMP-6, Q-IMP-17, Q-IMP-20, R-IMP-12), §18.1.
 
+#### OVR. Direct-call overruns: charged to the network, the person asked, and watched (second pass)
+
+<a id="ovr-1"></a>
+
+##### OVR-1. A direct call is charged past its budget, in full
+
+*P0 · second pass, on M12b · stack · from CO-103, CO-35, CO-41, CO-42, CO-18*
+
+An agent near its daily budget makes a direct call, and the provider serves and bills a costlier model: the network is
+charged the provider's charge in full, the part past the call's budget reservation is booked as its overrun and shown
+on the call, and the budget it passed refuses the next call until a person raises it.
+
+**Who:** dana with credit, her agent build-helper at $5 a day with $0.05 left, and FakeInferenceProvider standing for
+SayGM under the test policy, set to serve and bill deepseek-r2 when deepseek-v4.1-flash is declared.
+
+1. Build-helper calls deepseek-v4.1-flash: the balance holds the declared model's worst case, and the daily budget
+   takes the call's reservation, its last $0.05, the smallest room that covers that worst case.
+2. The provider's receipt names deepseek-r2 at $2.00: the broker charges $2.00 at the catalog's prices, books $1.95 as
+   the charge's `overrun_nano_usd` with deepseek-v4.1-flash as its `declared_id`, and build-helper's daily budget
+   stands $1.95 past its cap.
+3. Build-helper's next call is refused `budget`, naming the daily budget; the run offers the raise, Dana approves $10
+   on her phone, and the call goes on with $3.05 left.
+4. A second agent calls the same model with room to spare, and the provider serves what was declared.
+
+**Holds**
+
+- The charge is the provider's in full: the balance, the spend view, the statement and every budget that applies count
+  $2.00, and nothing is absorbed or forgiven.
+- The call's `usage` event and its line in `ur compute charges` read "SayGM charged $2.00: $1.95 past build-helper's
+  daily budget. It served deepseek-r2, not deepseek-v4.1-flash."
+- The second agent's call books no overrun and opens no question.
+
+**Also:** A receipt names another model at a charge within the reservation: a mismatch, shown on the call and counted,
+that asks nothing. A receipt names an alias the provider maps to the declared model: neither. The day rolls over: the
+budget starts again at zero.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute` (Charges, RaiseBudget, Spend); CLI: `ur compute charges`,
+`ur compute budget`, `ur approve`; MCP: `compute_balance`; bot tools: `compute_balance`, `compute_budget_raise`;
+services: compute, api, evs; outside: FakeInferenceProvider.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr1`. *Builds on* DESIGN-COMPUTE §44.4 (D-OVR-1, D-OVR-2, D-OVR-3), §9.7,
+§6.6, §16.4.
+
+<a id="ovr-2"></a>
+
+##### OVR-2. At most $5 passes a network's budgets at once
+
+*P0 · second pass, on M12b · stack · from CO-103, CO-35, CO-41, CO-42*
+
+Parallel direct calls each take their budget reservation, so no two spend the same room; the exposure rule keeps the
+open calls' shortfalls within $5, so at most $5 passes the network's budgets at once; and a charge that takes the
+balance below zero stops calls and searches until a top-up repays it.
+
+**Who:** dana with $5 of credit, five agents at $5 a day with $0.50 left each, and FakeInferenceProvider standing for
+SayGM, whose costliest model's worst case is $3.00, set to bill that for every call.
+
+1. The five call at once: the first two take their $0.50 reservations in the network's one script, a $2.50 shortfall
+   each; the other three, whose shortfalls would take the open ones past $5, are refused `held` before they are
+   signed.
+2. The two settle at $3.00 each: both budgets stand $2.50 past their caps, $5 across the network, and the balance
+   falls to $1 below zero.
+3. A local model's call, a file read and a fetch go on; a remote model's call and a search are refused by name.
+4. Dana tops up $10: the $1 owed is repaid first, and the other agents' calls go on, two at a time.
+
+**Holds**
+
+- No room is spent twice, and at no moment do the open direct calls' shortfalls pass $5.
+- The network owes what it was charged, and no row books an amount URnetwork absorbed.
+
+**Also:** The broker restarts between the holds and the settlements. A TEE call and a search are never charged past
+their holds.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute` (Charges, Spend); CLI: `ur compute charges`,
+`ur compute status`; MCP: `compute_balance`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr2`. *Builds on* DESIGN-COMPUTE §44.4 (D-OVR-2, Q-OVR-2, Q-OVR-3), §9.7,
+§9.9.
+
+<a id="ovr-3"></a>
+
+##### OVR-3. The network's admins are asked whether to keep using the provider
+
+*P0 · second pass, on M12b · stack · from CO-104, UI-52, CO-103*
+
+Each overrun opens, or adds to, the network's question for its provider; a wake with no content reaches the member
+whose call it was and the network's Owners, Admins and Network admins; each device writes the words; only a person who
+may write the compute policy answers, by their own act, and no agent sees the question.
+
+**Who:** acme: ana (Owner, phone and laptop), ben (Admin), dee (Network admin), cleo (Member) and her agent
+build-helper at $5 a day, a tagged runner with an agent of its own, and FakeInferenceProvider standing for SayGM.
+
+1. Build-helper's call is charged $2.00, $1.95 past its daily budget: the broker opens acme's question for SayGM and
+   hints the `compute` topic to the devices of cleo, ana, ben and dee, each of which raises `compute_overrun`.
+2. Ana's phone writes the notification from the overrun's fields, "SayGM charged past a budget", then "$2.00 for a
+   call build-helper's budget had $0.05 left for. Keep using SayGM?"; T7's card and Needs you name the models served
+   and declared and offer Keep using and Stop using, neither marked recommended.
+3. Cleo's devices read "SayGM charged past your budget" and that acme's admins were asked, with no choice to make.
+4. Build-helper's `compute_balance`, the runner's agent through the sdk's `AnswerOverrun`, cleo with
+   `ur compute providers keep saygm`, and a process under Claude Code on ana's laptop running the same: none sees the
+   question, and each answer is refused.
+5. A second SayGM overrun adds to the open question. Ben answers Keep using in the console's Needs you, on his
+   laptop's /dev/tty: the question closes on every device.
+
+**Holds**
+
+- The wake carries no content: each device writes the words from what `GET api/compute/overruns` gives its role.
+- Only an Owner, Admin or Network admin answers, by their own act on an untagged device; no agent, tagged sidecar, MCP
+  tool or harness process sees the question or answers it.
+- Acme has one question for each provider, open or answered.
+
+**Also:** In dana's personal network she is asked, and the card reads "your budget". On sam's Community network every
+member device gets the wake, and the answer comes from an untagged device whose policy lets its person write the
+compute block.
+
+*Uses* sdk: `Compute` (Overruns, AnswerOverrun), `AddEventListener`; CLI: `ur compute providers`, `ur status`; MCP:
+`compute_balance`; bot tools: `compute_balance`; services: compute, api, push; outside: FakeInferenceProvider, a
+pseudo-terminal.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr3`. *Builds on* DESIGN-COMPUTE §44.5 (D-OVR-4, Q-OVR-4, Q-OVR-5), §44.8,
+§44.12; DESIGN-UI T7, CN6.
+
+<a id="ovr-4"></a>
+
+##### OVR-4. Stop using takes the provider off the direct path, and Use again brings it back
+
+*P0 · second pass, on M12b · stack · from CO-104, UI-52, CO-18*
+
+An admin's Stop using signs the network's compute block with the provider in `direct_stopped`, so the broker and each
+router refuse that provider's direct calls and the person's alternates carry its models; Use again undoes it, and the
+provider's next overrun asks again.
+
+**Who:** acme: ana (Owner), cleo (Member) with engy's deepseek-v4.1-flash named as the alternate for SayGM's, a SayGM
+model with no alternate, a TEE model, an enclave, and FakeInferenceProvider standing for SayGM and engy.
+
+1. Ana taps Stop using on the question's card: her device signs the compute block with `saygm` in `direct_stopped`,
+   and the broker's projection takes it.
+2. Cleo's agent calls SayGM's deepseek-v4.1-flash: her router sends the call to engy's, under her alternates; a run on
+   the model with no alternate gets `model_refused` with `provider_stopped`, the Harness offering another model, and
+   T4 greys it, "Your network stopped using SayGM".
+3. A modified client sends a SayGM call straight to the broker: it is refused `provider_stopped`. A SayGM call
+   authorized before the stop settles as any call does.
+4. Ana runs `ur compute providers resume saygm` and answers on /dev/tty: SayGM's calls go through again, and its next
+   overrun opens a new question.
+
+**Holds**
+
+- The stop names the provider, never a model, and binds its direct path alone: the TEE model, the enclave, searches
+  and engy go on.
+- Nothing is refunded: acme owes the overrun as charged.
+
+**Also:** On sam's Community network each device refuses SayGM from its store's signed policy. Cleo, a member, can
+neither stop nor resume SayGM.
+
+*Uses* sdk: `Compute` (Providers, AnswerOverrun), `Models`, `NewHarness` (NewAgent, Prompt); CLI:
+`ur compute providers`, `ur models`; MCP: `compute_balance`; services: compute, api, evs; outside:
+FakeInferenceProvider, a pseudo-terminal.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr4`. *Builds on* DESIGN-COMPUTE §44.6 (D-OVR-5, Q-OVR-6), §16.4, §16.6,
+§34.9; DESIGN-UI T4, T60.
+
+<a id="ovr-5"></a>
+
+##### OVR-5. With no answer, a second overrun pauses that provider alone
+
+*P0 · second pass, on M12b · stack · from CO-104, CO-103, CO-42*
+
+With no answer calls go on, each charged in full; a second overrun from the same provider within 30 days of the
+question's first pauses that provider's direct calls for the network until someone answers, and nothing else is
+refused.
+
+**Who:** acme: ana (Owner, away), cleo (Member) and her agents, engy's model named as an alternate, a TEE model, an
+enclave, and FakeInferenceProvider standing for SayGM, set to overrun on chosen calls.
+
+1. Day 1: a SayGM call overruns and the question opens; no one answers, and cleo's agents' SayGM calls go on, each
+   charged in full.
+2. Day 12: a second overrun. In the transaction that books it the broker pauses SayGM for acme; the wake goes out
+   again, and the card reads "SayGM is paused for your network", then "It charged past a budget again before anyone
+   answered. Keep using SayGM?"
+3. Cleo's next SayGM call goes to engy's, under her alternates; a run with no alternate gets `model_refused` with
+   `provider_paused`.
+4. The cache is flushed: the network's projection, rebuilt from Postgres, still holds the pause.
+5. Day 45, still no answer: SayGM is still paused. Ana answers Keep using, and the pause lifts at once. After a later
+   pause she answers Stop using, and the pause becomes a stop.
+
+**Holds**
+
+- The pause touches SayGM's direct calls alone: the TEE model, the enclave, searches and engy go on, and nothing
+  refuses all of acme's direct calls.
+- URnetwork's review sets no pause and no refusal; only a second unanswered overrun pauses, and only an answer lifts
+  it.
+
+**Also:** The second overrun comes on day 35: it adds to the question and pauses nothing. Engy's overrun opens engy's
+own question. A mismatch within the reservation counts toward no pause.
+
+*Uses* sdk: `Compute` (Overruns, AnswerOverrun), `NewHarness` (NewAgent, Prompt); CLI: `ur compute providers`;
+services: compute, api, push; outside: FakeInferenceProvider.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr5`. *Builds on* DESIGN-COMPUTE §44.7 (D-OVR-6, Q-OVR-7, Q-OVR-8), §9.11,
+Appendix K (K-129).
+
+<a id="ovr-6"></a>
+
+##### OVR-6. After Keep using, a notice at most once a day
+
+*P1 · second pass, on M12b · stack · from CO-104, UI-52*
+
+After Keep using, a later overrun from that provider notifies those who may answer at most once a day, with Stop
+using, and asks nothing; no pause follows.
+
+**Who:** acme: ana (Owner), cleo (Member) and her agents, and FakeInferenceProvider standing for SayGM.
+
+1. Ana keeps SayGM. That afternoon three SayGM calls overrun: one notification, "SayGM charged past a budget again",
+   with Stop using as its one action, and T7's line counts 3 since her answer.
+2. The next day another overrun brings one more notification.
+3. Ana taps Stop using on it, and SayGM stops as a stop from the question does.
+
+**Holds**
+
+- Nothing is asked and nothing pauses after Keep using, however many overruns follow.
+- Each overrun of cleo's calls shows on its call and in `ur compute charges`.
+
+**Also:** Ana changes her answer in Model providers (T60) with no question open.
+
+*Uses* sdk: `Compute` (Overruns, Providers, AnswerOverrun), `AddEventListener`; CLI: `ur compute providers`,
+`ur compute charges`; services: compute, api, push; outside: FakeInferenceProvider.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr6`. *Builds on* DESIGN-COMPUTE §44.5 (D-OVR-7, Q-OVR-9); DESIGN-UI T7,
+T60.
+
+<a id="ovr-7"></a>
+
+##### OVR-7. Overruns counted by provider and model, never by network
+
+*P0 · second pass, on M12b · stack · from CO-104, CO-103*
+
+The broker counts direct calls settled, mismatched and overrun, the amounts past the reservations, and the questions'
+answers and pauses, by provider and model alone; the inference dashboard reads those five counters and no other.
+
+**Who:** dana's, acme's and sam's networks calling SayGM and engy through FakeInferenceProvider, one receipt naming a
+model outside the catalog, the compute service's metrics scraped by the test, and the pinned promtool.
+
+1. A recorded hour of calls: honest ones, mismatches within the reservation, overruns, an alias, and a receipt naming
+   an id outside the catalog; one question kept, one stopped, one resumed and one paused.
+2. The test scrapes the compute service's metrics and reads the charge rows and the questions' rows.
+3. It evaluates the dashboard's nine panels with promtool over the scraped series.
+
+**Holds**
+
+- Each counter's labels are `provider` and `model`, or `provider` and `answer`, beside the scrape's own; `model` is a
+  catalog id or `other`, never a provider's text.
+- The counts and sums equal the rows', and the panels show them; an alias counts as no mismatch.
+- No series, label value, expression or panel holds a network, member, sidecar, agent, account, request or charge id,
+  hashed or not.
+
+**Also:** The broker restarts mid-hour: the first-count form counts a series born within the hour whole.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute` (Charges); services: compute, api; outside:
+FakeInferenceProvider, promtool.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr7`. *Builds on* DESIGN-COMPUTE §44.9 (D-OVR-8, Q-OVR-10, Q-OVR-14), §44.10
+(D-OVR-9, Q-OVR-13), §14.7.
+
+<a id="ovr-8"></a>
+
+##### OVR-8. The monitor raises overruns, WARN and PAGE, naming no network
+
+*P0 · second pass, on M12b · stack · from CO-104*
+
+The monitor's `inference-overruns` probe reads the last hour's charge rows every 5 minutes, and raises
+`inference-overrun` (WARN) for any overrun and `inference-overrun-surge` (PAGE) when one provider's come from 3 or
+more networks or pass $50, naming providers and models alone.
+
+**Who:** the monitor on the stack with its read-only PostgreSQL role and a fake Slack, four networks, and
+FakeInferenceProvider standing for SayGM and engy.
+
+1. Before the compute schema's migration has run the signal is off. After it, four SayGM overruns from 2 networks,
+   $3.10 in all: the next run raises `inference-overrun`, target `inference/saygm`, "SayGM charged 4 direct calls past
+   their budget reservations in the last hour, $3.10 in all", with each model's count and sum and that networks were
+   counted, not named.
+2. An overrun from a third network within the hour raises `inference-overrun-surge` to the PAGE tier. Engy's overruns
+   of $49 from 2 networks raise a WARN only, and of $51 from one network a PAGE.
+3. An hour with no SayGM overrun clears SayGM's alerts; engy's stay its own.
+4. The probe's query fails: the monitor's own visibility alert rises.
+
+**Holds**
+
+- The probe's one query carries `/* monitor-signal-2.33-inference-overruns */`, only reads, and returns provider and
+  model names, counts and sums, the networks counted inside PostgreSQL.
+- No alert, target or symptom carries a network, member, sidecar, agent, account, request or charge id: ids planted in
+  the rows appear in none.
+- The alerts go through the monitor's Slack notifier, and Grafana's rules and contact points are unchanged.
+
+**Also:** A malformed aggregate is reported as the probe's error, never raised as an overrun.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); services: compute, api; outside: FakeInferenceProvider, the monitor, a
+fake Slack.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr8`. *Builds on* DESIGN-COMPUTE §44.11 (D-OVR-10, Q-OVR-11, Q-OVR-12),
+§14.7.
+
+<a id="ovr-9"></a>
+
+##### OVR-9. `ur compute providers`, the sdk and the apps share one answer
+
+*P1 · second pass, on M12b · stack · from CO-104, UI-52*
+
+`ur compute providers` lists the network's direct providers and their states, and its `keep`, `stop` and `resume` are
+the person's own act on /dev/tty; the sdk's `Providers`, `Overruns` and `AnswerOverrun` give the apps the same;
+`ur status` and `ur compute charges` name an overrun.
+
+**Who:** acme: ana (Owner; her laptop's terminal and her phone), cleo (Member), an agent under Claude Code on ana's
+laptop, and FakeInferenceProvider standing for SayGM and engy.
+
+1. With a question open, `ur status` on ana's laptop reads "SayGM charged past a budget: `ur compute providers`";
+   `ur compute providers` lists SayGM first, then engy `in use`, each with its overruns in the last 30 days, and
+   `--json` gives the same.
+2. Ana runs `ur compute providers stop saygm`: it prints what will change, which models move to engy and which stop,
+   and reads her answer on /dev/tty.
+3. The same command from the agent's shell, under the harness, and from a script with no terminal is refused, naming
+   the rule.
+4. Ana's phone, through `Providers`, shows SayGM stopped, by ana, with the time; Use again in Model providers calls
+   `AnswerOverrun` with `resume`, and SayGM is in use again.
+5. `ur compute charges` lists the overrun's line: the provider, the charge, how far past which budget, and the models
+   served and declared.
+
+**Holds**
+
+- The CLI and the apps read and write one state, and an answer from either shows on both at once.
+- Cleo's `ur compute providers` lists the states alone, and her `stop` is refused as a member's.
+
+**Also:** A misspelled provider: the command names the providers there are.
+
+*Uses* sdk: `Compute` (Providers, Overruns, AnswerOverrun, Charges); CLI: `ur compute providers`,
+`ur compute charges`, `ur status`; services: compute, api; outside: FakeInferenceProvider, a pseudo-terminal.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr9`. *Builds on* DESIGN-COMPUTE §44.8 (D-OVR-11), §15.1, §15.3; DESIGN
+§5.8; DESIGN-UI T60.
+
+<a id="ovr-10"></a>
+
+##### OVR-10. Who sees an overrun, and what the provider learns
+
+*P1 · second pass, on M12b · stack · from CO-104, CO-103, CO-33*
+
+Each role sees an overrun as §44.12 says: the roles that see every charge see its agent, budget, amounts and models; a
+member sees their own; an agent sees its run's cost and a refusal's rule; the broker keeps the rows; the provider
+learns nothing new.
+
+**Who:** acme: ana (Owner), ben (Admin), fay (Billing admin), gil (Auditor), cleo and dee (Members), cleo's agent, and
+FakeInferenceProvider recording every request it gets.
+
+1. Cleo's agent's call overruns, and each person reads `ur compute charges` and the overruns on their own device.
+2. SayGM pauses after a second overrun; cleo's agent's next call to it is refused.
+
+**Holds**
+
+- Ana, ben, fay and gil see the call's agent, the budget it passed and by how much, the charge, the models served and
+  declared, and the question's state; cleo sees her own call's overrun and the question's state; dee sees the
+  question's state and nothing of cleo's call.
+- Cleo's agent sees its run's cost through `compute_balance`, as before, and its refusal names `provider_paused`; it
+  never sees the question.
+- The provider's requests carry nothing they didn't before: no network, member or budget.
+- The charge row keeps the overrun and the declared model, and the question's row its provider, counts, sums and
+  answer with the answering sidecar's opaque id, each on §2.8's list.
+
+**Also:** An IT admin and a Network admin see each overrun as an Admin does.
+
+*Uses* sdk: `Compute` (Overruns, Charges); CLI: `ur compute charges`, `ur compute providers`; MCP: `compute_balance`;
+bot tools: `compute_balance`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_overrun_test.go`, `TestE2eUserOvr10`. *Builds on* DESIGN-COMPUTE §44.12, §9.10, §14.6 (compute-3,
+compute-6), §2.8; Q-OVR-15.
+
 ## Appendix A: the compute end-to-end tasks handed to you
 
 These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as of 2026-11-27:
@@ -15812,8 +16217,8 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Needs: CTEST-M12-05; CTEST-M12-06; soft: INFER C§6.6: the direct path; soft: BAL C§9.7: holds, settlement and budgets as caps; soft: PROV C§4.6: the engy adapter; soft: CTRUST C§2.8: the `none` providers' disclosures; question compute-plan-adapters-before-commitment
 - Provides: the direct path's end-to-end scenarios; `TestComputeBudgetsAsCapsUnderParallelCalls` (proposed)
 - Files: server/sidecare2e/compute_world_direct_test.go, server/sidecare2e/compute_direct_test.go, server/sidecare2e/compute_direct_concurrency_test.go
-- Build: §18's names-and-direct-path and ledger rows across the device, the broker and a provider, in the compute world with FakeInferenceProvider standing for engy under the test policy: a call to an `engy-*` model waits for the person's acknowledgment of engy's disclosure, then holds the declared model's worst case, is signed, served and settled from its receipt or its lookup, its hash dropped at settlement and in no log; the lookup's three states (unknown releasing the hold at no charge a minute after the window, in progress keeping it, finished settling it); a pending hold while the lookup fails, no new call signed to that provider, released at 24 hours on the world's clock; a served model that differs charged and flagged, a second mismatch refusing the network's direct calls; budgets as caps under parallel calls (R2-10): independent agent, device and member caps against a costlier receipt, no room spent twice, no one charged past a cap, the excess absorbed and shown; Codex reaching the model through the gateway; the canary job's known counts matched against the provider's usage. Concurrency: devices of several networks calling at once while settlement runs and the block restarts. Traps: the direct path and engy's adapter wait on G-PROV-engy (question compute-plan-adapters-before-commitment), so this runs on the fake under the test policy only.
-- Tests: TestComputeDirectCallAcknowledgedHeldSignedSettled; TestComputeDirectLookupStates; TestComputeDirectPendingWhileTheLookupFails; TestComputeDirectMismatchFlagged; TestComputeBudgetsAsCapsUnderParallelCalls; TestComputeDirectConcurrencyWithARestart.
+- Build: §18's names-and-direct-path and ledger rows across the device, the broker and a provider, in the compute world with FakeInferenceProvider standing for engy under the test policy: a call to an `engy-*` model waits for the person's acknowledgment of engy's disclosure, then holds the declared model's worst case, is signed, served and settled from its receipt or its lookup, its hash dropped at settlement and in no log; the lookup's three states (unknown releasing the hold at no charge a minute after the window, in progress keeping it, finished settling it); a pending hold while the lookup fails, no new call signed to that provider, released at 24 hours on the world's clock; a served model that differs charged in full, an overrun asking the network's admins, a second unanswered overrun in 30 days pausing that provider alone; budgets as caps under parallel calls (R2-10): independent agent, device and member caps against a costlier receipt, no room spent twice, a costlier receipt charged in full past its cap and shown, the cap it passed refusing the next call; Codex reaching the model through the gateway; the canary job's known counts matched against the provider's usage. Concurrency: devices of several networks calling at once while settlement runs and the block restarts. Traps: the direct path and engy's adapter wait on G-PROV-engy (question compute-plan-adapters-before-commitment), so this runs on the fake under the test policy only.
+- Tests: TestComputeDirectCallAcknowledgedHeldSignedSettled; TestComputeDirectLookupStates; TestComputeDirectPendingWhileTheLookupFails; TestComputeDirectOverrunAsksAndPauses; TestComputeBudgetsAsCapsUnderParallelCalls; TestComputeDirectConcurrencyWithARestart.
 
 ### CTEST-M13-05: Claude Code's conformance and the harnesses' hosted search
 - Milestone: M13
