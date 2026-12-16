@@ -85,7 +85,7 @@ func newSignedVaultSearchFixture(t *testing.T, format2 bool) *signedVaultSearchF
 			},
 		},
 	}
-	const harness = "claude-code"
+	const harness = "claude"
 	for _, agent := range []string{"planner", "reviewer"} {
 		run := sidecar.NewId()
 		if err := runs.Create(world.ctx, &sidecar.RunFile{RunId: run, Harness: harness}); err != nil {
