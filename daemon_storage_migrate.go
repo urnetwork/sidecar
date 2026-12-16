@@ -33,12 +33,16 @@
 // A job runs under the daemon's context, so the daemon's end stops it as a kill would, and the next call resumes it
 // from its record or the export's directory. While one runs the daemon does not idle out (daemon_idle.go).
 //
+// Held: a device whose store another holds lists that holder's migrations beside its own, each naming the holder, and
+// sends an act on one its own records do not hold to the holder over evs/store (§9.9; storage_migrate_remote.go), which
+// answers the record or its refusal; storage.migrations names why the holder's are missing where it did not answer
+// (holder_error). A whole move's start is refused at once, here or on the holder (storage_migrate_whole.go).
+//
 // Incomplete: storage.import registers nothing as a migration source. The engine reads its sources as a store's evs
 // clients, which an export is not (storage_import.go's incomplete), so the call answers the check and then
-// STORAGE_REFUSED, and the bar does not rise for an import. A device whose store another holds does not yet send a
-// migration's methods on to the holder over evs/store (§9.9; storage-moves, M5): it lists and runs only the migrations
-// its own records hold. A raised clash's retry or skip, a review's approval and a merge's config review are the
-// engine's acts as built; a config merge's review approval (ApproveConfigMerge) has no daemon method here.
+// STORAGE_REFUSED, and the bar does not rise for an import. A raised clash's retry or skip, a review's approval and a
+// merge's config review are the engine's acts as built; a config merge's review approval (ApproveConfigMerge) has no
+// daemon method here.
 
 package sidecar
 
@@ -202,12 +206,17 @@ type DaemonStorageMigration struct {
 	Error   string `json:"error,omitempty"`
 	// How this daemon's last act of it that ran as a job ended, where it ended with an error the record does not hold.
 	JobError string `json:"job_error,omitempty"`
+	// The device whose records hold it, where that is the store's holder and not this device: its acts go there
+	// (storage_migrate_remote.go).
+	Holder *Id `json:"holder,omitempty"`
 }
 
 // storage.migrations's reply.
 type DaemonStorageMigrationsReply struct {
 	Migrations []*DaemonStorageMigration `json:"migrations"`
 	Refusal    *DaemonStorageRefusal     `json:"refusal,omitempty"`
+	// Why the holder's migrations are missing, where another device holds this device's store and did not list them.
+	HolderError string `json:"holder_error,omitempty"`
 }
 
 // storage.migrate's, storage.pause's and storage.resume's reply: the migration after the call, as its act left it or,
@@ -266,6 +275,9 @@ type daemonStorageJobs struct {
 	// The export a job runs and the folder it writes to; tests replace them.
 	export    func(ctx context.Context, running *Sidecar, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error)
 	newFolder func(dir string) (StorageFolder, error)
+	// The driver of the store another device holds and this device uses, with that holder, nil where this device's
+	// store is its own (daemonStorageHolderDriver); tests replace it.
+	holderDriver func(running *Sidecar) (*StorageMigrateDriver, Id, error)
 
 	stateLock  sync.Mutex
 	exports    map[Id]*daemonStorageExportJob
@@ -313,9 +325,10 @@ func daemonStorageJobsOf(daemon *Daemon) *daemonStorageJobs {
 		export: func(ctx context.Context, running *Sidecar, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error) {
 			return running.StorageExport(ctx, folder, progress)
 		},
-		newFolder:  NewStorageDirFolder,
-		exports:    map[Id]*daemonStorageExportJob{},
-		migrations: map[Id]*daemonStorageMigrationJob{},
+		newFolder:    NewStorageDirFolder,
+		holderDriver: daemonStorageHolderDriver,
+		exports:      map[Id]*daemonStorageExportJob{},
+		migrations:   map[Id]*daemonStorageMigrationJob{},
 	}
 	daemonStorageJobsByKey[key] = jobs
 	runtime.AddCleanup(daemon, func(key weak.Pointer[Daemon]) {
@@ -472,7 +485,7 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageMigrationsParams{}); err != nil {
 					return nil, err
 				}
-				return jobs.listMigrations(call.Sidecar, call.NetworkId)
+				return jobs.listMigrations(ctx, call.Sidecar, call.NetworkId)
 			},
 		},
 		{
@@ -527,7 +540,7 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return jobs.pause(call.Sidecar, call.NetworkId, params, daemonStorageOrigin(call))
+				return jobs.pause(ctx, call.Sidecar, call.NetworkId, params, daemonStorageOrigin(call))
 			},
 		},
 		{
@@ -539,7 +552,7 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return jobs.resume(call.Sidecar, call.NetworkId, params, daemonStorageOrigin(call))
+				return jobs.resume(ctx, call.Sidecar, call.NetworkId, params, daemonStorageOrigin(call))
 			},
 		},
 	}
@@ -597,7 +610,7 @@ func (self *daemonStorageJobs) migrationJob(running *Sidecar, migrationId Id) *d
 }
 
 // storage.migrations.
-func (self *daemonStorageJobs) listMigrations(running *Sidecar, networkId Id) (*DaemonStorageMigrationsReply, error) {
+func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Sidecar, networkId Id) (*DaemonStorageMigrationsReply, error) {
 	engine, err := daemonStorageEngine(running)
 	if err != nil {
 		return nil, err
@@ -611,7 +624,147 @@ func (self *daemonStorageJobs) listMigrations(running *Sidecar, networkId Id) (*
 	for _, migration := range migrations {
 		reply.Migrations = append(reply.Migrations, newDaemonStorageMigration(migration, driverId, self.migrationJob(running, migration.MigrationId)))
 	}
+	// a device whose store another holds shows that holder's migrations too, driven from here (§11.13.1's bar row)
+	var driver *StorageMigrateDriver
+	var holderId Id
+	if self.holderDriver != nil {
+		driver, holderId, err = self.holderDriver(running)
+	}
+	if err == nil && driver != nil {
+		var held []*SidecarMigration
+		held, err = driver.Migrations(ctx)
+		for _, migration := range held {
+			reply.Migrations = append(reply.Migrations, newDaemonStorageHeldMigration(migration, driverId, holderId))
+		}
+	}
+	if err != nil {
+		reply.HolderError = err.Error()
+	}
 	return reply, nil
+}
+
+// The driver of the store this device uses where another device holds it (storage_migrate_remote.go), nil where this
+// device holds its own store or none is in use yet.
+func daemonStorageHolderDriver(running *Sidecar) (*StorageMigrateDriver, Id, error) {
+	identity := running.currentIdentity()
+	if identity == nil {
+		return nil, Id{}, nil
+	}
+	inUse, initialized := running.storageJoinInUse()
+	if !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId == identity.SidecarId {
+		return nil, Id{}, nil
+	}
+	driver, err := running.StorageMigrateDriverFor(inUse)
+	return driver, *inUse.HolderId, err
+}
+
+// A migration the holder's records hold, as this device drives it.
+func newDaemonStorageHeldMigration(migration *SidecarMigration, driverId *Id, holderId Id) *DaemonStorageMigration {
+	wire := newDaemonStorageMigration(migration, driverId, nil)
+	holder := holderId
+	wire.Holder = &holder
+	return wire
+}
+
+// The driver of the store's holder and its record find picks, for an act on a migration this device's records do not
+// hold. A nil record, with no error, where this device's store is its own or the holder holds none find picks, so the
+// caller answers as before.
+func (self *daemonStorageJobs) heldMigration(ctx context.Context, running *Sidecar, find func(*SidecarMigration) bool) (*StorageMigrateDriver, Id, *SidecarMigration, error) {
+	if self.holderDriver == nil {
+		return nil, Id{}, nil, nil
+	}
+	driver, holderId, err := self.holderDriver(running)
+	if err != nil || driver == nil {
+		return nil, Id{}, nil, err
+	}
+	migrations, err := driver.Migrations(ctx)
+	if err != nil {
+		return nil, Id{}, nil, err
+	}
+	for _, migration := range migrations {
+		if find(migration) {
+			return driver, holderId, migration, nil
+		}
+	}
+	return nil, Id{}, nil, nil
+}
+
+// The reply to an act the holder answered: its record, or its refusal as the local act's.
+func daemonStorageHeldReply(running *Sidecar, holderId Id, migration *SidecarMigration, err error) (*DaemonStorageMigrateReply, error) {
+	if err != nil {
+		if refusal := daemonStorageActRefusal(err); refusal != nil {
+			return &DaemonStorageMigrateReply{Refusal: refusal}, nil
+		}
+		return nil, err
+	}
+	if migration == nil {
+		return nil, ErrStorageMigrateDriverAnswer
+	}
+	return &DaemonStorageMigrateReply{Migration: newDaemonStorageHeldMigration(migration, daemonStorageDriver(running), holderId)}, nil
+}
+
+// storage.migrate of a migration the holder's records hold, as the local act would take it by its state: a pending one
+// started into its destination, a clashed one with every clash answered or a paused or killed one resumed, a review
+// approved; each runs as a job on the holder, which answers its record at once.
+func daemonStorageHeldMigrate(ctx context.Context, running *Sidecar, driver *StorageMigrateDriver, holderId Id, held *SidecarMigration, named string, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
+	if held.Whole {
+		return daemonStorageHeldReply(running, holderId, nil, errStorageMigrateWholeIncomplete)
+	}
+	migrationId := held.MigrationId
+	switch held.State {
+	case SidecarMigrationPending:
+		destinationId, refusal, err := daemonStorageDestination(held, named)
+		if err != nil || refusal != nil {
+			return refusal, err
+		}
+		migration, err := driver.Start(ctx, migrationId, destinationId, origin)
+		return daemonStorageHeldReply(running, holderId, migration, err)
+	case SidecarMigrationClashed:
+		if held.Destination == nil || held.openClash() {
+			return daemonStorageMigrateRefused(StorageRefusalClashOpen, ErrStorageClashOpen.Error()), nil
+		}
+	case SidecarMigrationPaused:
+		if held.NeedsReview && !held.Reviewed {
+			if 0 <= held.RoomByteCount && held.RoomByteCount < held.ByteCount {
+				return daemonStorageMigrateRefused(StorageRefusalNoRoom, "the destination has no room for what moves: skip or delete some of it, or choose another store"), nil
+			}
+			migration, err := driver.ApproveReview(ctx, migrationId, origin)
+			return daemonStorageHeldReply(running, holderId, migration, err)
+		}
+	case SidecarMigrationRunning:
+	default:
+		return daemonStorageMigrateRefused(StorageRefusalRefused, daemonStorageRefusedDone), nil
+	}
+	migration, err := driver.Resume(ctx, migrationId, origin)
+	return daemonStorageHeldReply(running, holderId, migration, err)
+}
+
+// A clash answer for a migration the holder's records hold: a detected clash by its id, or one a repo's run raised by
+// its repo's id in the migration named. Nil, with no error, where no migration of the holder's holds it.
+func (self *daemonStorageJobs) heldClash(ctx context.Context, running *Sidecar, migrationId *Id, clashId Id, choice SidecarMigrationResolution, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
+	raised := false
+	driver, holderId, held, err := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
+		if migrationId != nil && candidate.MigrationId != *migrationId {
+			return false
+		}
+		if candidate.clash(clashId) != nil {
+			return true
+		}
+		raised = migrationId != nil && slices.ContainsFunc(candidate.Clashes, func(clash *SidecarMigrationClash) bool {
+			return clash.ClashId == nil && clash.RepoId == clashId
+		})
+		return raised
+	})
+	if err != nil || held == nil {
+		return nil, err
+	}
+	var migration *SidecarMigration
+	if raised {
+		migration, err = driver.Resolve(ctx, held.MigrationId, clashId, choice, origin)
+	} else {
+		migration, err = driver.ResolveClash(ctx, held.MigrationId, clashId, choice, origin)
+	}
+	return daemonStorageHeldReply(running, holderId, migration, err)
 }
 
 // A migration's reply after a synchronous act, or the act's refusal.
@@ -705,12 +858,28 @@ func (self *daemonStorageJobs) migrate(ctx context.Context, running *Sidecar, ne
 		return nil, errDaemonStorageParams
 	}
 	migration, err := engine.Get(*migrationId)
+	if errors.Is(err, ErrStorageMigrationUnknown) {
+		// one the holder of the store this device uses holds: driven there (storage_migrate_remote.go)
+		driver, holderId, held, heldErr := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
+			return candidate.MigrationId == *migrationId
+		})
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		if held != nil {
+			return daemonStorageHeldMigrate(ctx, running, driver, holderId, held, params.Destination, origin)
+		}
+	}
 	if err != nil {
 		return self.migrateReply(running, nil, err)
 	}
 	if job := self.migrationJob(running, *migrationId); job != nil && job.active {
 		// a repeat call while its act runs
 		return self.migrateReply(running, migration, nil)
+	}
+	if migration.Whole {
+		// a whole move's run is not wired (storage_migrate_whole.go): refused at once, never answered as running
+		return self.migrateReply(running, nil, errStorageMigrateWholeIncomplete)
 	}
 	switch migration.State {
 	case SidecarMigrationPending:
@@ -822,6 +991,9 @@ func (self *daemonStorageJobs) answerClash(ctx context.Context, running *Sidecar
 		}
 	}
 	if clash == nil {
+		if reply, err := self.heldClash(ctx, running, migrationId, clashId, choice, origin); reply != nil || err != nil {
+			return reply, err
+		}
 		return daemonStorageMigrateRefused(StorageRefusalRefused, ErrStorageClashChoice.Error()+": no migration holds the clash"), nil
 	}
 	if job := self.migrationJob(running, migration.MigrationId); job != nil && job.active {
@@ -863,7 +1035,7 @@ func (self *daemonStorageJobs) answerClash(ctx context.Context, running *Sidecar
 }
 
 // storage.pause: the run stops at its next barrier, or at once where none runs.
-func (self *daemonStorageJobs) pause(running *Sidecar, networkId Id, params *DaemonStorageMigrationParams, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
+func (self *daemonStorageJobs) pause(ctx context.Context, running *Sidecar, networkId Id, params *DaemonStorageMigrationParams, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
 	}
@@ -876,11 +1048,23 @@ func (self *daemonStorageJobs) pause(running *Sidecar, networkId Id, params *Dae
 		return nil, errDaemonStorageParams
 	}
 	migration, err := engine.Pause(migrationId, origin)
+	if errors.Is(err, ErrStorageMigrationUnknown) {
+		driver, holderId, held, heldErr := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
+			return candidate.MigrationId == migrationId
+		})
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		if held != nil {
+			migration, err := driver.Pause(ctx, migrationId, origin)
+			return daemonStorageHeldReply(running, holderId, migration, err)
+		}
+	}
 	return self.migrateReply(running, migration, err)
 }
 
 // storage.resume: the run goes on from its record, as a job.
-func (self *daemonStorageJobs) resume(running *Sidecar, networkId Id, params *DaemonStorageMigrationParams, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
+func (self *daemonStorageJobs) resume(ctx context.Context, running *Sidecar, networkId Id, params *DaemonStorageMigrationParams, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
 	}
@@ -893,6 +1077,21 @@ func (self *daemonStorageJobs) resume(running *Sidecar, networkId Id, params *Da
 		return nil, errDaemonStorageParams
 	}
 	migration, err := engine.Get(migrationId)
+	if errors.Is(err, ErrStorageMigrationUnknown) {
+		driver, holderId, held, heldErr := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
+			return candidate.MigrationId == migrationId
+		})
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		if held != nil {
+			if held.State == SidecarMigrationPaused && held.NeedsReview && !held.Reviewed {
+				return daemonStorageMigrateRefused(StorageRefusalRefused, daemonStorageRefusedReview), nil
+			}
+			migration, err := driver.Resume(ctx, migrationId, origin)
+			return daemonStorageHeldReply(running, holderId, migration, err)
+		}
+	}
 	if err != nil {
 		return self.migrateReply(running, nil, err)
 	}
