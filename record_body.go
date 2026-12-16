@@ -608,7 +608,7 @@ func recordSupportMessageValidate(body *protocol.SupportMessageBody) error {
 	direction := body.GetDirection()
 	checks := []error{
 		recordBodyRule(direction == supportDirectionSent || direction == supportDirectionReceived, "support direction %d", direction),
-		recordBodyRule(body.GetProduct() == SupportProductUrnetwork || body.GetProduct() == supportProductRecurd, "a support product of %d bytes", len(body.GetProduct())),
+		recordBodyRule(body.GetProduct() == SupportProductUrnetwork || body.GetProduct() == supportProductSidecar, "a support product of %d bytes", len(body.GetProduct())),
 		recordBodyRule(body.GetEntry() == "" || supportEntryPattern.MatchString(body.GetEntry()), "a support entry outside FB's form"),
 		recordBodyRule(body.GetEntry() != "" || body.GetSeq() == 0, "a support seq with no entry"),
 		recordBodyRule(body.GetType() <= supportEventTypeLast, "support event type %d", body.GetType()),

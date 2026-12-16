@@ -725,7 +725,9 @@ message ComputeBudgetRaiseAnswer {
 // setup statement, §11.11's causes and Appendix D's EVIDENCE call, which §11 writes as field lists without numbers or
 // names without bytes: compute-plan-enc-readings' answer (QD-1243), numbered in the order written (ENC-M14-01); the
 // role's and cause's numbers are record.proto's EnclaveEntryBody's. The evidence answer's certificate_table joins after
-// them by ctest-m14-01-enclave-vlek-table's answer (QD-1627; ENC-M14-10).
+// them by ctest-m14-01-enclave-vlek-table's answer (QD-1627; ENC-M14-10). B's cloud, the person's own cloud in place of
+// a broker url (§11.7's steps in the person's own cloud; D-ENC-20), joins after them as STORAGE-814.md's names fix it,
+// EnclaveBootstrap.cloud = 9 (cloud-enclave-provider).
 enum EnclaveRole { ENCLAVE_ROLE_UNSPECIFIED = 0; ENCLAVE_ROLE_AGENTS = 1; ENCLAVE_ROLE_INDEXER = 2; }
 enum EnclaveState {
   ENCLAVE_STATE_UNSPECIFIED = 0; ENCLAVE_STATE_REQUESTED = 1; ENCLAVE_STATE_CREATING = 2; ENCLAVE_STATE_ATTESTING = 3;
@@ -738,7 +740,7 @@ enum EnclaveStopCause {
 }
 message EnclaveBootstrap {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes network_id = 3; EnclaveRole role = 4; string image_version = 5;
-  bytes payload_root_sha256 = 6; string broker_url = 7; bytes sidecar_id = 8;
+  bytes payload_root_sha256 = 6; string broker_url = 7; bytes sidecar_id = 8; string cloud = 9;
 }
 message EnclaveCreateRequest {
   string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
@@ -770,6 +772,11 @@ message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
   bool harness_serving = 5; bool cards_taken_over = 6;
 }
+// The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
+// overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
+// (QD-1543), a design addition (cloud-enclave-provider).
+message EnclaveSettingsRequest { bytes sealed_bundle = 1; }
+message EnclaveSettingsResult { bytes sealed_bundle_sha256 = 1; }
 // POST compute/v1/enclaves/{id}/evidence's body and long-poll answer, which §14.3 gives no body: the VM's post carries
 // the nonce its answer is for, and the poll a nonce or the sealed bundle (ENC-M14-10; QD-1243, QD-1246), or B for a room
 // launched without it (QD-1703).
@@ -1171,6 +1178,8 @@ var testComputeEntryNames = []string{
 	// testFenceAdditions' and testFenceValueAdditions' for DESIGN-COMPUTE.md §11.4, §11.10 and §12.5
 	"IndexerSet.enclave_id", "IndexerRow.enclave_id", "IndexerRow.time_ms", "ProjectionRows.tag_claims",
 	"KeyPurpose.KEY_PURPOSE_SSH", "ProposalKind.PROPOSAL_KIND_ENCLAVE",
+	// testFenceValueAdditions' for DESIGN-COMPUTE.md §11.7's steps in the person's own cloud (QD-1543)
+	"MessageType.ENCLAVE_SETTINGS", "MessageType.ENCLAVE_SETTINGS_RESULT",
 	// Program wire in record.proto (QD-1516, QD-1520, QD-1675).
 	"StandingBasis", "ApprovalDecision.basis", "ApprovalChannel.APPROVAL_CHANNEL_STANDING",
 	"SessionEntryBody.program_id", "SessionEntryBody.schedule_id", "CanonicalAction.device_action",
@@ -1218,6 +1227,10 @@ var testFenceAdditions = []struct {
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
 	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
+	// QD-1587's reviewed implicit tag inventory: the direct-admission list a base projects, and the ServiceSettings seal
+	// of the inventory an Owner or Admin reviewed, each at field 12, the number its synthetic legacy bytes used
+	{message: "AclRows", field: testFenceField{name: "implicit_admission_tag_ids", number: 12, typeName: "bytes", repeated: true}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
+	{message: "ServiceSettings", field: testFenceField{name: "implicit_tag_inventory_sha256", number: 12, typeName: "bytes"}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the
@@ -1281,6 +1294,10 @@ var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE", number: 29, question: "DESIGN-COMPUTE §29.10"},
 	{enum: "SidecarActionKind", name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE", number: 30, question: "sdk-ui-mail-unsubscribe-gate (QD-1753)"},
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
+	// DESIGN-COMPUTE.md §11.7's steps in the person's own cloud: the settings sealed to P over the overlay, a peer RPC
+	// pair beside EVIDENCE (cloud-enclave-provider)
+	{enum: "MessageType", name: "ENCLAVE_SETTINGS", number: 0x1408, question: "storage-plan-cloud-settings-rpc (QD-1543)"},
+	{enum: "MessageType", name: "ENCLAVE_SETTINGS_RESULT", number: 0x1409, question: "storage-plan-cloud-settings-rpc (QD-1543)"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

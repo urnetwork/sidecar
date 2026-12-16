@@ -156,3 +156,69 @@ func TestFakeCloudGrantRefusesOutsideScope(t *testing.T) {
 		t.Fatalf("%d refused, %d answered of %d", refused, answered, len(calls))
 	}
 }
+
+// An enclave kind's VM keeps B and the nonce in its metadata beside the invite, and its console takes the evidence lines
+// the test writes. Its VM alone is deleted (D-ENC-19): its console and metadata go, it reports gone, and every call on
+// the VM is refused, while the stack, its data disk, stands and Delete still removes it.
+func TestFakeCloudDeletesAnEnclavesVmAlone(t *testing.T) {
+	ctx := context.Background()
+	net := NewNet(ctx, nil)
+	defer net.Close()
+	cloud := net.AddCloud(sidecar.CloudGcp)
+	credentials := sidecar.NewCloudCredentialStore(&fakeCloudTestSecrets{values: map[string][]byte{}})
+	adapter := cloud.Adapter(credentials)
+	stackId := sidecar.NewId()
+	cloud.Grant(&FakeCloudGrant{Account: "synthetic-project-a", StackIds: []sidecar.Id{stackId}})
+	if err := credentials.Put(&sidecar.CloudCredential{Cloud: sidecar.CloudGcp, StackId: stackId, Account: "synthetic-project-a"}); err != nil {
+		t.Fatal(err)
+	}
+	plan := &sidecar.CloudPlan{Cloud: sidecar.CloudGcp, Kind: sidecar.CloudKindIndexerEnclave, Shape: "cpu-2", Region: "us-central1", MachineType: "fake-cpu-2", DataDiskGiB: 10}
+	bootstrap, nonce := []byte("synthetic B"), make([]byte, 32)
+	resources, err := adapter.CreateStack(ctx, &sidecar.CloudCreateArgs{StackId: stackId, Plan: plan, Invite: "synthetic invite", Bootstrap: bootstrap, Nonce: nonce})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, heldNonce, ok := cloud.EnclaveMetadata(stackId); !ok || string(held) != "synthetic B" || len(heldNonce) != 32 {
+		t.Fatalf("the metadata: %q, %d bytes, %t", held, len(heldNonce), ok)
+	}
+	if err := cloud.AppendConsole(stackId, []byte("ur-cloud-v1 evidence 1/1 AAAA\n")); err != nil {
+		t.Fatal(err)
+	}
+	if console, err := adapter.ReadConsole(ctx, resources, 1<<20); err != nil || !strings.Contains(string(console), "evidence 1/1") {
+		t.Fatalf("the console: %q, %v", console, err)
+	}
+
+	deleter, ok := adapter.(sidecar.CloudVmDeleter)
+	if !ok {
+		t.Fatal("the fake deletes no VM alone")
+	}
+	for range 2 {
+		if err := deleter.DeleteVm(ctx, resources); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !cloud.VmDeleted(stackId) {
+		t.Fatal("the VM stands")
+	}
+	if _, _, ok := cloud.EnclaveMetadata(stackId); ok {
+		t.Fatal("a deleted VM's metadata is read")
+	}
+	if _, err := adapter.ReadConsole(ctx, resources, 1<<20); fakeCloudCode(err) != sidecar.CloudCodeUnknownStack {
+		t.Fatalf("a deleted VM's console: %v", err)
+	}
+	if err := adapter.Start(ctx, resources); fakeCloudCode(err) != sidecar.CloudCodeUnknownStack {
+		t.Fatalf("a deleted VM's start: %v", err)
+	}
+	if status, err := adapter.Status(ctx, resources); err != nil || status.State != FakeCloudGone {
+		t.Fatalf("a deleted VM's status: %+v, %v", status, err)
+	}
+	if found, err := adapter.FindStack(ctx, stackId); err != nil || found == nil {
+		t.Fatalf("the stack and its disk: %+v, %v", found, err)
+	}
+	if err := adapter.Delete(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := adapter.FindStack(ctx, stackId); err != nil || found != nil || cloud.VmDeleted(stackId) {
+		t.Fatalf("a deleted stack: %+v, %v", found, err)
+	}
+}

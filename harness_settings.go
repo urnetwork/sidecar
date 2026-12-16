@@ -103,6 +103,8 @@ type HarnessSettings struct {
 	QuestionRecordByteCount int
 	// The longest model tool call id a question record keeps: 512 bytes. A call with a longer id is refused.
 	QuestionCallIdByteCount int
+	// §33.8's situation note, the trusted note that opens each new prompt before the person's words.
+	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -255,6 +257,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		QuestionLeanCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
 		QuestionCallIdByteCount: 512,
+		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 
@@ -307,5 +310,31 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,
 		DaemonViewWait:              25 * time.Second,
 		DaemonViewClosedAgentCount:  64,
+	}
+}
+
+// DESIGN-COMPUTE §33.8: the situation note's bounds on one prompt. Each is also a ceiling: a larger value takes the
+// default, since the design caps the note at 400 tokens.
+type HarnessSituationSettings struct {
+	// The most tokens the note takes, counted by the selected model's tokenizer where the network gives one, else by
+	// the Harness's estimate (TokenEstimateByteCount): 400. The note is withheld whole where it would pass this or
+	// what the model's window has left before its answer and the compaction reserve. Zero turns the note off.
+	TokenCount int64 `settings:"zero"`
+	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
+	// is left is left out.
+	ByteCount int
+	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
+	DeviceLabelByteCount int `settings:"zero"`
+	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
+	CommitCount int `settings:"zero"`
+}
+
+// The note's defaults, which are also its ceilings.
+func DefaultHarnessSituationSettings() *HarnessSituationSettings {
+	return &HarnessSituationSettings{
+		TokenCount:           400,
+		ByteCount:            400,
+		DeviceLabelByteCount: 63,
+		CommitCount:          3,
 	}
 }

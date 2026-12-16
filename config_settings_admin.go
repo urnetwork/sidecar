@@ -19,7 +19,8 @@
 //	features auth_features' bits (DESIGN-COMPUTE §16.6; CACL-M11-03) are set beside the head's and never cleared, and
 //	         only bits this release and every service serving the network implement, as the current core answer says,
 //	         since api refuses a base turning on any other (acl_compute_features_on.go, whose TurnOnAuthFeature files
-//	         through here)
+//	         through here); implicit_tag_owners never, which only ActivateImplicitTagOwners turns on, its reviewed
+//	         inventory sealed beside it (acl_implicit_tag_preview.go)
 //
 // Nothing here creates, derives or unwraps a key: the identity key signs through the writer's Sign.
 
@@ -152,6 +153,9 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 	}
 	if err := configServiceSettingsSigner(state, identity.SidecarId); err != nil {
 		return nil, err
+	}
+	if change.AuthFeatures&AuthFeatureImplicitTagOwners != 0 {
+		return nil, ErrImplicitTagActivationRequired
 	}
 	if change.AuthFeatures != 0 {
 		if err := checkAuthFeaturesFiling(change.AuthFeatures, AuthFeaturesImplemented(), self.authFeatureCore()); err != nil {

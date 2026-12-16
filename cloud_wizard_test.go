@@ -150,7 +150,7 @@ type testCloudStack struct {
 }
 
 // A cloud in memory: its stacks, every call by name, and the errors given once. A created VM writes its boot line at
-// once unless silent is set.
+// once unless silent is set, and after it what enclaveConsole answers for the create, as an enclave's evidence lines.
 type testCloudAdapter struct {
 	stateLock sync.Mutex
 	cloud     string
@@ -164,6 +164,10 @@ type testCloudAdapter struct {
 	vmSafety         string
 	replaced         []string
 	identities       []*CloudDeviceIdentity
+	// an enclave's console lines after its boot line, from the B and nonce its metadata holds; nil writes none
+	enclaveConsole func(args *CloudCreateArgs) []byte
+	// what each created stack's metadata held beside its invite
+	created []*CloudCreateArgs
 }
 
 // A cloud named cloud.
@@ -229,7 +233,11 @@ func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreate
 			safety = testCloudBootSafety
 		}
 		stack.console = []byte("[    0.000000] Linux version\r\n" + testCloudBootLineWith(self.vmSidecarId, safety))
+		if self.enclaveConsole != nil {
+			stack.console = append(stack.console, self.enclaveConsole(args)...)
+		}
 	}
+	self.created = append(self.created, &CloudCreateArgs{StackId: args.StackId, Bootstrap: bytes.Clone(args.Bootstrap), Nonce: bytes.Clone(args.Nonce)})
 	self.stacks[args.StackId] = stack
 	if args.Identity != nil {
 		self.identities = append(self.identities, args.Identity)
@@ -306,6 +314,19 @@ func (self *testCloudAdapter) Delete(ctx context.Context, stack *CloudStackResou
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.stacks, stack.StackId)
+	return nil
+}
+
+// Deletes the VM alone, its disk kept: the stack stands with no console.
+func (self *testCloudAdapter) DeleteVm(ctx context.Context, stack *CloudStackResources) error {
+	if err := self.call("delete_vm"); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if found, ok := self.stacks[stack.StackId]; ok {
+		found.console, found.state = nil, "gone"
+	}
 	return nil
 }
 
