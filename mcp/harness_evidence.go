@@ -51,11 +51,10 @@ var ErrHarnessNoEvidence = errors.New("no harness evidence for the call")
 // The hook_event entry's event name for a typed command confirmed on /dev/tty (RECORD.md section 5.1).
 const harnessTtyConfirmEvent = "ur-tty-confirm"
 
-// The hook events that may stand as evidence, by harness: the ones that ask the person about a call.
-var harnessEvidenceEvents = map[string]string{
-	claudeHookHarness: "PermissionRequest",
-	codexHookHarness:  "PermissionRequest",
-	grokHookHarness:   "beforeMCPExecution",
+// The hook event of harness that may stand as evidence, the one that asks the person about a call: its descriptor's
+// evidenceEvent, "" for a harness that names none or is not registered.
+func harnessEvidenceEventName(harness string) string {
+	return mcpHarnesses[harness].evidenceEvent
 }
 
 // One kept event.
@@ -106,18 +105,23 @@ func (self *HarnessEvidenceStore) Install(server *McpServer) {
 	})
 }
 
-// Whether event is one that asked the person about a call of ur's tools: Claude Code's and Codex's PermissionRequest,
-// or Cursor's beforeMCPExecution where ur hook answered ask. An event its adapter does not read, or whose payload
-// drifted from the schema its adapter pins, never is (MCP-M3-28).
+// Whether event is one that asked the person about a call of ur's tools: its harness's evidence event, a
+// PermissionRequest, such as Claude Code's and Codex's, or, for a harness whose evidence stands by ur hook's own ask,
+// such as Grok Build's beforeMCPExecution, one ur hook answered ask. A harness that names no evidence event has none;
+// an event its adapter does not read, or whose payload drifted from the schema its adapter pins, never is (MCP-M3-28).
 func harnessAskingEvent(event *HookEvent) bool {
 	if event == nil || event.Unknown || event.Drifted {
 		return false
 	}
-	if event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != harnessEvidenceEvents[event.Harness] {
+	entry := mcpHarnesses[event.Harness]
+	if entry.evidenceEvent == "" {
 		return false
 	}
-	if event.Harness == grokHookHarness {
-		return GrokHookAnswer(event) != nil
+	if event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != entry.evidenceEvent {
+		return false
+	}
+	if entry.evidenceByAnswer {
+		return entry.hookAnswer != nil && entry.hookAnswer(event) != nil
 	}
 	return event.Kind == HookEventPermissionRequest
 }
@@ -179,7 +183,7 @@ func (self *HarnessEvidenceStore) take(networkId sidecar.Id, runId sidecar.Id, t
 			event.time.After(now), !now.Before(event.time.Add(self.settings.HarnessEvidenceTimeout)):
 			continue
 		}
-		if event.harness != grokHookHarness && !slices.Contains(self.settings.HarnessPromptingModes, event.permissionMode) {
+		if !mcpHarnesses[event.harness].evidenceByAnswer && !slices.Contains(self.settings.HarnessPromptingModes, event.permissionMode) {
 			continue
 		}
 		testHookBarrier("harness.evidence.before", runId.String())

@@ -19,7 +19,8 @@
 //	                              any newer kept
 //	head/<v, 20 digits>-<sha hex> a verified config head's files but its keys/ files, the newest HeadCacheCount kept
 //	keys/<hash hex>               a signing key a head carried or a compile found (signing_keys.go; D-TEAM-44), the
-//	                              newest SidecarSigningKeySettings.MemoryKeyCount of them also in memory
+//	                              newest SidecarSigningKeySettings.MemoryKeyCount of them also in memory; a head's
+//	                              durable together at one sync before its head/ record (keepHeadKeys; QD-1837)
 //	gen/<g, 20 digits>            RK_g with its Signed GenRotate (bridge_forward_keys.go)
 //	poisoned/<g, 20 digits>       the Signed GenRotate of a generation §10.9's checks refused, with the refusal, so the
 //	                              same statement is refused again with no judging (bridge_forward_keys.go)

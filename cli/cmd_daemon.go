@@ -950,7 +950,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		ingest.Close(closeCtx)
 	}()
 	// §16.18's harness OpenTelemetry (QD-822; status_telemetry.go): the telemetry listener on 127.0.0.1 at the port ur
-	// install-harness sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
+	// install sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
 	// default); it ends before the ingest it captures into
 	telemetry := mcp.NewIngestTelemetryListener(&mcp.IngestTelemetryListenerArgs{Ingest: ingest, StateDirectory: stateDirectory})
 	defer telemetry.Close()
@@ -967,7 +967,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
 	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
-	// §16.6's config check over the seals ur install-harness wrote (cmd_install_harness.go): a harness with none, or
+	// §16.6's config check over the seals ur install wrote (cmd_install.go): a harness with none, or
 	// whose files no longer hold ur's entries, taints its runs
 	configCheck := mcp.HarnessConfigCheck(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
 		StateDirectory: stateDirectory,

@@ -81,6 +81,7 @@ barrier bridge_file.standing.after bridge_file.go
 barrier bridge_file.standing.before bridge_file.go
 barrier bridge_forward.compile.hand bridge_forward_compile.go
 barrier bridge_forward.compile.head bridge_forward_compile.go
+barrier bridge_forward.compile.head_keys bridge_forward_compile.go
 barrier bridge_forward.compile.judge bridge_forward_compile.go
 barrier bridge_forward.compile.record bridge_forward_compile.go
 barrier bridge_forward.compile.state bridge_forward_compile.go
