@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 311 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 329 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -43,8 +43,9 @@ This document refers to it rather than repeating it.
   CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), SCRUB-1 to SCRUB-18 and
   HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), INST-1 to INST-27,
   added the same day for getting started and `ur doctor` (CO-77, CO-81), FILE-1 to FILE-11 and OPEN-1 to OPEN-11,
-  added the same day for files and `open` (CO-78), and MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner
-  mail's email-security records (CO-86, CO-88), which gate the second pass instead (section 10.7).
+  added the same day for files and `open` (CO-78), MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner mail's
+  email-security records (CO-86, CO-88), and PICK-1 to PICK-18, added the same day for the model picker (CO-89,
+  CO-91, CO-92), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -569,7 +570,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **311 tests** in 31 areas: 111 P0, 185 P1 and 15 P2. It assumes the first version is all of
+This section plans **329 tests** in 32 areas: 121 P0, 193 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -616,7 +617,12 @@ since entry 10 of the second pass's addendum is built before the merge. MODEL-4 
 GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
 UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
 Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
-second pass, after the FILE and OPEN tests.
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it.
 
 ### 10.1 What a test is, and is not
 
@@ -974,7 +980,7 @@ parentheses.
 | [SITE-4](#site-4) | The extension fills what the vault holds | P1 | M8 | stack (fixture) |
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
 | [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
-| [SITE-7](#site-7) | The CLI page says what you get, and only what's measured | P2 | M13a | stack (Node, headless) |
+| [SITE-7](#site-7) | The CLI page says what you get, its number projected until measured | P2 | M13a | stack (Node, headless) |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -1222,6 +1228,29 @@ parentheses.
 | [MAILDNS-22](#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
 | [MAILDNS-23](#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
 
+**PICK.** The model picker: recommended combinations with N× tags (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [PICK-1](#pick-1) | One picker lists every model and combination for a task type, open-weight first | P0 | second pass, on M12a; TEE rows on M12b | stack (hosted) |
+| [PICK-2](#pick-2) | A projected tag, labeled, beside each recommended combination | P0 | second pass, on M12a | stack (hosted) |
+| [PICK-3](#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-4](#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | P0 | second pass, on M11; remote rows on M12a | stack (hosted) |
+| [PICK-5](#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-6](#pick-6) | The privacy floor narrows the list and what it recommends | P0 | second pass, on M12b | stack (hosted) |
+| [PICK-7](#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | P0 | second pass, on M11; plans on M12a | stack (hosted) |
+| [PICK-8](#pick-8) | The bench measures a combination, and its tag replaces the projection | P0 | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-9](#pick-9) | A worse measurement is shown as it is | P0 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-10](#pick-10) | The detail says what the multiple is made of, and when it's mostly price | P0 | second pass, on M11 | stack (hosted) |
+| [PICK-11](#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-12](#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
+| [PICK-13](#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
+| [PICK-14](#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | P0 | second pass, on M11 | stack (hosted) |
+| [PICK-15](#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-16](#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
+| [PICK-17](#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
+| [PICK-18](#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | P0 | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1301,23 +1330,23 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Case | What it is | Tests |
 |---|---|---|
 | CO-1 | Inference on the device or remote, through the embedded Harness, in apps and the terminal | [MODEL-1](#model-1), [MODEL-2](#model-2) |
-| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9) |
+| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9), [PICK-5](#pick-5), [PICK-6](#pick-6) |
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5) |
 | CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1) |
 | CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
-| CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3) |
+| CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3), [PICK-7](#pick-7) |
 | CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
-| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6), [DUE-11](#due-11) |
+| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6), [DUE-11](#due-11), [PICK-1](#pick-1), [PICK-7](#pick-7), [PICK-17](#pick-17) |
 | CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | CO-13 | Process: research the providers | *not a test: a process statement* |
 | CO-14 | Process: design only, every question answered | *not a test: a process statement* |
 | CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6) |
 | CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
@@ -1337,9 +1366,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
 | CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
-| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6) |
 | CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5) |
 | CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
@@ -1353,23 +1382,23 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-44 | Process: the remaining recommendations stand | *not a test: a process statement* |
 | CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1) |
 | CO-46 | The owner's answers on support | [SAFE-2](#safe-2), [HELP-1](#help-1) |
-| CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3) |
-| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9) |
+| CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3), [PICK-17](#pick-17) |
+| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17) |
 | CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
 | CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
-| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9) |
+| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12) |
+| CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9), [PICK-12](#pick-12) |
 | CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13) |
 | CO-57 | The owner's answers on the Harness's two modes | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
-| CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
-| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3) |
-| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8) |
+| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16) |
+| CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
-| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9) |
+| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26), [THR-1](#thr-1), [THR-3](#thr-3) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
@@ -1380,7 +1409,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-71 | The owner's answers on deadlines and hosts: the agent proposes a deadline, removed only on purpose; Overdue's grace only for known work; "First pass ready" notifies by default; the agent cuts and the person adjusts; near 100% below the person's own priority; CO-6 kept | [DUE-2](#due-2), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-15](#due-15), [DUE-22](#due-22) |
 | CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6) |
 | CO-73 | The owner's answers on no work left behind: runs, attached sessions and added folders, never the whole disk; Finish or Drop only, with no "keep open"; one preview and one approval for Finish all, which covers its previewed `git` commands in an attached session; Drop archives for 30 days first; Needs you kept beside the indicator; age in amber, with no notification by default; the daemon reads git and carries out Drop | [THR-4](#thr-4), [THR-8](#thr-8), [THR-11](#thr-11), [THR-12](#thr-12), [THR-16](#thr-16) |
-| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12) |
 | CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
 | CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27) |
@@ -1395,13 +1424,17 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-86 | Burner mail's email-security records set right, checked regularly, and fixed with a tap | [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-23](#maildns-23) |
 | CO-87 | The owner's answers on burner mail's records: Team custom domains too; URnetwork's own records fixed at once and noted in Burner settings' history; the prompt in Burner settings with a line on Burner's home; a Team domain with no DMARC record stepped up from `p=none` with an admin's approval; the check's results kept, and a Team domain's DKIM delegated only under `ur._domainkey` | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14) |
 | CO-88 | Manage for me: a Team's DMARC policy run by URnetwork on schedule, with no input | [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18) |
+| CO-90 | The owner's answers on the model picker: a tag projected, and labeled so, until measured, then the measurement; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed | [SITE-7](#site-7), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10) |
+| CO-91 | The model picker, designed whole: every model and combination by task type, each with its tag | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| CO-92 | The local model on every model table and figure, highlighted as local and free | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-10](#pick-10), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | CO-97 | Chutes paid in gamma from the compute balance, as every Bittensor provider, with USDC its fallback once Chutes confirms it in writing | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 
 **DESIGN-UI, the owner's statements.**
 
 | Case | What it is | Tests |
 |---|---|---|
-| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8) |
+| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1) |
 | UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3), [INST-20](#inst-20) |
 | UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6), [MAILDNS-4](#maildns-4), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13) |
 | UI-4 | Each agent shows its harness, addresses, endpoints | [BOT-3](#bot-3), [BOT-5](#bot-5) |
@@ -1429,14 +1462,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-26 | The menu bar's devices and listeners | [NET-6](#net-6) |
 | UI-27 | A progress bar and a busy dot for every program | [PROG-3](#prog-3), [PAR-13](#par-13) |
 | UI-28 | The owner's answers on progress, and size tiers for every list | [PROG-3](#prog-3) |
-| UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11) |
+| UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11), [PICK-16](#pick-16) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
-| UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11) |
-| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11) |
+| UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11), [PICK-16](#pick-16) |
+| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13) |
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
-| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
 | UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
 | UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
@@ -1450,6 +1483,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-47 | The CLI page says "Secrets stay secret" | [SITE-7](#site-7) |
 | UI-48 | A built-in `open` shows a card in the session, and a tap opens a plain-text editor | [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | UI-49 | A regular check of the mail records, and a prompt in Burner settings to tap to fix | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19) |
+| UI-50 | N× tags beside the recommended model combinations, so a 30× one is easy to choose | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-10](#pick-10) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1559,34 +1593,34 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 117 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11) |
+| `NewHarness` | 122 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16) |
 | `GetApprovals` | 82 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14) |
+| `Models` | 52 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | `GetMail` | 45 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
-| `Models` | 34 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | `Compute` | 20 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | `Threads` | 20 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
+| `Programs` | 16 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
-| `Programs` | 13 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6) |
-| `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
+| `AckDisclosure` | 13 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6) |
+| `Disclosures` | 13 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
-| `Disclosures` | 11 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10) |
+| `RemoteHarnesses` | 11 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
-| `RemoteHarnesses` | 10 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9) |
+| `Plans` | 9 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
 | `GetState` | 6 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27) |
+| `HarnessRuns` | 6 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
-| `HarnessRuns` | 5 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10) |
 | `SetPushToken` | 5 | [START-1](#start-1), [TEAM-6](#team-6), [MAIL-1](#mail-1), [REC-2](#rec-2), [LIFE-7](#life-7) |
 | `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
-| `Plans` | 4 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4) |
 | `AckNetworkDisclosure` | 3 | [NET-6](#net-6), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
 | `CheckClock` | 3 | [START-6](#start-6), [LIFE-6](#life-6), [INST-24](#inst-24) |
 | `Connections` | 3 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4) |
@@ -1706,7 +1740,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_close` | 1 | [BOT-3](#bot-3) |
 | `agent_find` | 1 | [BOT-3](#bot-3) |
 | `agent_inbox` | 2 | [BOT-3](#bot-3), [PAR-6](#par-6) |
-| `agent_launch` | 18 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5) |
+| `agent_launch` | 19 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5), [PICK-17](#pick-17) |
 | `agent_list` | 1 | [BOT-3](#bot-3) |
 | `agent_prompt` | 3 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4) |
 | `agent_register` | 1 | [BOT-3](#bot-3) |
@@ -1753,12 +1787,12 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ls` | 3 | [BOT-1](#bot-1), [BOT-8](#bot-8), [FILE-2](#file-2) |
 | `mail_list` | 3 | [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
 | `mail_read` | 4 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
-| `models_list` | 1 | [BOT-2](#bot-2) |
+| `models_list` | 3 | [BOT-2](#bot-2), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | `read` | 18 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [FILE-3](#file-3), [OPEN-8](#open-8) |
 | `record_append` | 1 | [BOT-3](#bot-3) |
 | `record_query` | 1 | [BOT-3](#bot-3) |
 | `result_read` | 1 | [BOT-9](#bot-9) |
-| `reviewer_ask` | 2 | [BOT-11](#bot-11), [THR-3](#thr-3) |
+| `reviewer_ask` | 4 | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-12](#pick-12), [PICK-16](#pick-16) |
 | `rg` | 4 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | `search` | 2 | [BOT-3](#bot-3), [SCRUB-16](#scrub-16) |
 | `service_call` | 6 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10) |
@@ -1803,7 +1837,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
 | `ur gateway` | 8 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 84 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11) |
+| `ur harness` | 89 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1819,13 +1853,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 8 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 23 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+| `ur models` | 37 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 10 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6) |
+| `ur program` | 11 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17) |
 | `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
 | `ur redact` | 6 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [FILE-7](#file-7) |
 | `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
@@ -1859,10 +1893,10 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 276 |
-| evs | 221 |
-| compute | 94 |
-| connect | 82 |
+| api | 294 |
+| evs | 234 |
+| compute | 112 |
+| connect | 83 |
 | gkm | 56 |
 | push | 36 |
 | dns | 34 |
@@ -1884,10 +1918,10 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9) |
-| FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1) |
+| FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4) |
@@ -1900,7 +1934,7 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1908,8 +1942,9 @@ Names of `ur` in the designs that no test uses, and why:
 | a copier that follows each backup service's rules | [HOME-11](#home-11) |
 | a delegated test zone | [TEAM-7](#team-7) |
 | a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7) |
-| a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4) |
+| a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12) |
 | a fake of OpenAI's issuer and Responses API | [MODEL-7](#model-7) |
+| a fake of xAI's API | [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | a fake of xAI's issuer and API | [MODEL-8](#model-8) |
 | a fake provider account | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | a fixture shop | [MAIL-2](#mail-2) |
@@ -1917,7 +1952,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
@@ -1926,17 +1961,17 @@ Names of `ur` in the designs that no test uses, and why:
 | a venue and price recordings | [PAY-5](#pay-5) |
 | a webhook sink | [TEAM-8](#team-8), [HUMAN-8](#human-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
-| an intercepting HTTPS proxy | [START-3](#start-3) |
+| an intercepting HTTPS proxy | [START-3](#start-3), [PICK-14](#pick-14) |
 | every fake | [DAY-4](#day-4) |
-| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10) |
+| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15) |
 | fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
-| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
+| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15) |
 | the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
@@ -1974,9 +2009,9 @@ itself (10.1).
 | Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
 | Burner | B22 | [MAILDNS-9](#maildns-9) |
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2) |
-| Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17) |
+| Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17) |
 | Bot | T3 | [ENC-1](#enc-1) |
-| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7) |
+| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
 | Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
@@ -1986,7 +2021,7 @@ itself (10.1).
 | Bot | T11 | [BOT-4](#bot-4) |
 | Bot | T12 | [TOOL-1](#tool-1) |
 | Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2) |
-| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17) |
+| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17) |
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
 | Bot | T17 | [PROG-1](#prog-1) |
@@ -2000,7 +2035,7 @@ itself (10.1).
 | Bot | T25 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-15](#due-15) |
 | Bot | T26 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3) |
 | Bot | T27 | [PROG-3](#prog-3) |
-| Bot | T28 | [BOT-11](#bot-11) |
+| Bot | T28 | [BOT-11](#bot-11), [PICK-16](#pick-16) |
 | Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28), [THR-2](#thr-2), [THR-3](#thr-3), [THR-13](#thr-13) |
 | Bot | T30 | [BOT-12](#bot-12) |
 | Bot | T31 | [BOT-11](#bot-11), [PAR-17](#par-17) |
@@ -2019,6 +2054,9 @@ itself (10.1).
 | Bot | T44 | [OPEN-1](#open-1), [OPEN-5](#open-5), [OPEN-10](#open-10) |
 | Bot | T45 | [OPEN-7](#open-7) |
 | Bot | T46 | [FILE-4](#file-4), [OPEN-2](#open-2) |
+| Bot | T47 | [PICK-2](#pick-2) |
+| Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18) |
+| Bot | T49 | [PICK-7](#pick-7) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -2082,6 +2120,7 @@ itself (10.1).
 | Console | CN15 | [OPEN-3](#open-3), [OPEN-11](#open-11) |
 | Console | CN16 | [OPEN-3](#open-3), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | Console | CN17 | [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-11](#open-11) |
+| Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -2100,8 +2139,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 111 |
-| P1 | every other use case, at its milestone | 185 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 121 |
+| P1 | every other use case, at its milestone | 193 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2116,7 +2155,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §39 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §40 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2131,8 +2170,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 481 `stack` leg-runs take at most 65 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 43 shards a night and 49 a week at the bounds,
+All 512 `stack` leg-runs take at most 68 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 46 shards a night and 51 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2141,9 +2180,9 @@ and fewer once the first runs measure real times.
 - Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11 and MAILDNS-1 to MAILDNS-23 gate the second pass alone, by the same rule:
-  neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it
-  builds on, and wave 8 orders them.
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23 and PICK-1 to PICK-18 gate the second pass alone, by
+  the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass"
+  is the part it builds on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -2199,7 +2238,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23 and PICK-1 to PICK-18, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -5177,8 +5216,9 @@ another privacy label.
 - The reviewer never acts; it reads the run it is shown. A tainted run's consult is tainted, and its advice adds no
   taint to an untainted run.
 
-**Also:** A pair the bench hasn't measured: the reason shows without figures. `ur harness reviewer` pairs one from the
-CLI. The agent asks with `reviewer_ask`, within the cap.
+**Also:** A pair the bench hasn't measured: the reason shows without "In our tests" figures, beside the pair's tag
+marked projected where the release projects one (second pass, DESIGN-COMPUTE §40.10). `ur harness reviewer` pairs one
+from the CLI. The agent asks with `reviewer_ask`, within the cap.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Settings, SetSettings); CLI:
 `ur harness reviewer`, `ur harness show`; bot tools: `reviewer_ask`; services: api, compute, evs; outside:
@@ -6124,25 +6164,31 @@ store, from M13a, while it is online.
 
 <a id="site-7"></a>
 
-##### SITE-7. The CLI page says what you get, and only what's measured
+##### SITE-7. The CLI page says what you get, its number projected until measured
 
 *P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
-UI-47, CO-77*
+UI-47, CO-77, CO-89*
 
-A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
-then follows a box to the docs.
+A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
+bench measures it, then follows a box to the docs.
 
-**Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
+**Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
+results (none, then one).
 
 1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
-   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them; the two
-   that carry figures read without them, since the bench hasn't published any.
-2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
-   follows the Amplifiers box and the Console box to their docs pages.
+   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
+   point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
+   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
+   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
+   local worker marked "local and free". "Fewer deviations" carries no number.
+2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
+   shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
+   rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
 
 **Holds**
 
-- No figure appears on the page unless the bench measured it, the TEE point says private inference in verified
+- Every number on the page comes from the release's projections or the bench's results, a projected one labeled so
+  beside it and none "up to"; "Fewer deviations" carries none. The TEE point says private inference in verified
   hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
 - Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
   install guide.
@@ -6153,7 +6199,8 @@ then follows a box to the docs.
 
 *Uses* CLI: `ur setup`; services: api; outside: a headless browser.
 
-*In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109.
+*In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE §40.16,
+Q-PICK-4.
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -12688,6 +12735,686 @@ names the CNAME to remove.
 *Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, taskworker; outside: the fake DNS host.
 
 *In* `user_maildns_test.go`, `TestE2eUserMaildns23`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18, Q-MAILDNS-21).
+
+#### PICK. The model picker: recommended combinations with N× tags (second pass)
+
+<a id="pick-1"></a>
+
+##### PICK-1. One picker lists every model and combination for a task type, open-weight first
+
+*P0 · second pass, on M12a; TEE rows on M12b · stack (hosted) · from CO-91, CO-89, UI-50, CO-92, CO-11, CO-18, UI-1*
+
+The picker is one surface: a For row of seven task types, then up to three recommended rows, then every model and
+worker-and-mentor combination the person may run, grouped by route, local and TEE first, then the person's plans, then
+providers that see the work, then the models of their attached sessions; each row shows its route, its privacy, the
+weaker member's for a pair, its price basis and its N× tag.
+
+**Who:** dana (desktop with 64 GiB of unified memory, phone) with credit, signed in to ChatGPT and Grok, an attached
+Claude Code session on the desktop; the release's projections, a fixture; stand-ins for Chutes' Qwen3.8 27B and
+Qwen3.5 397B on FakeInferenceProvider's TEE half, for engy on FakeInferenceProvider, and for the plans' models.
+
+1. Dana opens the picker from the bot's model pill on the desktop: the For row reads Chat, Quick fixes, Hard bugs, Big
+   builds, Files and data, Operations and Research, Chat chosen, and under it "Recommended for Chat", its second line
+   naming the baseline, "Tags compare with Opus 5.5 working alone".
+2. Below, the groups in order: On this device (Gemma 4 26B, the desktop's own model, first and marked "Local · free",
+   then Gemma 4 E4B), In verified hardware (Qwen3.8 27B and Qwen3.5 397B at Chutes, each with its label, AP), Your
+   plans (GPT-6 Luna, GPT-6.2 Sol and GPT-6.2 Astra on ChatGPT, grok-4.3 and grok-4.7 on Grok), Providers that see
+   your work (engy's), and In your harnesses ("Opus 5.5 · Claude Code · sidecar on dana-laptop").
+3. Each row reads its route, its privacy and its price basis: "Local · free · on this device", "In a TEE at Chutes ·
+   AP · per token, $0.03 in / $1.25 out per M", "Your ChatGPT plan · OpenAI sees it · on your plan"; within a group,
+   rows sort by their tag for the chosen type, untagged rows last, by name.
+4. Dana picks Files and data: a pair row shows "Qwen3.8 27B, reviewed by grok-4.7", its privacy "xAI sees what it
+   reviews" and its basis "per token + your Grok plan".
+5. On the phone, the same picker lists no Gemma 4 26B, since the phone can't fit it, but Gemma 4 E2B first, "Local ·
+   free", with "No tag yet"; and "In your harnesses" greys the desktop's session once it closes.
+
+**Holds**
+
+- Every row the picker lists is one `Models().Picker` answers, and the person's floor, allow list and the network's
+  providers decide which, as the router would (§6.4).
+- The attached session's row has no tag, and says it runs in Claude Code's own loop.
+
+**Also:** A model the catalog holds with no projection and no measurement shows no tag, and sorts last in its group.
+
+*Uses* sdk: `Models` (Picker, Catalog, Settings), `Plans`, `HarnessRuns`; CLI: `ur models`; services: api, compute,
+evs; outside: FakeInferenceProvider, FakeInferenceProvider's TEE half, a fake of OpenAI's API, recorded harnesses.
+
+*In* `user_pick_test.go`, `TestE2eUserPick1`. *Builds on* DESIGN-COMPUTE §40.7, §40.13 (D-PICK-3, D-PICK-9), §6.3;
+DESIGN-UI.md T4.
+
+<a id="pick-2"></a>
+
+##### PICK-2. A projected tag, labeled, beside each recommended combination
+
+*P0 · second pass, on M12a · stack (hosted) · from CO-89, UI-50, CO-91, CO-92*
+
+Until the bench measures a combination on a task type, its tag is the release's projection, shown as "20×" with a
+"projected" chip; the recommended rows are the highest tags that pass the gate within the person's floor and reachable
+routes: Best, Most private and On your plans, each saying why it's there.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT; the release's projections, a fixture whose numbers are the
+goodput analysis's for the catalog's models; no measurement yet.
+
+1. Dana picks Files and data on the phone: "Recommended for Files and data" holds Best, "GPT-6 Luna · 33× ·
+   projected", on her ChatGPT plan, and Most private, "Qwen3.8 27B · 20× · projected", in verified hardware, each with
+   its line of why; On your plans isn't shown, Best being on her plan.
+2. On the desktop the same type shows Best, "Gemma 4 26B, reviewed by GPT-6 Luna · 36× · projected", and Most private,
+   Gemma 4 26B alone, "Local · free · 35× · projected", with "2nd for Files and data · Best 36×".
+3. Dana opens How tags are made (T47): what N× means, the baseline, the seven task types, that projected tags come
+   from the goodput analysis's model with this release's prices of Dec 8, and a link to the published projections.
+4. On the phone Dana taps Most private's row: the composer's model pill reads "Qwen3.8 27B" with "Files and data", and
+   the run's first call goes to it.
+
+**Holds**
+
+- Every projected tag carries the word projected on every surface, and no projected tag shows without its baseline
+  named in its group.
+- Tags are rounded down to two significant figures: 19.87 shows as 19×, 3.81 as 3.8×.
+
+**Also:** A projection below 1× shows as it is, "0.46× · projected" for GPT-6.2 Astra alone, and is never among the
+recommended rows.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Plans`; CLI: `ur models`; services: api, compute, evs; outside:
+FakeInferenceProvider's TEE half, a fake of OpenAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick2`. *Builds on* DESIGN-COMPUTE §40.8, §40.10, §40.13 (D-PICK-4, D-PICK-6,
+D-PICK-10, Q-PICK-1), §40.15; DESIGN-UI.md T4, T47.
+
+<a id="pick-3"></a>
+
+##### PICK-3. Tags per task type: the For row, a program's own type, and nothing guessed
+
+*P1 · second pass, on M12a · stack (hosted) · from CO-89, CO-91*
+
+Each task type has its own tags and its own recommended rows; the composer's For row sets the type for a session's
+runs, a program declares its type in its manifest, `--task` sets it at a terminal, and no prompt is read to guess it;
+each device starts a session on the type last chosen there, Chat the first time.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT, with the fixture projections; a program, nightly-tests, whose
+manifest declares `task: hard_bug`.
+
+1. Dana moves the For row from Files and data to Quick fixes: GPT-6 Luna leads with 34×, and Gemma 4 26B falls to
+   9.4×, recommended as Most private, "5th for Quick fixes · Best 34×", with Qwen3.8 27B at 8.3×; to Hard bugs:
+   Qwen3.8 27B with 4.0×, and Luna and Gemma 4 26B leave the recommended rows, below the gate, Gemma 4 26B staying
+   first in On this device.
+2. Dana's next session starts on Quick fixes, the type she last chose on that device; her phone keeps its own last
+   type.
+3. nightly-tests runs on its schedule: its runs take Hard bugs from its manifest, and its page (T14) shows its type
+   and its entry agent's tag for it.
+4. At a terminal, `ur harness --task research` starts a run whose type is Research; with no `--task`, `ur harness`
+   takes the console's For row, which starts on the type last chosen on that desktop, Chat on a device where none was.
+
+**Holds**
+
+- The type a run takes is recorded with the run in the vault, and nothing sends it to a server.
+- Changing the type never changes a running agent's model; it changes only the rows and the pick for the next run.
+
+**Also:** A prompt that says "fix the flaky test" on Chat stays on Chat: nothing infers a type from what the person
+writes.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Programs` (List), `NewHarness` (NewAgent); CLI: `ur harness`,
+`ur models`; services: api, compute, evs; outside: ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick3`. *Builds on* DESIGN-COMPUTE §40.6, §40.14 (D-PICK-2, Q-PICK-3), §29.8;
+DESIGN-UI.md T4, T14.
+
+<a id="pick-4"></a>
+
+##### PICK-4. A combination that can't do the work is hidden, and one below the gate shows no number
+
+*P0 · second pass, on M11; remote rows on M12a · stack (hosted) · from CO-89, CO-91, CO-92*
+
+The capability gate: a combination whose success on a type is zero can't do it and is hidden for that type, shown
+greyed only under Show all as "Can't do big builds", but the device's own local model, which stays listed, greyed; one
+whose success is below half the baseline's shows no tag and reads "Not recommended for hard bugs", with its numbers in
+its detail; neither is ever recommended.
+
+**Who:** sam (laptop with 16 GiB, phone) on Community, with credit, signed in to ChatGPT; the fixture projections, in
+which Gemma 4 E4B finishes no big build or hard bug, and GPT-6 Luna finishes 26% of hard bugs against the baseline's
+70%.
+
+1. Sam picks Big builds on the laptop: Gemma 4 E4B, the laptop's own model, stays first in On this device, greyed,
+   "Local · free" and "Can't do big builds", with no tag and no pick; "Gemma 4 E4B, reviewed by Qwen3.5 397B" isn't
+   listed, and Show all lists it greyed, "Can't do big builds".
+2. Sam picks Hard bugs: GPT-6 Luna reads "Not recommended for hard bugs", no number beside it; its detail (T48) says
+   "Finishes 26% of hard bugs, against 70% for Opus 5.5 alone".
+3. Sam picks Luna there anyway, in one tap: the run starts on it, and the run's card says once that it isn't
+   recommended for hard bugs.
+4. Sam picks Files and data: Gemma 4 E4B is listed with "13× · projected", since it finishes more than half as many
+   file tasks as the baseline, and it is recommended as Most private, "Local · free", "11th for Files and data · Best
+   33×".
+
+**Holds**
+
+- No row whose success is below half the baseline's carries a tag, a recommendation or a place above a tagged row in
+  its group, but the device's own local model, which stays first in On this device.
+- A hidden row never runs from the picker; the person may still name it, as any allowed model, with `--model`.
+
+**Also:** The bench measures a combination at zero passes on a type: the row hides for that type as projected ones do.
+
+*Uses* sdk: `Models` (Picker, Catalog, SetSettings), `NewHarness` (NewAgent, Prompt); CLI: `ur models`; services: api,
+compute, evs; outside: ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick4`. *Builds on* DESIGN-COMPUTE §40.9 (D-PICK-5, Q-PICK-9); DESIGN-UI.md T4,
+T48.
+
+<a id="pick-5"></a>
+
+##### PICK-5. Routes the person can't reach stay hidden until Show all
+
+*P1 · second pass, on M12a · stack (hosted) · from CO-91, CO-54, CO-18, CO-2*
+
+The picker lists only what the person can run here: no plan's rows without its login, no local model the device can't
+fit, nothing the network's policy or the person's allow list refuses; Show all lists the rest, greyed, each with its
+reason and, where there is one, its fix.
+
+**Who:** cleo (Member of acme, phone, laptop), no plan connected; acme's policy allows `chutes-*`, `chatgpt-*` and
+`local-*` only; the fixture projections.
+
+1. Cleo opens the picker on Files and data: Qwen3.8 27B is Best; no ChatGPT, Grok or engy row is listed, and no "On
+   your plans" row shows.
+2. Cleo turns on Show all: GPT-6 Luna shows greyed, "Sign in to ChatGPT to use it", with Connect, which opens Account
+   › Plans; grok-4.7 greyed, "Your team doesn't allow Grok"; engy's models greyed, "Your team doesn't allow engy";
+   Gemma 4 26B greyed, "Needs 48 GiB of memory; this phone has 8".
+3. Cleo connects ChatGPT from the greyed row: Luna appears in Your plans with its tag, and "On your plans" joins the
+   recommended rows.
+4. Show all, once turned off, stays off on Cleo's next open.
+
+**Holds**
+
+- A greyed row can't be picked; its one action is its fix, where there is one.
+- What the policy refuses is greyed with the policy's reason, the same name the router gives (§6.4).
+
+**Also:** A plan whose login is revoked: its rows leave the list at the next open, and a pick that named one is greyed
+in Settings › Models with its reason.
+
+*Uses* sdk: `Models` (Picker, Settings), `Plans`; services: api, compute, evs; outside: a fake of OpenAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick5`. *Builds on* DESIGN-COMPUTE §40.13 (D-PICK-9), §16.4, §30.7; DESIGN-UI.md
+T4.
+
+<a id="pick-6"></a>
+
+##### PICK-6. The privacy floor narrows the list and what it recommends
+
+*P0 · second pass, on M12b · stack (hosted) · from CO-91, CO-2, CO-18, CO-34, CO-89, CO-92*
+
+With TEE only on, or a network floor of AP, the picker lists only local and TEE rows, a pair only where both members
+pass, and recommends among them; a pair's privacy is its weaker member's, and a reviewer of another label is
+acknowledged once when picked.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT; ana (Owner of acme), whose policy sets `assurance_floor` AP; the
+fixture projections.
+
+1. Dana turns on TEE only beside the picker: Your plans and Providers that see your work leave the list; "Qwen3.8 27B,
+   reviewed by GPT-6.2 Sol" leaves with them; "Qwen3.8 27B, reviewed by Qwen3.5 397B" stays, both in a TEE.
+2. On the phone, on Files and data, Best is "Qwen3.8 27B · 20× · projected", and Most private isn't shown, being the
+   same row; Gemma 4 E2B stays first in On this device, "Local · free", with "No tag yet". On the desktop, Best is
+   Gemma 4 26B, "Local · free · 35× · projected", and no Most private row shows, Best being the most private.
+3. Dana turns TEE only off and picks "Qwen3.8 27B, reviewed by GPT-6.2 Sol": the picker asks once, naming what
+   changes, "OpenAI reads what the reviewer is shown", with `plan:chatgpt`'s line, and only then sets it.
+4. In acme, Ana's floor of AP hides every plan and `none` row on every member's device, Show all greying them with
+   "Your team allows models in a TEE or on your device".
+
+**Holds**
+
+- A pair never shows a privacy better than its weaker member's.
+- The person's floor and the network's narrow what's recommended exactly as what's listed; a recommendation never
+  names a row the router would refuse.
+
+**Also:** With the floor at AP and no TEE provider past its gate, the picker lists the local models and says why no
+remote one is offered (§6.3).
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Disclosures`, `AckDisclosure`; CLI: `ur models set`; services: api,
+compute, evs; outside: FakeInferenceProvider's TEE half, a fake of OpenAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick6`. *Builds on* DESIGN-COMPUTE §40.7, §40.13 (D-PICK-9, D-PICK-10,
+Q-PICK-6), §16.4, §31.10; DESIGN-UI.md T4.
+
+<a id="pick-7"></a>
+
+##### PICK-7. A pick sticks per task type and per program, and a run with none takes the free model or asks
+
+*P0 · second pass, on M11; plans on M12a · stack (hosted) · from CO-91, CO-9, CO-11, CO-60*
+
+The person's pick for a type is kept in their vault and used on every device of theirs for runs of that type; a
+program's own pick wins for its runs; a run with no pick takes the person's default, else the free local model this
+device fits, else the picker opens and nothing runs; nothing switches a run's model or mentor by itself.
+
+**Who:** dana (desktop, phone) with credit; the program nightly-tests; sam (a new phone, no pick, no default).
+
+1. Dana picks "Qwen3.8 27B, with grok-4.7 as backup" for Hard bugs on the desktop: her phone's picker shows it chosen
+   for Hard bugs at its next open, and a Hard bugs run on the phone starts on it.
+2. Dana sets nightly-tests' model in its settings (T14) to Qwen3.5 397B: its runs take that, not her Hard bugs pick.
+3. Sam's first chat on the new phone runs on Gemma 4 E2B, the free model the phone fits, with no paid model and no
+   mentor; on a phone too small for any local model the picker opens, "Pick a model to start", and nothing runs until
+   Sam picks.
+4. Dana signs out of Grok: her next Hard bugs run stops before its first call and offers another model, local or a
+   paid one with its price; the picker greys her pick, "Sign in to Grok to use it".
+
+**Holds**
+
+- Picks are written only by the person's own act, in the app's UI or `ur models set` on /dev/tty, never by an agent,
+  MCP or a process with a harness ancestor.
+- No recommended row becomes a run's model or mentor unless the person picked it; R-INFER-3 holds.
+
+**Also:** Settings › Models (T49) lists each type's pick, with Reset to recommended, which picks Best for each type
+after one confirmation.
+
+*Uses* sdk: `Models` (Picker, Settings, SetSettings), `Programs` (List), `NewHarness` (NewAgent, Prompt), `Plans`;
+CLI: `ur models set`; services: api, compute, evs; outside: ScriptedModel, a fake of xAI's API.
+
+*In* `user_pick_test.go`, `TestE2eUserPick7`. *Builds on* DESIGN-COMPUTE §40.14 (D-PICK-11, Q-PICK-14), §16.4, §31.9;
+DESIGN-UI.md T4, T14, T49.
+
+<a id="pick-8"></a>
+
+##### PICK-8. The bench measures a combination, and its tag replaces the projection
+
+*P0 · second pass, on M11; pairs on M12a · stack (the bench's runner, scripted models, fake providers) · from CO-89,
+CO-58, CO-59*
+
+The bench runs the baseline and a combination on a type's eight held-out tag tasks, three rounds each, computes
+time-token goodput from each run's record, and publishes its counts in the signed policy; each device computes the tag
+from those counts with its release's prices, and the measured tag replaces the projected one, without the chip.
+
+**Who:** URnetwork's bench host with the tag set's fixtures; a scripted baseline and a scripted stand-in for Qwen3.8
+27B on fake providers; dana's desktop and phone on the same release.
+
+1. The bench runs the baseline on the Files and data tag tasks, then the combination: 24 runs each, every run inside
+   its budget, each record keeping its tokens by class and its minutes.
+2. The bench attributes each passed run's useful tokens and minutes by the derivation rule, and its result lists per
+   run the task's id, the tokens by class, the minutes, pass or fail, and the useful share.
+3. A new policy carries the measurement: at its next policy Dana's desktop shows "Qwen3.8 27B · 17×", no chip, and its
+   detail says "Measured Dec 20 · 8 tasks, 3 rounds each"; the phone shows the same.
+4. The other types' rows keep their projected tags, each type replaced only where it was measured.
+
+**Holds**
+
+- Both devices compute the same tag from the same counts and the release's frozen prices.
+- A tag never mixes a measured combination with a projected baseline: until the baseline is measured on a type, every
+  tag on it stays projected.
+
+**Also:** A provider changes the model's quantization: the measurement stays, marked "measured before Chutes changed
+this model's serving; measuring again", until the bench measures it again.
+
+*Uses* sdk: `Models` (Picker, Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_pick_test.go`, `TestE2eUserPick8`. *Builds on* DESIGN-COMPUTE §40.5, §40.10 (D-PICK-1, D-PICK-6, Q-PICK-7,
+Q-PICK-8, Q-PICK-17), §18.1, §31.4.
+
+<a id="pick-9"></a>
+
+##### PICK-9. A worse measurement is shown as it is
+
+*P0 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-89, CO-91*
+
+A measured tag lower than its projection replaces it unchanged; one that falls below 1× shows below 1×; one that falls
+below the gate loses its tag and its place in the recommended rows, its measured numbers staying in its detail; a
+later release's higher projection never brings back a combination's projected tag once measured.
+
+**Who:** the bench host; dana (desktop, phone), signed in to ChatGPT; the fixture projections, in which Gemma 4 26B
+projects 35× on Files and data and Qwen3.8 27B projects 4.0× on Hard bugs.
+
+1. The bench measures Gemma 4 26B alone on Files and data at 12×: Dana's picker shows "Gemma 4 26B · Local · free ·
+   12×", still Most private, its rank falling with it, while Best stays "Gemma 4 26B, reviewed by GPT-6 Luna",
+   projected at 36×.
+2. The bench measures Qwen3.8 27B on Hard bugs at 0.8×, success 45% against 70%: the row shows "0.8×" and leaves the
+   recommended rows.
+3. The bench measures GPT-6 Luna on Quick fixes at a success of 40%, against 97%: the row loses its tag, reads "Not
+   recommended for quick fixes", and its detail keeps "Measured 2.1× · finishes 40% against 97%".
+4. The next release projects Gemma 4 26B at 38× on Files and data: the row still shows the measured 12×.
+
+**Holds**
+
+- No measurement is withheld, delayed or rounded up because it is lower than the projection.
+- The published results list the projection beside each measurement.
+
+**Also:** A measured tag higher than its projection replaces it the same way.
+
+*Uses* sdk: `Models` (Picker); CLI: `ur models`; services: api, compute; outside: the bench's fixtures, ScriptedModel,
+fake providers.
+
+*In* `user_pick_test.go`, `TestE2eUserPick9`. *Builds on* DESIGN-COMPUTE §40.9, §40.10 (D-PICK-5, D-PICK-6, Q-PICK-1).
+
+<a id="pick-10"></a>
+
+##### PICK-10. The detail says what the multiple is made of, and when it's mostly price
+
+*P0 · second pass, on M11 · stack (hosted) · from CO-89, UI-50, CO-91, CO-92*
+
+A tap on a tag shows one line built from the row's parts against the baseline: when price carries at least half of the
+multiple, the line starts "Mostly price", with the cost per finished task; then success, said only when it differs by
+5 points or more; then time, when it is half or under or 1.5 times or over; a local row starts "Free: no charge,
+electricity only", a pair with a local member says its worker is local and free, and a plan row names the plan.
+
+**Who:** dana (desktop) with the fixture projections and one measurement; the console on the desktop.
+
+1. Dana taps "20×" on Qwen3.8 27B, Files and data: "Mostly price: about 1/17 the cost per finished task; finishes
+   fewer, 83% against 91%, and takes about twice as long."
+2. Dana taps "34×" on GPT-6 Luna, Quick fixes: "Mostly price: about 1/25 the cost per finished task, similar success.
+   On your ChatGPT plan, no charge per task within its limits."
+3. Dana taps "35×" on Gemma 4 26B, Files and data: "Free: no charge, electricity only; finishes fewer, 72% against
+   91%, and takes about 4 times as long."; and "36×" on "Gemma 4 26B, reviewed by GPT-6 Luna": "Mostly price: the
+   worker local and free, about 1/158 the cost per finished task; finishes fewer, 72% against 91%, and takes about 4
+   times as long. On your ChatGPT plan, no charge per task within its limits."
+4. In the console, the highlighted row's detail line shows at the foot of the picker, with no key to press.
+
+**Holds**
+
+- No detail line says "better", "faster", "up to", "verified" or "guaranteed", or names another product.
+- The words come from the row's own numbers by fixed rules, the same on every surface and in every locale.
+
+**Also:** A row whose multiple is mostly less waste, its behavioral ratio at least its price factor, starts "More done
+for what it spends" instead.
+
+*Uses* sdk: `Models` (Picker); CLI: `ur models show`; services: api, compute; outside: a pseudo-terminal.
+
+*In* `user_pick_test.go`, `TestE2eUserPick10`. *Builds on* DESIGN-COMPUTE §40.15 (D-PICK-12, Q-PICK-5); DESIGN-UI.md
+T4, T48, CN18.
+
+<a id="pick-11"></a>
+
+##### PICK-11. Weights frozen with the release
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-89*
+
+Every tag counts tokens at the prices the release froze, by class, so a provider's price change moves no tag until the
+next release; the next release re-weights the bench's stored counts at its own prices without running them again, and
+each detail names the price date.
+
+**Who:** dana (desktop on release N, phone on release N+1); the catalog, whose Qwen3.8 27B output price rises 38%
+mid-release; the bench's stored counts.
+
+1. The price rises: the catalog charges the new price, and Dana's desktop still shows "20× · projected" on Files and
+   data, its detail saying "Prices of Dec 8".
+2. Release N+1 ships with prices of Jan 12: its projections file carries the new price, and Dana's phone shows the
+   re-weighted tag, "16× · projected".
+3. The measured Qwen3.8 27B row on the phone re-weights the same stored counts at Jan 12's prices, with no new run,
+   its detail naming both the measurement's date and the price date.
+4. Dana's desktop, still on release N, keeps Dec 8's tags until it updates.
+
+**Holds**
+
+- The reference price cancels from every ratio, so changing it changes no tag.
+- A device computes its tags from its own release's prices alone, never a server's.
+
+**Also:** A model the catalog adds mid-release has no frozen price, so it shows no tag until the next release.
+
+*Uses* sdk: `Models` (Picker, Catalog); CLI: `ur models show`; services: api, compute; outside: the bench's fixtures,
+FakeInferenceProvider's TEE half.
+
+*In* `user_pick_test.go`, `TestE2eUserPick11`. *Builds on* DESIGN-COMPUTE §40.5, §40.8, §40.10 (D-PICK-4, D-PICK-6).
+
+<a id="pick-12"></a>
+
+##### PICK-12. A subscription mentor, on the person's own plan
+
+*P1 · second pass, on M12a · stack (hosted); live (ChatGPT and Grok test accounts) · from CO-89, CO-54, CO-55, CO-60,
+CO-74*
+
+An open-weight worker with an OpenAI or Grok mentor on the person's plan shows as one row, its tag counting the mentor
+at its API list price, its basis "per token + your ChatGPT plan", its privacy the plan's; picked, the mentor's
+consults go through the person's own login, redaction runs before each, and a plan's limit stops only the mentor's
+calls and asks.
+
+**Who:** dana (desktop, phone), signed in to ChatGPT and Grok; the fixture projections; fakes of OpenAI's and xAI's
+APIs.
+
+1. On Operations, Dana picks "Qwen3.8 27B, with grok-4.7 as backup · 8.1× · projected": the picker shows xAI's line,
+   `plan:grok`, once, and sets the worker and its fallback in one tap.
+2. The run's worker fails its check three times: the run moves to grok-4.7 on Dana's Grok login, from the exit she
+   chose, and its card names the fallback.
+3. On Files and data, Dana picks "Qwen3.8 27B, reviewed by GPT-6.2 Sol": each consult reaches OpenAI with the run's
+   text after redaction, a planted token in it reaching the fake API only as its marker.
+4. The ChatGPT plan's limit hits mid-run: the reviewer's consults pause with the reset time and Wait, a local reviewer
+   or a paid one, while the worker goes on.
+
+**Holds**
+
+- The tag for a plan pair is the same for every person, whatever their plan's use; the detail says no charge per task
+  within the plan's limits.
+- A plan mentor's row shows only when that plan is connected, unless Show all.
+
+**Also:** The live leg pairs a stand-in worker with GPT-6.2 Astra and grok-4.7 on the test accounts, each consult
+reaching the company under the test login.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Plans`, `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
+`ur models`, `ur harness reviewer`; bot tools: `reviewer_ask`; services: api, compute, evs; outside: a fake of
+OpenAI's API, a fake of xAI's API, FakeInferenceProvider's TEE half, ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick12`. *Builds on* DESIGN-COMPUTE §40.7, §40.8 (D-PICK-3, Q-PICK-10), §30.7,
+§30.9, §31.9, §31.10, §37.
+
+<a id="pick-13"></a>
+
+##### PICK-13. The console and the CLI pick the same way
+
+*P1 · second pass, on M11; plans on M12a · stack (hosted, a pseudo-terminal) · from CO-91, UI-32, UI-36, CO-61, CO-63*
+
+The console's Model pill opens the picker as a takeover, the For row on top and the list under it, where a key does
+one thing; `ur models --task <type>` prints the same rows, `ur models show <combination>` a row's detail, and
+`ur models set --task <type> --pick <combination>` sets a pick on /dev/tty.
+
+**Who:** dana (desktop) with the fixture projections, at a terminal through a pseudo-terminal; a harness process that
+runs `ur models set`.
+
+1. In the console Dana moves to the Model pill and presses Enter: the picker takes over, Chat chosen; Right moves the
+   For row's choice to Files and data, Down moves into the list, the highlighted row's detail line shows at the foot,
+   and Enter picks it.
+2. Escape returns to the prompt from anywhere in the picker, the pick kept; Ctrl-C clears the prompt and changes no
+   pick.
+3. `ur models --task files` prints "Recommended for Files and data" with its three rows, then the groups, Gemma 4 26B
+   first in its group as "local · free", each row's combination id, route, privacy, basis and "20× projected"; `--all`
+   adds the hidden rows with their reasons; `--json` prints the same.
+4. `ur models show chutes-qwen3.8-27b-tee-high+review:grok-grok-4.7-high --task files` prints the detail line and the
+   numbers behind it.
+5. `ur models set --task hard_bug --pick chutes-qwen3.8-27b-tee-high+fallback:grok-grok-4.7-high` asks "Pick this for
+   Hard bugs? [y/N]" on /dev/tty, and Dana's phone shows the pick.
+
+**Holds**
+
+- `ur models set` from a process with a harness ancestor is refused, as every write of the `models` key is.
+- No key in the picker does a second thing: there is no key to pick and run at once, and Show all is a row, chosen
+  with Enter.
+
+**Also:** Without a terminal, `ur models set --task …` changes nothing and says so.
+
+*Uses* sdk: `Models` (Picker, Settings, SetSettings); CLI: `ur models`, `ur models show`, `ur models set`,
+`ur harness`; services: api, compute, evs; outside: a pseudo-terminal.
+
+*In* `user_pick_test.go`, `TestE2eUserPick13`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9), §15.1, §7.11;
+DESIGN-UI.md CN18.
+
+<a id="pick-14"></a>
+
+##### PICK-14. Tags come only from the bench and the release, and nothing about picks leaves the device
+
+*P0 · second pass, on M11 · stack (hosted) · from CO-89, CO-91, CO-33*
+
+The picker reads its tags from the release's signed projections and the policy's signed measurements and computes them
+on the device; picks, task types, filters, opens and taps never leave it, but sealed in the person's vault, and no
+server learns which row was looked at or chosen beyond the calls the chosen model makes, as before.
+
+**Who:** dana (desktop, phone) with credit; a network capture at the world's ingress; the privacy scan.
+
+1. Dana opens the picker, moves through every type, taps details, turns Show all on and off, and picks for three
+   types: the capture shows no request to any URnetwork service but the vault's sealed push of the `models` key.
+2. Dana runs a task on her Files and data pick: the broker sees the call as any call (compute-1), and nothing names
+   the type, the pick or the tag.
+3. The phone goes offline and opens the picker: the same rows and tags, from the release and the last policy it
+   verified.
+4. A tampered policy that changes a measured tag fails its signature, and the picker keeps the last verified one.
+
+**Holds**
+
+- No server stores or logs a pick, a type, a filter or a tap; the metadata list gains no row.
+- No tag, projection or measurement comes from any person's run; the bench's runs are URnetwork's own.
+
+**Also:** A Team's admin, reading the team record, sees no member's picks.
+
+*Uses* sdk: `Models` (Picker, SetSettings); services: api, compute, evs, every block; outside: an intercepting HTTPS
+proxy.
+
+*In* `user_pick_test.go`, `TestE2eUserPick14`. *Builds on* DESIGN-COMPUTE §40.17 (D-PICK-13, Q-PICK-20), §2.4 (IC-30),
+§2.8, §31.15.
+
+<a id="pick-15"></a>
+
+##### PICK-15. Published results anyone can recompute
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-89, CO-91*
+
+Each release's projections file and every measurement's results file are published and signed; a results file lists
+each run's counts and the tag set's task hashes, which the bench publishes before it runs; anyone can recompute every
+tag from the files and the release's prices.
+
+**Who:** the bench host; a reader of ur.io's docs with only the public files; the test's own recomputation.
+
+1. The bench release publishes the tag set's 56 task ids, each with a SHA-256 of its fixture, key and checker, before
+   its first run.
+2. After the runs, the results file lists, per run, the combination, provider, quantization, effort, mode, tokens by
+   class for each member, minutes, pass or fail and useful tokens and minutes, signed with the policy key.
+3. The test recomputes every published tag from the results file and the release's price table, and gets each to the
+   digit the picker shows.
+4. A task whose fixture changed after the commitment makes its runs fail the check, and the bench withholds that
+   type's measurement until the task is committed again and rerun.
+
+**Holds**
+
+- The published files hold no person's data, and the tasks' fixtures and keys stay private (§18.1).
+- No page or file calls the results audited.
+
+**Also:** The projections file names its inputs, prices and success rates with their sources, and the projection
+model's version, so its tags recompute too.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_pick_test.go`, `TestE2eUserPick15`. *Builds on* DESIGN-COMPUTE §40.12 (D-PICK-8, Q-PICK-16), §18.1.
+
+<a id="pick-16"></a>
+
+##### PICK-16. The suggested reviewer: projected until measured, and never paired without a tap
+
+*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer, hosted) · from CO-60, CO-89, UI-29, UI-31*
+
+Under the chosen model, "Add a reviewer" suggests the reviewer whose pair has the best tag for the type, projected
+until the bench measures it; the "In our tests" figures show only where measured; nothing pairs a reviewer but the
+person's tap.
+
+**Who:** sam (phone, laptop), Qwen3.8 27B chosen, on Files and data; the fixture projections; no measured pair.
+
+1. Under Qwen3.8 27B, "Add a reviewer" suggests Qwen3.5 397B, "Pair it to get more from a smaller model at a small
+   cost", with "19× · projected" and no "In our tests" line.
+2. The bench measures the pair: the suggestion keeps Qwen3.5 397B, now "17×", and adds "In our tests: 85% of tasks
+   done instead of 83%, for about 10% more cost".
+3. Sam pairs it in one tap; a run consults it when stuck and before delivery, as BOT-11 does.
+
+**Holds**
+
+- No run, agent or default pairs a reviewer the person didn't choose; the suggestion is only shown.
+- A suggestion with another privacy label asks once when paired, as before.
+
+**Also:** With no projection and no measurement for any pair of the chosen model, the reason shows alone.
+
+*Uses* sdk: `Models` (Picker, Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI:
+`ur harness reviewer`; bot tools: `reviewer_ask`; services: api, compute, evs; outside: ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick16`. *Builds on* DESIGN-COMPUTE §40.10 (D-PICK-14), §31.4, §31.8, §31.10;
+DESIGN-UI.md T28.
+
+<a id="pick-17"></a>
+
+##### PICK-17. Every surface: ur.io, a program's settings, a remote Harness and the agents' own list
+
+*P1 · second pass, on M13a; a remote Harness on M14 · stack (hosted, Node, the enclave fakes) · from CO-91, CO-47,
+CO-48, CO-50, CO-11, CO-92*
+
+ur.io's web app shows the same picker as the apps; a program's settings set its type and its entry agent's combination
+from it; attached to a remote Harness, the picker lists what that host may run under its sponsor's rules, with its
+tags; and `models_list` gives agents each model's tags as data, a mentor staying the person's to pair.
+
+**Who:** dana (desktop, ur.io, an enclave build1 in her own cloud) with the fixture projections; the program
+nightly-tests; an agent of Dana's that launches a child.
+
+1. On ur.io Dana opens the picker: the same groups and tags as her desktop's, Gemma 4 26B listed under Show all as
+   "Runs on your computers, not in a browser tab", and Gemma 4 E2B, the browser tab's own model where WebGPU passes,
+   first in On this device, "Local · free", with "No tag yet".
+2. In nightly-tests' settings Dana sets its type to Hard bugs and its entry agent's combination from the picker; its
+   page shows "Hard bugs · Qwen3.5 397B · 1.6× · projected".
+3. Attached to build1, the picker lists what build1 may run under Dana's settings, build1's own local model first,
+   "Local · free" on build1, each row with its tag.
+4. Dana's agent calls `models_list` and reads each model's tags by type, the desktop's local model first with `local`
+   and `free` set, between untrusted-data markers where a name isn't signed; it launches a child on Qwen3.8 27B with
+   no reviewer, since only Dana pairs one.
+
+**Holds**
+
+- ur.io's picker reads the release and policy the page Worker verified, and keeps the picks in the vault as the apps
+  do.
+- `agent_launch` refuses a combination that names a mentor.
+
+**Also:** The desktop's attached Claude Code session's models show in every surface's list untagged.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `Programs` (List), `RemoteHarnesses`; CLI: `ur harness`, `ur program`; bot
+tools: `models_list`, `agent_launch`; services: api, compute, evs, connect; outside: FakeEnclaveProvider,
+ScriptedModel.
+
+*In* `user_pick_test.go`, `TestE2eUserPick17`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9, D-PICK-15, Q-PICK-18,
+Q-PICK-19), §7.5, §7.10, §29.8; DESIGN-UI.md T4, T14, T2.
+
+<a id="pick-18"></a>
+
+##### PICK-18. The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate
+
+*P0 · second pass, on M11; TEE rows on M12b · stack (hosted, a pseudo-terminal) · from CO-92, CO-91, CO-89*
+
+Every listing of models holds the device's own local model, its default by device class, Gemma 4 E2B on a phone, E4B
+on a laptop, 12B on a desktop with 32 GiB and 26B on one with 48 GiB: first in On this device, marked "Local · free",
+no charge per token and nothing leaving the device; greyed with "Can't do …" where it can't do the type, never hidden;
+"No tag yet" where nothing projects or measures it; and wherever it passes the gate, among the recommended rows, as
+Best or else as Most private with its rank against Best. Its tag counts electricity alone, never under 1% of the
+reference price per token, and its detail starts "Free: no charge, electricity only".
+
+**Who:** dana (desktop with 64 GiB of unified memory) and sam (laptop with 16 GiB, phone with 8 GiB), each with credit
+and no plan connected; a desktop with 32 GiB; the fixture projections, the goodput analysis's for the catalog's
+models, with no profile for Gemma 4 E2B or 12B.
+
+1. On Operations, Dana's picker recommends Gemma 4 26B as Best, "Local · free · 35× · projected", its why "Most work
+   for your money and time · Local · free"; no Most private row shows, Best being the most private.
+2. On Files and data, Gemma 4 26B is Best too, "Local · free · 35× · projected", ahead of "Qwen3.8 27B · 20× ·
+   projected" in verified hardware.
+3. On Hard bugs, Gemma 4 26B stays first in On this device, "Local · free", reading "Not recommended for hard bugs"
+   with no number, and the recommended rows hold Best alone, "Qwen3.8 27B · 4.0× · projected".
+4. On Sam's laptop, on Big builds, Gemma 4 E4B stays first in On this device, greyed, "Local · free" and "Can't do big
+   builds", with no tag and no pick, while the other rows that can't do big builds are hidden; on Chat it is Best,
+   "Local · free · 42× · projected".
+5. Sam taps E4B's "13×" on Files and data: "Free: no charge, electricity only; finishes fewer, 53% against 91%, and
+   takes about 11 times as long."; it is Most private there, "5th for Files and data · Best 20×".
+6. On Sam's phone, Gemma 4 E2B is first in On this device, "Local · free", with "No tag yet" on every type and no
+   place in the recommended rows; on the 32 GiB desktop Gemma 4 12B reads the same, with Gemma 4 E4B below it with its
+   tags.
+7. The same rows appear in the console's picker (CN18), "Local · free" in the highlight color; in
+   `ur models --task files --json`, with `"local": true, "free": true` and the rank; in T48, beside every combination;
+   and first in an agent's `models_list`.
+
+**Holds**
+
+- The device's own local model is in every listing on every surface, first in On this device, with "Local · free"; TEE
+  only and a floor of AP keep it, and a policy that refuses local models greys it with the policy's reason.
+- Its tag counts electricity alone, at least 1% of the reference price per token, so no local tag is infinite; ranks
+  count the rows past the gate by the tag as shown, a tie going to the more private row.
+
+**Also:** The bench measures Gemma 4 E2B on Chat: Sam's phone shows its tag, and it joins the recommended rows if it
+passes the gate.
+
+*Uses* sdk: `Models` (Picker, Catalog, Recommended); CLI: `ur models`; bot tools: `models_list`; services: api,
+compute, evs; outside: a pseudo-terminal, FakeInferenceProvider's TEE half.
+
+*In* `user_pick_test.go`, `TestE2eUserPick18`. *Builds on* DESIGN-COMPUTE §40.4, §40.8, §40.9, §40.13, §40.15, §40.16
+(D-PICK-18, Q-PICK-21), §6.5; DESIGN-UI.md T4, T48, CN18.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
