@@ -235,7 +235,7 @@ func gateM6InItems() []*GateItem {
 			External: "people: the owner's review of §16.11's messages at M6's entry",
 		},
 		{
-			Item:     "the design-partner pilot's measures (D-PHASE-6; sidecar/design/pitch5.html:913-920), on which M6's entry review may re-plan the recURd track",
+			Item:     "the design-partner pilot's measures (D-PHASE-6; sidecar/design/pitch5.html:913-920), on which M6's entry review may re-plan the sidecar product's track",
 			External: "people and production: the pilot running since M3's exit, its measures read at the entry review",
 		},
 	}

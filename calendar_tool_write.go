@@ -680,7 +680,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	if err := transport.Admit(&env.AgentId); err != nil {
 		return nil, err
 	}
-	call, err := calendarToolOpen(ctx, links, transport, entry)
+	call, err := calendarToolOpen(ctx, links, transport, entry, env.Ask)
 	if err != nil {
 		return nil, err
 	}

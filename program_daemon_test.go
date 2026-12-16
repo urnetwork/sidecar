@@ -30,7 +30,8 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite, DaemonMethodProgramStop}) {
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite,
+		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
 	program := NewId().String()
@@ -58,6 +59,19 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramRun, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","trusted":true}`, confirm: true, code: DaemonRpcFailed, text: "do not decode"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"synthetic"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramStatus, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeHook, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a"}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{"program":"synthetic"}`, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{"programs":[]}`, code: DaemonRpcFailed, text: "do not decode"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{}`, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a","run":"synthetic"}`, code: DaemonRpcFailed, text: "no valid run id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a"}`, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"status":true}`, code: DaemonRpcFailed, text: "favorites=true alone"},
 	} {
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + row.method + `","params":` + row.params
 		if row.confirm {
@@ -353,5 +367,24 @@ func TestDaemonProgramMethodsOutsideTheDaemon(t *testing.T) {
 	}
 	if answer, err := call(DaemonMethodProgramList, `{"part":"all"}`, false); err != nil || len(answer.(*ProgramListView).All) != 1 {
 		t.Fatalf("the list outside ur daemon: %v, %v", answer, err)
+	}
+	// the reads of a program's status take no confirmation either, a row's status only where asked
+	if answer, err := call(DaemonMethodProgramList, `{"part":"all","status":true}`, false); err != nil ||
+		answer.(*ProgramListView).All[0].Status == nil {
+		t.Fatalf("the list with statuses: %v, %v", answer, err)
+	}
+	world.card("entry", program.Id, NewId(), "desk2", AgentStateWorking, time.Minute, time.Hour)
+	if answer, err := call(DaemonMethodProgramStatus, `{"program":"`+program.Id.String()+`"}`, false); err != nil ||
+		answer.(*ProgramStatus).Busy != AgentStateWorking || answer.(*ProgramStatus).RunsRunning != 1 {
+		t.Fatalf("one status: %v, %v", answer, err)
+	}
+	if answer, err := call(DaemonMethodProgramStatus, `{}`, false); err != nil || len(answer.(*ProgramStatusView).Programs) != 1 {
+		t.Fatalf("every status: %v, %v", answer, err)
+	}
+	if _, err := call(DaemonMethodProgramItems, `{"program":"`+program.Id.String()+`","step":"a"}`, false); !errors.Is(err, ErrProgramItemsElsewhere) {
+		t.Fatalf("items of a run on another device: %v", err)
+	}
+	if _, err := call(DaemonMethodProgramItems, `{"program":"`+NewId().String()+`","step":"a"}`, false); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatalf("items of an unknown program: %v", err)
 	}
 }

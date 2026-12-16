@@ -49,7 +49,7 @@
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
 // the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Codex
 // alone at this release, Cursor refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
-// replaced for ur uninstall <harness> --gateway to restore (cmd_gateway_uninstall.go). --network names the network the
+// replaced for ur uninstall <harness> --gateway to restore (cmd_uninstall.go). --network names the network the
 // grant and the models key are read on.
 
 package main
@@ -73,13 +73,24 @@ import (
 
 // Registers ur install, the one install command for every harness the registry holds.
 func init() {
-	registerUrCommand(&urCommand{
+	registerUrCommand(newUrInstallCommand(urInstallHarnessGateway))
+}
+
+// What prepares --gateway's inputs, the grant, the disclosures and the unit before the plan (cmd_gateway_install.go's
+// urInstallHarnessGateway; a test passes one that reaches no daemon).
+type urGatewayInstaller func(ctx context.Context, cli *urCli, args *mcp.HarnessInstallArgs, network string, makeDefault bool) (*mcp.HarnessGateway, *urGatewayInstall, error)
+
+// ur install's command, its gateway inputs prepared by prepare.
+func newUrInstallCommand(prepare urGatewayInstaller) *urCommand {
+	return &urCommand{
 		name: "install",
 		usage: "  ur install <harness> [--agent=<name>] [--project] [--cloud-key-file=<path>] [--record-required]\n" +
 			"  ur install <harness> --gateway [--default] [--agent=<name>] [--record-required] [--network=<net>]",
 		summary: "install ur's MCP entry, outward-tool ask rule, hooks and skills in a harness: " + strings.Join(mcp.HarnessNames(), ", "),
-		run:     runUrInstall,
-	})
+		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+			return runUrInstall(ctx, cli, options, prepare)
+		},
+	}
 }
 
 // ur's own absolute path, which every command the install writes names. A test replaces it.
@@ -131,8 +142,12 @@ func urHarnessTelemetry(ingest *sidecar.SidecarIngestSettings, stateDirectory st
 }
 
 // Plans one harness's install, shows its diff and writes it once the person confirms on /dev/tty.
-func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts) error {
+func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller) error {
 	harness, _ := options.String("<harness>")
+	// a name no release installs (the retired claude-code among them) is refused before any state or daemon is read
+	if err := mcp.HarnessReleased(harness, cli.ingest); err != nil {
+		return err
+	}
 	if urOptionBool(options, "--default") && !urOptionBool(options, "--gateway") {
 		return errors.New("--default makes the gateway the harness's own default: name --gateway with it")
 	}
@@ -144,6 +159,12 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	gateway := urOptionBool(options, "--gateway")
 	makeDefault := urOptionBool(options, "--default")
 	network := urOptionString(options, "--network")
+	if gateway {
+		// a form the harness's gateway refuses (Claude Code's --default) stops before anything is read or asked
+		if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
+			return err
+		}
+	}
 	urPath, err := urHarnessExecutable()
 	if err != nil {
 		return fmt.Errorf("ur's own path: %w", err)
@@ -201,7 +222,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	// the gateway's part (cmd_gateway_install.go): its inputs, the grant, the disclosures and the unit, before the plan
 	var gatewayInstall *urGatewayInstall
 	if gateway {
-		args.Gateway, gatewayInstall, err = urInstallHarnessGateway(ctx, cli, args, network, makeDefault)
+		args.Gateway, gatewayInstall, err = prepare(ctx, cli, args, network, makeDefault)
 		if err != nil {
 			return err
 		}
@@ -220,6 +241,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	changed, err := plan.Changed()
 	if err != nil {
+		gatewayInstall.undo(ctx, cli)
 		return err
 	}
 	if !changed {

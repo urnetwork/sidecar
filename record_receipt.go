@@ -119,6 +119,18 @@ type RecordReceiptRequest struct {
 type recordReceiptObject struct {
 	purpose RecordReadPurpose
 	id      string
+	store   recordReceiptStore
+}
+
+// The holder and verified Genesis whose store a remote Community receipt covers.
+type recordReceiptStore struct {
+	HolderId      Id                `json:"holder_id"`
+	GenesisSha256 [sha256.Size]byte `json:"genesis_sha256"`
+}
+
+// The EVS binding supplies a remote store's origin and holds the receipt to the read's endpoint.
+type recordReceiptStoreBinder interface {
+	bindReceiptStore(context.Context) (context.Context, recordReceiptStore, error)
 }
 
 // The request's objects after its own rules, each once, in the order asked.
@@ -163,6 +175,9 @@ type recordReceiptDocument struct {
 	CommittedDay string `json:"committed_day,omitempty"`
 	// the seq of the audit reader's second read in the team record's chain, once sealed, so a retry seals no other
 	AuditSeq uint64 `json:"audit_seq,omitempty"`
+	// Scoped receipts keep their origin before the journal's entry is installed.
+	Store    *recordReceiptStore `json:"store,omitempty"`
+	Prepared bool                `json:"prepared,omitempty"`
 }
 
 // What a state shows of a repo's audit reader, beside RecordAuthView: ACL's AclState.AuditReaders, which TEAM's
@@ -226,6 +241,12 @@ func decodeRecordReceiptDocument(logId Id, name string, content []byte) (*record
 		_, err := time.Parse(time.DateOnly, document.CommittedDay)
 		valid = valid && err == nil
 	}
+	if source := document.Store; source != nil {
+		valid = valid && source.HolderId != (Id{}) && source.GenesisSha256 != ([sha256.Size]byte{})
+	}
+	if document.Prepared {
+		valid = valid && document.Store != nil && document.CommittedDay == "" && document.AuditSeq == 0
+	}
 	if !valid {
 		return nil, fmt.Errorf("%w: receipt %s is not this log's", ErrRecordChainCorrupt, name)
 	}
@@ -235,10 +256,19 @@ func decodeRecordReceiptDocument(logId Id, name string, content []byte) (*record
 // The objects a receipt names.
 func (self *recordReceiptDocument) objects() []recordReceiptObject {
 	objects := make([]recordReceiptObject, 0, len(self.ObjectIds))
+	store := self.storeScope()
 	for _, objectId := range self.ObjectIds {
-		objects = append(objects, recordReceiptObject{purpose: RecordReadPurpose(self.Purpose), id: string(objectId)})
+		objects = append(objects, recordReceiptObject{purpose: RecordReadPurpose(self.Purpose), id: string(objectId), store: store})
 	}
 	return objects
+}
+
+// The store this receipt names, or the existing unscoped receipt representation.
+func (self *recordReceiptDocument) storeScope() recordReceiptStore {
+	if self.Store != nil {
+		return *self.Store
+	}
+	return recordReceiptStore{}
 }
 
 // A receipt sealed and not yet committed: its file's document, and its journaled entry with its key and salt.
@@ -361,6 +391,17 @@ func (self *RecordReceipts) Deposit(ctx context.Context, request *RecordReceiptR
 		// a read that decrypts nothing needs no receipt
 		return nil
 	}
+	streams := self.writer.boundStreams()
+	var source recordReceiptStore
+	if bound, ok := streams.(recordReceiptStoreBinder); ok {
+		ctx, source, err = bound.bindReceiptStore(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	for i := range objects {
+		objects[i].store = source
+	}
 	receiptLog := self.receiptLog(request.RepoId)
 	receiptLog.depositLock.Lock()
 	defer receiptLog.depositLock.Unlock()
@@ -372,7 +413,7 @@ func (self *RecordReceipts) Deposit(ctx context.Context, request *RecordReceiptR
 	}
 	// what was sealed before goes first, in seq order, so the log's chain reaches evs in order
 	for _, seq := range receiptLog.pendingSeqs() {
-		if err := self.send(ctx, receiptLog, receiptLog.seqPendings[seq]); err != nil {
+		if err := self.send(ctx, streams, source, receiptLog, receiptLog.seqPendings[seq]); err != nil {
 			return err
 		}
 	}
@@ -384,11 +425,11 @@ func (self *RecordReceipts) Deposit(ctx context.Context, request *RecordReceiptR
 	}
 	objectCount := DefaultRecordBodySettings().ReadObjectCount
 	for start := 0; start < len(missing); start += objectCount {
-		pending, err := self.seal(receiptLog, request, missing[start:min(start+objectCount, len(missing))])
+		pending, err := self.seal(receiptLog, request, missing[start:min(start+objectCount, len(missing))], source)
 		if err != nil {
 			return err
 		}
-		if err := self.send(ctx, receiptLog, pending); err != nil {
+		if err := self.send(ctx, streams, source, receiptLog, pending); err != nil {
 			return err
 		}
 	}
@@ -423,6 +464,21 @@ func (self *RecordReceipts) load(receiptLog *recordReceiptLog) error {
 	}()
 	for _, document := range documents {
 		sealed, held := journaled[document.Seq]
+		if document.Prepared {
+			if !held || !bytes.Equal(sealed.Leaf[:], document.Leaf) {
+				// A prepared receipt was never sent. Another journal entry may have since used its sequence.
+				if err := self.writer.store.Remove(recordReceiptName(receiptLog.logId, document.Seq)); err != nil {
+					receiptLog.unload()
+					return err
+				}
+				continue
+			}
+			document.Prepared = false
+			if err := self.writeDocument(document); err != nil {
+				receiptLog.unload()
+				return err
+			}
+		}
 		if held && !bytes.Equal(sealed.Leaf[:], document.Leaf) {
 			receiptLog.unload()
 			return fmt.Errorf("%w: receipt %d is not its journal record's entry", ErrRecordChainCorrupt, document.Seq)
@@ -587,7 +643,7 @@ func (self *RecordReceipts) writeDocument(document *recordReceiptDocument) error
 // Seals one receipt of objects as this sidecar's next entry in the log and writes its file with fresh ids, before it
 // is sent. Refused with nothing sealed when this sidecar may not deposit there or no pin is known. A file that fails
 // to write leaves the entry journaled with none, which the next load takes up.
-func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordReceiptRequest, objects []recordReceiptObject) (*recordReceiptPending, error) {
+func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordReceiptRequest, objects []recordReceiptObject, source recordReceiptStore) (*recordReceiptPending, error) {
 	self.writer.sealLock.Lock()
 	defer self.writer.sealLock.Unlock()
 	auth := self.writer.auth()
@@ -621,6 +677,28 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 		return nil, err
 	}
 	env := &RecordSealEnv{Chain: self.writer.chain, Sign: self.writer.sign, Random: self.writer.random}
+	var pending *recordReceiptPending
+	if source != (recordReceiptStore{}) {
+		env.stage = func(logId Id, build func(uint64, [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
+			return self.writer.chain.append(logId, func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error) {
+				entry, err := build(seq, prev)
+				if err != nil {
+					return nil, err
+				}
+				pending, err = self.pendingOf(entry, request.Purpose, body.GetObjectIds(), pin)
+				if err == nil {
+					pending.document.Store = &source
+					pending.document.Prepared = true
+					err = self.writeDocument(pending.document)
+				}
+				if err != nil {
+					entry.Clear()
+					return nil, err
+				}
+				return entry, nil
+			})
+		}
+	}
 	sealed, err := RecordSeal(env, &RecordSealArgs{
 		LogId:         receiptLog.logId,
 		Kind:          RecordKindRead,
@@ -632,9 +710,17 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 		Body:          body,
 	})
 	if err != nil {
+		if pending != nil {
+			pending.sealed.Clear()
+			receiptLog.unload()
+		}
 		return nil, err
 	}
-	pending, err := self.pendingOf(sealed, request.Purpose, body.GetObjectIds(), pin)
+	if pending == nil {
+		pending, err = self.pendingOf(sealed, request.Purpose, body.GetObjectIds(), pin)
+	} else {
+		pending.document.Prepared = false
+	}
 	if err == nil {
 		err = self.writeDocument(pending.document)
 	}
@@ -650,14 +736,16 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 // Sends one pending receipt as its file names it, between its barriers. On evs's commit its file is marked; a
 // refusal that spends the push id draws new ids for the next send; anything else leaves it to go again as it is. Each
 // failure to land refuses the read.
-func (self *RecordReceipts) send(ctx context.Context, receiptLog *recordReceiptLog, pending *recordReceiptPending) error {
+func (self *RecordReceipts) send(ctx context.Context, streams RecordStreams, source recordReceiptStore, receiptLog *recordReceiptLog, pending *recordReceiptPending) error {
+	if pending.document.storeScope() != source {
+		return fmt.Errorf("%w: receipt %d belongs to a different store", ErrRecordReceiptRefused, pending.document.Seq)
+	}
 	deposit, release, err := pending.deposit(self.writer.store, self.writer.sidecarId)
 	if err != nil {
 		return err
 	}
 	// the batch holds the entry's key and salt until the binding seals it
 	defer release()
-	streams := self.writer.boundStreams()
 	testHookBarrier("record.receipt.deposit.before", receiptLog.hookKey)
 	_, err = streams.Deposit(ctx, receiptLog.logId, deposit)
 	testHookBarrier("record.receipt.deposit.after", receiptLog.hookKey)
@@ -765,6 +853,7 @@ func (self *RecordReceipts) redraw(pending *recordReceiptPending) {
 	}
 	redrawn, err := self.pendingOf(pending.sealed, RecordReadPurpose(pending.document.Purpose), pending.document.ObjectIds, pin)
 	if err == nil {
+		redrawn.document.Store = pending.document.Store
 		err = self.writeDocument(redrawn.document)
 	}
 	if err != nil {

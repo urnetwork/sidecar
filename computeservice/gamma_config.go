@@ -141,7 +141,7 @@ func ParseGammaTreasuryConfig(data []byte, settings *GammaTreasurySettings) (*Ga
 		switch {
 		case !known:
 			return nil, fmt.Errorf("%w: %q is no provider this build knows", ErrGammaTreasuryConfig, slug)
-		case kind == ComputeProviderKindSearch || id == ComputeProviderIdReference:
+		case computeProviderKindAdapterless(kind) || id == ComputeProviderIdReference:
 			return nil, fmt.Errorf("%w: %s is paid nothing through the treasury", ErrGammaTreasuryConfig, id)
 		case entry == nil:
 			return nil, fmt.Errorf("%w: %s lists no payment", ErrGammaTreasuryConfig, id)

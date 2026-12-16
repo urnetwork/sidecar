@@ -21,7 +21,11 @@ func TestForwarderSettingsDefaultsByHostClass(t *testing.T) {
 	if desktop.CompileMemoryMaxByteCount != 64*1024*1024 || desktop.CompileHeapCeilingByteCount != 0 || desktop.FreeMemoryAfterCompile {
 		t.Fatalf("desktop: %+v", desktop)
 	}
-	if unknown := DefaultForwarderSettings("a class this build does not know"); *unknown != *apple {
+	// the key store's settings by value, as each call makes its own
+	unknown := DefaultForwarderSettings("a class this build does not know")
+	unknownFields, appleFields := *unknown, *apple
+	unknownFields.SigningKeys, appleFields.SigningKeys = nil, nil
+	if unknownFields != appleFields || unknown.SigningKeys == nil || apple.SigningKeys == nil || *unknown.SigningKeys != *apple.SigningKeys {
 		t.Fatalf("an unknown class is not the tightest: %+v", unknown)
 	}
 	for _, settings := range []*ForwarderSettings{apple, android, desktop} {

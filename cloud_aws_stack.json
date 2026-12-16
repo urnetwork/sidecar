@@ -1,0 +1,344 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "URnetwork cloud setup: one VM in this account for your network, a cloud indexer or an enclave, its data disk, an egress-only network, and a role only your devices' own keys can use on what this stack makes.",
+  "Parameters": {
+    "Bootstrap": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^[A-Za-z0-9_-]{0,2048}$",
+      "Description": "The enclave's bootstrap bundle, base64url; empty for a cloud indexer."
+    },
+    "Nonce": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^([A-Za-z0-9_-]{43})?$",
+      "Description": "The device's 32-byte nonce, base64url; empty for a cloud indexer."
+    },
+    "Invite": {
+      "Type": "String",
+      "NoEcho": true,
+      "AllowedPattern": "^[!-~]{1,2048}$",
+      "Description": "The single-use invite the VM enrolls with, expiring in minutes."
+    },
+    "DeviceCa": {
+      "Type": "String",
+      "AllowedPattern": "^[A-Za-z0-9+/]{1,4000}={0,2}$",
+      "Description": "Your device's own CA certificate, base64 DER, which the stack's trust anchor trusts."
+    },
+    "InstanceType": {
+      "Type": "String",
+      "AllowedValues": ["m6a.large", "m6a.xlarge", "m6a.2xlarge"],
+      "Description": "The machine type."
+    },
+    "DataDiskGiB": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 16384,
+      "Description": "The data disk's size in GiB, kept when the VM is replaced."
+    },
+    "Kind": {
+      "Type": "String",
+      "AllowedValues": ["indexer", "indexer_enclave", "agents_enclave"],
+      "Description": "What the VM runs."
+    },
+    "AttributeConditioned": {
+      "Type": "String",
+      "Default": "true",
+      "AllowedValues": ["true", "false"],
+      "Description": "Whether the role may change the machine type and user data, conditioned on that attribute; false leaves a resize or a new invite to a stack update."
+    },
+    "AnchorTagConditioned": {
+      "Type": "String",
+      "Default": "true",
+      "AllowedValues": ["true", "false"],
+      "Description": "Whether the role's trust anchor actions are conditioned on the stack's tag; false lets them reach every trust anchor in this region."
+    }
+  },
+  "Rules": {
+    "Enclaves": {
+      "RuleCondition": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Kind"}, "indexer"]}]},
+      "Assertions": [
+        {
+          "Assert": {"Fn::Contains": [["us-east-2", "eu-west-1"], {"Ref": "AWS::Region"}]},
+          "AssertDescription": "AWS offers SEV-SNP on shared tenancy in US East (Ohio) and Europe (Ireland) alone."
+        },
+        {
+          "Assert": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Bootstrap"}, ""]}]},
+          "AssertDescription": "An enclave needs its bootstrap bundle."
+        },
+        {
+          "Assert": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Nonce"}, ""]}]},
+          "AssertDescription": "An enclave needs the device's nonce."
+        }
+      ]
+    }
+  },
+  "Mappings": {
+    "Images": {
+      "unpublished": {"indexer": "unpublished", "enclave": "unpublished"}
+    }
+  },
+  "Conditions": {
+    "Plain": {"Fn::Equals": [{"Ref": "Kind"}, "indexer"]},
+    "Attributes": {"Fn::Equals": [{"Ref": "AttributeConditioned"}, "true"]},
+    "AnchorsByTag": {"Fn::Equals": [{"Ref": "AnchorTagConditioned"}, "true"]}
+  },
+  "Resources": {
+    "Network": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.64.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "Subnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {"Ref": "Network"},
+        "CidrBlock": "10.64.0.0/24",
+        "AvailabilityZone": {"Fn::Select": [0, {"Fn::GetAZs": ""}]},
+        "MapPublicIpOnLaunch": true,
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "Gateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {"VpcId": {"Ref": "Network"}, "InternetGatewayId": {"Ref": "Gateway"}}
+    },
+    "Routes": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {"Ref": "Network"},
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "Egress": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {"RouteTableId": {"Ref": "Routes"}, "GatewayId": {"Ref": "Gateway"}, "DestinationCidrBlock": "0.0.0.0/0"}
+    },
+    "SubnetRoutes": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {"RouteTableId": {"Ref": "Routes"}, "SubnetId": {"Ref": "Subnet"}}
+    },
+    "EgressOnly": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Outbound only: no inbound rule.",
+        "VpcId": {"Ref": "Network"},
+        "SecurityGroupIngress": [],
+        "SecurityGroupEgress": [{"IpProtocol": "-1", "CidrIp": "0.0.0.0/0"}],
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "Launch": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateData": {
+          "ImageId": {"Fn::If": ["Plain",
+            {"Fn::FindInMap": ["Images", {"Ref": "AWS::Region"}, "indexer"]},
+            {"Fn::FindInMap": ["Images", {"Ref": "AWS::Region"}, "enclave"]}]},
+          "InstanceType": {"Ref": "InstanceType"},
+          "CpuOptions": {"AmdSevSnp": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, "enabled"]}},
+          "MetadataOptions": {
+            "HttpTokens": "required",
+            "HttpEndpoint": "enabled",
+            "HttpPutResponseHopLimit": 1,
+            "InstanceMetadataTags": "disabled"
+          },
+          "UserData": {"Fn::Base64": {"Fn::If": ["Plain",
+            {"Ref": "Invite"},
+            {"Fn::Join": ["", ["ur-bootstrap=", {"Ref": "Bootstrap"}, "\nur-nonce=", {"Ref": "Nonce"}, "\nur-invite=", {"Ref": "Invite"}, "\n"]]}]}}
+        }
+      }
+    },
+    "Vm": {
+      "Type": "AWS::EC2::Instance",
+      "DependsOn": "Egress",
+      "Properties": {
+        "LaunchTemplate": {"LaunchTemplateId": {"Ref": "Launch"}, "Version": {"Fn::GetAtt": ["Launch", "LatestVersionNumber"]}},
+        "SubnetId": {"Ref": "Subnet"},
+        "SecurityGroupIds": [{"Ref": "EgressOnly"}],
+        "Tags": [
+          {"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}},
+          {"Key": "Name", "Value": {"Ref": "AWS::StackName"}}
+        ]
+      }
+    },
+    "Data": {
+      "Type": "AWS::EC2::Volume",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "AvailabilityZone": {"Fn::GetAtt": ["Subnet", "AvailabilityZone"]},
+        "Size": {"Ref": "DataDiskGiB"},
+        "VolumeType": "gp3",
+        "Encrypted": true,
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "DataAttachment": {
+      "Type": "AWS::EC2::VolumeAttachment",
+      "Properties": {"InstanceId": {"Ref": "Vm"}, "VolumeId": {"Ref": "Data"}, "Device": "/dev/sdf"}
+    },
+    "Role": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {"Fn::Sub": "${AWS::StackName}-devices"},
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {"Service": "rolesanywhere.amazonaws.com"},
+              "Action": ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"],
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {"Ref": "AWS::AccountId"},
+                  "aws:PrincipalTag/x509Issuer/OU": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "stack",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "Instances",
+                  "Effect": "Allow",
+                  "Action": ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances", "ec2:GetConsoleOutput"],
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"},
+                  "Condition": {"StringEquals": {"aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}}
+                },
+                {"Fn::If": ["Attributes",
+                  {
+                    "Sid": "InstanceType",
+                    "Effect": "Allow",
+                    "Action": ["ec2:ModifyInstanceAttribute"],
+                    "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"},
+                    "Condition": {
+                      "StringEquals": {
+                        "aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]},
+                        "ec2:Attribute/InstanceType": ["m6a.large", "m6a.xlarge", "m6a.2xlarge"]
+                      }
+                    }
+                  },
+                  {"Ref": "AWS::NoValue"}]},
+                {"Fn::If": ["Attributes",
+                  {
+                    "Sid": "UserData",
+                    "Effect": "Allow",
+                    "Action": ["ec2:ModifyInstanceAttribute"],
+                    "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*"},
+                    "Condition": {
+                      "StringEquals": {"aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}},
+                      "Null": {"ec2:Attribute/UserData": "false"}
+                    }
+                  },
+                  {"Ref": "AWS::NoValue"}]},
+                {
+                  "Sid": "Volumes",
+                  "Effect": "Allow",
+                  "Action": ["ec2:ModifyVolume", "ec2:DeleteVolume"],
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*"},
+                  "Condition": {"StringEquals": {"aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}}
+                },
+                {
+                  "Sid": "Describe",
+                  "Effect": "Allow",
+                  "Action": ["ec2:Describe*"],
+                  "Resource": "*"
+                },
+                {
+                  "Sid": "Stack",
+                  "Effect": "Allow",
+                  "Action": ["cloudformation:DescribeStacks"],
+                  "Resource": {"Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"}
+                },
+                {"Fn::If": ["AnchorsByTag",
+                  {
+                    "Sid": "AnchorCreate",
+                    "Effect": "Allow",
+                    "Action": ["rolesanywhere:CreateTrustAnchor"],
+                    "Resource": {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:trust-anchor/*"},
+                    "Condition": {
+                      "StringEquals": {"aws:RequestTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}},
+                      "ForAllValues:StringEquals": {"aws:TagKeys": ["ur:stack"]}
+                    }
+                  },
+                  {
+                    "Sid": "AnchorCreate",
+                    "Effect": "Allow",
+                    "Action": ["rolesanywhere:CreateTrustAnchor"],
+                    "Resource": {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:trust-anchor/*"}
+                  }]},
+                {"Fn::If": ["AnchorsByTag",
+                  {
+                    "Sid": "Anchors",
+                    "Effect": "Allow",
+                    "Action": ["rolesanywhere:GetTrustAnchor", "rolesanywhere:UpdateTrustAnchor", "rolesanywhere:DisableTrustAnchor", "rolesanywhere:DeleteTrustAnchor"],
+                    "Resource": {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:trust-anchor/*"},
+                    "Condition": {"StringEquals": {"aws:ResourceTag/ur:stack": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}}
+                  },
+                  {
+                    "Sid": "Anchors",
+                    "Effect": "Allow",
+                    "Action": ["rolesanywhere:GetTrustAnchor", "rolesanywhere:UpdateTrustAnchor", "rolesanywhere:DisableTrustAnchor", "rolesanywhere:DeleteTrustAnchor"],
+                    "Resource": {"Fn::Sub": "arn:${AWS::Partition}:rolesanywhere:${AWS::Region}:${AWS::AccountId}:trust-anchor/*"}
+                  }]},
+                {
+                  "Sid": "AnchorList",
+                  "Effect": "Allow",
+                  "Action": ["rolesanywhere:ListTrustAnchors"],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "Anchor": {
+      "Type": "AWS::RolesAnywhere::TrustAnchor",
+      "Properties": {
+        "Name": {"Fn::Sub": "${AWS::StackName}-device"},
+        "Enabled": true,
+        "Source": {
+          "SourceType": "CERTIFICATE_BUNDLE",
+          "SourceData": {"X509CertificateData": {"Fn::Join": ["", ["-----BEGIN CERTIFICATE-----\n", {"Ref": "DeviceCa"}, "\n-----END CERTIFICATE-----\n"]]}}
+        },
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    },
+    "Profile": {
+      "Type": "AWS::RolesAnywhere::Profile",
+      "Properties": {
+        "Name": {"Fn::Sub": "${AWS::StackName}-devices"},
+        "Enabled": true,
+        "DurationSeconds": 900,
+        "RoleArns": [{"Fn::GetAtt": ["Role", "Arn"]}],
+        "Tags": [{"Key": "ur:stack", "Value": {"Fn::Select": [1, {"Fn::Split": ["ur-", {"Ref": "AWS::StackName"}]}]}}]
+      }
+    }
+  },
+  "Outputs": {
+    "ReturnToApp": {
+      "Description": "Return to the app: open this link on the device that made the stack.",
+      "Value": {"Fn::Sub": "ur://cloud/aws#account=${AWS::AccountId}&region=${AWS::Region}&stack=${AWS::StackName}&anchor=${Anchor.TrustAnchorArn}&profile=${Profile.ProfileArn}&role=${Role.Arn}"}
+    }
+  }
+}

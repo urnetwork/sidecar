@@ -13,6 +13,11 @@
 //
 // A lease is taken at the first subscription and kept for the daemon's life: unsubscribe does not end it (go-sdk's
 // unsubscribe reaches no family), so a URI's leases outlive its sessions, and each change still sends only its URI.
+//
+// On Community a lease of a path at main's head, its plain URI, also hears the daemon's evs_conflict for it (§16.5's
+// offline row, D-MCP-36): a change of the path the write queue held met a newer version at delivery, ending in
+// PATH_CONFLICT, so the version the URI reads moved back to the holder's, and its resources/updated says so. The event
+// names the repo and path, and the queue_id as its request_id; the URI carries neither.
 
 package mcp
 
@@ -109,8 +114,21 @@ type mcpEvsLeaseKey struct {
 	uri       string
 }
 
-// Leases path's subscription in repo once for networkId's uri, its changes notifying uri.
-func (self *mcpEvsLeases) lease(ctx context.Context, networkId sidecar.Id, uri string, ref *sidecar.SearchHitRef, repo McpEvsRepo, resources *McpResources) error {
+// A network that raises the daemon's events, *sidecar.Sidecar among them: where a lease hears evs_conflict.
+type mcpEvsEventNetwork interface {
+	AddEventCallback(callback sidecar.SidecarEventFunction) func()
+}
+
+// Whether event is a delivery conflict of the path ref reads at main's head: what a queued change of it read as moves
+// back to the holder's version, while a pinned version reads as it did.
+func mcpEvsConflictOf(event sidecar.SidecarEvent, ref *sidecar.SearchHitRef) bool {
+	return event.Kind == sidecar.SidecarEventEvsConflict && ref.RefName == "" && ref.Version == 0 && event.RepoId != nil &&
+		*event.RepoId == ref.RepoId && event.Path == ref.Path
+}
+
+// Leases path's subscription in repo once for networkId's uri, its changes, and on a network that raises events its
+// delivery conflicts, notifying uri.
+func (self *mcpEvsLeases) lease(ctx context.Context, networkId sidecar.Id, network McpNetwork, uri string, ref *sidecar.SearchHitRef, repo McpEvsRepo, resources *McpResources) error {
 	key := mcpEvsLeaseKey{networkId: networkId, uri: uri}
 	leased := func() bool {
 		self.stateLock.Lock()
@@ -140,6 +158,14 @@ func (self *mcpEvsLeases) lease(ctx context.Context, networkId sidecar.Id, uri s
 		return nil
 	}
 	self.leased[key] = subscription
+	if events, ok := network.(mcpEvsEventNetwork); ok {
+		// kept with the lease, for the daemon's life; Notify never blocks, as an event callback must not
+		events.AddEventCallback(func(event sidecar.SidecarEvent) {
+			if mcpEvsConflictOf(event, ref) {
+				resources.Notify(uri)
+			}
+		})
+	}
 	return nil
 }
 
@@ -164,6 +190,13 @@ func mcpEvsUriVariables(variables map[string]string) (sidecar.Id, string, error)
 
 // Adds ur://evs/{repo}/{+path} to resources, its subscriptions resolved through server.
 func addEvsResource(resources *McpResources, server *McpServer) {
+	(*mcpEvsReadResponses)(nil).addResource(resources, server)
+	resources.stateLock.Lock()
+	defer resources.stateLock.Unlock()
+	resources.evsRead = true
+}
+
+func (self *mcpEvsReadResponses) addResource(resources *McpResources, server *McpServer) {
 	leases := &mcpEvsLeases{leased: map[mcpEvsLeaseKey]*sidecar.EvsSubscription{}}
 	readAccess := func(network McpToolNetwork, repoId sidecar.Id, call *McpCall) error {
 		check, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ)[0].Resource, mcpCallNow(call))
@@ -206,7 +239,7 @@ func addEvsResource(resources *McpResources, server *McpServer) {
 			if err != nil {
 				return nil, err
 			}
-			return mcpEvsRead(ctx, call, repo, ref, pin.hit, result)
+			return self.read(ctx, call, repo, ref, pin.hit, result)
 		},
 		Subscribe: func(ctx context.Context, session *McpSession, uri string, variables map[string]string) error {
 			repoId, path, err := mcpEvsUriVariables(variables)
@@ -244,7 +277,7 @@ func addEvsResource(resources *McpResources, server *McpServer) {
 			if err != nil {
 				return err
 			}
-			return leases.lease(ctx, networkId, uri, ref, repo, resources)
+			return leases.lease(ctx, networkId, network, uri, ref, repo, resources)
 		},
 	})
 }

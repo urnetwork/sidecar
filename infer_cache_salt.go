@@ -8,7 +8,7 @@
 // another sidecar holds gives it.
 //
 //	Harness run  its salt is drawn as it starts and kept as the first line of its recorded system text, before the
-//	             recURd skill (harness_agent.go). Every request of the run is rendered from the record, so each call
+//	             sidecar skill (harness_agent.go). Every request of the run is rendered from the record, so each call
 //	             carries the salt, after a restart too. A run that continues or forks another keeps the salt in the
 //	             system text it takes over (session_continue.go). The line is there whatever model the run starts on,
 //	             since a run can move to a remote model at any call

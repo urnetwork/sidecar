@@ -79,6 +79,9 @@ type MailBurnerSettings struct {
 	// The draws a label drawer makes for each candidate it answers before it stops, so a network publishing hosts
 	// at nearly every label still ends (mail_burner_labels.go).
 	DrawsPerCandidate int
+	// How long a rotated address keeps receiving into its category's inbox before it burns, unless the person
+	// stops it now (§15.9's Rotation; owner decision 912, Q-UI-33): 30 days.
+	RotationKeep time.Duration
 }
 
 // The one default.
@@ -87,12 +90,13 @@ func DefaultMailBurnerSettings() *MailBurnerSettings {
 		CreatesWindow:     24 * time.Hour,
 		SiteMaxByteCount:  2048,
 		DrawsPerCandidate: 64,
+		RotationKeep:      30 * 24 * time.Hour,
 	}
 }
 
 // Whether every value is in range.
 func (self *MailBurnerSettings) valid() bool {
-	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate
+	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.RotationKeep
 }
 
 // The burner settings, the defaults where none were set.
