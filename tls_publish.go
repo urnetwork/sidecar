@@ -132,7 +132,8 @@ type TlsPublishSettings struct {
 	VisitorPays string
 	// --tcp: the registration's app mode is raw, and the local service sees the visitor's bytes after TLS.
 	Tcp bool
-	// --alpn: the ALPN ids served. Empty takes h2 and http/1.1 for http, and none for raw.
+	// --alpn: the ALPN ids served by raw TCP, with an empty list meaning none.
+	// HTTP uses h2 and http/1.1 and accepts that same list explicitly.
 	Alpn []string
 	// --proxy-protocol: the visitor's address reaches the service, as a PROXY v2 header on raw and a Forwarded
 	// header on http.
@@ -391,6 +392,12 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 		if plan.audience != protocol.AclAudience_ACL_AUDIENCE_PUBLIC && plan.audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
 			return nil, fmt.Errorf("%w: --tcp takes --audience public or link", ErrTlsPublishInvalid)
 		}
+		plan.alpn = slices.Clone(settings.Alpn)
+	} else {
+		plan.alpn = TlsFrontListenSettings(&TlsFrontTarget{AppMode: plan.appModeText}, false).Alpn
+		if len(settings.Alpn) != 0 && !slices.Equal(settings.Alpn, plan.alpn) {
+			return nil, fmt.Errorf("%w: http serves h2 and http/1.1 alone", ErrTlsPublishInvalid)
+		}
 	}
 
 	// the sign-in fields, each only where §13.7 gives it a meaning, as the policy check holds a grant
@@ -404,10 +411,6 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 	plan.openRoutes = settings.OpenRoutes
 	if !aclPublishOpenRoutesFits(plan.audience, plan.appMode, plan.openRoutes) {
 		return nil, fmt.Errorf("%w: routes apply only on an http endpoint whose audience signs visitors in: members, members-device, accounts or invited", ErrTlsPublishInvalid)
-	}
-	plan.alpn = slices.Clone(settings.Alpn)
-	if len(plan.alpn) == 0 && !settings.Tcp {
-		plan.alpn = []string{"h2", "http/1.1"}
 	}
 	// the registration's bounds, which the listen holds it to again
 	format := DefaultSocketFormatSettings()
@@ -503,7 +506,7 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -725,15 +728,18 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	}
 	result.Serving = probe.Reachable
 	proxyV2, forwarded := TlsFrontVisitorAddressOptions(plan.appModeText, settings.ProxyProtocol)
-	endpoint, err := self.backend.serve(ctx, &TlsFrontTarget{
+	frontTarget := &TlsFrontTarget{
 		Name:          plan.name,
 		ServerNames:   serverNames,
 		AppMode:       plan.appModeText,
-		Alpn:          slices.Clone(plan.alpn),
 		LocalAddress:  plan.localAddress.String(),
 		ProxyProtocol: proxyV2,
 		Forwarded:     forwarded,
-	}, &SocketListenSettings{
+	}
+	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
+		frontTarget.Alpn = slices.Clone(plan.alpn)
+	}
+	endpoint, err := self.backend.serve(ctx, frontTarget, &SocketListenSettings{
 		// the listen asks its own grant, which the publish's covers, and spends none of the publish's decisions
 		Alpn:    slices.Clone(plan.alpn),
 		AppMode: plan.appModeText,

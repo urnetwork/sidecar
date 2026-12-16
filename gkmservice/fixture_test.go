@@ -3,8 +3,6 @@ package gkmservice
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"net/http/httptest"
@@ -602,17 +600,15 @@ func (self *gkmFixture) fileForm(repoId sidecar.Id, clusterId string, seq uint64
 // One admitted sidecar with its own identity key, which signs as it would.
 type gkmTestSidecar struct {
 	sidecarId  sidecar.Id
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  []byte
+	privateKey *bridge.SigningSeamKey
 }
 
 // A new sidecar the fake state admits with facts, its identity key filled in.
 func (self *gkmFixture) newSidecar(label string, facts *GkmSidecarFacts) *gkmTestSidecar {
 	self.t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		self.t.Fatal(err)
-	}
+	privateKey := bridge.TestSigningKey("gkmservice sidecar " + label)
+	publicKey := privateKey.PublicKey()
 	testSidecar := &gkmTestSidecar{sidecarId: testId(label), publicKey: publicKey, privateKey: privateKey}
 	factsCopy := *facts
 	factsCopy.IdentityPublicKey = publicKey
@@ -630,7 +626,7 @@ func (self *gkmTestSidecar) sign(purpose string, signedType bridge.SignedType, b
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.privateKey.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

@@ -13,7 +13,9 @@
 //	           section of its own, line by line (ApprovalUntrustedLines), never in the 2 KiB preview
 //	detail     the opened CanonicalActionDetail5 (Sidecar.OpenActionDetail5) as sealed_detail.<name>; a detail that did
 //	           not open takes no approval, as version 4's does
-//	auto       field 70's basis and rule numbers among the fields; SAFE-M13-11 puts the rules in words
+//	auto       field 70's basis and rule numbers among the fields, and for a tainted request the check's card
+//	           (approval_auto_card.go's SafetyAskCard, SAFE-M13-11): "your automatic check did not approve this", the
+//	           rules in words, and on the device that runs the run the reason and the offer
 //	meaning    a sentence built around daemon-built fields, never from an agent's text, for each kind (see
 //	           approvalComputeMeaning), and kind 19's provider disclosure line, which opens its text, from CTRUST's
 //	           registry (ApprovalComputeDisclosureLines)
@@ -24,8 +26,9 @@
 //	           support conversation's card shows whole, and kind 24's release, whose versions' writer, taint and text
 //	           need the release's version reader
 //
-// A channel-4 decision's rendering is SAFE-M13-11's. The render is a value nothing changes. Package-level functions are
-// safe for concurrent use. On every leg but the ios_extension legs, as record_approval_render.go is.
+// A channel-4 decision's rendering is SafetyDecisionNote's (safety_render.go). The render is a value nothing changes.
+// Package-level functions are safe for concurrent use. On every leg but the ios_extension legs, as
+// record_approval_render.go is.
 
 package sidecar
 
@@ -114,6 +117,10 @@ type ApprovalComputeRender struct {
 	Flags []string
 	// Why this device takes no approval of the action, each a sentence; empty where it showed the action whole.
 	Withheld []string
+	// A tainted request whose field 70 the card shows: the check did not approve it, field 70's rules in words, and
+	// on the device that runs the run the reason and, where it is not_acknowledged, the offer (approval_auto_card.go).
+	// Nil for any other request.
+	Auto *SafetyAskCard
 }
 
 // The inputs of a version-5 render.
@@ -123,10 +130,15 @@ type ApprovalComputeRenderArgs struct {
 	// What its sealed_detail opened to on this device (Sidecar.OpenActionDetail5): nil for an action that carries none,
 	// or one that did not open, which then takes no approval.
 	Detail *protocol.CanonicalActionDetail5
-	// Kind 19's disclosure line's source; nil renders none, and a kind-19 card takes no approval.
+	// Kind 19's disclosure line's source, and kind 29's for each disclosure its standing approval acknowledges; nil
+	// renders none, and a kind-19 card, or a kind-29 card acknowledging one, takes no approval.
 	Disclosures ApprovalComputeDisclosureLines
 	// Nil reads DefaultApprovalComputeRenderSettings().
 	Settings *ApprovalComputeRenderSettings
+	// The reason this device's check journaled for the request's ask (§27.6's number), with RunningDevice set where
+	// this device runs the run; 0 and false elsewhere, where the card shows field 70's rules alone (§27.9).
+	AutoReason    uint32
+	RunningDevice bool
 }
 
 // What a version-5 render withholds of kind 25, whose events the calendar's card shows, one card each with its switch
@@ -181,6 +193,9 @@ type approvalComputeRenderer struct {
 	compute  *ApprovalComputeRender
 	// the fields by path, for the meaning
 	shown map[string]string
+	// kinds 29's and 28's bodies as renderDeviceActionCard read them back, nil where none did
+	programStanding *ProgramStandingApproval
+	programShare    *ProgramShareApproval
 }
 
 // Adds a reason the action takes no approval here.
@@ -378,6 +393,7 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 		}
 	}
 	renderer.kindChecks(args.Disclosures)
+	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
 	render.Meaning = renderer.meaning(args.Detail)
 	render.Unshown = 0 < len(render.Compute.Withheld)
 	return render
@@ -427,6 +443,9 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
+	case SidecarActionProgramShare, SidecarActionProgramSchedule:
+		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
+		self.renderDeviceActionCard(disclosures)
 	}
 }
 
@@ -517,8 +536,14 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		return meaning
 	case SidecarActionProgramShare:
+		if meaning, ok := self.deviceActionMeaning(); ok {
+			return meaning
+		}
 		return "Share a program"
 	case SidecarActionProgramSchedule:
+		if meaning, ok := self.deviceActionMeaning(); ok {
+			return meaning
+		}
 		return "Give a program schedule standing approval"
 	}
 	return ""

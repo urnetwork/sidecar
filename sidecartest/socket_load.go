@@ -228,7 +228,7 @@ func RunSocketLoad(ctx context.Context, clock *FakeClock, store socketsservice.S
 		}
 		claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 			Body:      body,
-			Signature: ed25519.Sign(identityKey, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+			Signature: SigningKeyOf(identityKey).Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 			Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 		})
 		if err != nil {
@@ -245,7 +245,7 @@ func RunSocketLoad(ctx context.Context, clock *FakeClock, store socketsservice.S
 			Claim:      claim,
 		}
 		gate.AllowListenPrefix(networkId, listener.sidecarId, nil, FakeSocketGrant{GrantId: []byte("load listen")})
-		gate.SetIdentityKey(networkId, listener.sidecarId, identityKey.Public().(ed25519.PublicKey))
+		gate.SetIdentityKey(networkId, listener.sidecarId, IdentityPublicKeyOf(identityKey))
 		listeners = append(listeners, listener)
 		listenerByClientId[listener.clientId] = listener
 	}

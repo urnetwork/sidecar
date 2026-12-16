@@ -84,7 +84,7 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 | 75 | MAP_SOURCE | 409 | 5e, a PATH_EPOCH: its map's source unknown, under another chain or of an epoch no longer current, and a map part whose key holds other bytes (DESIGN-DETAILS 9.2.6) |
 | 76 | REPO_PLACED | 409 | `PUT /evs/v1/repos/<id>`: `place/` names another creator, or `repo/` holds another repo than this create's, which alarms; the client picks another id and files its RepoCreate again, where STATEMENT_MISSING keeps the id (owner decision 411) |
 | 77 | MOVED | 409 | every route of a repo a migration moved out, `moved_to` naming the destination's mode, which the device's current store then routes to; the source's `repo/` is a tombstone for good (§11.12's Migration; owner decision 816) |
-| 128 | INVALID | 400 | a body, statement or signature that does not parse or verify, or a statement over 1 KiB |
+| 128 | INVALID | 400 | a body, statement or signature that does not parse or verify, or a statement over its bound, 4,334 B |
 | 129 | NOT_FOUND | 404 | a repo, ref or object evs holds no record of, and a path or method no route takes |
 | 130 | PARTS_MISSING | 409 | a seal's part missing at its place |
 | 131 | BUSY | 429 | 8 lost head races |
@@ -173,7 +173,7 @@ A deposit's slot key is HPKE in base mode with §10.6's wraps' suite, X-Wing (`M
 
 ## Statements and payloads
 
-A statement is a Signed `EvsPush`, at most 1 KiB as signed (§11.6). A **payload** is a sequence of sections, each type u8 | length u32 | bytes, in ascending type, each at most once and absent when empty (#7). Inside a section, repeated items are u32 length | bytes, but part hashes and DROP lists are bare 32 B values. Each `*_sha256` field of the statement hashes its section's bytes, the type and length excluded.
+A statement is a Signed `EvsPush`, at most 4,334 B as signed (§11.6's <= 5 KiB under owner decision 821: format 1's 1 KiB grown by what the identity key's 3,373-byte double signature adds; `EvsFormatSettings.StatementMaxByteCount`). A **payload** is a sequence of sections, each type u8 | length u32 | bytes, in ascending type, each at most once and absent when empty (#7). Inside a section, repeated items are u32 length | bytes, but part hashes and DROP lists are bare 32 B values. Each `*_sha256` field of the statement hashes its section's bytes, the type and length excluded.
 
 | Type | Section | Its bytes | Hashed by |
 |---|---|---|---|
@@ -406,7 +406,7 @@ For design-records, each is a reading that changes no D- item:
 | Name padding | Exactly one step; a carried row's epoch older than its table's |
 | Part hashes | Never carried; the seal computes `parts_sha256` from the parts it reads |
 | Parts | Numbered 1 to `part_count`, each with a change; leaves are field 3's bytes as received |
-| Covering prefixes | 512 B of token bytes; the empty path allowed; the deepest that keep 1 KiB |
+| Covering prefixes | 512 B of token bytes; the empty path allowed; the deepest that keep the statement within its bound |
 | Window flags | Bits 6 to 15 refused on read |
 | Refusal records | Only codes below 64; until_s the ceiling of the milliseconds over 1,000 |
 

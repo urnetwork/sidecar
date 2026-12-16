@@ -1,6 +1,6 @@
 module github.com/urnetwork/sidecar/mlsinterop
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-git/go-billy/v5 v5.9.2
@@ -8,7 +8,7 @@ require (
 	github.com/thomas-vilte/mls-go v1.6.0
 	github.com/tmc/mls v0.0.0-20260930074835-1c42a372504a
 	github.com/urnetwork/sidecar v0.0.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -87,7 +87,7 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/exp v0.0.0-20261201173642-769317750722 // indirect
 	golang.org/x/image v0.48.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect

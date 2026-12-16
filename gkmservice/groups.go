@@ -35,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -110,7 +111,7 @@ func (self *GkmEngine) checkFormSigner(request *GkmRequest, form *gkmFormUpload)
 		request.Forbidden()
 		return false
 	}
-	err := bridge.VerifySigned(form.signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgEd25519, request.Sidecar.IdentityPublicKey)
+	err := bridge.VerifySigned(form.signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgSigning, request.Sidecar.IdentityPublicKey)
 	if err != nil {
 		request.Forbidden()
 		return false
@@ -303,36 +304,45 @@ func (self *GkmEngine) createGroupOwner(request *GkmRequest, form *gkmFormUpload
 // form when the form cannot be filed as the request's kind asks.
 func (self *GkmEngine) formSeq(request *GkmRequest, form *gkmFormUpload, reform bool) (seq uint64, retry bool, ok bool) {
 	self.forms.forget(form.repoId)
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, form.repoId)
+	numbers, err := gkmFormNumbers(request.Ctx, request.Cluster, form.repoId, self.settings)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return 0, false, false
 	}
-	if len(forms) == 0 {
-		return 1, false, true
-	}
-	newest := forms[len(forms)-1]
-	conflict := func() {
-		request.Conflict(newest.Raw)
-	}
-	for _, existing := range forms {
-		if bytes.Equal(existing.Raw, form.raw) {
-			if existing != newest {
-				conflict()
-				return 0, false, false
-			}
-			return existing.Seq, true, true
+	var newest *gkmForm
+	var groupAlreadyFormed bool
+	for _, number := range numbers {
+		existing, err := readGkmForm(request.Ctx, request.Cluster, form.repoId, number, self.settings.ObjectMaxByteCount)
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			continue
 		}
-		if existing.GroupId == form.groupId {
-			// a group a form of this repo already names is never formed again
-			conflict()
+		if err != nil {
+			self.answerStoreError(request, err)
 			return 0, false, false
 		}
+		if newest != nil && newest.GroupId == form.groupId {
+			groupAlreadyFormed = true
+		}
+		newest = existing
+	}
+	if newest == nil {
+		return 1, false, true
+	}
+	if groupAlreadyFormed {
+		request.Conflict(newest.Raw)
+		return 0, false, false
+	}
+	if bytes.Equal(newest.Raw, form.raw) {
+		return newest.Seq, true, true
+	}
+	if len(numbers) == self.settings.FormMaxCount || newest.Seq == ^uint64(0) {
+		request.Conflict(newest.Raw)
+		return 0, false, false
 	}
 	previousGroupId, _ := sidecar.IdFromBytes(form.body.GetPreviousGroupId())
-	if !reform || previousGroupId != newest.GroupId {
+	if newest.GroupId == form.groupId || !reform || previousGroupId != newest.GroupId {
 		// a creation is the repo's first form, and a re-form names the newest group as its previous one
-		conflict()
+		request.Conflict(newest.Raw)
 		return 0, false, false
 	}
 	return newest.Seq + 1, false, true
@@ -485,7 +495,7 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 		request.BadRequest()
 		return
 	}
-	if !self.checkFormSigner(request, form) {
+	if !self.checkFormSigner(request, form) || !self.checkMovedFormArrival(request, form.body) {
 		return
 	}
 	prices := self.settings.Prices
@@ -515,7 +525,14 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 	}
 	request.Ctx = writeCtx
 	seq, retry, ok := self.formSeq(request, form, true)
-	if !ok || !self.createGroupOwner(request, form) {
+	if !ok {
+		return
+	}
+	if len(form.body.GetMoved()) != 0 && seq != 1 {
+		request.Forbidden()
+		return
+	}
+	if !self.createGroupOwner(request, form) {
 		return
 	}
 	// the fence (reform_fence.go): the group the form re-forms is closed before the form is filed, after the owner
@@ -535,16 +552,14 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 
 // GET /gkm/groups/<id>: a GkmGroupReply, the newest of the repo's forms that names the group.
 func (self *GkmEngine) serveGroupRead(request *GkmRequest) {
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
+	form, err := self.forms.forGroup(request.Ctx, request.Cluster, request.RepoId, *request.GroupId)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
 	}
-	for i := len(forms) - 1; 0 <= i; i -= 1 {
-		if forms[i].GroupId == *request.GroupId {
-			request.Reply(&protocol.GkmGroupReply{Form: forms[i].Signed})
-			return
-		}
+	if form != nil {
+		request.Reply(&protocol.GkmGroupReply{Form: form.Signed})
+		return
 	}
 	// the guard resolved the group by these forms, so a form gone since is a shred under way
 	request.NotFound()
@@ -552,6 +567,30 @@ func (self *GkmEngine) serveGroupRead(request *GkmRequest) {
 
 // GET /gkm/repos/<id>/forms: a GkmFormsReply, the repo's Signed GroupForms, oldest first (QD-156).
 func (self *GkmEngine) serveFormsRead(request *GkmRequest) {
+	// URL.Query can drop a malformed latest field and turn a one-form request into a full history read.
+	query, err := url.ParseQuery(request.Http.URL.RawQuery)
+	if err != nil {
+		request.BadRequest()
+		return
+	}
+	// Ordinary bootstrap and recovery need one form, including legacy forms and a group still closing.
+	if latest, ok := query["latest"]; ok {
+		if len(latest) != 1 || latest[0] != "1" {
+			request.BadRequest()
+			return
+		}
+		form, err := readGkmLatestForm(request.Ctx, request.Cluster, request.RepoId, self.settings, self.settings.ObjectMaxByteCount)
+		if err != nil {
+			self.answerStoreError(request, err)
+			return
+		}
+		reply := &protocol.GkmFormsReply{}
+		if form != nil {
+			reply.Forms = []*bridge.Signed{form.Signed}
+		}
+		request.Reply(reply)
+		return
+	}
 	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
 	if err != nil {
 		self.answerStoreError(request, err)
@@ -562,6 +601,29 @@ func (self *GkmEngine) serveFormsRead(request *GkmRequest) {
 		reply.Forms = append(reply.Forms, form.Signed)
 	}
 	request.Reply(reply)
+}
+
+// Reads the last form directly from the source store. An unfinished re-form invalidates a frozen carry.
+func (self *GkmEngine) serveLatestMigrationForm(request *GkmRequest) {
+	form, err := readGkmLatestForm(request.Ctx, request.Cluster, request.RepoId, self.settings, self.settings.StatementMaxByteCount)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	if form == nil {
+		request.NotFound()
+		return
+	}
+	closing, err := self.readGroupClosing(request.Ctx, request.Cluster, form.GroupId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	if closing.closes() {
+		request.Unavailable()
+		return
+	}
+	request.Reply(form.Signed)
 }
 
 // A stored epoch object, held to its shape: errGkmStoreFault for bytes that do not parse or carry no header.

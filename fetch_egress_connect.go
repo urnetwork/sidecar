@@ -46,15 +46,17 @@ const (
 var errSidecarEgressNoLocalRoute = errors.New("sidecar egress: a window takes no route from the device's own stack")
 
 // What the running client generation gives an egress window: its lifetime, the sidecar's own client, the token and
-// strategy it mints and connects under, and the Sidecar's api.
+// strategy it mints and connects under, the Sidecar's api, and the switch its window transports take
+// (service_tls_connect.go).
 type sidecarEgressGeneration struct {
-	ctx         context.Context
-	clientId    Id
-	byJwt       string
-	strategy    *connect.ClientStrategy
-	apiUrl      string
-	platformUrl string
-	api         *SidecarApi
+	ctx                context.Context
+	clientId           Id
+	byJwt              string
+	strategy           *connect.ClientStrategy
+	apiUrl             string
+	platformUrl        string
+	api                *SidecarApi
+	serviceKeyExchange *ServiceKeyExchangeSettings
 }
 
 // The running generation's inputs for an egress window, or why there is none: a Sidecar off the connect legs, before
@@ -81,13 +83,14 @@ func (self *Sidecar) egressGeneration() (*sidecarEgressGeneration, error) {
 		return connectGeneration.auth.ByJwt
 	}()
 	return &sidecarEgressGeneration{
-		ctx:         generation.ctx,
-		clientId:    generation.identity.ClientId,
-		byJwt:       byJwt,
-		strategy:    leg.strategy,
-		apiUrl:      self.settings.ApiUrl,
-		platformUrl: self.settings.PlatformUrl,
-		api:         self.sidecarApi,
+		ctx:                generation.ctx,
+		clientId:           generation.identity.ClientId,
+		byJwt:              byJwt,
+		strategy:           leg.strategy,
+		apiUrl:             self.settings.ApiUrl,
+		platformUrl:        self.settings.PlatformUrl,
+		api:                self.sidecarApi,
+		serviceKeyExchange: self.settings.ServiceKeyExchange,
 	}, nil
 }
 
@@ -148,13 +151,15 @@ func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.Provider
 	return []*connect.ProviderSpec{{BestAvailable: true}}
 }
 
-// The generator settings a link mints under: connect's defaults with the egress credentials and no identity parked
-// for reuse.
-func sidecarEgressGeneratorSettings(api *SidecarApi) *connect.ApiMultiClientGeneratorSettings {
+// The generator settings a link mints under: connect's defaults with the egress credentials, no identity parked for
+// reuse, and window transports under serviceKeyExchange's switch, as the strategy's dials are
+// (ServicePlatformTransportSettingsGenerator).
+func sidecarEgressGeneratorSettings(api *SidecarApi, serviceKeyExchange *ServiceKeyExchangeSettings) *connect.ApiMultiClientGeneratorSettings {
 	settings := connect.DefaultApiMultiClientGeneratorSettings()
 	settings.ClientCredentials = &sidecarEgressCredentials{api: api}
 	settings.ReuseFixedDestinationIdentities = false
 	settings.DiscoveryIdentityParkMaxCount = 0
+	settings.PlatformTransportSettingsGenerator = ServicePlatformTransportSettingsGenerator(serviceKeyExchange)
 	return settings
 }
 
@@ -227,7 +232,7 @@ func (self *sidecarEgressConnectLinks) OpenLink(ctx context.Context, args *Sidec
 		func() *connect.ClientSettings {
 			return connect.NewOperatorClientSettings(nil, generation.apiUrl, generation.strategy)
 		},
-		sidecarEgressGeneratorSettings(generation.api),
+		sidecarEgressGeneratorSettings(generation.api, generation.serviceKeyExchange),
 	)
 	multiClient := connect.NewRemoteUserNatMultiClient(linkCtx, generator, receive, connectprotocol.ProvideMode_Public,
 		sidecarEgressMultiClientSettings(self.log))

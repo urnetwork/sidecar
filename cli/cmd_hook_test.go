@@ -2,7 +2,7 @@ package main
 
 // ur hook (§16.7, D-MCP-5): the payload reaches the daemon whole in hook mode, the hook exits 0 within its bound with
 // a stalled daemon, a PreToolUse naming paths waits for the daemon's ack, a dead daemon is failed open, and only
-// Cursor's beforeMCPExecution prints anything.
+// Grok Build's beforeMCPExecution prints anything.
 //
 // No real time decides a test here, so load cannot fail one. A hook's own bounds end past the test's deadline unless
 // the test sets one; a test whose bound must pass while the daemon holds the event runs the hook under a deadline it
@@ -211,18 +211,62 @@ func TestHookPassesPayloadWhole(t *testing.T) {
 	hookDaemon := startTestHookDaemon(t, directory)
 	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
-	finished := runTestHook(t.Context(), cli, payload, "claude-code")
+	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk {
 		t.Fatalf("exit %d; stderr %q", code, stderr.String())
 	}
-	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude-code" || string(call.params.Payload) != payload ||
+	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude" || string(call.params.Payload) != payload ||
 		call.params.ByteCount != int64(len(payload)) || call.params.Oversize {
 		t.Errorf("the daemon took %+v %+v", call.hello, call.params)
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+// The former internal name is rejected before reading the event or resolving a daemon socket.
+func TestHookRejectsFormerClaudeIdentity(t *testing.T) {
+	for _, args := range [][]string{
+		{"ur", "hook", "claude-code"},
+		{"ur", "hook", "claude-code", "--required"},
+	} {
+		cli, stdout, stderr := newTestUrCli("")
+		cli.socketPath = func(instance string) (string, error) {
+			t.Fatal("unknown hook resolved a daemon socket")
+			return "", nil
+		}
+		const payload = `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`
+		stdin := strings.NewReader(payload)
+		cli.stdin = stdin
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatalf("%v exited %d", args, code)
+		}
+		if stdin.Len() != len(payload) || stdout.Len() != 0 || !strings.Contains(stderr.String(), `no harness "claude-code"`) {
+			t.Fatalf("%v read %d bytes, stdout %q, stderr %q", args, len(payload)-stdin.Len(), stdout.String(), stderr.String())
+		}
+	}
+}
+
+// The former Cursor installer id never dispatches a live hook, even with --required.
+func TestHookRejectsFormerCursorIdentity(t *testing.T) {
+	for _, args := range [][]string{
+		{"ur", "hook", "cursor"},
+		{"ur", "hook", "cursor", "--required"},
+	} {
+		cli, stdout, stderr := newTestUrCli("")
+		cli.socketPath = func(instance string) (string, error) {
+			t.Fatal("the former Cursor id resolved a daemon socket")
+			return "", nil
+		}
+		const payload = `{"conversation_id":"grok-fixture","hook_event_name":"beforeMCPExecution","server":"ur","tool_name":"mail_send"}`
+		stdin := strings.NewReader(payload)
+		cli.stdin = stdin
+		if code := cli.main(t.Context(), args); code != urExitOk || stdin.Len() != len(payload) || stdout.Len() != 0 ||
+			!strings.Contains(stderr.String(), `no harness "cursor"`) {
+			t.Fatalf("%v exited %d, read %d bytes, stdout %q, stderr %q", args, code, len(payload)-stdin.Len(), stdout.String(), stderr.String())
+		}
 	}
 }
 
@@ -247,7 +291,7 @@ func TestHookExitsWithinBound(t *testing.T) {
 	}
 	deadline := newTestHookDeadline(t)
 	startTime := time.Now()
-	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"Stop"}`, "claude-code")
+	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"Stop"}`, "claude")
 	call := hookDaemon.next(t, finished)
 	defer close(call.release)
 	var hookDial *testHookDial
@@ -282,7 +326,7 @@ func TestPreToolUseWaitsForPaths(t *testing.T) {
 	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.ingest.HookExitTimeout = 0
 	payload := `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/tmp/sidecartest/project/a.go"}}`
-	finished := runTestHook(t.Context(), cli, payload, "claude-code")
+	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
 	select {
 	case code := <-finished:
@@ -330,7 +374,7 @@ func TestHookOversizeSendsSizeAlone(t *testing.T) {
 	cli, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.ingest.PayloadByteCount = 64
 	payload := `{"session_id":"s1","hook_event_name":"PostToolUse","tool_response":"` + strings.Repeat("x", 200) + `"}`
-	finished := runTestHook(t.Context(), cli, payload, "claude-code")
+	finished := runTestHook(t.Context(), cli, payload, "claude")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	awaitTestHook(t, finished)
@@ -339,16 +383,24 @@ func TestHookOversizeSendsSizeAlone(t *testing.T) {
 	}
 }
 
-// Cursor's beforeMCPExecution of ur's tool asks, from the binary's catalog, with no daemon at all.
+// Grok Build's beforeMCPExecution retains its local permission answer when the daemon is absent.
 func TestHookCursorAsksWithoutDaemon(t *testing.T) {
 	directory := shortTestDirectory(t)
-	cli, stdout, _ := newTestHookCli(t, filepath.Join(directory, "s"))
-	payload := `{"conversation_id":"c1","hook_event_name":"beforeMCPExecution","workspace_roots":["/tmp/sidecartest/project"],"tool_name":"mail_send","tool_input":"{}","command":"/tmp/sidecartest/bin/ur mcp"}`
-	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "cursor")); code != urExitOk {
-		t.Fatalf("exit %d", code)
-	}
-	if strings.TrimSpace(stdout.String()) != `{"permission":"ask"}` {
-		t.Errorf("stdout %q", stdout.String())
+	const payload = `{"conversation_id":"c1","hook_event_name":"beforeMCPExecution","workspace_roots":["/tmp/sidecartest/project"],"tool_name":"mail_send","tool_input":"{}","command":"/tmp/sidecartest/bin/ur mcp"}`
+	for _, fixture := range []struct {
+		args []string
+		exit int
+	}{
+		{args: []string{"grok"}, exit: urExitOk},
+		{args: []string{"grok", "--required"}, exit: urExitHookRequired},
+	} {
+		cli, stdout, _ := newTestHookCli(t, filepath.Join(directory, "s"))
+		if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, fixture.args...)); code != fixture.exit {
+			t.Fatalf("%v exited %d, want %d", fixture.args, code, fixture.exit)
+		}
+		if stdout.String() != "{\"permission\":\"ask\"}\n" {
+			t.Errorf("%v wrote stdout %q", fixture.args, stdout.String())
+		}
 	}
 }
 
@@ -360,15 +412,15 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	payload := `{"session_id":"s1","hook_event_name":"Stop"}`
 	cli, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.spawnDaemon = func(args []string) error { return nil }
-	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude-code", "--required")); code != urExitHookRequired {
+	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude", "--required")); code != urExitHookRequired {
 		t.Errorf("no daemon, required: exit %d", code)
 	}
-	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude-code")); code != urExitOk {
+	if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, "claude")); code != urExitOk {
 		t.Errorf("no daemon, fail-open: exit %d", code)
 	}
 	hookDaemon := startTestHookDaemon(t, directory)
 	answered, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
-	finished := runTestHook(t.Context(), answered, payload, "claude-code", "--required")
+	finished := runTestHook(t.Context(), answered, payload, "claude", "--required")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk {
@@ -377,11 +429,37 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	// the bound passes once the daemon holds the event, so the hook meets a daemon that took it and did not answer
 	stalled, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	deadline := newTestHookDeadline(t)
-	finished = runTestHook(deadline, stalled, payload, "claude-code", "--required")
+	finished = runTestHook(deadline, stalled, payload, "claude", "--required")
 	held := hookDaemon.next(t, finished)
 	defer close(held.release)
 	deadline.pass()
 	if code := awaitTestHook(t, finished); code != urExitHookRequired || !strings.Contains(stderr.String(), "no answer in time") {
 		t.Errorf("a daemon that did not answer in time, required: exit %d; stderr %q", code, stderr.String())
+	}
+}
+
+// Gemini CLI's BeforeTool answers ask for ur's outward tools from the binary's own catalog with no daemon, the
+// fail-closed form exiting 2 besides, and prints nothing for any other event.
+func TestHookGeminiAsksWithoutDaemon(t *testing.T) {
+	directory := shortTestDirectory(t)
+	const before = `{"session_id":"g1","transcript_path":"/tmp/sidecartest/g1.jsonl","cwd":"/tmp/sidecartest/project","hook_event_name":"BeforeTool","tool_name":"mcp__ur__dns_set","tool_input":{}}`
+	const after = `{"session_id":"g1","transcript_path":"/tmp/sidecartest/g1.jsonl","cwd":"/tmp/sidecartest/project","hook_event_name":"AfterTool","tool_name":"mcp__ur__dns_set","tool_input":{},"tool_response":{}}`
+	for _, fixture := range []struct {
+		payload string
+		args    []string
+		exit    int
+		stdout  string
+	}{
+		{payload: before, args: []string{"gemini"}, exit: urExitOk, stdout: "{\"decision\":\"ask\"}\n"},
+		{payload: before, args: []string{"gemini", "--required"}, exit: urExitHookRequired, stdout: "{\"decision\":\"ask\"}\n"},
+		{payload: after, args: []string{"gemini"}, exit: urExitOk},
+	} {
+		cli, stdout, _ := newTestHookCli(t, filepath.Join(directory, "s"))
+		if code := awaitTestHook(t, runTestHook(t.Context(), cli, fixture.payload, fixture.args...)); code != fixture.exit {
+			t.Fatalf("%v exited %d, want %d", fixture.args, code, fixture.exit)
+		}
+		if stdout.String() != fixture.stdout {
+			t.Errorf("%v wrote stdout %q, want %q", fixture.args, stdout.String(), fixture.stdout)
+		}
 	}
 }

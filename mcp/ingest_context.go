@@ -48,9 +48,8 @@ const (
 	ingestInstructionScopeProject = 3
 	ingestChangeCaptureHooks      = 1
 	ingestChangeCaptureScan       = 2
-	// Claude Code's event for an instruction file it loaded, and Cursor's payload field for its own version
+	// Claude Code's event for an instruction file it loaded
 	ingestInstructionsLoadedEvent = "InstructionsLoaded"
-	ingestCursorVersionField      = "cursor_version"
 )
 
 // The context rows: stage 1 at SessionStart, stage 2 when the model or mode changes, and the title when it arrives.
@@ -129,8 +128,8 @@ func (self *Ingest) lifecycleStartWithLock(ctx context.Context, run *ingestRun) 
 // for none.
 func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, stage uint32, event *HookEvent, payload []byte, prompts []string) {
 	state := run.state
-	if event.Harness == cursorHookHarness {
-		version := self.redactFieldWithLock(ctx, run, redactor, ingestPayloadString(payload, ingestCursorVersionField), self.settings.ContextHarnessVersionByteCount)
+	if field := mcpHarnesses[event.Harness].versionField; field != "" {
+		version := self.redactFieldWithLock(ctx, run, redactor, ingestPayloadString(payload, field), self.settings.ContextHarnessVersionByteCount)
 		if version != "" && version != state.HarnessVersion {
 			state.HarnessVersion = version
 			run.dirty = true

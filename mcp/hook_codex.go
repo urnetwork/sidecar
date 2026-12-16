@@ -27,6 +27,23 @@ import (
 // `ur hook`'s argument for Codex.
 const codexHookHarness = "codex"
 
+// Registers Codex: its hook parser and its install.
+func init() {
+	registerMcpHarness(mcpHarness{
+		name:           "Codex",
+		hook:           &codexHookAdapter{},
+		install:        &codexInstallAdapter{},
+		ownModels:      "OpenAI's models, or the provider its own settings name,",
+		evidenceEvent:  "PermissionRequest",
+		holdsPaths:     true,
+		telemetryNone:  "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
+		failClosedNote: "fail-closed only while each hook runs: Codex documents no fail-closed setting",
+		otlpNames:      []string{"codex"},
+		// its model calls come from its PostModelRequest hook alone (QD-835)
+		otlpPassedOver: true,
+	})
+}
+
 // Codex's adapter, version 1.
 type codexHookAdapter struct{}
 

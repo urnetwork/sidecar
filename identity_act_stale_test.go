@@ -546,7 +546,7 @@ func TestPageWorkerAdmissionCarriesStaleRevocations(t *testing.T) {
 	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{
 		SidecarId:         world.newWorkerId,
 		MemberId:          world.memberId,
-		IdentityPublicKey: bytes.Repeat([]byte{7}, 32),
+		IdentityPublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize),
 		Capabilities:      uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
 	})
 	if err != nil {

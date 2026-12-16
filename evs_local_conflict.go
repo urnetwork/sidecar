@@ -25,8 +25,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,11 +37,33 @@ import (
 type evsGitConflictMade struct {
 	name   []byte
 	commit *EvsGitOid
+	from   *Id
+}
+
+// The durable handoff of an active Community journal. The Git ref transaction creates RefName at Commit and
+// moves the original ref from Previous together. Only the named prefix of the original journal transfers.
+type evsGitConflictIntent struct {
+	RefName  []byte
+	Commit   EvsGitOid
+	Previous EvsGitOid
+	Through  uint64
+	Attempts []Id
+	// A pinned prefix can diverge while a later force or deletion remains on the original branch.
+	PrefixOnly bool `json:"prefix_only,omitempty"`
 }
 
 // Makes ref's conflict branch at local's commit and moves the local ref to evsTip in one transaction (see the file
 // header); nil at the bound, having made nothing.
-func (self *EvsGitSyncEngine) conflictWithLock(ctx context.Context, ref *EvsGitRef, gitRef string, local *EvsGitOid, evsTip *EvsGitOid) (*evsGitConflictMade, error) {
+func (self *EvsGitSyncEngine) conflictWithLock(
+	ctx context.Context, ref *EvsGitRef, gitRef string, local, evsTip *EvsGitOid, source *evsCacheStoreRef,
+) (*evsGitConflictMade, error) {
+	return self.gitConflictWithLock(ctx, ref, gitRef, local, evsTip, source, 0)
+}
+
+// A nonzero prefix transfers only an earlier pinned commit. Later edits keep the original local ref.
+func (self *EvsGitSyncEngine) gitConflictWithLock(
+	ctx context.Context, ref *EvsGitRef, gitRef string, local, evsTip *EvsGitOid, source *evsCacheStoreRef, prefixSeq uint64,
+) (*evsGitConflictMade, error) {
 	mount := self.mount
 	sidecarId := self.client.args.Identity().SidecarId
 	prefix := evsGitBranchPrefix + string(EvsOwnedRefName(sidecarId, "conflicts/")) + string(ref.Name) + "/"
@@ -69,33 +93,80 @@ func (self *EvsGitSyncEngine) conflictWithLock(ctx context.Context, ref *EvsGitR
 		at = at.Add(time.Second)
 		name = EvsConflictRefName(sidecarId, ref.Name, at)
 	}
-	if err := mount.updateRefs(ctx, []string{
-		evsUpdateRefLine(evsGitBranchPrefix+string(name), &commit, nil),
-		evsUpdateRefLine(gitRef, evsTip, local),
-	}); err != nil {
-		return nil, fmt.Errorf("evs: a conflict branch's transaction: %w", err)
-	}
-	// the conflicted ref's queued updates go: the conflict branch's queue carries its commits now
 	journal, err := self.state.journal(ref.RefId)
 	if err != nil {
 		return nil, err
 	}
-	journal.Updates, journal.Attempts, journal.HoldCode, journal.HoldMs, journal.HoldLocal, journal.HoldLfsOids = nil, nil, "", 0, "", nil
-	if err := self.state.writeJournal(ref.RefId, journal); err != nil {
-		return nil, err
+	var from *Id
+	if source != nil {
+		if journal.Conflict != nil {
+			return nil, fmt.Errorf("%w: a conflict branch handoff is already pending", ErrEvsJournalInvalid)
+		}
+		journal.Source = source
+		journal.Conflict = &evsGitConflictIntent{RefName: name, Commit: commit, Previous: *local, Through: journal.NextSeq}
+		if prefixSeq != 0 {
+			journal.Conflict.PrefixOnly = true
+			journal.Conflict.Through = prefixSeq
+		}
+		for _, attempt := range journal.Attempts {
+			journal.Conflict.Attempts = append(journal.Conflict.Attempts, attempt.PushId)
+		}
+		if err := self.state.writeJournal(ref.RefId, journal); err != nil {
+			return nil, err
+		}
+		fromRef := ref.RefId
+		from = &fromRef
+	}
+	lines := []string{evsUpdateRefLine(evsGitBranchPrefix+string(name), &commit, nil)}
+	if prefixSeq == 0 {
+		lines = append(lines, evsUpdateRefLine(gitRef, evsTip, local))
+	}
+	if err := mount.updateRefs(ctx, lines); err != nil {
+		return nil, fmt.Errorf("evs: a conflict branch's transaction: %w", err)
+	}
+	if from == nil {
+		// The hosted journal's conflict branch is still recovered by its local ref.
+		journal.Updates, journal.Attempts, journal.HoldCode, journal.HoldMs, journal.HoldLocal, journal.HoldLfsOids = nil, nil, "", 0, "", nil
+		if err := self.state.writeJournal(ref.RefId, journal); err != nil {
+			return nil, err
+		}
 	}
 	repoId, refId := self.repo.repoId, ref.RefId
 	self.client.emit(SidecarEvent{Kind: SidecarEventEvsConflict, RepoId: &repoId, RefId: &refId, Path: string(name)})
 	self.client.log.Warningf("[evs]ref %s of repo %s diverged: its local commits are on a conflict branch", refId, repoId)
-	return &evsGitConflictMade{name: name, commit: &commit}, nil
+	return &evsGitConflictMade{name: name, commit: &commit, from: from}, nil
 }
 
-// The conflict branch's queue update (LOCAL, kind 4), under its own L, and the queue woken: what settle's caller does
-// once r's L is released. A crash before it leaves a conflict branch with no journal, which the restart's queue scan
-// finds (evs_local_receive.go).
+// Creates the target journal before clearing the original Community handoff. Also called to finish an interrupted move.
 func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGitSettled) error {
 	if settled == nil || settled.conflictCommit == nil {
 		return nil
+	}
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	source, err := self.client.gitJournalSource(ctx)
+	if err != nil {
+		return err
+	}
+	var transfer *EvsJournalRef
+	if source != nil {
+		if settled.conflictFrom == nil {
+			return errEvsQueueStoreChanged
+		}
+		from, err := self.state.journal(*settled.conflictFrom)
+		if err != nil {
+			return err
+		}
+		if err := from.checkSource(source); err != nil {
+			return err
+		}
+		transfer = from
+		intent := from.Conflict
+		if intent == nil {
+			return nil
+		}
+		if !bytes.Equal(intent.RefName, settled.conflictRef) || intent.Commit != *settled.conflictCommit {
+			return fmt.Errorf("%w: the conflict handoff changed", ErrEvsJournalInvalid)
+		}
 	}
 	refId, err := self.repo.resolveRefId(ctx, settled.conflictRef, nil)
 	if err != nil {
@@ -111,6 +182,37 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 		if err != nil {
 			return err
 		}
+		if err := journal.checkSource(source); err != nil {
+			return err
+		}
+		if source != nil {
+			local, err := self.mount.localRef(ctx, EvsGitRefOfName(settled.conflictRef))
+			if err != nil {
+				return err
+			}
+			if !evsOidEqual(local, settled.conflictCommit) {
+				return fmt.Errorf("%w: the conflict ref changed before its journal was kept", ErrEvsJournalInvalid)
+			}
+			if transfer != nil {
+				linked, err := self.transferGit(*settled.conflictFrom, transfer, refId, journal)
+				if err != nil || linked {
+					return err
+				}
+			}
+			for _, update := range journal.Updates {
+				if update.Kind == EvsJournalKindConflict && update.New == evsOidText(settled.conflictCommit) {
+					return nil
+				}
+			}
+			ref, err := self.state.gitRef(refId)
+			if err != nil {
+				return err
+			}
+			if evsOidEqual(ref.Tip, settled.conflictCommit) {
+				return nil
+			}
+		}
+		journal.Source = source
 		journal.RefName = settled.conflictRef
 		journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
 		return self.state.writeJournal(refId, journal)
@@ -118,8 +220,98 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 	if err != nil {
 		return err
 	}
+	if settled.conflictFrom != nil {
+		if err := self.finishConflictHandoff(ctx, source, settled); err != nil {
+			return err
+		}
+	}
 	self.wakeQueue(refId)
 	return nil
+}
+
+// Clears only the work transferred by this durable handoff, leaving later updates in their original journal.
+func (self *EvsGitSyncEngine) finishConflictHandoff(ctx context.Context, source *evsCacheStoreRef, settled *evsGitSettled) error {
+	from := *settled.conflictFrom
+	release, err := self.mount.locks.LockApply(ctx, from)
+	if err != nil {
+		return err
+	}
+	defer release()
+	journal, err := self.state.journal(from)
+	if err != nil {
+		return err
+	}
+	if err := journal.checkSource(source); err != nil {
+		return err
+	}
+	intent := journal.Conflict
+	if intent == nil {
+		return nil
+	}
+	if !bytes.Equal(intent.RefName, settled.conflictRef) || intent.Commit != *settled.conflictCommit {
+		return fmt.Errorf("%w: the conflict handoff changed", ErrEvsJournalInvalid)
+	}
+	journal.Updates = slices.DeleteFunc(journal.Updates, func(update *EvsJournalUpdate) bool {
+		return update.Seq <= intent.Through
+	})
+	journal.Attempts = slices.DeleteFunc(journal.Attempts, func(attempt *EvsJournalAttempt) bool {
+		return slices.Contains(intent.Attempts, attempt.PushId)
+	})
+	if journal.NextSeq <= intent.Through {
+		journal.HoldCode, journal.HoldMs, journal.HoldLocal, journal.HoldLfsOids = "", 0, "", nil
+	}
+	journal.Conflict = nil
+	return self.state.writeJournal(from, journal)
+}
+
+// Recovers a ref transaction interrupted before its target journal was written.
+func (self *EvsGitSyncEngine) recoverConflictHandoff(ctx context.Context, from Id, source *evsCacheStoreRef) error {
+	// The most common journal has no handoff. Recheck under the apply lock before touching one.
+	journal, err := self.state.journal(from)
+	if err != nil || journal.Conflict == nil {
+		return err
+	}
+	var settled *evsGitSettled
+	err = func() error {
+		release, err := self.mount.locks.LockApply(ctx, from)
+		if err != nil {
+			return err
+		}
+		defer release()
+		journal, err := self.state.journal(from)
+		if err != nil || journal.Conflict == nil {
+			return err
+		}
+		if err := journal.checkSource(source); err != nil {
+			return err
+		}
+		intent := journal.Conflict
+		local, err := self.mount.localRef(ctx, EvsGitRefOfName(intent.RefName))
+		if err != nil {
+			return err
+		}
+		if local != nil && *local == intent.Commit {
+			settled = &evsGitSettled{conflictRef: intent.RefName, conflictCommit: local, conflictFrom: &from}
+			return nil
+		}
+		original, err := self.state.gitRef(from)
+		if err != nil {
+			return err
+		}
+		previous, err := self.mount.localRef(ctx, EvsGitRefOfName(original.Name))
+		if err != nil {
+			return err
+		}
+		if local == nil && (intent.PrefixOnly || previous != nil && *previous == intent.Previous) {
+			journal.Conflict = nil
+			return self.state.writeJournal(from, journal)
+		}
+		return fmt.Errorf("%w: the refs do not match the interrupted conflict handoff", ErrEvsJournalInvalid)
+	}()
+	if err != nil {
+		return err
+	}
+	return self.queueConflict(ctx, settled)
 }
 
 // The conflict branches of the mount's refs that stand, by ref name: what `ur status` lists.

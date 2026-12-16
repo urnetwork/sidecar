@@ -111,7 +111,7 @@ func newTestSearchToolEnv(t *testing.T, search McpSearch) *testToolEnv {
 	if err := env.claude.SessionStart("search session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	env.runId = env.runOf("claude-code", "search session")
+	env.runId = env.runOf("claude", "search session")
 	if env.network.runs.Tainted(env.runId) {
 		t.Fatal("the fresh run is tainted")
 	}

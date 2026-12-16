@@ -259,6 +259,12 @@ type otlpValue struct {
 	StringValue *string          `json:"stringValue"`
 	IntValue    *json.RawMessage `json:"intValue"`
 	DoubleValue *float64         `json:"doubleValue"`
+	// Keep the other arms for type attribution without interpreting their contents.
+	BoolValue          *json.RawMessage `json:"boolValue"`
+	BytesValue         *json.RawMessage `json:"bytesValue"`
+	ArrayValue         *json.RawMessage `json:"arrayValue"`
+	KvlistValue        *json.RawMessage `json:"kvlistValue"`
+	ProfileStringIndex *json.RawMessage `json:"stringValueStrindex"`
 }
 
 func (self *otlpValue) text() string {
@@ -307,18 +313,15 @@ func otlpFirst(values map[string]*otlpValue, keys ...string) *otlpValue {
 	return nil
 }
 
-// The harness a resource's service.name names, "" for none ur hooks.
+// The harness named by a resource's service.name when its only populated AnyValue arm is a string.
 func otlpHarness(resource map[string]*otlpValue) string {
-	name := strings.ToLower(otlpFirst(resource, "service.name").text())
-	switch {
-	case strings.Contains(name, "claude"):
-		return claudeHookHarness
-	case strings.Contains(name, "codex"):
-		return codexHookHarness
-	case strings.Contains(name, "cursor"):
-		return cursorHookHarness
+	service := resource["service.name"]
+	if service == nil || service.StringValue == nil || service.IntValue != nil || service.DoubleValue != nil ||
+		service.BoolValue != nil || service.BytesValue != nil || service.ArrayValue != nil || service.KvlistValue != nil ||
+		service.ProfileStringIndex != nil {
+		return ""
 	}
-	return ""
+	return harnessOfOtlpName(*service.StringValue)
 }
 
 // One record's call and session, false for a record that is no model call.
@@ -362,8 +365,8 @@ func otlpExportCalls(export *otlpLogsExport) []*otlpExportCall {
 	calls := []*otlpExportCall{}
 	for _, resourceLogs := range export.ResourceLogs {
 		harness := otlpHarness(otlpAttributes(resourceLogs.Resource.Attributes))
-		if harness == codexHookHarness {
-			// Codex's calls come from its PostModelRequest hook alone (QD-835)
+		if mcpHarnesses[harness].otlpPassedOver {
+			// its calls come from its own hook alone, such as Codex's PostModelRequest (QD-835)
 			continue
 		}
 		for _, scopeLogs := range resourceLogs.ScopeLogs {

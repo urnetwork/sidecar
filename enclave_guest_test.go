@@ -282,9 +282,10 @@ func TestEnclaveGuestBootsToJoin(t *testing.T) {
 	if attested.SidecarId != world.device.sidecarId {
 		t.Errorf("the enrollment's sidecar id is not the device's")
 	}
-	identity := ed25519.NewKeyFromSeed(attested.IdentitySeed).Public().(ed25519.PublicKey)
+	// the evidence binds the identity key, a double key, by its hash (QD-1736)
+	identityKeySha256 := bridge.SigningKeyHash(testIdentityPublicKey(ed25519.NewKeyFromSeed(attested.IdentitySeed)))
 	client := ed25519.NewKeyFromSeed(attested.ClientKeySeed).Public().(ed25519.PublicKey)
-	if !bytes.Equal(identity, answer.GetKeys().GetIdentityPublicKey()) || !bytes.Equal(client, answer.GetKeys().GetClientPublicKey()) {
+	if !bytes.Equal(identityKeySha256[:], answer.GetKeys().GetIdentityPublicKey()) || !bytes.Equal(client, answer.GetKeys().GetClientPublicKey()) {
 		t.Errorf("the enrollment's keys are not the ones the evidence bound")
 	}
 	readerKey, err := hpkeXWingPublicKeyOfSeed(attested.ReaderKeySeed)
@@ -935,7 +936,8 @@ func TestEnrollWithAttestedKeys(t *testing.T) {
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	identity := world.sidecar.currentIdentity()
-	if identity.SidecarId != testEnclaveAttestedSidecarId || !bytes.Equal(identity.IdentityPublicKey, keys.public.GetIdentityPublicKey()) ||
+	identityKeySha256 := bridge.SigningKeyHash(identity.IdentityPublicKey)
+	if identity.SidecarId != testEnclaveAttestedSidecarId || !bytes.Equal(identityKeySha256[:], keys.public.GetIdentityPublicKey()) ||
 		!bytes.Equal(identity.ClientPublicKey, keys.public.GetClientPublicKey()) {
 		t.Fatalf("the identity is not the attested one: %+v", identity)
 	}

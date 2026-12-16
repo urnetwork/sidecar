@@ -54,6 +54,9 @@ var testSocketApiFields = map[reflect.Type]map[string]testSocketApiField{
 		"acme_names":      {nowhere: "a list of SocketAcmeName, whose fields are placed below"},
 		// an evs/store registration's store Genesis hash, under its claim (owner decision 816's answer 23)
 		"store_genesis": {row: "sock-1", sees: "carrying the SHA-256 of its store's Signed Genesis under its signed claim"},
+		// a tls/ registration's stated expiry, Community's time box (D-TLS-16; QD-1576): sock-1's words ahead of
+		// design-records' fold, check's metadataListAdditions entry naming storage-plan-metadata-rows (QD-1556)
+		"grant_expire_millis": {row: "sock-1", sees: "the expiry its registration states"},
 	},
 	reflect.TypeFor[sidecar.SocketAcmeName](): {
 		"name":      {row: "sock-1", sees: "the names it holds an ACME claim for with the claim sequence"},

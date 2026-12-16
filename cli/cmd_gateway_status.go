@@ -4,7 +4,7 @@
 // unbound tokens, with the command that binds a token to its harness (§8.9). Nothing is printed for an instance with no
 // gateway port. The daemon's replies name no key and no token.
 //
-// And each harness ur install-harness set to the gateway whose installed release is not on this release's tested list
+// And each harness ur install set to the gateway whose installed release is not on this release's tested list
 // (§8.13; GW-M12-07): the harness's binary on the person's PATH asked for its --version within
 // GatewaySettings.HarnessVersionTimeout, its version held to GatewaySettings.TestedHarnessVersions, which the release's
 // conformance run pins. A harness whose binary is not on the PATH says nothing; one whose version does not read says

@@ -1,7 +1,8 @@
 // The engine's lifecycle: construction, readiness, drain and close, and the parts every route shares.
 // Its routes are each in their own file: POST /socket/registrations (registrations.go), GET /socket/list
-// (list.go) and GET /socket/keys (keys.go), SOCK-M5-05's, and POST /socket/find (find.go, tickets.go),
-// SOCK-M5-06's. request.go holds the steps they share, and refusals.go what they refuse from memory.
+// (list.go) and GET /socket/keys (keys.go), SOCK-M5-05's, POST /socket/find (find.go, tickets.go),
+// SOCK-M5-06's, and POST /socket/listeners (listeners.go), the listeners list (D-SOCK-21, D-SOCK-22).
+// request.go holds the steps they share, and refusals.go what they refuse from memory.
 //
 // The engine turns ready only when everything a route needs is present: a store that answers its probe,
 // a gate that is ready, and a ticket key that signs (§19.4's column for sockets: Redis, ticket key,
@@ -136,6 +137,11 @@ func NewSocketsService(
 		storeReachable: sidecar.NewMonitorValue(false),
 		probeCount:     sidecar.NewMonitorValue(0),
 		released:       make(chan struct{}),
+	}
+	// evs/store's hooks are built in (D-SOCK-17): every Community holder registers it, on any tier
+	if err := self.namespaces.register(sidecar.SocketNamespaceStore, &socketStoreNamespace{format: settings.Format}); err != nil {
+		cancel()
+		return nil, err
 	}
 	if follower, ok := gate.(SocketGateFollower); ok {
 		follower.OnNarrowed(self.queueSweep)
@@ -304,6 +310,7 @@ var socketsRoutes = []struct {
 }{
 	{"POST /socket/registrations", (*SocketsService).serveRegistrations},
 	{"GET /socket/list", (*SocketsService).serveList},
+	{"POST /socket/listeners", (*SocketsService).serveListeners},
 	{"GET /socket/keys", (*SocketsService).serveKeys},
 	{"POST /socket/find", (*SocketsService).serveFind},
 }

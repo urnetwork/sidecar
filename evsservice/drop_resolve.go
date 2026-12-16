@@ -385,11 +385,7 @@ func dropReadLogPage(ctx context.Context, cache *LogPageCache, locator *RecordLo
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
 		return logPage, err
 	}
-	pageBytes, err := locator.ReadLogPage(ctx, cluster, repoId, refId, page)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLogPage(repoId, refId, page, pageBytes)
+	return cache.readPackedLogPage(ctx, locator, cluster, repoId, refId, page)
 }
 
 // A ref's head from the cluster: nil when the ref has none. A held key is the store's ErrBlobHeld, which the caller's

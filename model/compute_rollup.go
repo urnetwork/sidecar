@@ -417,8 +417,8 @@ type ComputeChargePartitionDropped struct {
 
 // Drops day's partition of compute_charge in tx (§14.5): first the operation rows kept once booked that name its
 // charges, a refund's by the charge it returns and every kept row by its own charge, then the charges' lot draws, then
-// the partition, detached and dropped. A partition that is not there drops nothing. The caller bounds the
-// transaction's lock waits, since the detach waits for an ACCESS EXCLUSIVE lock on compute_charge.
+// the partition, detached and dropped. A nil result defers a partition whose operations still need a projection
+// drop. The caller bounds the transaction's lock waits because detaching takes an ACCESS EXCLUSIVE lock.
 func ComputeChargePartitionDropInTx(env operator.Env, ctx context.Context, tx operator.DbTx, day time.Time) (*ComputeChargePartitionDropped, error) {
 	dropped := &ComputeChargePartitionDropped{Day: ComputeUtcDay(day)}
 	name := ComputeChargePartitionName(day)
@@ -445,13 +445,19 @@ func ComputeChargePartitionDropInTx(env operator.Env, ctx context.Context, tx op
 	}
 	// the name passed the pattern above: compute_charge_ and eight digits
 	charges := `(SELECT charge_id FROM ` + name + `)`
-	own, err := tx.Exec(ctx, `DELETE FROM compute_op WHERE state = $1 AND op_key IN `+charges, int16(ComputeOpStateApplied))
+	opsOfPartition := `(op_key IN ` + charges + ` OR (
+		kind <> $2 AND (outcome->>'amount_nano_usd')::bigint < 0 AND subject_ref IN ` + charges + `))`
+	rows, err = tx.Query(ctx, `SELECT 1 FROM compute_op WHERE state = $1 AND projection_dropped IS NOT TRUE AND `+opsOfPartition+` LIMIT 1`,
+		int16(ComputeOpStateApplied), int16(ComputeChargeKindAdjustment))
 	if err != nil {
 		return nil, err
 	}
-	named, err := tx.Exec(ctx, `
-		DELETE FROM compute_op
-		WHERE state = $1 AND kind <> $2 AND (outcome->>'amount_nano_usd')::bigint < 0 AND subject_ref IN `+charges,
+	pending := rows.Next()
+	rows.Close()
+	if err := rows.Err(); err != nil || pending {
+		return nil, err
+	}
+	ops, err := tx.Exec(ctx, `DELETE FROM compute_op WHERE state = $1 AND projection_dropped IS TRUE AND `+opsOfPartition,
 		int16(ComputeOpStateApplied), int16(ComputeChargeKindAdjustment))
 	if err != nil {
 		return nil, err
@@ -468,7 +474,7 @@ func ComputeChargePartitionDropInTx(env operator.Env, ctx context.Context, tx op
 			return nil, err
 		}
 	}
-	dropped.OpRowCount = own.RowsAffected + named.RowsAffected
+	dropped.OpRowCount = ops.RowsAffected
 	dropped.DrawCount = draws.RowsAffected
 	return dropped, nil
 }

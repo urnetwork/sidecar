@@ -63,7 +63,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -73,6 +72,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -408,6 +408,40 @@ type ForwarderStore interface {
 	List(prefix string) ([]SidecarStoreEntry, error)
 }
 
+// A ForwarderStore that makes many records durable at one sync (QD-1837), which the Forwarder writes a head's signing
+// keys through: one drive flush a head, not two a key. Optional: the Forwarder writes each record durably at its
+// Commit through a store without it.
+type ForwarderBatchStore interface {
+	ForwarderStore
+	// Starts replacing name as Create does, so Commit still swaps the whole record in and a kill leaves the old record
+	// or the new one; but the record is durable only once a SyncBatch called after its Commit returns nil, so a power
+	// cut before that may lose it or leave it torn.
+	CreateBatched(name string) (SidecarStoreWriter, error)
+	// Makes every record committed so far durable, those CreateBatched wrote among them, whether this process or an
+	// earlier one committed them: one sync of the store (darwin: each file's data handed to the drive by fsync(2) at
+	// its Commit, then one F_FULLFSYNC; Linux and Android: one syncfs; Windows: FlushFileBuffers on each file at its
+	// Commit).
+	SyncBatch() error
+}
+
+// A writer that replaces name in store at Commit, durable only at the next forwarderSyncBatch where store batches
+// (ForwarderBatchStore), else at its Commit.
+func forwarderCreateBatched(store ForwarderStore, name string) (SidecarStoreWriter, error) {
+	if batched, ok := store.(ForwarderBatchStore); ok {
+		return batched.CreateBatched(name)
+	}
+	return store.Create(name)
+}
+
+// Makes every record committed to store so far durable: its SyncBatch, or nothing for a store whose every Commit is
+// durable already.
+func forwarderSyncBatch(store ForwarderStore) error {
+	if batched, ok := store.(ForwarderBatchStore); ok {
+		return batched.SyncBatch()
+	}
+	return nil
+}
+
 // One reader key of the component's: the X-Wing private key a forwarding Delegation's DelegationWraps are sealed to.
 type ForwarderReaderKey struct {
 	// The forwarding Delegation that names the key's public half.
@@ -418,11 +452,12 @@ type ForwarderReaderKey struct {
 // The component's forwarding key sets as the Forwarder uses them (DESIGN-DETAILS 4.2.2's key store, 4.2.6's slots). The
 // private halves stay behind it: nothing here crosses to the sidecar role (KeysStayPut). Safe for concurrent use.
 type ForwarderKeys interface {
-	// The current slot's forwarding Delegation and the Ed25519 public key it names; false while no key set is
-	// current, which signs nothing.
-	Delegation() (delegationId [sha256.Size]byte, publicKey ed25519.PublicKey, ok bool)
-	// Signs message with the current slot's forwarding private key.
-	Sign(message []byte) ([]byte, error)
+	// The current slot's forwarding Delegation and the public key it names, a double signing key's 1,984 bytes (§6.9;
+	// owner decision 821); false while no key set is current, which signs nothing.
+	Delegation() (delegationId [sha256.Size]byte, publicKey []byte, ok bool)
+	// The current slot's forwarding key's double signature over bridge.SignedBytes(purpose, signedType, body),
+	// bridge.SigningSignatureSize bytes, which the key's holder makes through bridge.SigningKey's Sign.
+	Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error)
 	// The reader keys handed off so far, the current slot's first and then the next slot's, which a newer Delegation
 	// names before it is promoted (4.2.6's C7 to C8). None before the first hand-off.
 	ReaderKeys() ([]ForwarderReaderKey, error)
@@ -460,6 +495,10 @@ type ForwarderArgs struct {
 	Heads ConfigHeadReader
 	// Nil opens no generation, so every sealed body stays pending.
 	Gkm ForwarderGkm
+	// What the sidecar role handed for a Community network (bridge_forward_community.go), whose readers stand as
+	// Projection, Heads and Gkm, and whose tier and paired devices go into each compile. Nil is Pro's and Team's: no
+	// paired device, and api's tier.
+	Community *ForwarderCommunity
 	// GET /sidecar/identity/<sidecar_id>'s current binding as api signed it, which the Forwarder verifies under the
 	// identity key its judged state admits. Nil fetches none, so every link waits.
 	Binding func(ctx context.Context, sidecarId Id) ([]byte, error)
@@ -542,6 +581,18 @@ type Forwarder struct {
 	clockCheck chan struct{}
 	hint       *MonitorValue[forwarderHint]
 	records    *forwarderRecords
+	// the head the newest compile read, whose keys/<hex hash> files its rows-only log takes the keys its rows name by
+	// hash from (§6.9's keys row; D-TEAM-44); run stores it, and a state's look-up reads it from any goroutine
+	signingHead atomic.Pointer[ConfigHead]
+	// the keys every compile's log keeps and finds by hash (§6.9's keys row; D-TEAM-44), as readers keep the keys they
+	// have used: SidecarSigningKeySettings.MemoryKeyCount of them in memory and every one sealed in the store under
+	// forwarderSigningKeyPrefix, where a head's keys/ files go as the head is recorded (compileHead), so no compile
+	// holds a network's keys in memory with its head; at a miss, signingHead's keys/<hex hash>, then api's GET
+	// /sidecar/signing-key where the projection reader answers it (ForwardingClient does, on F's allowlist), so a
+	// compile judging from a base past an admission, after a restart or a fold, finds the key its rows name
+	signingKeys *SigningKeyStore
+	// the api look-up signingKeys asks, which a compile asks once a hash (forwarderKeyFetcher); nil for none
+	keyFetcher *forwarderKeyFetcher
 	bindings   *BridgeBindingCache
 	lateAsks   *GkmLateAsks
 
@@ -624,8 +675,62 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 
 		headConditions: map[string]SidecarHeadAlarm{},
 	}
+	var api SigningKeyFetcher
+	if fetcher, ok := args.Projection.(SigningKeyFetcher); ok {
+		self.keyFetcher = &forwarderKeyFetcher{api: fetcher, missed: map[[bridge.SigningKeyHashSize]byte]error{}}
+		api = self.keyFetcher
+	}
+	signingKeys, err := newSigningKeyStore(nil, &forwarderCommunityPrefixStore{store: args.Store, prefix: forwarderSigningKeyPrefix},
+		func() SigningKeyConfigReader {
+			if head := self.signingHead.Load(); head != nil {
+				return head
+			}
+			return nil
+		}, api)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	self.signingKeys = signingKeys
 	go self.run()
 	return self, nil
+}
+
+// api's GET /sidecar/signing-key as a compile asks it (Forwarder.signingKeys): a hash it did not answer, unknown or
+// unreachable, is not asked again until the next compile (forget), so a state's many reads of a key api does not hold
+// cost one request a compile. Safe for concurrent use.
+type forwarderKeyFetcher struct {
+	api SigningKeyFetcher
+
+	stateLock sync.Mutex
+	missed    map[[bridge.SigningKeyHashSize]byte]error
+}
+
+// api's answer for keyHash, or what it answered when this compile last asked and it gave no key.
+func (self *forwarderKeyFetcher) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	self.stateLock.Lock()
+	err, missed := self.missed[keyHash]
+	self.stateLock.Unlock()
+	if missed {
+		return nil, err
+	}
+	publicKey, err := self.api.GetSigningKey(ctx, keyHash)
+	if err != nil {
+		self.stateLock.Lock()
+		self.missed[keyHash] = err
+		self.stateLock.Unlock()
+	}
+	return publicKey, err
+}
+
+// Asks again, at a compile's start, each hash api did not answer before.
+func (self *forwarderKeyFetcher) forget() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.missed)
 }
 
 // A team hint: the log holds an entry at position, 0 for one that names none. Never blocks.
@@ -826,6 +931,12 @@ func (self *Forwarder) start() {
 	compiled, err := self.records.compiled()
 	if err != nil {
 		self.log.Warningf("[forward]%s the last compile's record did not read: %v", self.args.NetworkId, err)
+	}
+	// A previous build could compile unsigned paired reach data. Its digest
+	// distinguishes that state from both hosted and the verified empty set.
+	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 &&
+		!slices.Equal(compiled.CommunityPairedDigest, forwarderCommunityPairedDigest(true, nil)) {
+		compiled = nil
 	}
 	tip, err := self.records.tip()
 	if err != nil {

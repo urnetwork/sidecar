@@ -12,13 +12,13 @@
 // and no file declares yet, a whole message or enum or an extension's field or value, is reported as unbuilt rather
 // than as a mismatch; a compute message a file declares is compared whole, as any.
 //
-// During the draft, what this finds of compute's wire is reported and never failed (S-GOV-8, the owner's answer of
+// During the draft, what this found of compute's wire was reported and never failed (S-GOV-8, the owner's answer of
 // 2026-12-02, QD-1677): a difference between a declaration and DESIGN-COMPUTE.md's fences or design_unfenced_test.go's
-// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences finds, each goes to t.Log beside a summary.
-// DESIGN.md's and RECORD.md's own fences fail as before, and wire_lock_test.go's freeze of released numbers is not
-// touched. compute-amendments-fold (QD-1483) is the one reconciliation of compute's code and fences; until it lands,
-// testComputeFencesReportOnly (design_fence_report_test.go) holds the mode, and testMarkComputeWire says whose wire a
-// declaration is.
+// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences found, each went to t.Log beside a summary.
+// compute-amendments-fold (QD-1483, QD-1834) was the one reconciliation of compute's code and fences, and since it
+// testComputeFencesReportOnly (design_fence_report_test.go) is off, so those fail as DESIGN.md's and RECORD.md's own
+// fences always have; wire_lock_test.go's freeze of released numbers is not touched, and testMarkComputeWire still
+// says whose wire a declaration is.
 
 package protocol
 
@@ -455,6 +455,21 @@ func testReadFences(t *testing.T) *testFences {
 		if designEnums[name] != enum {
 			ownNames[name] = true
 		}
+	}
+	for _, rename := range testFenceRenames {
+		message := fences.messages[rename.message]
+		if message == nil {
+			t.Errorf("%s renames %s by %s, and no fence writes that message", rename.message, rename.from, rename.question)
+			continue
+		}
+		index := slices.IndexFunc(message.fields, func(field testFenceField) bool {
+			return field.name == rename.from && field.number == rename.number
+		})
+		if index < 0 {
+			t.Errorf("the design no longer writes %s.%s at %d: drop its line from testFenceRenames (%s)", rename.message, rename.from, rename.number, rename.question)
+			continue
+		}
+		message.fields[index].name = rename.to
 	}
 	for _, addition := range testFenceAdditions {
 		message := fences.messages[addition.message]
@@ -1052,10 +1067,10 @@ func testWireReport(
 }
 
 // §4.9, and the rule that numbers stay as written. What DESIGN-COMPUTE.md writes and no file declares yet is listed,
-// never a mismatch, until its task lands (CARCH-M11-04). During the draft, what differs of compute's wire, from
-// DESIGN-COMPUTE.md's fences or design_unfenced_test.go's compute entries, and what reading those fences found, is
-// reported with t.Log and a summary rather than failed (S-GOV-8, QD-1677): compute-amendments-fold (QD-1483) is the one
-// reconciliation, and it turns testComputeFencesReportOnly off. DESIGN.md's and RECORD.md's own fences fail throughout.
+// never a mismatch, until its task lands (CARCH-M11-04). What differs of compute's wire, from DESIGN-COMPUTE.md's
+// fences or design_unfenced_test.go's compute entries, and what reading those fences finds, fails too since
+// compute-amendments-fold (QD-1483, QD-1834) turned testComputeFencesReportOnly off; during the draft it was reported
+// with t.Log and a summary (S-GOV-8, QD-1677). DESIGN.md's and RECORD.md's own fences fail throughout.
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
@@ -1245,10 +1260,10 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		},
 		{
 			name: "renumbering the current field despite a planned owner decision 821 rename",
-			want: "SidecarRow.identity_public_key is 115, and its fence writes 16",
+			want: "SidecarRow.identity_key_sha256 is 115, and its fence writes 16",
 			mutate: func(fileProtos testFileProtos) {
 				message := testPlantedMessage(t, fileProtos, "protocol/bridge/auth.proto", "SidecarRow")
-				testPlantedField(t, message, "identity_public_key").Number = proto.Int32(115)
+				testPlantedField(t, message, "identity_key_sha256").Number = proto.Int32(115)
 			},
 		},
 		{

@@ -498,7 +498,7 @@ func TestConfigSignedLegacySettingsField12Preserved(t *testing.T) {
 	}
 	genesis, _ := head.Genesis()
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) {
@@ -1289,4 +1289,54 @@ func (self *ConfigLog) keptEntryOrEmpty(n uint64) *configKeptEntry {
 		return kept
 	}
 	return &configKeptEntry{}
+}
+
+// Public restore and live application still take their own copies. Neither
+// the provider nor the caller can rewrite the log after the check returns.
+func TestConfigReplayRetainedBytesStayPrivate(t *testing.T) {
+	net, _, _ := newTestConfigSecondOwnerDeviceBase(t)
+	net.tick(&bridge.ApiTick{})
+	for _, rowsOnly := range []bool{false, true} {
+		retained := net.log.Retained()
+		net.source.checks = nil
+		var reader *ConfigLog
+		var err error
+		if rowsOnly {
+			reader, err = RestoreConfigLogRowsOnly(testConfigLogSettings(), retained, net.rowsOnlySource(), net.log.Pin())
+		} else {
+			reader, err = RestoreConfigLog(testConfigLogSettings(), retained, net.source)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := net.makeEntry(bridge.AuthEntryKindTick, nil)
+		if _, err := reader.Apply(next, net.source); err != nil {
+			t.Fatal(err)
+		}
+		before := reader.Retained()
+		clear(next)
+		for _, entry := range retained.Entries {
+			clear(entry)
+		}
+		for _, rows := range retained.Rows {
+			clear(rows)
+		}
+		for _, check := range net.source.checks {
+			clear(check.Rows)
+		}
+		after := reader.Retained()
+		if len(after.Entries) != len(before.Entries) || len(after.Rows) != len(before.Rows) {
+			t.Fatal("the retained range changed after its inputs were released")
+		}
+		for i, raw := range before.Entries {
+			if !bytes.Equal(raw, after.Entries[i]) {
+				t.Fatalf("caller rewrote retained entry %d, rows-only %t", i, rowsOnly)
+			}
+		}
+		for digest, rows := range before.Rows {
+			if !bytes.Equal(rows, after.Rows[digest]) || sha256.Sum256(after.Rows[digest]) != digest {
+				t.Fatalf("caller rewrote retained rows, rows-only %t", rowsOnly)
+			}
+		}
+	}
 }

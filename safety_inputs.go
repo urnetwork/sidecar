@@ -125,8 +125,10 @@ type SafetyRunInputs struct {
 	Unknown []string
 	// The person's own words in the run, oldest first, as their input path delivered them: never scored.
 	PersonWords []string
-	// The run file's harness, HarnessRunHarnessName for the Harness's own runs; empty where it does not read.
+	// The run file's harness name, or empty where the file cannot be read.
 	Harness string
+	// Whether the run file indicates the embedded Harness created it.
+	nativeHarness bool
 }
 
 // What NewSafetyInputs builds on.
@@ -470,6 +472,7 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 	}
 	if run, err := runs.Get(runId); err == nil {
 		snapshot.Harness = run.Harness
+		snapshot.nativeHarness = run.NativeHarness && run.Harness == HarnessRunHarnessName
 	}
 	if !runs.Tainted(runId) {
 		return snapshot
