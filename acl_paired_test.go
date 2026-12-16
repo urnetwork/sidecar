@@ -157,6 +157,96 @@ func TestPairedDeviceIsForReachAlone(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
+// A bit-5 device is no member device at any reader that asks for one (QD-1865; D-TEAM-41's reach alone), beside a full
+// device of the same member and signer for which each reader holds: it writes and administers nothing in the directory,
+// standing there as a device never consented does, and decides no owner-bound request; and an Unsuspend and a park's
+// lift by a confirmation leave its live_since where its admission put it, where they make the full device live again.
+func TestPairedDeviceIsNoMemberDeviceAtEveryReader(t *testing.T) {
+	net := newTestConfigNet(t)
+	laptop := net.device("owner laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	sinceN := net.n + 1
+	paired := net.device("paired phone", net.ownerMemberId)
+	net.admitDevice(laptop, paired, configCapabilityPaired)
+	pairedAt := net.n
+	full := net.device("owner tablet", net.ownerMemberId)
+	net.admitDevice(laptop, full, 0)
+	state := net.log.State()
+	if configRowMemberDevice(state.SidecarRow(paired.sidecarId)) || !configRowMemberDevice(state.SidecarRow(full.sidecarId)) {
+		t.Fatal("the member-device reading of a paired and a full device")
+	}
+	if row := state.SidecarRow(paired.sidecarId); row.GetCapabilities() != configCapabilityPaired || row.GetLiveSince() != pairedAt {
+		t.Fatalf("the paired row: %v", row)
+	}
+
+	// the directory (§16.11): standing, admins and a vault's deciders
+	directoryId, vaultId := testConfigId("paired directory"), testConfigId("owner vault")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	view := NewDirectoryAuthView(net.log.State())
+	pin := net.log.Pin()
+	if standing, err := view.SignerStanding(paired.sidecarId, pin); err != nil || standing != DirectoryStandingUnconsented {
+		t.Errorf("the paired device's directory standing: %s, %v", standing, err)
+	}
+	if standing, err := view.SignerStanding(full.sidecarId, pin); err != nil || standing != DirectoryStandingStanding {
+		t.Errorf("the full device's directory standing: %s, %v", standing, err)
+	}
+	if admins, err := view.DirectoryAdmins(pin); err != nil || !slices.Contains(admins, net.owner.sidecarId) || slices.Contains(admins, paired.sidecarId) {
+		t.Errorf("the directory's admins: %v, %v", admins, err)
+	}
+	vault := &protocol.DirectoryRequest{Target: &protocol.RequestTarget{RepoId: vaultId.Bytes()}}
+	if decides, err := view.Decides(vault, net.owner.sidecarId, paired.sidecarId, pin); err != nil || decides {
+		t.Errorf("the paired device decides the owner's vault: %v, %v", decides, err)
+	}
+	if decides, err := view.Decides(vault, net.owner.sidecarId, full.sidecarId, pin); err != nil || !decides {
+		t.Errorf("the full device does not decide the owner's vault: %v, %v", decides, err)
+	}
+
+	// an Unsuspend (§8.8; §7.9's leaves row)
+	devices := []struct {
+		label  string
+		device testConfigDevice
+		paired bool
+	}{{label: "the paired device", device: paired, paired: true}, {label: "the full device", device: full}}
+	for _, c := range devices {
+		suspendId := aclTestSuspendId(c.label)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: c.device.sidecarId.Bytes(), SuspendId: suspendId})
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: c.device.sidecarId.Bytes(), SuspendId: suspendId})
+		state = net.log.State()
+		if state.Suspended(c.device.sidecarId) {
+			t.Fatalf("%s: the Unsuspend did not lift its Suspend", c.label)
+		}
+	}
+	if since := state.SidecarRow(paired.sidecarId).GetLiveSince(); since != pairedAt {
+		t.Errorf("the Unsuspend moved the paired device's live_since to %d from %d", since, pairedAt)
+	}
+	if since := state.SidecarRow(full.sidecarId).GetLiveSince(); since != net.n {
+		t.Errorf("the full device's live_since after its Unsuspend: %d, want %d", since, net.n)
+	}
+
+	// a compromise cascade parks both, and a confirmation from outside P lifts each (config_cascade.go)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(laptop, sinceN))
+	state = net.log.State()
+	if state.SidecarRow(paired.sidecarId).GetParkedAt() == 0 || state.SidecarRow(full.sidecarId).GetParkedAt() == 0 {
+		t.Fatal("the cascade parked neither device")
+	}
+	for _, c := range devices {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{Header: net.header(), SidecarId: c.device.sidecarId.Bytes()})
+		row := net.log.State().SidecarRow(c.device.sidecarId)
+		if row.GetParkedAt() != 0 {
+			t.Fatalf("%s: the confirmation lifted no park", c.label)
+		}
+		want := net.n
+		if c.paired {
+			want = pairedAt
+		}
+		if row.GetLiveSince() != want {
+			t.Errorf("%s: live_since %d after the lift, want %d", c.label, row.GetLiveSince(), want)
+		}
+	}
+	net.everyVerifierAgrees()
+}
+
 // Bit 5's shape: an untagged, non-ephemeral device, bit 5 alone, no not_after, one Owner's device's signature; a
 // member's consented device, an admin's, a tagged, ephemeral, read_only or invited one, and a designation of a paired
 // device for anything but the store are refused, by every verifier alike.
