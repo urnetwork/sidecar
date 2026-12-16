@@ -28,6 +28,7 @@ type listenersAppNetwork struct {
 	follower func() *SidecarConfigFollower
 }
 
+// The view network the component on sidecar lists through: the stock one, and its config follower for the column.
 func newListenersAppNetwork(sidecar *Sidecar) *listenersAppNetwork {
 	return &listenersAppNetwork{
 		view:     &listenersSidecarViewNetwork{sidecar: sidecar},
@@ -35,6 +36,7 @@ func newListenersAppNetwork(sidecar *Sidecar) *listenersAppNetwork {
 	}
 }
 
+// The context key under which an app list hands the column's receiver to its own Config call.
 type listenersAppSubnetsKey struct{}
 
 // Local to one call, used synchronously. Never retain the host's bridge state, identities or share keys.
