@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !sidecar_page
 
 // The guest's side of §11.7's steps in the person's own cloud (DESIGN-COMPUTE §11.7, §11.10; D-ENC-20; STORAGE-814's
 // T71), where no broker takes part: the VM enrolls with the invite its metadata carries before any device admits it,
