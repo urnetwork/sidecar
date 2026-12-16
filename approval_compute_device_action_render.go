@@ -71,14 +71,21 @@ type ProgramActionSettings struct {
 	ListMaxCount int
 	// The most characters a share id may hold: 64, past QD-1514's 26.
 	ShareIdMaxCharCount int
+	// The fewest whole hours an "every" trigger may name: §29.10's 1. A runner can narrow the range in
+	// ProgramSettings, never widen it.
+	TriggerEveryMinHours int
+	// The most whole hours an "every" trigger may name: §29.10's 24.
+	TriggerEveryMaxHours int
 }
 
 // The bounds' defaults, the only place one is set.
 func DefaultProgramActionSettings() *ProgramActionSettings {
 	return &ProgramActionSettings{
-		TextMaxByteCount:    4 * 1024,
-		ListMaxCount:        256,
-		ShareIdMaxCharCount: 64,
+		TextMaxByteCount:     4 * 1024,
+		ListMaxCount:         256,
+		ShareIdMaxCharCount:  64,
+		TriggerEveryMinHours: 1,
+		TriggerEveryMaxHours: 24,
 	}
 }
 
@@ -417,7 +424,8 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
-	if _, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone); err != nil {
+	if _, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone, settings.TriggerEveryMinHours,
+		settings.TriggerEveryMaxHours); err != nil {
 		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
 	}
 	for i, agent := range self.Agents {

@@ -12,12 +12,6 @@ import (
 	"time"
 )
 
-// The protocol's interval range. A runner can narrow it in ProgramSettings.
-const (
-	programTriggerMinHours = 1
-	programTriggerMaxHours = 24
-)
-
 // A malformed schedule, an unknown zone or an interval outside the configured range.
 var ErrProgramTriggerInvalid = errors.New("invalid program trigger")
 
@@ -31,8 +25,9 @@ type programTriggerForm struct {
 }
 
 // Parses the person's exact choices. No trimming, case folding or spelling changes are allowed
-// between review and the stored approval.
-func parseProgramTriggerForm(trigger string, zone string) (*programTriggerForm, error) {
+// between review and the stored approval. An "every" trigger's hours fall in [minHours, maxHours]: the
+// protocol's range (ProgramActionSettings) for an approver, a runner's ProgramSettings for a runner.
+func parseProgramTriggerForm(trigger string, zone string, minHours int, maxHours int) (*programTriggerForm, error) {
 	if !programTriggerZone(zone) {
 		return nil, ErrProgramTriggerInvalid
 	}
@@ -45,7 +40,7 @@ func parseProgramTriggerForm(trigger string, zone string) (*programTriggerForm, 
 	case "every":
 		number, found := strings.CutSuffix(value, "h")
 		hours, err := strconv.Atoi(number)
-		if !found || err != nil || strconv.Itoa(hours) != number || hours < programTriggerMinHours || programTriggerMaxHours < hours {
+		if !found || err != nil || strconv.Itoa(hours) != number || hours < minHours || maxHours < hours {
 			return nil, ErrProgramTriggerInvalid
 		}
 		parsed.interval = time.Duration(hours) * time.Hour
@@ -104,7 +99,8 @@ func programTriggerZone(zone string) bool {
 	return false
 }
 
-// Portable names and links in the release's Go 1.27.4 lib/time/zoneinfo.zip, sorted bytewise.
+// Portable names and links in the release's lib/time/zoneinfo.zip, sorted bytewise; Go 1.27.4's and 1.27.5's are
+// the same.
 // Omit Factory, the placeholder for an unconfigured clock. Keep the test's inventory digest in sync.
 const programTriggerZones = `
 Africa/Abidjan Africa/Accra Africa/Addis_Ababa Africa/Algiers Africa/Asmara Africa/Asmera Africa/Bamako

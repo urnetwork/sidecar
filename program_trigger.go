@@ -18,16 +18,16 @@ type ProgramTrigger struct {
 
 // Accepts daily HH:MM, weekly mon,wed HH:MM, every Nh or once YYYY-MM-DD HH:MM. The caller resolves
 // the person's default zone at setup. Local would silently change meaning on another runner.
+// A nil settings reads DefaultProgramSettings(). The runner's range applies inside the protocol's.
 func ParseProgramTrigger(trigger string, zone string, settings *ProgramSettings) (*ProgramTrigger, error) {
-	form, err := parseProgramTriggerForm(trigger, zone)
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	protocol := DefaultProgramActionSettings()
+	form, err := parseProgramTriggerForm(trigger, zone, max(settings.EveryMinHours, protocol.TriggerEveryMinHours),
+		min(settings.EveryMaxHours, protocol.TriggerEveryMaxHours))
 	if err != nil {
 		return nil, err
-	}
-	if form.interval != 0 && settings != nil {
-		hours := int(form.interval / time.Hour)
-		if hours < settings.EveryMinHours || settings.EveryMaxHours < hours {
-			return nil, ErrProgramTriggerInvalid
-		}
 	}
 	location, err := time.LoadLocation(zone)
 	if err != nil {
