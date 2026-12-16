@@ -31,8 +31,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,6 +61,8 @@ var (
 	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, or an amount not
 	// above the current one.
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
+	// The running identity or bearer of an app spend read is no longer current.
+	errComputeSpendScope = errors.New("compute spend scope changed")
 )
 
 // Registers the client, which every Sidecar on a compute leg then constructs.
@@ -115,6 +120,8 @@ type ComputeClient struct {
 	asks chan struct{}
 	// Closed when the loop has returned; closed at once for a manual client.
 	done chan struct{}
+	// Serializes this Sidecar's spend scope checks. No transport or label read holds it.
+	spendScopeGate chan struct{}
 
 	stateLock sync.Mutex
 	// How many client generations hold the compute push topic now.
@@ -179,17 +186,18 @@ func NewComputeClient(args *ComputeClientArgs) (*ComputeClient, error) {
 	log := loggerOrDefault(args.Log)
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &ComputeClient{
-		ctx:           ctx,
-		cancel:        cancel,
-		host:          args.Host,
-		settings:      settings,
-		inferSettings: inferSettings,
-		sources:       sources,
-		clock:         clock,
-		log:           log,
-		lowListeners:  NewCallbackList[ComputeLowListener](),
-		asks:          make(chan struct{}, 1),
-		done:          make(chan struct{}),
+		ctx:            ctx,
+		cancel:         cancel,
+		host:           args.Host,
+		settings:       settings,
+		inferSettings:  inferSettings,
+		sources:        sources,
+		clock:          clock,
+		log:            log,
+		lowListeners:   NewCallbackList[ComputeLowListener](),
+		asks:           make(chan struct{}, 1),
+		done:           make(chan struct{}),
+		spendScopeGate: make(chan struct{}, 1),
 	}
 	if args.manual {
 		close(client.done)
@@ -405,8 +413,7 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx).StatementView(statement), nil
 }
 
-// §9.13's spend view by by, its ids named on the device: a person's surface's, and `compute_spend`'s on the person's
-// consented device, which BAL-M12-20's tool checks before it calls.
+// Reads the server's omitted-width view with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()
 	if err != nil {
@@ -419,6 +426,316 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 		return nil, err
 	}
 	return self.labeler(ctx).SpendView(spend), nil
+}
+
+// Reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
+// An older server that rejects the day query can answer its omitted-width window under the same credential.
+func (self *ComputeClient) SpendRecentJSON(ctx context.Context, by ComputeSpendBy) (string, error) {
+	var encoded string
+	_, err := self.spendRecent(ctx, by, func(view *ComputeSpendView, readErr error) error {
+		var reply any = view
+		if readErr != nil {
+			var refusal *SidecarApiError
+			if !errors.As(readErr, &refusal) || refusal.Code == "" {
+				return readErr
+			}
+			// The app's refusal shape contains only the typed code and its optional retry hint.
+			reply = map[string]any{"refusal": struct {
+				Code         string `json:"code"`
+				RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
+			}{Code: refusal.Code, RetryAfterMs: refusal.RetryAfterMs}}
+		}
+		body, err := json.Marshal(reply)
+		encoded = string(body)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return encoded, nil
+}
+
+// Reads the recent window for the daemon or app with its original enrollment scope.
+func (self *ComputeClient) spendRecent(ctx context.Context, by ComputeSpendBy, encode func(*ComputeSpendView, error) error) (*ComputeSpendView, error) {
+	return self.readRecentSpend(ctx, by, computeSpendReadOptions{encode: encode})
+}
+
+// Optional consent checks and response handling for one scoped Spend read.
+type computeSpendReadOptions struct {
+	consent      *computeSpendPermission
+	hostConsent  func() error
+	encode       func(*ComputeSpendView, error) error
+	releaseCheck *func() error
+}
+
+// The committed row and the exact keychain record already checked before calling the host.
+type computeSpendBindingPin struct {
+	row       SidecarNetworkRecord
+	byteCount int
+	digest    [sha256.Size]byte
+}
+
+// Rechecks the published store state without opening a keychain, reading a file, or waiting for a lock.
+func (self computeSpendBindingPin) current(instance *SidecarInstance) bool {
+	if !instance.stateLock.TryLock() {
+		return false
+	}
+	defer instance.stateLock.Unlock()
+	document := instance.document
+	opened := instance.networkIdKeychains[self.row.NetworkId]
+	if document == nil || !slices.Contains(document.NetworkRecords, self.row) || opened == nil || !opened.stateLock.TryLock() {
+		return false
+	}
+	defer opened.stateLock.Unlock()
+	encoded := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
+	return !opened.closed && len(encoded) == self.byteCount && sha256.Sum256(encoded) == self.digest
+}
+
+// Reads and names the recent UTC window under one enrolled scope. Tool-specific consent and the app's
+// encoded reply stay within that scope.
+func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendBy, options computeSpendReadOptions) (*ComputeSpendView, error) {
+	caller := ctx
+	api, err := self.api()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	deadline, bounded := ctx.Deadline()
+	stopOnClose := context.AfterFunc(self.ctx, cancel)
+	defer stopOnClose()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	identity := self.host.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	bearer, epoch := api.currentBearer()
+	if bearer == "" {
+		return nil, ErrSidecarApiNoToken
+	}
+	// The token's claims only check consistency with the enrolled identity. The route verifies the bearer and
+	// enforces its caller's role and spend consent on every attempt.
+	network, client, ok := sidecarJwtClient(bearer)
+	if !ok || network != identity.NetworkId || client != identity.ClientId || identity.SidecarId == (Id{}) || identity.Generation <= 0 {
+		return nil, errComputeSpendScope
+	}
+	core, _ := self.host.(*Sidecar)
+	var generation *sidecarGeneration
+	var instanceChanged <-chan struct{}
+	if core != nil {
+		if core.instance == nil {
+			return nil, errComputeSpendScope
+		}
+		state, changed := core.instance.State()
+		generation = core.runningGeneration()
+		if state != SidecarInstanceOpen || generation == nil || generation.generation != identity.Generation ||
+			!computeSpendIdentityMatches(identity, generation.identity) {
+			return nil, errComputeSpendScope
+		}
+		instanceChanged = changed
+		stopOnGenerationEnd := context.AfterFunc(generation.ctx, cancel)
+		defer stopOnGenerationEnd()
+	}
+	permission, hostConsent := options.consent, options.hostConsent
+	// checkCurrent reads the committed identity with enrollment excluded on a real Sidecar.
+	checkCurrent := func(checkCtx context.Context, pin *computeSpendBindingPin) error {
+		if err := checkCtx.Err(); err != nil {
+			return err
+		}
+		if self.isClosed() {
+			return ErrComputeClientClosed
+		}
+		if core != nil {
+			enrolledNetwork := core.enrolledNetworkId()
+			if enrolledNetwork == nil || *enrolledNetwork != identity.NetworkId {
+				return errComputeSpendScope
+			}
+			row, found := core.networkRecordOf(identity.NetworkId)
+			if !found || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
+				(row.Generation != 0 && row.Generation != identity.Generation) {
+				return errComputeSpendScope
+			}
+			record, err := loadSidecarIdentity(core.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace))
+			if err != nil {
+				return errComputeSpendScope
+			}
+			if pin != nil {
+				encoded := record.encode()
+				*pin = computeSpendBindingPin{row: row, byteCount: len(encoded), digest: sha256.Sum256(encoded)}
+				clear(encoded)
+			}
+			record.keys.erase()
+			if !computeSpendIdentityMatches(identity, record.identity) {
+				return errComputeSpendScope
+			}
+			core.stateLock.Lock()
+			live := !core.closed && core.generation == generation && core.endedGeneration < generation.generation
+			core.stateLock.Unlock()
+			if !live || generation.ctx.Err() != nil {
+				return errComputeSpendScope
+			}
+		}
+		if permission != nil && !permission.current(core, api, identity, epoch, false) {
+			return ErrComputeSpendNotConsentedDevice
+		}
+		current := self.host.currentIdentity()
+		_, currentEpoch := api.currentBearer()
+		if !computeSpendIdentityMatches(identity, current) || currentEpoch != epoch {
+			return errComputeSpendScope
+		}
+		select {
+		case <-instanceChanged:
+			return errComputeSpendScope
+		default:
+		}
+		return checkCtx.Err()
+	}
+	// Admission is serialized with the durable binding commit. The transport and the labeler run outside this lock.
+	lockScope := func(checkCtx context.Context) (func(), error) {
+		if err := checkCtx.Err(); err != nil {
+			return nil, err
+		}
+		release := func() {}
+		if core != nil {
+			// Concurrent reads wait for each other's scope check. An enrollment in progress still refuses admission.
+			select {
+			case self.spendScopeGate <- struct{}{}:
+			case <-checkCtx.Done():
+				return nil, checkCtx.Err()
+			}
+			if err := checkCtx.Err(); err != nil {
+				<-self.spendScopeGate
+				return nil, err
+			}
+			if !core.enrollLock.TryLock() {
+				<-self.spendScopeGate
+				return nil, errComputeSpendScope
+			}
+			release = func() {
+				core.enrollLock.Unlock()
+				<-self.spendScopeGate
+			}
+		}
+		var pin *computeSpendBindingPin
+		if hostConsent != nil {
+			pin = &computeSpendBindingPin{}
+		}
+		if err := checkCurrent(checkCtx, pin); err != nil {
+			release()
+			return nil, err
+		}
+		if pin != nil {
+			// Wait for and read the committed binding before asking the host. The callback may
+			// withdraw consent or change the binding, and runs with neither internal lock held.
+			release()
+			if err := hostConsent(); err != nil {
+				return nil, err
+			}
+			if err := checkCtx.Err(); err != nil {
+				return nil, err
+			}
+			if !core.enrollLock.TryLock() {
+				return nil, errComputeSpendScope
+			}
+			release = core.enrollLock.Unlock
+			if err := self.checkSpendPublication(checkCtx, generation, instanceChanged, permission, *pin); err != nil {
+				release()
+				return nil, err
+			}
+		}
+		return release, nil
+	}
+	admit := func() error {
+		release, err := lockScope(ctx)
+		if err == nil {
+			release()
+		}
+		return err
+	}
+
+	spend, err := api.computeSpend(ctx, by, bearer, admit)
+	if scopeErr := admit(); scopeErr != nil {
+		return nil, scopeErr
+	}
+	var view *ComputeSpendView
+	if err == nil {
+		view = self.labeler(ctx).SpendView(spend)
+	}
+	if options.encode != nil {
+		err = options.encode(view, err)
+	}
+	release, scopeErr := lockScope(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	defer release()
+	if err != nil {
+		return nil, err
+	}
+	if options.releaseCheck != nil {
+		// A server may shape its envelope after this read ends. Keep its original caller lifetime
+		// and absolute deadline, while checking the same identity, generation and permission.
+		*options.releaseCheck = func() error {
+			checkCtx := caller
+			if bounded {
+				deadlineCtx, stop := context.WithDeadline(caller, deadline)
+				defer stop()
+				checkCtx = deadlineCtx
+			}
+			release, err := lockScope(checkCtx)
+			if err == nil {
+				release()
+			}
+			return err
+		}
+	}
+	return view, nil
+}
+
+// Checks the pins sampled before the host's affirmative answer. Admission uses only cached values
+// here. When enrollment or publication cannot be checked immediately, this read fails closed.
+func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation *sidecarGeneration, instanceChanged <-chan struct{}, permission *computeSpendPermission, pin computeSpendBindingPin) error {
+	core, api, identity := permission.owner, permission.api, permission.identity
+	if !self.stateLock.TryLock() {
+		return errComputeSpendScope
+	}
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return ErrComputeClientClosed
+	}
+	if !core.stateLock.TryLock() {
+		return errComputeSpendScope
+	}
+	defer core.stateLock.Unlock()
+	live := !core.closed && core.generation == generation && core.endedGeneration < generation.generation &&
+		core.networkId != nil && *core.networkId == identity.NetworkId && computeSpendIdentityMatches(identity, core.identity)
+	if !live || generation.ctx.Err() != nil || !pin.current(core.instance) {
+		return errComputeSpendScope
+	}
+	if !api.stateLock.TryLock() {
+		return errComputeSpendScope
+	}
+	defer api.stateLock.Unlock()
+	if api.bearerEpoch != permission.epoch {
+		return errComputeSpendScope
+	}
+	if !permission.current(core, api, identity, api.bearerEpoch, true) {
+		return ErrComputeSpendNotConsentedDevice
+	}
+	select {
+	case <-instanceChanged:
+		return errComputeSpendScope
+	default:
+		return ctx.Err()
+	}
+}
+
+// Whether the identities name the same network, Sidecar, client and generation.
+func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
+	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
+		current.ClientId == expected.ClientId && current.Generation == expected.Generation
 }
 
 // Refunds a Stripe lot's unspent part (§9.12): an Owner's or a Billing admin's act, which the daemon takes only
