@@ -22,8 +22,9 @@
 // label moving between A1 and AP, which its disclosures state, and the external audit's pending line coming or going
 // (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
 // the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
-// published (CheckProductionRelease). Build and CheckSignable also hold back provider transport descriptors until
-// the oldest release in use can read them (QD-1794).
+// published (CheckProductionRelease). A provider line's transport descriptor (§6.6) is refused by Build and by
+// CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
+// oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it.
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -81,7 +82,8 @@ var (
 	errComputePolicyBuildChange = errors.New("a change does not apply")
 	// The devices' parse refuses what was built, or a line its owner reads does not parse.
 	errComputePolicyBuildFormat = errors.New("a device would not take it")
-	// Older readers reject the entire policy when a provider carries a transport descriptor.
+	// A provider line carries a transport descriptor while TeeTransportSignable is off: a release from before the
+	// descriptor's reader refuses the whole policy (QD-1794).
 	errComputePolicyBuildTeeTransport = errors.New("TEE transport signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
@@ -111,8 +113,11 @@ type ComputePolicyBuildSettings struct {
 	// How near its batch's expiry the newest ticket's horizon is reported as near: 7 days, the page §14.7 names, the
 	// slack a missed weekly sitting leaves (§14.10). Non-positive reports only a horizon passed.
 	TicketHorizonWarning time.Duration
-	// A signing sitting may enable provider transport descriptors once the oldest release in use reads them.
-	// False keeps both staging and production policies readable by earlier releases (QD-1794).
+	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4): false,
+	// so both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
+	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy. A sitting turns it on,
+	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
+	// and production alike.
 	TeeTransportSignable bool
 }
 
@@ -429,7 +434,11 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
 
-// Checks the final provider set so a reissue and an independently supplied signing document obey the same rule.
+// Refuses policy while TeeTransportSignable is off if any provider line carries a transport descriptor, naming the
+// first such provider by its id alone, never the descriptor. Build checks the policy as built, so a line a reissue
+// keeps from the policy before it is held too, and CheckSignable checks the document it is given after the release
+// checks pass, so a document built elsewhere is held the same way and a production refusal names only an id those
+// checks took.
 func (self *ComputePolicyBuilder) checkTeeTransport(policy *ComputePolicy) error {
 	if self.settings.TeeTransportSignable {
 		return nil
@@ -437,7 +446,7 @@ func (self *ComputePolicyBuilder) checkTeeTransport(policy *ComputePolicy) error
 	for _, provider := range policy.Providers {
 		if provider.Transport != nil {
 			return computePolicyBuildError(errComputePolicyBuildTeeTransport,
-				"provider %s carries transport before all releases in use can read it", provider.Id)
+				"provider %s carries transport before every release in use reads it (TeeTransportSignable)", provider.Id)
 		}
 	}
 	return nil
