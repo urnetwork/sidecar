@@ -30,6 +30,23 @@ var (
 	ErrProgramVersionConflict      = errors.New("program version conflicts with its history")
 )
 
+// A read that crossed other work rather than found the vault unavailable: a sync that moved the definition view as it
+// was read, or, with lock set, a state lock other work held for a moment. The reader waits lock out with nothing held
+// and reads again (Daemon.listProgramFavorites); a caller that does not reads it as ErrProgramVaultUnavailable.
+type programReadCrossed struct {
+	lock *sync.Mutex
+}
+
+// The vault's error, with what the read crossed.
+func (self *programReadCrossed) Error() string {
+	return ErrProgramVaultUnavailable.Error() + ": the read crossed other work"
+}
+
+// ErrProgramVaultUnavailable, so the crossed read fails closed wherever it is not read again.
+func (self *programReadCrossed) Unwrap() error {
+	return ErrProgramVaultUnavailable
+}
+
 // A definition as written in the member's vault.
 type ProgramVersion struct {
 	Program         *Program
@@ -301,7 +318,9 @@ func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 	return versions, nil
 }
 
-// Reads the complete verified definition view of the current member's vault at the local reader's revision.
+// Reads the complete verified definition view of the current member's vault at the local reader's revision. A sync
+// that began or moved the revision once the view was read (one marks the log incomplete as it reads) leaves this read
+// a *programReadCrossed, which reads as ErrProgramVaultUnavailable: read it again, and its sync waits that one out.
 func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	var view programDefinitionView
 	scope, newest, err := self.versions(ctx, nil, &view)
@@ -318,7 +337,7 @@ func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefin
 	sameView := current != nil && current == view.log && current.complete && current.searchRevision == view.revision
 	reader.stateLock.Unlock()
 	if !sameView {
-		return nil, ErrProgramVaultUnavailable
+		return nil, &programReadCrossed{}
 	}
 	if current, err := self.readableVaultScope(); err != nil || current != scope {
 		return nil, ErrProgramVaultUnavailable
