@@ -24,7 +24,9 @@
 // the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
 // published (CheckProductionRelease). A provider line's transport descriptor (§6.6) is refused by Build and by
 // CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
-// oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it.
+// oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
+// profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
+// CloudEndorsementSignable.
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -85,6 +87,9 @@ var (
 	// A provider line carries a transport descriptor while TeeTransportSignable is off: a release from before the
 	// descriptor's reader refuses the whole policy (QD-1794).
 	errComputePolicyBuildTeeTransport = errors.New("TEE transport signing is disabled")
+	// A profile takes its firmware measurement from a launch endorsement while CloudEndorsementSignable is off: a
+	// release from before the endorsement's reader refuses the whole policy (QD-1538, with QD-1794's rule).
+	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
@@ -119,17 +124,24 @@ type ComputePolicyBuildSettings struct {
 	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
 	// and production alike.
 	TeeTransportSignable bool
+	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
+	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
+	// as TeeTransportSignable, a release from before the reader refusing the whole policy. A sitting turns it on once
+	// the release that reads it is the oldest one in use, as QD-1794 rules for the transport. It holds staging and
+	// production alike.
+	CloudEndorsementSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
 func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 	return &ComputePolicyBuildSettings{
-		Attest:               DefaultAttestSettings(),
-		Plan:                 DefaultPlanSettings(),
-		PolicyMaxLifetime:    90 * 24 * time.Hour,
-		PolicyExpiryWarning:  14 * 24 * time.Hour,
-		TicketHorizonWarning: 7 * 24 * time.Hour,
-		TeeTransportSignable: false,
+		Attest:                   DefaultAttestSettings(),
+		Plan:                     DefaultPlanSettings(),
+		PolicyMaxLifetime:        90 * 24 * time.Hour,
+		PolicyExpiryWarning:      14 * 24 * time.Hour,
+		TicketHorizonWarning:     7 * 24 * time.Hour,
+		TeeTransportSignable:     false,
+		CloudEndorsementSignable: false,
 	}
 }
 
@@ -431,6 +443,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkTeeTransport(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkCloudEndorsement(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
 
@@ -447,6 +462,23 @@ func (self *ComputePolicyBuilder) checkTeeTransport(policy *ComputePolicy) error
 		if provider.Transport != nil {
 			return computePolicyBuildError(errComputePolicyBuildTeeTransport,
 				"provider %s carries transport before every release in use reads it (TeeTransportSignable)", provider.Id)
+		}
+	}
+	return nil
+}
+
+// Refuses policy while CloudEndorsementSignable is off if any profile takes its firmware measurement from a launch
+// endorsement, naming the first such profile and its provider by their ids alone, as checkTeeTransport does.
+func (self *ComputePolicyBuilder) checkCloudEndorsement(policy *ComputePolicy) error {
+	if self.settings.CloudEndorsementSignable {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		for _, profile := range provider.Profiles {
+			if profile.Endorsement != "" {
+				return computePolicyBuildError(errComputePolicyBuildCloudEndorsement,
+					"profile %s of %s takes an endorsement before every release in use reads it (CloudEndorsementSignable)", profile.Id, provider.Id)
+			}
 		}
 	}
 	return nil
@@ -1030,6 +1062,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkTeeTransport(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkCloudEndorsement(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()

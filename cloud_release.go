@@ -1,0 +1,555 @@
+//go:build !ios_extension && !sidecar_http
+
+// A cloud enclave's admission against the release (DESIGN-COMPUTE §11.3, §11.5, D-ENC-20, D-ENC-22, FS-145, FI-35;
+// DESIGN §4.10's SHA256SUMS; STORAGE-814 T70): a member device admits an incarnation in the person's own cloud only
+// when the measurement its evidence matched is held both by the release's signed sums, through the image manifest
+// they list, and by the signed policy.
+//
+//	release    SHA256SUMS under both release keys (owner decisions 821 and 822, as ur release verify checks them):
+//	           SHA256SUMS.sig, the RSA key's SSHSIG under ur-release (attest_release.go), and SHA256SUMS.mldsa, the
+//	           ML-DSA-87 key's line "ml-dsa-87 ur-release <base64>" under FIPS 204 context ur-release; then
+//	           ur-cloud-images.json, the exact bytes the sums list for it, the sums' rows held to ursums' form
+//	manifest   ur-cloud-images.json as cloud-images' manifest tool writes it (build/cloud/manifest, format 1), read
+//	           strictly: no unknown member, nothing after it, its version the release's
+//	evidence   by cloud and CPU: Google's TDX through attest_gce.go's endorsement and the TDX verifier; Google's
+//	           SEV-SNP through the endorsement, the SEV-SNP verifier and the vTPM's quote; AWS's SEV-SNP through the
+//	           SEV-SNP verifier, the report signed by AWS's VLEK, its MEASUREMENT a profile's the policy pins
+//	both       AWS: the report's MEASUREMENT the one the manifest lists for the VM's machine type and vCPU count, and
+//	           the matched profile's. Google: the firmware's measurement is Google's endorsement's (QD-1538), and the
+//	           image's own registers (RTMR1-2, or the vTPM's PCRs) would be the release's enclave measurement manifest,
+//	           which no release carries yet (enc-m14-08's enclave-measurements.json), so every Google incarnation is
+//	           refused here, closed, until it does
+//	collateral AMD's and Intel's through a collateral client with no cache, so the broker never learns the enclave
+//	           exists (QD-1536): NewCloudAttestCollateralClient
+//
+// The label is the weaker of the provider line's and the CPU's: A1 on Google's TDX, whose RTMRs measure the boot chain;
+// AP on SEV-SNP, Google's vTPM or AWS and the account's holder vouching for the boot chain (D-ENC-20).
+//
+// Not here: fetching the files, the endorsement and the vTPM's evidence from the VM's console (cloud-enclave-provider,
+// T71), the release's signed expiry (DESIGN-SECOND-PASS entry 17), and the release keys this build pins: the caller
+// passes them, ComputeReleaseKeys for the RSA key, the ML-DSA-87 key being pinned nowhere in this package yet.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// The manifest's file name, as the sums list it and cloud-images' manifest tool writes it: an identifier.
+const cloudReleaseManifestName = "ur-cloud-images.json"
+
+// The manifest's format, and its words: identifiers, cloud-images' manifest tool's.
+const (
+	cloudReleaseManifestFormat = 1
+	cloudReleaseRoleEnclave    = "enclave"
+	cloudReleaseRoleIndexer    = "indexer"
+	CloudReleaseCloudGcp       = "gcp"
+	CloudReleaseCloudAws       = "aws"
+	cloudReleaseVmmTypeEc2     = "ec2"
+	// The ML-DSA-87 signature line's algorithm word.
+	cloudReleaseMldsaType = "ml-dsa-87"
+)
+
+// The lowercase digest, two spaces and plain file name that build/all/ursums emits.
+var cloudReleaseSumLine = regexp.MustCompile(`^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// The manifest's own patterns, its tool's.
+var (
+	cloudReleaseSha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	cloudReleaseMeasurementPattern = regexp.MustCompile(`^[0-9a-f]{96}$`)
+	cloudReleaseMachinePattern     = regexp.MustCompile(`^[a-z][a-z0-9]*\.[0-9]*[a-z]+$`)
+)
+
+// The sums do not list the manifest's exact bytes once, in ursums' form.
+var errCloudReleaseManifestHash = errors.New("cloud release manifest checksum refused")
+
+// What a refused cloud admission wraps beside its reason: the release, its manifest, or a measurement one of the
+// release and the policy does not hold.
+var ErrCloudReleaseRefused = errors.New("cloud release refused")
+
+// The reasons, each wrapped beside ErrCloudReleaseRefused.
+var (
+	// A file past its bound, absent, or a signature that does not verify.
+	errCloudReleaseSignature = errors.New("the release's signatures do not verify")
+	// The manifest is not one of this format, or not the release's.
+	errCloudReleaseManifest = errors.New("not a cloud image manifest of this release")
+	// The release does not list the measurement the evidence matched.
+	errCloudReleaseUnlisted = errors.New("the release does not hold the measurement")
+	// The collateral client would ask the broker's cache (QD-1536).
+	errCloudReleaseCollateral = errors.New("the collateral client asks a cache")
+)
+
+// The refusal for reason.
+func cloudReleaseRefusal(reason error, format string, args ...any) error {
+	return fmt.Errorf("%w: %w: %s", ErrCloudReleaseRefused, reason, fmt.Sprintf(format, args...))
+}
+
+// Checks the SSH signature over SHA256SUMS and the digest of the exact manifest artifact named by those sums.
+// The caller bounds the input sizes. VerifyCloudRelease adds the ML-DSA-87 signature and the manifest's own format.
+func verifyCloudReleaseManifestSsh(sums []byte, signature []byte, manifest []byte, releaseKeys []ssh.PublicKey) error {
+	if err := VerifyComputeReleaseSignature(sums, signature, releaseKeys); err != nil {
+		return err
+	}
+	if len(manifest) == 0 {
+		return fmt.Errorf("%w: empty manifest", errCloudReleaseManifestHash)
+	}
+
+	// Ursums writes names in order. Tracking the previous name also catches duplicate rows.
+	var previousName []byte
+	found := false
+	for line := range bytes.Lines(sums) {
+		row, terminated := bytes.CutSuffix(line, []byte("\n"))
+		if !terminated || !cloudReleaseSumLine.Match(row) {
+			return fmt.Errorf("%w: malformed SHA256SUMS row", errCloudReleaseManifestHash)
+		}
+		digest, name, _ := bytes.Cut(row, []byte("  "))
+		if bytes.Compare(previousName, name) >= 0 {
+			return fmt.Errorf("%w: SHA256SUMS names are repeated or out of order", errCloudReleaseManifestHash)
+		}
+		previousName = name
+		if string(name) != cloudReleaseManifestName {
+			continue
+		}
+		hash := sha256.Sum256(manifest)
+		var hashHex [sha256.Size * 2]byte
+		hex.Encode(hashHex[:], hash[:])
+		if !bytes.Equal(digest, hashHex[:]) {
+			return fmt.Errorf("%w: manifest differs from SHA256SUMS", errCloudReleaseManifestHash)
+		}
+		found = true
+	}
+	if !found {
+		return fmt.Errorf("%w: manifest is missing from SHA256SUMS", errCloudReleaseManifestHash)
+	}
+	return nil
+}
+
+// Nil only when signature, a SHA256SUMS.mldsa line "ml-dsa-87 ur-release <base64>" with one newline or none, is key's
+// ML-DSA-87 signature over message under FIPS 204 context ur-release, as cmd/ur-sign writes it.
+func verifyCloudReleaseMldsa(message []byte, signature []byte, key *mldsa.PublicKey) error {
+	if key == nil {
+		return ErrComputeReleaseKeyAbsent
+	}
+	if key.Parameters() != mldsa.MLDSA87() {
+		return errors.New("the release's ML-DSA key is not ML-DSA-87")
+	}
+	text := string(bytes.TrimSuffix(signature, []byte("\n")))
+	fields := strings.Split(text, " ")
+	if strings.ContainsAny(text, "\r\n") || len(fields) != 3 || fields[0] != cloudReleaseMldsaType || fields[1] != computeReleaseNamespace {
+		return errors.New("not an ml-dsa-87 ur-release signature line")
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(fields[2])
+	if err != nil || len(raw) != mldsa.MLDSA87SignatureSize {
+		return errors.New("the signature is not ML-DSA-87's size in base64")
+	}
+	if err := mldsa.Verify(key, message, raw, &mldsa.Options{Context: computeReleaseNamespace}); err != nil {
+		return errors.New("the ML-DSA-87 signature does not verify")
+	}
+	return nil
+}
+
+// A release's signed files for its cloud images, as the device fetched them.
+type CloudReleaseFiles struct {
+	// SHA256SUMS; SHA256SUMS.sig, the RSA key's armored SSHSIG; SHA256SUMS.mldsa, the ML-DSA-87 key's line.
+	Sums           []byte
+	SshSignature   []byte
+	MldsaSignature []byte
+	// ur-cloud-images.json.
+	Manifest []byte
+}
+
+// The release keys a device checks the sums under, both required.
+type CloudReleaseKeys struct {
+	// The RSA key's authorized_keys line or lines, parsed: ComputeReleaseKeys in a build.
+	Ssh []ssh.PublicKey
+	// The ML-DSA-87 key.
+	Mldsa *mldsa.PublicKey
+}
+
+// ur-cloud-images.json, format 1, as cloud-images' manifest tool writes it. Read-only once returned.
+type CloudReleaseManifest struct {
+	Format        int    `json:"format"`
+	Version       string `json:"version"`
+	SidecarCommit string `json:"sidecar_commit"`
+	// In role, then cloud, order: enclave/aws, enclave/gcp, indexer/aws, indexer/gcp.
+	Images   []*CloudReleaseImage  `json:"images"`
+	Template *CloudReleaseTemplate `json:"template"`
+}
+
+// One image of the release.
+type CloudReleaseImage struct {
+	// enclave or indexer; gcp or aws.
+	Role  string `json:"role"`
+	Cloud string `json:"cloud"`
+	// The distribution and release it is built on, such as debian-13.
+	Os string `json:"os"`
+	// SHA-256 of the raw disk both builds produced.
+	Sha256 string `json:"sha256"`
+	// A Google Cloud image's ids, or AWS's AMIs by region.
+	Gcp     *CloudReleaseImageGcp `json:"gcp,omitempty"`
+	AwsAmis []*CloudReleaseAwsAmi `json:"aws_amis,omitempty"`
+	// AWS's enclave image alone: its SEV-SNP launch measurement per offered machine type.
+	SnpMeasurements []*CloudReleaseSnpMeasurement `json:"snp_measurements,omitempty"`
+}
+
+// A Google Cloud image in URnetwork's publishing project.
+type CloudReleaseImageGcp struct {
+	Project         string   `json:"project"`
+	Name            string   `json:"name"`
+	Family          string   `json:"family"`
+	GuestOsFeatures []string `json:"guest_os_features"`
+}
+
+// An AMI in one region.
+type CloudReleaseAwsAmi struct {
+	Region string `json:"region"`
+	Name   string `json:"name"`
+	Ami    string `json:"ami"`
+}
+
+// The SEV-SNP launch measurement of AWS's enclave image on one machine type.
+type CloudReleaseSnpMeasurement struct {
+	MachineType string `json:"machine_type"`
+	Vcpus       uint32 `json:"vcpus"`
+	// ec2, sev-snp-measure's VMM type for EC2.
+	VmmType string `json:"vmm_type"`
+	// MEASUREMENT, 48 bytes in lowercase hex.
+	Measurement    string `json:"measurement"`
+	FirmwareSha256 string `json:"firmware_sha256"`
+	Tool           string `json:"tool"`
+}
+
+// The CloudFormation template a quick-create link names.
+type CloudReleaseTemplate struct {
+	Name   string `json:"name"`
+	Sha256 string `json:"sha256"`
+	Bucket string `json:"bucket"`
+	Region string `json:"region"`
+	Key    string `json:"key"`
+	Url    string `json:"url"`
+}
+
+// The image of role on cloud, or nil.
+func (self *CloudReleaseManifest) Image(role string, cloud string) *CloudReleaseImage {
+	for _, image := range self.Images {
+		if image.Role == role && image.Cloud == cloud {
+			return image
+		}
+	}
+	return nil
+}
+
+// The SEV-SNP measurement AWS's enclave image lists for machineType, or nil.
+func (self *CloudReleaseManifest) AwsSnpMeasurement(machineType string) *CloudReleaseSnpMeasurement {
+	image := self.Image(cloudReleaseRoleEnclave, CloudReleaseCloudAws)
+	if image == nil {
+		return nil
+	}
+	for _, measurement := range image.SnpMeasurements {
+		if measurement.MachineType == machineType {
+			return measurement
+		}
+	}
+	return nil
+}
+
+// Parses manifest strictly, held to its tool's rules the device relies on: format 1, the release's version, each
+// image's role and cloud known and once, its digest a SHA-256, SEV-SNP measurements on AWS's enclave image alone, each
+// of an EC2 machine type once, a vCPU count and a 48-byte measurement.
+func parseCloudReleaseManifest(manifest []byte, version string) (*CloudReleaseManifest, error) {
+	refuse := func(format string, args ...any) (*CloudReleaseManifest, error) {
+		return nil, cloudReleaseRefusal(errCloudReleaseManifest, format, args...)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(manifest))
+	decoder.DisallowUnknownFields()
+	parsed := &CloudReleaseManifest{}
+	if err := decoder.Decode(parsed); err != nil {
+		return refuse("it does not decode: %s", err)
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return refuse("bytes follow it")
+	}
+	if parsed.Format != cloudReleaseManifestFormat {
+		return refuse("format %d", parsed.Format)
+	}
+	if version == "" || parsed.Version != version {
+		return refuse("it is release %q's, not %q's", parsed.Version, version)
+	}
+	if parsed.Template == nil {
+		return refuse("it names no template")
+	}
+	seen := []string{}
+	for _, image := range parsed.Images {
+		if image == nil {
+			return refuse("an image is nothing")
+		}
+		key := image.Role + "/" + image.Cloud
+		if !slices.Contains([]string{cloudReleaseRoleEnclave, cloudReleaseRoleIndexer}, image.Role) ||
+			!slices.Contains([]string{CloudReleaseCloudGcp, CloudReleaseCloudAws}, image.Cloud) || slices.Contains(seen, key) {
+			return refuse("image %s is unknown or listed twice", key)
+		}
+		seen = append(seen, key)
+		if !cloudReleaseSha256Pattern.MatchString(image.Sha256) {
+			return refuse("image %s's digest is not a SHA-256", key)
+		}
+		if 0 < len(image.SnpMeasurements) && key != cloudReleaseRoleEnclave+"/"+CloudReleaseCloudAws {
+			return refuse("image %s lists SEV-SNP measurements, which only AWS's enclave image has", key)
+		}
+		machines := []string{}
+		for _, measurement := range image.SnpMeasurements {
+			if measurement == nil || !cloudReleaseMachinePattern.MatchString(measurement.MachineType) || slices.Contains(machines, measurement.MachineType) ||
+				measurement.Vcpus == 0 || measurement.VmmType != cloudReleaseVmmTypeEc2 || !cloudReleaseMeasurementPattern.MatchString(measurement.Measurement) {
+				return refuse("image %s lists a measurement that is not one machine type's, once, at a vCPU count and 48 bytes", key)
+			}
+			machines = append(machines, measurement.MachineType)
+		}
+	}
+	return parsed, nil
+}
+
+// Verifies files under keys and reads the manifest of release version: both signatures over the sums, the manifest's
+// bytes the ones the sums list, and its format. Each refusal wraps ErrCloudReleaseRefused and its reason.
+func VerifyCloudRelease(files *CloudReleaseFiles, keys *CloudReleaseKeys, version string, settings *AttestSettings) (*CloudReleaseManifest, error) {
+	if settings == nil {
+		settings = DefaultAttestSettings()
+	}
+	if files == nil || keys == nil {
+		return nil, cloudReleaseRefusal(errCloudReleaseSignature, "no release files or keys")
+	}
+	for _, bound := range []struct {
+		name  string
+		data  []byte
+		limit int
+	}{
+		{name: "SHA256SUMS", data: files.Sums, limit: settings.CloudReleaseSumsMaxByteCount},
+		{name: "SHA256SUMS.sig", data: files.SshSignature, limit: settings.CloudReleaseSignatureMaxByteCount},
+		{name: "SHA256SUMS.mldsa", data: files.MldsaSignature, limit: settings.CloudReleaseSignatureMaxByteCount},
+		{name: cloudReleaseManifestName, data: files.Manifest, limit: settings.CloudReleaseManifestMaxByteCount},
+	} {
+		if len(bound.data) == 0 || bound.limit < len(bound.data) {
+			return nil, cloudReleaseRefusal(errCloudReleaseSignature, "%s is absent or past %d bytes", bound.name, bound.limit)
+		}
+	}
+	// both are checked before either answers, so neither alone passes a release
+	sshErr := verifyCloudReleaseManifestSsh(files.Sums, files.SshSignature, files.Manifest, keys.Ssh)
+	mldsaErr := verifyCloudReleaseMldsa(files.Sums, files.MldsaSignature, keys.Mldsa)
+	if sshErr != nil || mldsaErr != nil {
+		return nil, errors.Join(cloudReleaseRefusal(errCloudReleaseSignature, "SHA256SUMS.sig and SHA256SUMS.mldsa must both verify"), sshErr, mldsaErr)
+	}
+	return parseCloudReleaseManifest(files.Manifest, version)
+}
+
+// A collateral getter whose every item comes through the device's own egress, never a cache the broker serves, so
+// the broker never learns a cloud enclave exists (QD-1536).
+type cloudAttestCollateralGetter interface {
+	attestCollateralGetter
+	cloudEgressOnly() bool
+}
+
+// Whether the client asks no cache and fetches through its own egress.
+func (self *AttestCollateralClient) cloudEgressOnly() bool {
+	return self.cacheBase == nil && self.egress != nil
+}
+
+// A collateral client for cloud enclaves: args' with no cache, every item fetched from its vendor through the egress
+// args names, which it must (QD-1536). A cache url is refused rather than dropped, so no caller believes it is used.
+func NewCloudAttestCollateralClient(args *AttestCollateralClientArgs) (*AttestCollateralClient, error) {
+	if args == nil || args.CacheUrl != "" || args.CacheHttpClient != nil || args.Egress == nil {
+		return nil, cloudReleaseRefusal(errCloudReleaseCollateral, "a cloud enclave's collateral comes through the device's own egress alone")
+	}
+	return NewAttestCollateralClient(args)
+}
+
+// What VerifyCloudEnclaveEvidence checks an incarnation's evidence against.
+type CloudEnclaveEvidenceArgs struct {
+	// gcp or aws, the stack's cloud, which names its line in the policy's providers; the VM's machine type and vCPU
+	// count, as the stack record holds them.
+	Cloud       string
+	MachineType string
+	Vcpus       uint32
+	// tdx or snp.
+	Cpu string
+	// The evidence: a TD quote on tdx; on snp a report, with its extended report's certificate table where the host
+	// gave one (AWS's VLEK), and on Google the vTPM's quote.
+	Quote            []byte
+	Report           []byte
+	CertificateTable []byte
+	Vtpm             *AttestGceVtpmEvidence
+	// Google's launch endorsement of the firmware, and the certificates the device holds for Google's roots; gcp alone.
+	Endorsement []byte
+	GoogleRoots [][]byte
+	// The release the image is from: its version, its signed files and the keys they are checked under.
+	ReleaseVersion string
+	Release        *CloudReleaseFiles
+	ReleaseKeys    *CloudReleaseKeys
+	// The newest verified policy.
+	Policy *ComputePolicy
+	// The binding scheme's checks of the verified claims (§5.5); nil refuses every piece of evidence of that CPU type.
+	TdxBinding func(claims *AttestTdxClaims) error
+	SnpBinding func(claims *AttestSnpClaims) error
+	// The device's nonce, which Google's vTPM quote must carry; SHA-256(B), the last event of RTMR3's or the binding
+	// PCR's replay (§11.7), or nil for none.
+	Nonce           []byte
+	BootstrapSha256 []byte
+	// The collateral client: NewCloudAttestCollateralClient's.
+	Collateral cloudAttestCollateralGetter
+	// This device's time.
+	Now time.Time
+	// nil: DefaultAttestSettings.
+	Settings *AttestSettings
+}
+
+// A cloud incarnation's verified evidence. Read-only once returned.
+type CloudEnclaveVerified struct {
+	Cloud string
+	Cpu   string
+	// A1 or AP: the weaker of the provider line's and the CPU's (D-ENC-20).
+	Label ComputeLabel
+	// The policy's profile matched, the policy's version, and the release that holds the measurement.
+	Profile        *ComputePolicyProfile
+	PolicyVersion  uint64
+	ReleaseVersion string
+	// The vendor verifiers' claims: TDX's or SEV-SNP's, the vTPM's on Google's SEV-SNP, and Google's endorsement.
+	Tdx      *AttestTdxClaims
+	Snp      *AttestSnpClaims
+	Vtpm     *AttestGceVtpmClaims
+	Endorsed *AttestGceEndorsed
+}
+
+// Verifies a cloud enclave incarnation's evidence, per the file header: the release first, then the evidence under the
+// policy's line for the cloud, then the measurement in both. Any refusal is an error wrapping ErrCloudReleaseRefused
+// or ErrAttestTeeUnverified, and nothing is admitted.
+func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceArgs) (*CloudEnclaveVerified, error) {
+	if args == nil || args.Policy == nil {
+		return nil, attestTeeRefusal("", AttestTeeCheckPolicy, "no verified policy")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultAttestSettings()
+	}
+	provider := args.Policy.Provider(args.Cloud)
+	if !slices.Contains([]string{CloudReleaseCloudGcp, CloudReleaseCloudAws}, args.Cloud) || provider == nil ||
+		!slices.Contains(provider.Cpus, args.Cpu) || (args.Cloud == CloudReleaseCloudAws && args.Cpu != ComputePolicyCpuSnp) {
+		return nil, attestTeeRefusal(args.Cpu, AttestTeeCheckPolicy, "the policy lists no %s line for the cloud %q", args.Cpu, args.Cloud)
+	}
+	manifest, err := VerifyCloudRelease(args.Release, args.ReleaseKeys, args.ReleaseVersion, settings)
+	if err != nil {
+		return nil, err
+	}
+	if args.Collateral == nil || !args.Collateral.cloudEgressOnly() {
+		return nil, cloudReleaseRefusal(errCloudReleaseCollateral, "a cloud enclave's collateral comes through the device's own egress alone")
+	}
+	tailEvents := [][]byte{}
+	if args.BootstrapSha256 != nil {
+		tailEvents = append(tailEvents, args.BootstrapSha256)
+	}
+	verified := &CloudEnclaveVerified{
+		Cloud:          args.Cloud,
+		Cpu:            args.Cpu,
+		Label:          ComputeLabelAp,
+		PolicyVersion:  args.Policy.Version,
+		ReleaseVersion: manifest.Version,
+	}
+	switch {
+	case args.Cloud == CloudReleaseCloudGcp && args.Cpu == ComputePolicyCpuTdx:
+		claims, endorsed, err := attestVerifyGceTdx(ctx, &attestGceTdxArgs{
+			Tdx: &attestTdxArgs{
+				Quote:           args.Quote,
+				Policy:          args.Policy,
+				Provider:        provider,
+				Binding:         args.TdxBinding,
+				Rtmr3TailEvents: tailEvents,
+				Collateral:      args.Collateral,
+				Now:             args.Now,
+				Settings:        settings,
+			},
+			Endorsement:      args.Endorsement,
+			EndorsementRoots: args.GoogleRoots,
+		})
+		if err != nil {
+			return nil, err
+		}
+		verified.Tdx, verified.Endorsed, verified.Profile = claims, endorsed, claims.Profile
+		if provider.Label == ComputeLabelA1 {
+			verified.Label = ComputeLabelA1
+		}
+	case args.Cloud == CloudReleaseCloudGcp:
+		claims, vtpmClaims, err := attestVerifyGceSnp(ctx, &attestGceSnpArgs{
+			Snp: &attestSnpArgs{
+				Report:           args.Report,
+				CertificateTable: args.CertificateTable,
+				Policy:           args.Policy,
+				Provider:         provider,
+				Binding:          args.SnpBinding,
+				Collateral:       args.Collateral,
+				Now:              args.Now,
+				Settings:         settings,
+			},
+			Vcpus:            args.Vcpus,
+			Endorsement:      args.Endorsement,
+			EndorsementRoots: args.GoogleRoots,
+			Vtpm:             args.Vtpm,
+			Nonce:            args.Nonce,
+			VtpmTailEvents:   tailEvents,
+			VtpmRoots:        args.GoogleRoots,
+		})
+		if err != nil {
+			return nil, err
+		}
+		verified.Snp, verified.Vtpm, verified.Profile = claims, vtpmClaims, claims.Profile
+	default:
+		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
+			Report:           args.Report,
+			CertificateTable: args.CertificateTable,
+			Policy:           args.Policy,
+			Provider:         provider,
+			Binding:          args.SnpBinding,
+			Collateral:       args.Collateral,
+			Now:              args.Now,
+			Settings:         settings,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if claims.Signer != AttestSnpSignerVlek {
+			// AWS signs a shared-tenancy report with its VLEK alone (§11.3)
+			return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckSignature, "an AWS report not signed by AWS's VLEK")
+		}
+		verified.Snp, verified.Profile = claims, claims.Profile
+	}
+	if err := cloudReleaseHolds(manifest, verified, args.MachineType, args.Vcpus); err != nil {
+		return nil, err
+	}
+	return verified, nil
+}
+
+// Nil only where manifest holds the measurement verified matched, beside the policy's profile, per the file header.
+func cloudReleaseHolds(manifest *CloudReleaseManifest, verified *CloudEnclaveVerified, machineType string, vcpus uint32) error {
+	if verified.Cloud != CloudReleaseCloudAws || verified.Snp == nil {
+		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement of %s's enclave image registers (enc-m14-08's enclave measurement manifest)", manifest.Version, verified.Cloud)
+	}
+	listed := manifest.AwsSnpMeasurement(machineType)
+	if listed == nil || listed.Vcpus != vcpus {
+		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement for %s at %d vCPUs", manifest.Version, machineType, vcpus)
+	}
+	measurement := hex.EncodeToString(verified.Snp.Measurement[:])
+	if listed.Measurement != measurement || verified.Profile.Measurement != measurement {
+		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s and profile %s do not both hold the report's MEASUREMENT", manifest.Version, verified.Profile.Id)
+	}
+	return nil
+}

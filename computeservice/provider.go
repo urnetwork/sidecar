@@ -38,8 +38,9 @@ import (
 // A provider's stable name: its slug, [a-z0-9]+, as canonical model names carry it (§6.3). Never a netuid.
 type ComputeProviderId string
 
-// The providers CO-28 names, the reference provider of development, CI and staging (§11.3), and web search's gateway,
-// whose row is SRCH's (§21): every slug this build knows.
+// The providers CO-28 names, the reference provider of development, CI and staging (§11.3), web search's gateway,
+// whose row is SRCH's (§21), and the person's own cloud on Google Cloud and AWS (D-ENC-20, owner decision 817): every
+// slug this build knows.
 const (
 	ComputeProviderIdChutes    ComputeProviderId = "chutes"
 	ComputeProviderIdEngy      ComputeProviderId = "engy"
@@ -49,6 +50,8 @@ const (
 	ComputeProviderIdCathedral ComputeProviderId = "cathedral"
 	ComputeProviderIdReference ComputeProviderId = "reference"
 	ComputeProviderIdParallel  ComputeProviderId = "parallel"
+	ComputeProviderIdGcp       ComputeProviderId = "gcp"
+	ComputeProviderIdAws       ComputeProviderId = "aws"
 )
 
 // A provider's fixed code, the smallint every provider column holds (§9.4).
@@ -66,6 +69,8 @@ const (
 	ComputeProviderCodeCathedral ComputeProviderCode = 6
 	ComputeProviderCodeReference ComputeProviderCode = 7
 	ComputeProviderCodeParallel  ComputeProviderCode = 8
+	ComputeProviderCodeGcp       ComputeProviderCode = 9
+	ComputeProviderCodeAws       ComputeProviderCode = 10
 )
 
 // What a provider serves, as compute_provider.kind holds it (§14.4).
@@ -78,6 +83,10 @@ const (
 	ComputeProviderKindEnclave ComputeProviderKind = 2
 	// Web search (§21): Parallel's gateway, which has a row and no adapter.
 	ComputeProviderKindSearch ComputeProviderKind = 3
+	// The person's own cloud, an enclave provider kind of its own (D-ENC-20, §11.3): the device creates and admits its
+	// confidential VMs itself, no broker takes part and the cloud bills the person, so it has a code and no adapter,
+	// gate or payment here.
+	ComputeProviderKindCloud ComputeProviderKind = 4
 )
 
 // The kind's word, as `sidecarctl compute provider ls` prints it.
@@ -89,6 +98,8 @@ func (self ComputeProviderKind) String() string {
 		return "enclave"
 	case ComputeProviderKindSearch:
 		return "search"
+	case ComputeProviderKindCloud:
+		return "cloud"
 	}
 	return fmt.Sprintf("kind %d", int16(self))
 }
@@ -96,14 +107,20 @@ func (self ComputeProviderKind) String() string {
 // G-PROV-any, every provider's re-check every 90 days (§4.7).
 const ComputeProviderGateAny = "G-PROV-any"
 
+// Whether kind is one no broker adapter reaches, so none is registered, enabled, gated or paid through the treasury:
+// web search, whose gateway devices pay themselves (§21), and the person's own cloud (D-ENC-20).
+func computeProviderKindAdapterless(kind ComputeProviderKind) bool {
+	return kind == ComputeProviderKindSearch || kind == ComputeProviderKindCloud
+}
+
 // One provider this build knows: its slug, code, kind and the gate that admits it (§4.7).
 type computeProviderSpec struct {
 	id   ComputeProviderId
 	code ComputeProviderCode
 	kind ComputeProviderKind
-	// The gate whose pass admits it: G-PROV-<slug> for an inference or enclave provider, G-SRCH-parallel for web search.
-	// The reference provider's is the plan's reading: ENC's gate suite run against it in staging (ENC-M14-19), which
-	// §4.7 does not name.
+	// The gate whose pass admits it: G-PROV-<slug> for an inference or enclave provider, G-SRCH-parallel for web search,
+	// none for the person's own cloud, whose gate is each incarnation's evidence (§11.3). The reference provider's is
+	// the plan's reading: ENC's gate suite run against it in staging (ENC-M14-19), which §4.7 does not name.
 	gate string
 }
 
@@ -117,6 +134,8 @@ var computeProviderSpecs = []*computeProviderSpec{
 	{id: ComputeProviderIdCathedral, code: ComputeProviderCodeCathedral, kind: ComputeProviderKindEnclave, gate: "G-PROV-cathedral"},
 	{id: ComputeProviderIdReference, code: ComputeProviderCodeReference, kind: ComputeProviderKindEnclave, gate: "G-PROV-reference"},
 	{id: ComputeProviderIdParallel, code: ComputeProviderCodeParallel, kind: ComputeProviderKindSearch, gate: "G-SRCH-parallel"},
+	{id: ComputeProviderIdGcp, code: ComputeProviderCodeGcp, kind: ComputeProviderKindCloud},
+	{id: ComputeProviderIdAws, code: ComputeProviderCodeAws, kind: ComputeProviderKindCloud},
 }
 
 // The spec of id, or nil for a slug this build does not know.
@@ -165,7 +184,8 @@ func ComputeProviderKindOf(id ComputeProviderId) (ComputeProviderKind, bool) {
 	return 0, false
 }
 
-// The gate whose pass admits id (§4.7), false for a slug this build does not know.
+// The gate whose pass admits id (§4.7), empty for the person's own cloud, which no gate admits; false for a slug this
+// build does not know.
 func ComputeProviderGateOf(id ComputeProviderId) (string, bool) {
 	if spec := computeProviderSpecOf(id); spec != nil {
 		return spec.gate, true
