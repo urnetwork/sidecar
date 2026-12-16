@@ -41,7 +41,7 @@ This document designs sixteen additions to the sidecar infrastructure, asked for
 12. **Automatic approvals.** A safety classifier on the device, never on a URnetwork server, looks for injected instructions in what a run has read; by default it lets an action that waits only because the run read untrusted content go ahead when it finds none, and asks the person otherwise, within limits, every automatic decision recorded (added by CO-40, §27).
 13. **Support.** The built-in tools and skills include the support skill, the app's support conversation: an agent, in the Harness, through MCP or `ur support`, writes to URnetwork's support team for its person, with sidecar's own content-free log, is notified of replies and reads them, in the person's one continuous conversation, which the app shows whole; the conversation is meant to be fully read by the platform, so URnetwork's support reads all of it, and its triage model's provider, a subprocessor the disclosure names, what triage gives it, while the secret scan, the content-free log and the person's approvals keep secrets and private data out (added by CO-45 and CO-46, §28).
 14. **Programs.** A program is the complete set of instructions that starts agents and guides them, and every agent belongs to the one that created it, a prompt or an imported program. The Harness screen lists programs, which the person exports verbatim or for a goal, imports, favorites, schedules with approvals given ahead, and shares as `.agentx` files through a permalink their own devices serve over the TLS edge, its description public and its agent graph behind Sign in with URnetwork (added by CO-50 and CO-51, §29).
-15. **Models in attached harnesses.** A session of Claude Code, Codex, Grok Build, Antigravity, Gemini CLI or Copilot CLI that runs sidecar's MCP server offers the models it can run to the person's own devices, and only theirs. From any of them, "run on opus 5.5 max, …" sends the task end-to-end encrypted into that open session, which runs it with its own loop and tools under the person's own plan; its progress, permission prompts and result come back to the asker, who can steer or stop it (added by CO-52, §7.12).
+15. **Models in attached harnesses.** A session of Claude Code, Codex, Grok Build, Antigravity, Gemini CLI or Copilot CLI that runs sidecar's MCP server offers the models it can run to the person's own devices, and only theirs. From any of them, "run on opus 5.5 max, …" sends the task end-to-end encrypted into that open session, which runs it with its own loop and tools under the person's own plan; its progress, permission prompts and result come back to the asker, who can steer or stop it (added by CO-52, §7.12). Getting started is two commands, install.sh and `ur setup`, which is `ur login`, then `ur install`: every harness on the computer is found and offered as a checklist, then set up after one preview and one approval; `ur uninstall` and an uninstall script take ur out again, and `ur doctor` fixes the local setup (CO-77, CO-79, CO-81, §38).
 16. **Plans.** A person signs in to ChatGPT or Grok once, and that plan's models work in the Harness on every device that is theirs, the login sealed to those devices alone and the calls going from the device to the company. And each person chooses where their model calls leave: this device, URnetwork's network, or any exit or enclave they may use (CO-54, CO-55, §30).
 
 Every search, model provider, plan, enclave, connected service, attached harness, the listeners list and the support conversation carries an honest disclosure of what is private and what could be exposed, shown before first use where CO-31, CO-33, CO-34 and CO-52 ask (§2.8).
@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-76 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-77, CO-79 and CO-81 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -132,6 +132,9 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-74 | "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match). since the only history is in evs, scrubbing from history avoid having to rotate the tokens, etc. We should add this as a feature on the audit path, a local safety that avoid sensitive information ever leaking." Then, continuing: "also there should be a built in command "redact" that can take any string and redact it"; and: "redaction should remove it from the ui scrollback and the evs history"; and: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (2026-12-07) | §37.1 to §37.13, §37.21 to §37.28; Appendix K; §2.4, §2.5, §2.8, §7.2, §7.4 to §7.7, §7.11, §7.12, §15.1 to §15.4, §18, §19.1, §19.4, §21.6, §24.1, §24.2, §24.5, §24.6, §24.8, §24.9, §24.11, §24.13 to §24.15, §31.12, §32.4, §36.5, §36.6, §36.18; DESIGN §16.7, §16.8; Appendices A to I |
 | CO-75 | Asked CO-74's questions one at a time: Q-SCRUB-1 "Kept until you answer", not the recommended answer: a new token is stored and used as written until the person answers, and if they choose Redact, it's removed from history then; Q-SCRUB-2 "No, filled into tools locally (Recommended)"; then, asked whether ur's own credential formats (`urn_`, `ur-authkey-`, `ur_sk_`) and PEM private keys stay redacted automatically without asking, Q-SCRUB-11 "Yes, always redacted (Recommended)"; Q-SCRUB-4 "Offer it each time (Recommended)"; then, asked CO-76's questions, Q-HUMAN-1 "ur's own dialog where you are (Recommended)" and Q-HUMAN-2 "Ask each time, options to keep (Recommended)"; then, asked the question the research raised, Q-SCRUB-17 "No, Keep means kept (Recommended)"; and, asked to confirm Q-CTXH-10, "Yes, redact history (Recommended)" (2026-12-07) | the questions named, Q-CTXH-10 among them; §37.5, §37.7, §37.8, §37.13, §37.15, §37.18, §24.14; Appendices B, F and G |
 | CO-76 | "the harness should support a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs. this is similar to apple's "human only" input dialogs. the special human input should be integrated with bundled tools, so that a special standin can be added in the tool call that gets filled by user input, e.g. `ur tool <user password>` and the user password gets prompted and filled" Then, continuing: "also i propose we have `ur bash ...` to run bash commands, that also supports the direct to human replacements. `ur bash ...` would work only on enclaves" (2026-12-07) | §37.14 to §37.20; Appendix K; §2.4, §2.5, §7.4 to §7.6, §7.12, §15.1 to §15.4, §20.9; Appendices A to I |
+| CO-77 | "I was thinking about how we can make it easier to get started with sidecar, and we need to have `ur install` instead of install-harness, and if not given a harness name it should auto detect all locally installed harnesses, prompt for a checklist, and then do each of them. We also need `ur uninstall` to remove from harnesses, and an uninstall script linked from in the docs to remove the `ur` binary altogether ." (2026-12-07) | §38.1 to §38.15, §38.18 to §38.25; Appendix K; §1, §2.4, §2.8, §7.2, §7.12, §8.8, §15.1, §18, §19.4, §20.9; DESIGN §4.10, §5.8, §16.7, §16.16; Appendices A to I |
+| CO-79 | Asked CO-77's questions one at a time: Q-INST-1 "One preview, one approval (Recommended)": every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today; Q-INST-2, whether `ur login` should end by offering the same checklist, neither option, but: "combine install and login into a single command `ur setup`, make it clear this is just login then install"; Q-INST-3 "Keep unless you say (Recommended)": the uninstall script asks once, "Also delete ur's data on this computer?", defaulting to No, and shows what's there and its size; `--purge` says yes, so the device is signed out of its networks (revoked), then the data is deleted; a store held only on this device still needs owner decision 816's typed confirmation (2026-12-07) | the questions named; §38.8, §38.12, §38.15; Appendices B, F and G |
+| CO-81 | "we also need `ur doctor` that fixes the local setup and install issues" (2026-12-07) | §38.16, §38.17; §15.1; DESIGN §4.10, §5.8, §16.16; Appendices A to F |
 
 On 2026-11-30 the owner answered QD-1479, how v1 gets a TEE provider when CO-32 drops any provider without gamma at launch and Chutes does not take gamma yet, in the question dialog: "We can drop the gamma requirement and pay these in usdc or whatever they need." It drops CO-32's gamma requirement and narrows CO-10 (§4.10's Q-PROV-1 and §10.10 carry the answer); [owner decision 906](DESIGN.md#od-906) enters it in DESIGN.md, superseding owner decision 764 (CO-32) and narrowing 742 (CO-10). It has no CO number of its own: the planner's CO-50, then CO-56, went to the owner's programs and the Harness's modes, and the owner's numbering gives one at the next revision. CO-32's and CO-10's rows above keep their words.
 
@@ -139,14 +142,14 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37. Compute invariants are IC-1 to IC-27 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37, INST §38. Compute invariants are IC-1 to IC-28 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
 - **For the owner.** Appendix G lists the decisions still yours, first those that cost money, bind URnetwork to another company or are hard to undo, then every open owner question by what it blocks; Appendix H lists where this document changes a position you took before; Appendix I lists the residual risks the design accepts; Appendix J lists what this document changes in FEEDBACK-SYSTEM.md; Appendix K lists every wait in the design, with what goes on meanwhile, its deadline and its default; §19.6 shows what a person can use with nothing new from another company, and what waits on whom. Every other answer and decision stands unless you say otherwise.
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
-- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, and entry 6 (CO-74, CO-76) adds §37.
+- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, entry 6 (CO-74, CO-76) adds §37, and entry 8 (CO-77, CO-81) adds §38.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -188,6 +191,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [35. Deadlines, the critical first pass, and every host's resources](#35-deadlines-the-critical-first-pass-and-every-hosts-resources)
 - [36. No work left behind: open questions and unmerged work](#36-no-work-left-behind-open-questions-and-unmerged-work)
 - [37. Redaction and human-only input](#37-redaction-and-human-only-input)
+- [38. Getting started: ur setup, the harness checklist, the uninstall script and ur doctor](#38-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -424,6 +428,7 @@ Models in attached harnesses (§7.12) add the harness's company, which the perso
 - **IC-25.** A run for an attached session (§7.12) travels only between the session's member's own devices, as §20.7 thread messages, EVS ciphertext to every server, and the session's offers live only in that member's vault. The session's daemon delivers a run, a steer, a stop or an answer to a permission prompt only from a push whose provenance shows an untagged consented device of the session's member, or that member's agents' enclave; it refuses every other writer, other members, tagged sidecars and the network's indexer enclave included. A run asked by a tainted run leaves its device only by the person's kind 24, since the session's tools act on its device outside every gate of sidecar's. The session's permission prompts are answered only by the person, through their device's input path or at the session itself, never by a run, an agent or the classifier, and one answer settles one prompt. The harness's own plan pays, never the compute balance (CO-52).
 - **IC-26.** A value on the person's redaction list as redact, and every match of URnetwork's credential formats or a PEM private key, reaches no model call's context, record entry, event or screen once the redactor has seen it, in any form it decodes; the Harness puts it back only into ur's own call to the value's own service, never into a command, and a value sealed before it was listed is rewritten on every holder of the person's history (§37.8, §37.9).
 - **IC-27.** A human-only value is typed only into ur's own dialog, behind the person's presence, and reaches only the command its call runs in the person's attested enclave, sealed to that enclave and passed on an fd or stdin to a process the agents' processes can't trace or read, or the one host the dialog names, in a `service_call` ur's daemon sends over TLS: never a model, an environment variable, a record entry, a log, a transcript, a screen, a harness's own tool or a process on the person's phones and computers (§37.15, §37.16).
+- **IC-28.** `ur install`, `ur uninstall`, `ur setup`, `ur doctor` and the uninstall scripts run no harness's own program; change only what their one preview showed and the person approved, or what `--yes` approved from a caller with no harness process among its ancestors; and delete no data without the person's yes, a store held only on the device not without owner decision 816's confirmation (§38.6, §38.8, §38.9, §38.15, §38.16).
 
 ### 2.5 Key custody
 
@@ -530,6 +535,8 @@ Deadlines and hosts' resources (§35) add nothing to these lists. A run's deadli
 Open threads (§36) add nothing to these lists. A thread is record kind 61 in the person's vault, sealed on the device, whose writes show a store only their writer, padded size and times, as every record entry's do; the scan reads git's own files on the person's own devices and enclaves, and sends none of them; and a repository's host is read through the person's connection to it, as §25's calls are (§36.18).
 
 Redaction and human-only input (§37) add nothing to these lists. The redaction list and its replacements are record kinds 62 and 63 in the person's vault, sealed on the device, and a redaction's erasures and new entries reach a store together, so a store learns that the person rewrote that many entries at that time, never what; a human-only value crosses URnetwork's network only sealed to the person's attested enclave, or inside a `service_call`'s TLS to its host (§37.23).
+
+Getting started (§38) adds nothing to these lists. Detection, the checklists, `ur doctor` and the uninstall scripts read and write the computer's own files; `ur setup`'s sign-in is `ur login`'s, `ur doctor`'s probes are `ur status`'s, and `--purge`'s revocations are `uninstall-daemon`'s; the scripts download nothing, so ur.io sees a script's fetch, an address and a time, as it sees install.sh's (§38.20).
 
 Support (§28) adds the directive's one disclosed exception, by CO-46: the support conversation, which a person or their agents choose to write to URnetwork's support, is meant to be fully read by the platform, so FB's feedback service and the triage workspace read it in full, and the subprocessors `support:urnetwork` names read what triage gives them; the disclosure says so before the first message (§28.13, §28.15), and no other content reaches a URnetwork server in plaintext.
 
@@ -2055,6 +2062,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-19 | Every run has a deadline: the Harness puts a critical first pass first and delivers it as soon as its checks pass, fills the time left with later work kept only where the checks still pass, and stops later work at the deadline; it knows every host's CPU, memory and storage, plans with them, and keeps them working on the run, the person first on their own device | CO-69, CO-70 |
 | R-HARN-20 | No run ends with its loose ends untracked: every question it leaves open and all unmerged work it touched, in git or among its own leftovers, is kept as an open thread until the person finishes or drops it, or evidence shows it done, with an indicator of them always in view | CO-72; UI-45 |
 | R-HARN-21 | What looks like a credential is found in history on the person's own devices, each new value asked about once and remembered by a keyed hash, a value the person redacts removed from all their history and the screens and never read by a model again; and a person gives a tool a secret through a dialog only they can answer, the value going to that call alone, never to a model, a log or a screen | CO-74; CO-76 |
+| R-HARN-22 | Every harness on the person's computer that the release sets up is found without running it and offered as a checklist, then set up after one preview and one approval, each on its own; `ur uninstall` and an uninstall script take ur out again, and `ur doctor` fixes the local setup | CO-77; CO-79; CO-81 |
 
 ### 7.3 PiG, and what is taken from it
 
@@ -2499,9 +2507,10 @@ Two of the owner's answers decide two sides of one point (CO-52). Q-HARN-14's "R
 **Attaching** (DESIGN §16.7; Q-HARN-22):
 
 ```text
-install   `ur install <binary>` writes the session's MCP entry as `ur mcp --harness <binary> --agent <n>` and each
-          hook as `ur hook <binary>`; each session then spawns `ur mcp`, a relay that sends DESIGN §5.8's hello,
-          mode mcp, to the local daemon, where MCP runs, so the daemon sees every open session
+install   `ur install <binary>`, or with no name each harness found and picked (§38.6), writes the session's MCP
+          entry as `ur mcp --harness <binary> --agent <n>` and each hook as `ur hook <binary>`; each session then
+          spawns `ur mcp`, a relay that sends DESIGN §5.8's hello, mode mcp, to the local daemon, where MCP runs,
+          so the daemon sees every open session
 harness   named by the installed command line; MCP's clientInfo, in initialize on the legacy revisions and in
           each request's _meta on 2026-07-28, is a cross-check that gives the version: claude-code (claude),
           codex-mcp-client (codex), grok-shell-<its config key> (grok), antigravity-client (agy, any of its
@@ -2525,12 +2534,12 @@ folder    the session's working folder, which its hooks report at SessionStart, 
 |---|---|---|
 | `claude` | Claude Code | a Claude subscription or an API key |
 | `codex` | Codex: the CLI, the IDE extension and the ChatGPT desktop app, each with its own `codex` | a ChatGPT plan or an API key |
-| `grok` | Grok Build: the `grok` TUI, the Agents Window (formerly Cursor's editor) and the legacy Cursor CLI, which all read `~/.cursor`'s files ([owner decision 818](DESIGN.md#od-818)) | an X Subscription plan, a legacy Cursor or SuperGrok plan, or an API key |
+| `grok` | Grok Build: the Agents Window (formerly Cursor's editor) and the legacy Cursor CLI, which read `~/.cursor`'s files, and the `grok` TUI, which reads `~/.grok/`'s ([owner decision 818](DESIGN.md#od-818); §38.6) | an X Subscription plan, a legacy Cursor or SuperGrok plan, or an API key |
 | `agy` | Antigravity: its CLI, App and IDE, which share `~/.gemini/config` | a Google account, Google AI Pro and Ultra among them |
 | `gemini` | Gemini CLI | Gemini Code Assist Standard or Enterprise, or a paid API key: personal Google plans moved to Antigravity's CLI on 2026-06-18 |
 | `copilot` | GitHub Copilot CLI | a Copilot plan |
 
-`ur install` writes claude's, codex's and grok's files today; agy's, gemini's and copilot's join it (Appendix D).
+`ur install` writes claude's, codex's and grok's files today; agy's, gemini's and copilot's join it (Appendix D). With no name, `ur install` finds which of them the computer has and offers them as a checklist, and `ur setup` is `ur login`, then that (§38).
 
 **What a session offers** (Q-HARN-23). An offer lists only what the session can actually run. Where a harness can neither switch its model nor give one to a subagent, the offer leaves that model out, and likewise an effort.
 
@@ -2991,7 +3000,7 @@ A same-user process can read the token and spend within the budget; it can also 
 
 ### 8.8 One config
 
-The person sets models once, in the vault's harness config (`harness/config.json`, DESIGN §16.7), whose `models` key this document designs (§16.4): the default model, a per-harness mapping of the harness's tiers onto catalog ids, and the models allowed. `ur install <h> --gateway`, `<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), renders that into each harness's own settings and keeps them in step when the config changes. Where the person has mapped no tier, it asks on /dev/tty, offering each tier the models the catalog holds at the person's floor and list, and writes the answer into `models.harness` as `ur models set` does (§15.1), so no setting names a model the catalog lacks, such as Chutes' before G-PROV-chutes passes (CO-32); the examples show the shape:
+The person sets models once, in the vault's harness config (`harness/config.json`, DESIGN §16.7), whose `models` key this document designs (§16.4): the default model, a per-harness mapping of the harness's tiers onto catalog ids, and the models allowed. `ur install <h> --gateway`, `<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), or with no name each of those two the person picks from its checklist (§38.10), renders that into each harness's own settings and keeps them in step when the config changes. Where the person has mapped no tier, it asks on /dev/tty, offering each tier the models the catalog holds at the person's floor and list, and writes the answer into `models.harness` as `ur models set` does (§15.1), so no setting names a model the catalog lacks, such as Chutes' before G-PROV-chutes passes (CO-32); the examples show the shape:
 
 ```toml
 # Codex: ~/.codex/ur.config.toml, used as `codex --profile ur`, so the person's own OpenAI setup is untouched
@@ -3026,7 +3035,7 @@ args = ["gateway", "token", "--harness", "codex"]
          "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"}}
 ```
 
-Neither harness's own default changes unless the person asks: Codex gets the `ur` profile (`codex --profile ur`) and Claude Code a separate settings file that `ur claude` passes with `--settings`, so the person's own Anthropic or OpenAI setup keeps working beside the gateway; `ur install <h> --default` makes the gateway that harness's default, keeping the values it replaced so `ur uninstall` restores them. Codex's provider table must live in the user-level file, since a project's `.codex/config.toml` ignores providers ([Rpt:bb]). A canonical name carries its effort, so Codex's `model_reasoning_effort` and Claude Code's effort settings change nothing for it; `ur install` writes one name per tier. `ur gateway config <h>` prints the same for any Chat Completions harness (OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi); one that takes its key from a file or its environment, with no credential command to renew it, runs under `ur gateway run <h> -- <command>`, so no token outlives its hour (Q-GW-6). The install seals a hash of what it wrote, as DESIGN §16.7's config hash does, so an edit that widens a harness's settings shows as a changed config. A harness set to the gateway still runs its own hooks and MCP entry (DESIGN §16.7); the gateway adds the model calls. Claude Code takes one context window for all three of its slots, so the install writes the smaller window of the models in its opus and sonnet slots, and a background request past its haiku model's window gets Messages' own overflow error (8.5).
+Neither harness's own default changes unless the person asks: Codex gets the `ur` profile (`codex --profile ur`) and Claude Code a separate settings file that `ur claude` passes with `--settings`, so the person's own Anthropic or OpenAI setup keeps working beside the gateway; `ur install <h> --default` makes the gateway that harness's default, keeping the values it replaced so `ur uninstall`, by name or from its checklist, restores them (§38.13). Codex's provider table must live in the user-level file, since a project's `.codex/config.toml` ignores providers ([Rpt:bb]). A canonical name carries its effort, so Codex's `model_reasoning_effort` and Claude Code's effort settings change nothing for it; `ur install` writes one name per tier. `ur gateway config <h>` prints the same for any Chat Completions harness (OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi); one that takes its key from a file or its environment, with no credential command to renew it, runs under `ur gateway run <h> -- <command>`, so no token outlives its hour (Q-GW-6). The install seals a hash of what it wrote, as DESIGN §16.7's config hash does, so an edit that widens a harness's settings shows as a changed config. A harness set to the gateway still runs its own hooks and MCP entry (DESIGN §16.7); the gateway adds the model calls. Claude Code takes one context window for all three of its slots, so the install writes the smaller window of the models in its opus and sonnet slots, and a background request past its haiku model's window gets Messages' own overflow error (8.5).
 
 ### 8.9 Recording
 
@@ -4679,7 +4688,9 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur disclosures [--json]`, `ur disclosures ack <id>` | every disclosure (§2.8): its version, summary, whether it asks before first use, the version the person acknowledged and the network's, with who gave it; `ack <id> --network`, on an Owner's or Admin's device, acknowledges for the network's tagged and cloud sidecars (CO-41), signing the statement and saving it into the `compute` block as a policy change; `ack` prints the whole text and takes the person's answer on /dev/tty, refused without a terminal or with a harness process among its ancestors (DESIGN §5.8). `ur infer`, `ur harness` and `ur web-search` ask the same way before a first use that needs it, and otherwise answer `disclosure_required` |
 | `ur gateway status`, `token --harness <h>`, `grants`, `config <h>`, `run <h> -- <command>` | §8; `run` for a harness with no credential command (Q-GW-6) |
 | `ur install <h> --gateway` | writes §8.8's settings beside DESIGN §16.7's entries |
-| `ur install <binary>`, `ur uninstall <binary>` | DESIGN §16.7's entries and, beside them, the integration skills the release has and the network's tier allows (§20.9), sealed with them; `ur uninstall` removes exactly its own files; `ur status` names each harness's installed skills and any that changed |
+| `ur install [<binary>…] [--all] [--yes] [--dry-run] [--diff]`, `ur uninstall [<binary>…] [--all] [--yes] [--dry-run]` | DESIGN §16.7's entries and, beside them, the integration skills the release has and the network's tier allows (§20.9), sealed with them; `ur uninstall` removes exactly its own files; `ur status` names each harness's installed skills and any that changed; with no name, the harnesses found or the installs sealed as a checklist on /dev/tty, then one preview and one approval; without a terminal nothing changes unless `--yes` says so, refused with a harness process among its ancestors (§38.6 to §38.13) |
+| `ur setup [--invite <link>]` | `ur login`, then `ur install` with no name, each step named as it runs, and nothing of its own (§38.12) |
+| `ur doctor [--yes] [--dry-run]` | the computer's install of `ur` and each instance's setup checked, pass or fail with each failure's fix, the fixes applied after one preview and one approval, never data (§38.16) |
 | `ur compute status`, `buy <pack>`, `redeem <code>`, `auto-renew threshold\|monthly\|off …`, `charges`, `statement --month`, `refund <lot>`, `budget …` | §9 (buy, redeem and auto-renew on devices of an Owner, a Billing admin or a member granted `compute:buy`, `redeem` refused with a harness process among its ancestors, as `terms accept` is (§9.11); refund for Owner and Billing admin) |
 | `ur compute budget [ls]`, `ur compute budget raise <agent\|grant> --day <usd>\|--month <usd>\|--run <usd>` | budgets and what is left of them (§16.4); `raise` files `compute_budget_raise` (kind 21, §16.3) and waits for its approval |
 | `ur compute spend [--by <dim>] [--json]` | where credits went (§9.13): each service's total and last 7 UTC days, net of refunds, `<dim>` one of provider, model (a shape for enclaves), enclave, member, or agent for the last 7 days only, within the caller's role |
@@ -5446,6 +5457,7 @@ DESIGN §22's tiers and gates apply; compute adds:
 | Deadlines and hosts (CO-69, CO-70) | INTEGRATION.md's DUE-1 to DUE-23: a deadline from the person's words, a proposed one shown before the first write, and the person's changes reaching the next meter line; a later step refused while the first pass is open, and one beside it on spare capacity; the first pass checked, checkpointed and delivered before any later step's first call; later steps kept only where the checks pass; the clock on every meter line, in both modes, and the bench's three framings of it; the drift and scope reminders; the wrap-up window, its notice and the stop at the deadline; Overdue's grace only for known work; children's and programs' deadlines; the first pass ahead of later work in every queue; a plan to a deadline triaged, fitted with the Harness's buffer, cut in the fixed order and re-checked, never the deadline moved; each host's reports reaching no server; admission by capacity with cause `host`, measured peaks, the memory-pressure brake and the backstops raised by the hosts' cores; placement near the data; a shorter schedule over more hosts; idle cores on helping work; the person's device kept responsive at full load; the bench's deadline reports and settings |
 | No work left behind (CO-72) | INTEGRATION.md's THR-1 to THR-17: an `ask_person` question still waiting at a run's end kept as an open thread, answerable, the answer continuing the run; a question in a last message filed in each mode; the person's own asks answered or filed, the reviewer checking the marks; every kind of unmerged work found by reading git, against the remote's fresh state; the Harness's own leftovers, and a workspace's unsaved work pushed before its removal; attached sessions' folders and transcripts; closes on each kind of evidence, squash and rebase merges included, each close its own, and gone unmerged; the indicator on every surface, at zero too, aging only while a thread waits on the person; the review and its keys; Finish for a question and for work, and Finish all after one preview with its conflict check and one approval; Drop's archive and Restore; the guided end check that files and never asks for a git action; a session's start where threads are open; programs within a standing approval; nothing leaving the person's devices in the clear; and the bench's measures |
 | Redaction and human-only input (CO-74, CO-76) | INTEGRATION.md's SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10: each kind found, in prompts, results and transcripts, decoded forms included; ur's formats always redacted; a run's new values kept and asked about on one card, with no expiry; Redact rewriting all history, on every holder, encrypted reasoning dropped, and Keep remembered on another device as kept by you; models reading markers, values filled only into calls to their own services; the caveat for a model without a TEE and for a push; an attached harness's transcript and the offer for its files; `ur redact`, `/redact` and Redact on selected text, encoded forms, the console's alternate screen redrawn and the other screens; a rule update's rescan; teams; exports; memory, threads and the index; Coverage and the bench; a stand-in filled from the dialog and never logged, its echo redacted, Cancel, reuse and saved secrets; `ur bash` in enclaves alone, on an fd as a sandbox user, out of argv and the environment; an attached session through `ur bash`; the dialog on the right device, presence required; a tainted run's warning and a flagged host; a run no one attends; and the log audit at zero, with paired lures |
+| Getting started (CO-77, CO-81) | INTEGRATION.md's INST-1 to INST-27: detection against fixture homes on each system, no program run; the checklist under a pseudo-terminal, its keys and its plain form; one preview and one approval for several harnesses; no terminal, `--all`, `--yes` and an agent's `--yes` refused; one harness failing while the others finish; `ur setup`'s two steps, signed in already, no harness found and no terminal; `ur uninstall`'s checklist from the seals, `--default` restored and project installs left; `uninstall.sh` in Linux containers for the script, `.deb`, `.rpm` and `.pkg.tar.zst` installs and for macOS's paths, with `--dry-run`, `--purge` with a store's confirmation, and `ur` broken; `uninstall.ps1`'s paths; and, on real macOS and Windows machines before each release, `uninstall.sh` for the script and the `.pkg` and `uninstall.ps1` for the `.zip`; each of `ur doctor`'s checks broken and fixed, a fix needing `sudo`, `--dry-run`, no terminal and data left alone; the docs linking the scripts, served as text; and the release's table of places against each harness release |
 
 ### 18.1 The harness bench
 
@@ -5666,6 +5678,8 @@ Deadlines, the critical first pass and every host's resources (CO-69, CO-70) add
 No work left behind (CO-72) adds about 5.75 to 9.25 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company, but hosts read through connections, which wait for a host's definition in the policy. First, tracking: the thread record, `thread` events, the sdk's `Threads()` and `ur threads` 0.5-0.75; the end check, `thread_file` and `threads_list`, the guided follow-up and paragraph, the Harness's own leftovers and workspaces pushed before their removal 0.5-0.75; `ask_person`'s leftovers, the prose check, the intent note's `asks` and the reviewer's check 0.5-0.75; and the indicator and the review in the apps, ur.io, the desktop menu and the console 0.75-1.25. Then the scanner: the bundled git's read-only scan with patch ids, the whole diff's and the in-memory conflict check, on each desktop platform and in enclaves, 1-1.5; attached sessions' hooks and transcripts, added folders and hosts read through connections 0.5-1; closing on evidence, Recently closed and gone unmerged 0.25-0.5; and Finish, for questions and for work, in the Harness and in attached sessions, with the learned practice, the update first, and Finish all's kind 30, preview and hook, 1-1.5. Last, Drop with its archive refs, bundle and Restore 0.5-0.75; and programs, the digest and the bench's tasks and measures 0.25-0.5. So the whole, with the second pass's CO-67, CO-69 and CO-72, is about 141.25 to 200.25.
 
 Redaction and human-only input (CO-74, CO-76) add about 9 to 14.75 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, redaction: the redactor and its rules with their decoding, the list with its key and epochs, record kinds 62 and 63, and the live check before model calls with its held-back tail and fills to each value's own service 1.75-2.75; the ask as an open question, its card and the caveat read from the record 0.75-1.25; the rewrite of history, the erasures, the index's closures, every holder's purge and confirmation 1.5-2.5; `redact` on every surface with its encoded forms and scan 0.75-1.25; and the screens 0.25-0.5. Then human-only input: stand-ins and their filling in enclaves and `service_call`, `ur bash` with its sandbox user and process namespace 1.25-1.75; the dialog on every surface with the presence prompt 0.75-1.25; and reuse with saved secrets 0.5-0.75. Last, attached harnesses' files and skills, teams' flags, exports and rule updates 0.75-1.25; and the bench's corpus, the log audit and Coverage 0.75-1.5. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74 and CO-76, is about 150.25 to 215.
+
+Getting started and `ur doctor` (CO-77, CO-81) add about 4.25 to 6.25 engineer-months by inference, in the second pass, on the CLI beside track H and none of it waiting on another company. First, the rename of `install-harness` and the harness ids across their files and tests 0.25-0.5. Then getting started: detection for six harnesses on three systems, with the release's table of places and its fixtures, 0.5-0.75; the checklists, one preview and one approval, `--all`, `--yes` with its refusal and `--dry-run`, for `ur install` and `ur uninstall`, 0.5-0.75; `ur uninstall`'s seals, `--default`'s restore across harnesses and project installs listed 0.25-0.5; and `ur setup` 0.25. Then the scripts: `uninstall.sh` and `uninstall.ps1` with each package manager, by path when `ur` won't run, in the release's sums, with their containers and their macOS and Windows runs, 0.75-1.25. Last, `ur doctor`'s checks and fixes on three systems 1.25-1.75; the docs' pages and the CLI page's box 0.25; and the conformance run's detection timings 0.25. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74, CO-76, CO-77 and CO-81, is about 154.5 to 221.25.
 
 Owner decision 817 moves the enclave platform into DESIGN's v0 at M8. By inference about 10 to 13 engineer-months leave M14's row for M8: the image and its measurement pipeline, provisioning and admission by the device, egress, the agents' container and scratch (about 5 to 6.5 of its 6 to 8), the CPU verifier (1 to 1.5) and the SSH client and server (2 to 2.5), with about 2 to 3 more for the two cloud adapters, the wizard's flows and the kept credentials; the enclave Harness, attach and its management mode (2.5 to 3) move to M11, track E building them beside track H. M14 keeps the broker's orchestrator, its charges, the Bittensor adapters and their gates.
 
@@ -6132,7 +6146,7 @@ Beside `sidecar` the Harness compiles a second built-in skill, `sidecar-support`
 - `~/.agents/skills/` for `codex`, `grok`, `agy`, `gemini` and `copilot`, each of which reads it, and for `agy` also `~/.gemini/config/skills/`, which its IDE reads;
 - with `--project`, the project's `.claude/skills/` and `.agents/skills/`, which a harness reads only in a folder the person trusts.
 
-`~/.agents/skills/` is shared, so a skill written for one harness reaches every harness that reads it, its MCP entry or not; so each skill works through the `ur` CLI where the MCP tools are absent, and says so. Harnesses that read two copies keep one by name. Each written file is sealed by hash with the MCP entry and hooks (DESIGN §16.6's config hash), so a changed skill taints the run as a changed config does. `ur install` rewrites the set when `ur` updates, and `ur uninstall` removes exactly its own files.
+`~/.agents/skills/` is shared, so a skill written for one harness reaches every harness that reads it, its MCP entry or not; so each skill works through the `ur` CLI where the MCP tools are absent, and says so. Harnesses that read two copies keep one by name. Each written file is sealed by hash with the MCP entry and hooks (DESIGN §16.6's config hash), so a changed skill taints the run as a changed config does. `ur install` rewrites the set when `ur` updates, and `ur uninstall` removes exactly its own files, keeping and naming one the person changed; `ur doctor` names a skill that isn't this release's, and writes it again at the person's approval (§38.13, §38.16).
 
 **Which skills.** Only those for features the installed `ur` has and the network's tier allows, on a device in several networks any one's; the Harness lists a run only those its own network allows. A skill for a feature that is off, or not yet shipped, is not installed until the feature lands, and goes when the feature goes off. Every harness here reads Agent Skills, so `ur install` writes no AGENTS.md, CLAUDE.md or rules file for them.
 
@@ -13324,9 +13338,718 @@ This section lands in the second pass, after entry 4, in three steps, the first 
 
 §19.4 counts the effort.
 
+## 38. Getting started: ur setup, the harness checklist, the uninstall script and ur doctor
+
+### 38.1 Purpose and scope
+
+On 2026-12-07 the owner asked to make getting started with sidecar easier (CO-77): "we need to have `ur install` instead of install-harness, and if not given a harness name it should auto detect all locally installed harnesses, prompt for a checklist, and then do each of them. We also need `ur uninstall` to remove from harnesses, and an uninstall script linked from in the docs to remove the `ur` binary altogether". Asked whether `ur login` should end by offering that checklist, the owner answered: "combine install and login into a single command `ur setup`, make it clear this is just login then install" (CO-79). The same day: "we also need `ur doctor` that fixes the local setup and install issues" (CO-81).
+
+In short: getting started is two commands, install.sh and `ur setup`, which is `ur login`, then `ur install`, and says so (38.12). `ur install` with no name finds the harnesses on the computer without running them (38.6) and offers them as a checklist (38.7); one preview shows every change for all the harnesses picked, and one approval writes them (38.8, CO-79), each harness on its own (38.11). Without a terminal nothing changes unless `--yes` says so, and no agent can say it (38.9); options apply to each harness that takes them (38.10). `ur uninstall` has the same shape, read from the install's seals (38.13). An uninstall script takes `ur` off the computer (38.14), keeping ur's data unless the person says otherwise (38.15, CO-79), and the docs link it (38.18). `ur doctor` checks the computer's install and each instance's setup and fixes what it can after one preview and one approval, never data (38.16); the other commands point at it when something fails (38.17).
+
+It changes DESIGN §16.7, whose `ur install` and `ur uninstall` take one name each today, and which has Grok Build's TUI reading files the research found it doesn't read (38.6); the install's write, which today replaces a file that is a link with a plain one (38.11); DESIGN §4.10, which gains the uninstall scripts and install.sh's next step; and DESIGN §5.8's units, which the scripts and `ur doctor` remove or set right through `uninstall-daemon` and `install-daemon`, `--purge` now taking the key store's item too. DESIGN §16.16 gains `ur setup` and `ur doctor`. What holds: owner decision 818's names, with no aliases, and 819's skills and removal of exactly what was written; `ur install <name>` and `ur login` as they are (CO-79); the seals and the config hash (DESIGN §16.6, §16.7), so nothing here can bless a changed entry; owner decision 816's typed confirmation before a store held only on this device is lost; the Install page as the owner left it (Q-UI-20); and the terminal's rule that a key does one thing (UI-36).
+
+**What the model sees.** Nothing new. The skills `ur install` writes are §20.9's, as before. An agent may run these commands' reports, `--dry-run` and `ur doctor`'s checks, and reads their output as any command's; nothing it asks for changes a harness, a unit or a file without the person (38.9).
+
+### 38.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-INST-1 | The commands are `ur install` and `ur uninstall`; `install-harness` and `uninstall-harness` are gone from the code too, as owner decision 818 took them out of the design | CO-77: "we need to have `ur install` instead of install-harness" |
+| R-INST-2 | `ur install` with no harness name finds every harness installed on this computer that this release can set up | CO-77: "if not given a harness name it should auto detect all locally installed harnesses" |
+| R-INST-3 | It shows them as a checklist, then sets up each one picked | CO-77: "prompt for a checklist, and then do each of them" |
+| R-INST-4 | `ur uninstall` removes ur from harnesses: exactly what `ur install` wrote, the person's own entries kept as found; with no name it offers a checklist of the harnesses ur is set up in | CO-77: "We also need `ur uninstall` to remove from harnesses" |
+| R-INST-5 | One script removes `ur` from the computer altogether, and the docs link to it | CO-77: "an uninstall script linked from in the docs to remove the `ur` binary altogether" |
+| R-INST-6 | Getting started takes two commands, install.sh and `ur setup`, from nothing to a harness that records; `ur setup` is `ur login`, then `ur install`, says so, and adds nothing of its own | CO-77: "make it easier to get started with sidecar"; CO-79: "combine install and login into a single command `ur setup`, make it clear this is just login then install" |
+| R-INST-7 | `ur doctor` finds what is wrong with the computer's install of ur and its local setup, and fixes it | CO-81: "we also need `ur doctor` that fixes the local setup and install issues" |
+| R-INST-8 | Without a terminal, as scripts and CI run them, none of these commands prompts, and none changes anything unless told to | derived: today's install confirms on /dev/tty and fails without one |
+| R-INST-9 | Finding harnesses never runs the person's programs | derived: a program found on PATH is code ur hasn't vetted, may start an update or a sign-in, and may have been planted there |
+| R-INST-10 | One harness failing never stops the others, and the exit status says whether any failed | derived: CO-67's "don't be a blocker" |
+| R-INST-11 | The uninstall script works when `ur` is broken or half-installed | derived: a broken install is a common reason to remove one |
+| R-INST-12 | Nothing deletes what can't be got back without the person's yes: data is kept unless they say otherwise, and a store held only on this device keeps owner decision 816's typed confirmation | derived; CO-79's answer on data; owner decision 816 |
+| R-INST-13 | `ur doctor` stays within setup and install: it never deletes data, never widens a permission and never signs anything in or out; a data problem it notices is named with the command that handles it | derived: CO-81 names "the local setup and install issues" |
+| R-INST-14 | Measured: the commands from install.sh to the first recorded run, the harnesses found, set up and failed, and what `ur doctor` finds and fixes | derived: R-INST-6; the tests and §18's conformance runs |
+
+### 38.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| The design names the commands `ur install <binary>` and `ur uninstall <binary>`, each harness by its executable, `claude`, `codex`, `grok`, `agy`, `gemini` and `copilot`; `install-harness` and `uninstall-harness` left it with no aliases, since nothing had shipped | DESIGN §16.7; owner decision 818 |
+| The code still registers `install-harness <claude-code\|codex\|cursor>` and `uninstall-harness`, and names harnesses `claude-code` and `cursor`; the rename's list counts 45 files for the command alone | `cli/cmd_install_harness.go:61-69`; `cli/cmd_gateway_uninstall.go:24-31`; `mcp/harness_install.go:360-364`; HARNESS-HANDOFF-RENAME.md §1a |
+| An install needs no daemon. For one named harness it plans each file, prints the diff, asks "write these changes to <harness>'s files and seal them? [y/N]" on /dev/tty, failing without a terminal, then writes each file by a temporary file renamed over it and seals what it wrote | `cli/cmd_install_harness.go:190-228`; `cli/tty.go:54-67`; `mcp/harness_install.go:615-666` |
+| A seal for each install under `<state>/harness/`: `<harness>.json` for the person's own files, `<harness>.project.<hash>.json` for a project's, each naming the project's folder, the home, ur's path, the template's inputs, the gateway's settings, and every file with the hash of ur's entries in it | `mcp/harness_hash.go:56-87`, `:158-171`, `:391-417` |
+| Running the install again restores ur's entries and otherwise changes nothing; a file the harness rewrote meanwhile is planned again | DESIGN §16.7; `mcp/harness_install.go:668-690` |
+| The install edits a file by exact byte spans of ur's own entries, reading JSON with comments and TOML, so the person's comments and spacing stay, and refuses a file whose shape no exact edit fits | `mcp/harness_config.go:1-19` |
+| Its write renames a temporary file over the path, so a file that is a link, as a dotfiles folder makes it, becomes a plain file | `mcp/harness_install.go:698-733` |
+| Grok Build's TUI, `grok`, reads `~/.grok/`, not `~/.cursor/`, which its Agents Window and the legacy Cursor CLI read; the design has `ur install grok` write `~/.cursor`'s files alone, for all three | DESIGN §16.7; §7.12; findings §1 |
+| Today's `uninstall-harness` takes only the gateway's settings out, restoring what `--default` replaced and revoking the grant; the design's `ur uninstall` removes exactly what the install wrote, naming any skill file changed since | `cli/cmd_gateway_uninstall.go:1-10`; DESIGN §16.7's Uninstall |
+| Which harnesses each release sets up: `claude`, `codex` and `grok` now; `agy`, `gemini` and `copilot` each in the first release after its install code and conformance tests pass, all three by M10's exit; the others the gateway serves, through `ur gateway config <h>` and `ur gateway run` | owner decision 819; DESIGN §16.18; §7.12; §8.8 |
+| install.sh takes no arguments, puts `/usr/local/bin/ur` (Linux) or `/usr/local/lib/ur/ur.app` with its links (macOS) in place, and ends by running `ur --version`; the served copy still refuses, its key not yet made; packages install `/usr/bin/ur`; Windows takes the `.zip` by hand; nothing removes ur | DESIGN §4.10; mmm `ur.io/astro/public/app/install.sh` at origin/main 5b6af969f |
+| `ur install-daemon` writes the unit, LaunchAgent `network.ur.ur.<i>`, systemd user unit `ur@<i>` with its socket unit while a gateway grant stands and linger on a headless host, or Task Scheduler task `URnetwork\ur-<i>`, and the native host's manifests for the default instance; `uninstall-daemon [--purge]` retires the device's indexer designations first, with `--purge` signs every network out, then removes the unit, the manifests and, with `--purge`, `<state>` | DESIGN §5.8; `cli/cmd_install_daemon.go:1-10`; `cli/unit.go:92-166`; `cli/native_host_manifest.go:1-12` |
+| `<state>` is `~/Library/Application Support/ur/<i>`, `$XDG_STATE_HOME/ur/<i>` or `%LOCALAPPDATA%\URnetwork\ur\<i>`, holding the keys, the record's spool, restore points, local models and, on Community, a store this device holds; the system's key store holds the item that wraps U | DESIGN §5.9, §11.13.1; `state_dir.go:76-110`; §6.5 |
+| `ur status` reports each network's state and generation, the key store, a readable network credential on the host, LAN listeners, each harness installed fail-closed and each fail-open one a Team requires otherwise, the telemetry listener, coverage, and the host probes with interception | `cli/cmd_status.go:1-7`; `cli/status_harness.go`; `cli/status_settings.go`; `cli/status_telemetry.go`; `cli/cmd_status_hosts.go:1-9` |
+| The terminal's rule: a key does one thing, whatever has focus; Esc goes to the prompt, Ctrl-C clears it, and a run stops only from the Stop pill | DESIGN-UI.md "The terminal" (UI-36) |
+| ur.io: the CLI page's install box shows `install.sh`, then `ur login`; the Install page stays as it is, and the CLI's packages are in the docs' install guide | DESIGN-UI.md "ur.io"; Q-UI-20 (UI-5: "Leave Install as is") |
+| One preview, one approval: the owner's answer for acting on several items at once | §36.12 (Q-THR-3, CO-73) |
+
+What is missing: nothing finds the harnesses a computer has, nothing sets up or removes several at once, `uninstall-harness` leaves ur's entries, hooks and skills in place, nothing takes `ur` off a computer, and nothing checks or repairs a setup gone wrong; a new person runs install.sh, `ur login` and `ur install` for each harness by name.
+
+### 38.4 What the research shows (2026-12-07)
+
+The research read each harness's own documentation and installer, the installers that set up several harnesses at once, how respected tools take themselves off a computer, how they edit other programs' files, and what other tools' `doctor` commands do, all on 2026-12-07 and none of it run. It is summed up in [research_notes/Getting started with ur install/findings.md](research_notes/Getting%20started%20with%20ur%20install/findings.md), cited here as the findings, by section, with the quotes in the evidence files beside it. No paper was used, so nothing is filed in factury's research/papers.
+
+- **A folder says little; a program says more.** Every installer the research read that sets up several harnesses, Vercel's `skills`, Neon's `add-mcp`, Docker's toolkit and ToolHive, decides a harness is there because its configuration folder exists (findings §2). Those folders are shared: Claude Code's VS Code extension, its JetBrains plugin and Claude's desktop app write `~/.claude/` too; Gemini CLI and Antigravity share `~/.gemini/`; and `~/.cursor/` is Grok Build's Agents Window's now (findings §1). Each harness's installer puts its program at a few known paths, `~/.local/bin` above all, or under `%LOCALAPPDATA%` (findings §1). Supports D-INST-2: a program or an app checks a row, and a folder alone lists it unchecked.
+- **The harnesses moved in 2026.** Gemini CLI's consumer users moved to Antigravity's `agy` on 2026-06-18, and Cursor became Grok Build, whose TUI, `grok`, reads `~/.grok/`, ranks its own `config.toml` above the Claude Code and Cursor entries it also loads, and takes hooks as drop-in files in `~/.grok/hooks/`, while its Agents Window and the legacy `cursor-agent` read `~/.cursor/` (findings §1). Supports D-INST-19, Q-INST-20.
+- **Running a program to find it has costs.** A Claude Code subcommand writes `~/.claude.json` on its first run, a program may update itself or hang, and a service's PATH is the shortest of all (findings §1). Supports Q-INST-5: files only, and the absolute paths first.
+- **Variables move configuration.** `CLAUDE_CONFIG_DIR` moves both `~/.claude` and `~/.claude.json`; `CODEX_HOME`, `GROK_HOME`, `GEMINI_CLI_HOME` and `COPILOT_HOME` move theirs (findings §1). Supports D-INST-2's writing where the harness reads, and `ur doctor`'s check of a seal whose folder moved.
+- **The installers that do this well preselect, preview, and say what failed.** `add-mcp` checks the harnesses it detects; both it and `skills` show the files they will change and ask "Proceed with installation?"; each marks every harness ✓ or ✗ and exits 1 if any failed; without a terminal `skills` exits 1 and names the flags to use (findings §2). One of them, finding itself inside an agent, answers yes itself (findings §2). Supports D-INST-4, D-INST-5, D-INST-7 and, by contrast, Q-INST-17.
+- **Editing another program's file keeps its comments, or it doesn't.** Docker's toolkit minifies JSON with comments and re-serializes Codex's TOML; `add-mcp`'s and `install-mcp`'s TOML writers lose comments; Copilot writes through a link to its target rather than replacing the link; and Codex skips a new or changed hook "until trusted" in its `/hooks`, as Gemini CLI and Grok do a project's (findings §4). Supports D-INST-7: exact edits, writes at a link's target, and a line naming the trust step.
+- **Good uninstalls ask, keep data, and say what's left.** Codex's and Deno's installers read their answer from `/dev/tty` when the script arrives through a pipe; Homebrew's uninstaller asks only when its input is a terminal, has `--dry-run`, and lists the files it didn't delete; Claude Code's own uninstall keeps `~/.claude` unless the person removes it; rustup 1.29 deleted every program in `CARGO_HOME/bin`, the person's own among them, and k3s deletes all its data; `pkgutil --forget` drops a `.pkg`'s receipt and leaves its files; on Windows a PATH entry is removed keeping the value's `REG_EXPAND_SZ` type, then `WM_SETTINGCHANGE` is broadcast; and many documented uninstalls leave lines in shell startup files (findings §3, §4). Supports D-INST-10 to D-INST-12.
+- **Good doctors report first.** `brew doctor`, `expo doctor`, `npm doctor`, `pnpm doctor`, `mise doctor` and `chezmoi doctor` report, each finding with its fix, and exit non-zero on a problem, `pnpm` and `chezmoi` not on a warning; Flutter caps each check at 4 min 30 s and reports a check that crashed; React Native's doctor fixes from a keypress menu and reaches `sudo` through the system's password dialog; `npm doctor`'s cache check changes the cache; and Claude Code's `claude doctor` hung on an odd file before v2.1.214, while its in-session `/doctor` proposes fixes it applies after the person confirms (findings §5). Supports D-INST-15: a report first, one approval for the fixes, time limits, and no `sudo` (Q-INST-19).
+
+**Cautions.**
+
+- **Not confirmed by the harnesses' own docs.** Grok Build's desktop bundle's name after the rename, its `grok-build` command and the rename's date come from secondary sources; Antigravity's app's path on Windows, whether ChatGPT's desktop app reads `~/.codex`, and the files in Copilot CLI's `hooks/` folder aren't documented (findings §1). The release's table carries each once confirmed.
+- **Exit codes not confirmed.** `flutter doctor`'s and `react-native doctor`'s are inferred from their code, not run, and `claude doctor`'s aren't documented (findings §5). Nothing here rests on them.
+- **Dated.** Every path, flag and behavior above is as each tool's documentation and source read on 2026-12-07, and changes with their releases; §18's conformance run checks what `ur` relies on.
+
+### 38.5 The commands
+
+```text
+ur setup [--invite <link>]
+          ur login, then ur install with no name, each step named as it runs (38.12)
+ur install [<binary>…] [--all] [--yes] [--dry-run] [--diff] [--agent <n>] [--project] [--gateway [--default]]
+           [--network <net>] [--record-required] [--cloud-key-file <path>]
+          no name: the harnesses found, as a checklist (38.6, 38.7); one name: as today; several: as if picked
+ur uninstall [<binary>…] [--all] [--yes] [--dry-run] [--project]
+          no name: the installs the seals hold, as a checklist (38.13)
+ur doctor [--yes] [--dry-run]
+          the computer's install and each instance's setup, checked and fixed (38.16)
+uninstall.sh [--dry-run] [--yes] [--purge]           macOS and Linux (38.14)
+uninstall.ps1 [-DryRun] [-Yes] [-Purge]              Windows
+```
+
+`--instance <i>`, which `ur` takes anywhere, names the instance; without it each command acts on the default instance, and `ur doctor` and the scripts on every instance the computer has.
+
+### 38.6 Finding harnesses
+
+`ur install` with no name looks for each harness this release sets up, and only those, from files alone (R-INST-2, R-INST-9; D-INST-2). The installers that pick among harnesses today look only for a harness's configuration folder, and those folders are shared: Claude Code's VS Code extension and Claude's desktop app write `~/.claude/` too, Gemini CLI and Antigravity share `~/.gemini/`, and Grok Build's Agents Window reads `~/.cursor/` (findings §1, §2). So a folder alone counts least:
+
+```text
+which     each harness this release sets up, by owner decision 819: today `claude`, `codex` and `grok`, then
+          `agy`, `gemini` and `copilot` as each ships; a harness a later release adds isn't looked for, so the
+          checklist never offers what this `ur` can't set up
+program   strong: its executable, at the absolute paths its installers use, links followed to their targets,
+          then on the PATH `ur install` runs with, since a login shell's PATH and a GUI's differ and a
+          service's is the shortest (DESIGN §4.10; findings §1): `~/.local/bin`, the Homebrew prefix, npm's
+          global prefix's `bin`, read from npm's own config file without running npm, the shim folders of
+          Node's version managers, and on Windows the `%LOCALAPPDATA%` and `%USERPROFILE%` folders below,
+          `%APPDATA%\npm` and WinGet's links, each name with Windows' program extensions
+app       strong: an app bundle that carries the harness, in `/Applications` and `~/Applications` on macOS and
+          in its installer's folder elsewhere
+marker    weak: a file only that product writes, such as `~/.gemini/antigravity-cli/` or
+          `~/.grok/config.toml`; it says the product ran here once, not that it still is
+folder    weakest: the shared configuration folder
+config    the folder or file the harness reads its configuration from, the one `ur install` writes, or where
+          the harness's own documented variable points when the environment `ur install` runs in sets one:
+          `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`; the install then
+          writes there, and the seal names it
+found     a harness found by its program or app is checked; one found by a marker or a folder alone is listed
+          unchecked, "config only: no `<binary>` found", since its program may be gone, or another product may
+          have written the folder (Q-INST-4)
+never     `ur` runs none of them: a program is found by its file's status and a link's target by reading the
+          link, never by starting it, and nothing is opened for writing; Claude Code, for one, writes
+          `~/.claude.json` on a subcommand's first run (findings §1); a version is shown only where a file
+          states one, a link's target folder such as Claude Code's `versions/<v>`, a package's `package.json`,
+          or an app's `Info.plist` (Q-INST-5)
+others    a harness the gateway serves (§8.8: OpenCode, Goose, Aider, Zed, Continue, Cline, Roo, pi), found by
+          its program, is named on one line after the checklist, each with `ur gateway config <h>`, or
+          `ur gateway run <h> -- <command>` for one that takes its key from a file or its environment
+          (Q-GW-6); `ur install` sets none of them up
+state     each row says whether ur is set up there, from the instance's seals (DESIGN §16.7): not set up; set
+          up, where checking it writes ur's entries again and otherwise changes nothing; or changed since ur
+          set it up, where checking it restores ur's entries
+table     the places for each harness are data the release carries, as the extension's ids are
+          (`cli/native_host_ids.json`), and §18's conformance run checks them against each harness release
+          (§19.8); a fixed list, no search of the disk, read in well under a second
+```
+
+The release's table, as the research found the harnesses on 2026-12-07 (findings §1):
+
+| Binary | Its program | Its app | A marker only it writes | Its configuration, and the variable that moves it |
+|---|---|---|---|---|
+| `claude` | `~/.local/bin/claude`, a link into `~/.local/share/claude/versions/` (Windows `%USERPROFILE%\.local\bin\claude.exe`); Homebrew's casks; WinGet's; apt's, dnf's and apk's `claude-code`; npm's `@anthropic-ai/claude-code`; an old npm install's `~/.claude/local/` | — | — | `~/.claude/` and `~/.claude.json`, `CLAUDE_CONFIG_DIR` moving both; the VS Code extension carries a copy of its own off PATH, so a config-only row may still be in use there |
+| `codex` | `~/.local/bin/codex` (Windows `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`), as `CODEX_INSTALL_DIR` moves it; npm's `@openai/codex`; Homebrew's cask | the ChatGPT desktop app, whose Codex mode isn't documented to read `~/.codex` | `CODEX_HOME`'s `packages/standalone/` | `~/.codex/`, `CODEX_HOME` |
+| `grok` | the TUI's `~/.local/bin/grok`, a link into `~/.grok/bin/` (Windows `%USERPROFILE%\.grok\bin`); the legacy Cursor CLI's `~/.local/bin/cursor-agent`, a link into `~/.local/share/cursor-agent/versions/` | the Agents Window, formerly Cursor's editor, its bundle's name after the rename not yet in Grok's own docs | the TUI's `~/.grok/config.toml` | the TUI's `~/.grok/`, `GROK_HOME`; the Agents Window's and the legacy CLI's `~/.cursor/`, the legacy CLI's `CURSOR_CONFIG_DIR` |
+| `agy` | `~/.local/bin/agy` (Windows `%LOCALAPPDATA%\agy\bin\agy.exe`) | Antigravity, `/Applications/Antigravity.app` on macOS, its other systems' paths left to the table once confirmed | `~/.gemini/antigravity-cli/`, `~/.gemini/antigravity/` and `~/.gemini/antigravity-ide/` | `~/.gemini/config/` |
+| `gemini` | npm's `@google/gemini-cli`; Homebrew's formula | — | `~/.gemini/settings.json` | `~/.gemini/settings.json`, `GEMINI_CLI_HOME` |
+| `copilot` | `~/.local/bin/copilot`, its script's prefix for a person; npm's `@github/copilot`; Homebrew's cask; WinGet's | — | — | `~/.copilot/`, `COPILOT_HOME` |
+
+`~/.gemini` is shared, so its folder alone says nothing: `agy` is told by its own markers, and `gemini` by `~/.gemini/settings.json`. Two installs of one harness, an npm one and a native one, are one row naming the first on PATH and "also at" the other, since both read the same configuration.
+
+**Grok Build's TUI.** The design has `ur install grok` write `~/.cursor`'s files, which it says Grok Build's TUI reads too (DESIGN §16.7; §7.12). The research found that the TUI, `grok`, reads `~/.grok/` instead, ranking its own `config.toml` above the Claude Code and Cursor entries it also loads, and takes hooks as drop-in files in `~/.grok/hooks/` (findings §1). So `ur install grok` writes the TUI's own entries too, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, sealed with the rest, behind the TUI's conformance switch, as §7.12's delivery paths are; §18's run checks that a TUI session is recorded once, as `grok`'s, with Claude Code set up beside it. Without them, a TUI session would reach `ur` only through Claude Code's entries, and be taken for Claude Code's (D-INST-19, Q-INST-20). The skills stay in `~/.agents/skills/`, which both of Grok Build's surfaces read (§20.9).
+
+### 38.7 The checklist (CN12)
+
+With a terminal and no name, `ur install` shows what it found as a checklist (R-INST-3; D-INST-3):
+
+```text
+where     on /dev/tty, as today's question is, before anything is planned
+rows      one per harness found, in §7.12's order: its binary and its name; what was found, the program's path
+          with `~` for the home, the app, or "config only"; its version where a file states one; and its state
+          (38.6): "not set up", "set up: checking it writes ur's entries again", or "changed since ur set it
+          up: checking it restores ur's entries"
+checked   every row found by its program or app; a config-only row unchecked
+under     one line naming the harnesses the gateway serves, each with its command (38.6), and one naming each
+          harness an option skips (38.10)
+keys      ↑ and ↓ move; Space checks or unchecks the row; Enter goes on with the rows checked; Esc leaves with
+          nothing written; Ctrl-C is the terminal's interrupt, which leaves the same way, since nothing has
+          started (Q-INST-7)
+plain     a terminal that can't take keys one at a time, `TERM=dumb` among them, gets the rows numbered and
+          one line to answer: Enter for the rows checked, the numbers of others, or 0 for none
+none      no harness found: "No harness this release sets up was found.", the gateway line, and nothing asked
+nothing   Enter with no row checked, or Esc: "Nothing set up; nothing written.", exit status 0
+```
+
+Each key does one thing in the checklist, whatever row has focus, as UI-36 asks of the console: Esc closes it, as Esc closes a takeover, and no key needs pressing twice. The checklist isn't the console, so Ctrl-C keeps the meaning every command gives it at a terminal; it stops nothing, since nothing has started.
+
+```text
+ur install found 4 harnesses on this computer. Pick the ones to set up:
+
+  [x] claude   Claude Code · ~/.local/bin/claude · 2.1.40     not set up
+  [x] codex    Codex · /opt/homebrew/bin/codex                set up: checking it writes ur's entries again
+  [x] grok     Grok Build · the Agents Window                 changed since set up: checking it restores ur's entries
+  [ ] gemini   Gemini CLI · config only: no gemini found      not set up
+
+  Also found: opencode, aider. ur install doesn't set them up; to use ur's models in them:
+  ur gateway config opencode, ur gateway run aider -- aider
+
+  ↑↓ move · Space check · Enter go on · Esc cancel
+```
+
+### 38.8 One preview, one approval
+
+The owner chose "One preview, one approval (Recommended)" (Q-INST-1, CO-79): every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today (D-INST-4):
+
+```text
+order     after the checklist: the options' questions for each harness picked (38.10), then each harness's
+          plan, then the one preview, then the one approval
+preview   every change to every file of every harness picked, together, grouped by harness under its name and
+          its count of files: the person's own files as unified diffs, as today's install shows them; ur's own
+          whole files, the skills and a file ur alone writes such as `~/.copilot/hooks/ur.json` or the
+          gateway's `~/.codex/ur.config.toml`, named with their size and whether new, changed or unchanged,
+          `--diff` printing them whole too (Q-INST-8); a telemetry token never printed, as today
+left out  a harness whose plan failed is named above the preview, with why, and isn't in it (38.11)
+approval  one question on /dev/tty: "Write these changes to 3 harnesses' files and seal them? [y/N]"; N, Esc,
+          Ctrl-C or anything but y writes nothing
+gateway   with `--gateway`, each disclosure of the models the install writes is asked once for all of them,
+          before the preview, as D-GW-6 asks it for one harness
+named     `ur install <binary>`, one name, works as today, with its own diff and question; several names act
+          as the checklist's picks, with one preview and one approval
+```
+
+### 38.9 Without a terminal
+
+Scripts and CI run these commands with no terminal, and an agent runs them as the person's own user, so a change needs a word only the person gives (R-INST-8; D-INST-5):
+
+```text
+no name   `ur install` with no name and no terminal writes nothing: it prints each harness found with the
+          command that sets it up, and exits 1, "No terminal for the checklist: name the harnesses, or use
+          --all --yes."
+--all     takes every harness the checklist would check, those found by their program or app; at a terminal it
+          skips the checklist and still shows the preview and asks the approval
+--yes     answers the approval: the preview is printed to standard output first, so a log keeps what changed;
+          without a terminal, `ur install`, `ur uninstall` and `ur doctor` change nothing without it,
+          `ur install <binary>` included (Q-INST-6); it is one flag for the three
+agents    `--yes` is refused to a caller with a harness process among its ancestors (DESIGN §16.7's pid
+          ancestry), as `ur redact` is (D-SCRUB-10), so no agent sets up, changes or takes out ur in the
+          person's harnesses or applies `ur doctor`'s fixes; their reports and `--dry-run` stay open to agents
+          (Q-INST-17)
+--dry-run shows the plan and the preview, asks nothing and changes nothing, at a terminal or not
+```
+
+### 38.10 Options
+
+Every option `ur install` takes applies to each harness picked: `--agent`, `--instance`, `--project`, `--gateway`, `--default`, `--network`, `--record-required` and `--cloud-key-file` (D-INST-6). A harness that has no form of an option is skipped, on a line under the checklist naming the option and why, "grok: no --gateway (Q-GW-2)", and the skip isn't a failure; `ur install grok` sets it up without the option (Q-INST-9). `--gateway` takes `claude` and `codex` (§8.8). With `--gateway`, the tier questions of §8.8 are asked for each harness in turn, each naming its harness, and the disclosures once for all of them (38.8). A Team's `record_required` is read once from the running daemon, as today, and applies to each harness.
+
+### 38.11 One harness at a time
+
+Each harness is set up on its own, so one that fails never stops the others (R-INST-10; D-INST-7):
+
+```text
+plan      each harness picked is planned on its own; one whose plan fails, a file that doesn't parse or a
+          folder that can't be written, is named above the preview with why and left out of it, and the rest
+          go on
+write     after the approval, harness by harness in the checklist's order: its files, then its seal, as today;
+          a harness whose write fails keeps what it wrote unsealed, so the daemon's config check reads it as
+          changed until `ur install` runs again, and the next harness is written all the same
+edits     each file by exact edits of ur's own entries, never parsed and written back whole, so the person's
+          comments, order and spacing stay in JSON with comments and in TOML alike, and a file whose shape no
+          exact edit fits, or that doesn't parse, is refused and named (`mcp/harness_config.go:1-19`); other
+          installers' TOML writers lose comments (findings §4)
+links     a file that is a link, as a dotfiles folder makes it, is written at its target, the link kept, with
+          the target's mode; today's write renames a temporary file over the link and leaves a plain file
+          (`mcp/harness_install.go:698-733`)
+result    one line each: "claude set up, sealed 3f9a…"; "codex: ur's entries were already there, nothing
+          changed"; "grok failed: ~/.cursor/hooks.json doesn't parse at line 12. Fix it, then ur install grok,
+          or run ur doctor."
+trust     a harness that runs new hooks only once the person trusts them gets a line saying how: Codex skips
+          them until they are trusted in its `/hooks` (findings §4), so "codex: open codex and trust ur's
+          hooks in /hooks; until then nothing is recorded"; a project install's `.mcp.json` server waits for
+          Claude Code's approval, and Grok's and Gemini CLI's project hooks for their trust, each named the
+          same way
+sessions  a harness whose open sessions read ur's entries only when they start is named: "start a new codex
+          session to use ur"
+exit      0 when every harness picked is set up, or nothing was picked; 1 when any failed, or nothing was set
+          up for want of a terminal; a harness an option skipped is no failure
+stop      Ctrl-C after the approval stops before the next harness, never inside one's write, and the result
+          says which were set up
+```
+
+### 38.12 `ur setup`
+
+The owner, asked whether `ur login` should end by offering the checklist: "combine install and login into a single command `ur setup`, make it clear this is just login then install" (Q-INST-2, CO-79; R-INST-6; D-INST-8):
+
+```text
+what      `ur setup` runs `ur login`, then `ur install` with no name: detection, the checklist, one preview
+          and one approval (38.6 to 38.11); nothing else
+says so   its help reads "ur setup is ur login, then ur install. Anything it does, those two do."; as each
+          step starts, it prints "Step 1 of 2: ur login", then "Step 2 of 2: ur install"
+its own   none: no setting, file, flag or default of its own; every effect is `ur login`'s or `ur install`'s,
+          and running the two commands leaves the same files, seals and state
+signed in when the instance is already signed in to a network, step 1 says so and goes on: "Step 1 of 2: ur
+          login: already signed in to k7q2m9 on dana-laptop; skipped"; to sign in to another network,
+          `ur login`
+waiting   a device that waits for a Team's admin to approve it says so at the end of step 1, as `ur login`
+          does, and step 2 runs, since an install needs no admission; what it can't read yet, a Team's
+          `record_required`, it names, as today
+none      no harness found: step 2 says so after the sign-in, with the line naming the harnesses the gateway
+          serves, and `ur setup` exits 0
+options   `--instance`, which every command takes, goes to both steps; `--invite <link>` goes to `ur login`,
+          its one option for a new person; `ur install`'s options aren't taken: run `ur install` with them
+          afterward (Q-INST-13)
+terminal  without one, each step fails as it would alone: `ur login` as it does, and `ur install` with no name
+          writing nothing and listing what it found (38.9); `ur setup` takes no `--yes`, which is
+          `ur install`'s
+stops     a step that fails stops `ur setup` with that step's exit status and names `ur doctor` (38.17)
+login     `ur login` itself is unchanged and offers no checklist (CO-79)
+```
+
+```text
+$ ur setup
+ur setup is ur login, then ur install.
+
+Step 1 of 2: ur login
+  Opening sign-in in your browser…
+  Signed in to network k7q2m9 on dana-laptop.
+
+Step 2 of 2: ur install
+  ur install found 2 harnesses on this computer. Pick the ones to set up:
+  …
+```
+
+### 38.13 `ur uninstall`
+
+`ur uninstall` with no name takes the same shape as `ur install`, from the seals the instance holds (R-INST-4; D-INST-9):
+
+```text
+rows      one per install the instance's seals hold for the person's own files (DESIGN §16.7's
+          `<state>/harness/`): the harness, the files that hold ur's entries, its skills, and what removing
+          does there, such as "the gateway's default: restored"; a harness whose program is gone is listed all
+          the same, "program gone; its files still hold ur's entries"
+checked   every row (CN13), with 38.7's keys and plain form
+projects  with `--project`, the current project's installs are the rows; installs in other projects are listed
+          under the checklist and never touched, each with its folder and
+          `cd <folder> && ur uninstall --project`, since their files are committed and teammates share them; a
+          project whose folder is gone is a row of its own, whose removal drops only ur's seal
+preview   one preview of every removal for every harness picked, then one approval, as 38.8; the same `--all`,
+          `--yes` and `--dry-run`, and the same refusal of an agent's `--yes` (38.9)
+removes   exactly what `ur install` wrote, found by the seal's own inputs, ur's path among them, so entries
+          naming an old path of `ur` go too: the entries the config hash extracts, each file's other entries
+          left as found; ur's own whole files; the skill files ur wrote that no one has changed; the gateway's
+          own files; then the seal
+restores  what `--default` replaced, byte for byte, from the values the install kept (§8.8)
+keeps     a skill file changed since ur wrote it, named, "kept: changed since ur wrote it" (Q-INST-16); a
+          project's `.ur`, which names its network and others may use, named; anything that isn't ur's
+grants    each harness's gateway grant revoked with its tokens, through the instance's daemon; where none
+          answers, the line names `ur gateway grants revoke <grant>`, as today's `uninstall-harness` does
+result    a line for each harness and the exit status, as 38.11's
+```
+
+```text
+ur is set up in 3 harnesses on this computer. Pick the ones to take it out of:
+
+  [x] claude   ~/.claude.json, ~/.claude/settings.json, 4 skills · the gateway's default: restored
+  [x] codex    ~/.codex/config.toml, ~/.codex/hooks.json, 4 skills
+  [x] gemini   program gone; its files still hold ur's entries
+
+  In projects, left as they are (committed files your team may share):
+  ~/src/billing-api   claude, codex   cd ~/src/billing-api && ur uninstall --project
+
+  ↑↓ move · Space check · Enter go on · Esc cancel
+```
+
+### 38.14 The uninstall script
+
+The owner asked for "an uninstall script linked from in the docs to remove the `ur` binary altogether" (CO-77; R-INST-5, R-INST-11; D-INST-10, D-INST-11):
+
+```text
+curl -fsSL https://ur.io/app/uninstall.sh | sh                      macOS and Linux
+curl -fsSL https://ur.io/app/uninstall.sh | sh -s -- --dry-run      see the plan only
+irm https://ur.io/app/uninstall.ps1 | iex                           Windows
+```
+
+`uninstall.sh` sits at `https://ur.io/app/uninstall.sh`, beside `install.sh` and served as every release file under ur.io/app/ is (DESIGN §4.10; mmm `ur.io/astro/public/app/`); `uninstall.ps1`, for Windows, beside it. Each is the newest promoted release's copy, which that release's signed `SHA256SUMS` lists. What `uninstall.sh` does:
+
+```text
+finds     every `ur` the computer has: each on PATH and in the places ours go, `/usr/local/bin/ur`,
+          `/usr/bin/ur` and `/usr/local/lib/ur/ur.app`, with `git-remote-ur` and `git-credential-ur` beside
+          each; each instance's `<state>` (DESIGN §5.9); each unit (§5.8); and how each `ur` came:
+          script    macOS: `/usr/local/lib/ur/ur.app` with its links and no `.pkg` receipt; Linux: a
+                    `/usr/local/bin/ur` no package owns
+          .pkg      macOS: `pkgutil`'s receipt `network.ur.cli` lists the file
+          package   `dpkg -S`, `rpm -qf` or `pacman -Qo` names the package `ur` as its owner
+ours      a `ur` is ours when `ur.app`'s signature names URnetwork's Developer ID team, `6BGU69Q742`
+          (`codesign --verify`), when the package that owns it is URnetwork's `ur`, or when a script-installed
+          file carries ur's module path in its Go build information, read from the file without running it;
+          any other `ur` is named and left alone
+plan      printed first: what goes, what stays, where, and the data's sizes (38.15)
+ask       "Remove ur from this computer? [y/N]" on /dev/tty, as Codex's and Deno's installers ask, so the
+          answer comes from the person even though the script arrives through a pipe; Homebrew's uninstaller
+          asks only when its input is a terminal, and otherwise goes ahead (findings §3); `--yes` answers it;
+          without a terminal and without `--yes` it changes nothing; then the data question (38.15)
+as you    as the person, never as root, for each instance: `ur uninstall --all --yes`, which takes ur out of
+          their harnesses, project installs listed and left; then `ur uninstall-daemon`, with `--purge` where
+          the person chose to delete data, under its rules: indexer designations retired first, a store
+          indexer refused until its store moves (`ur storage migrate`), a store held only here deleted only
+          after owner decision 816's confirmation
+sudo      only to remove what root owns, one step at a time: a script install's files and links; a `.pkg`'s
+          files, then its receipt, `pkgutil --forget network.ur.cli`; or the package by its own manager,
+          `apt-get remove ur`, `dnf remove ur` (`rpm -e ur` without dnf) or `pacman -R ur`; `ur` never runs as
+          root
+order     ur's own steps first, while `ur` runs, and the binary last; a step that fails is named, and the
+          steps that don't depend on it go on
+says      at the end, what it removed, what it kept, and where: each instance's data with its size, project
+          installs left in their folders, linger left on where `install-daemon` turned it on
+          (`loginctl disable-linger`, if nothing else needs it)
+profiles  install.sh writes nothing into shell startup files, so the script has nothing to take out of them,
+          and says so; many documented uninstalls leave such lines behind (findings §3)
+others    `ur` goes for every account on the computer, which the plan says; other people's harness entries,
+          units and data stay until each runs the script as themselves
+root      run as root, it removes only what's system-wide, after saying that each person's harness entries,
+          units and data stay until they run it as themselves
+```
+
+**Its flags.** `--dry-run` prints the plan, asks nothing, changes nothing and runs no `sudo`. `--yes` answers "Remove ur from this computer?". `--purge` answers the data question yes (38.15). `uninstall.ps1` takes `-DryRun`, `-Yes` and `-Purge`.
+
+**When `ur` won't run.** The script works when `ur` is broken or half-installed (R-INST-11; D-INST-11):
+
+```text
+detects   `ur --version` fails, or `ur` is gone while an instance, a unit or a link remains
+by path   each unit: `launchctl bootout gui/<uid>/network.ur.ur.<i>` and its plist;
+          `systemctl --user disable --now ur@<i>.socket ur@<i>`, its unit files, then `daemon-reload`; each
+          native host manifest, `network.ur.ur.json` in a browser's folder, that names a launcher under ur's
+          state; the links and the bundle, as above
+names     the harness files that may still hold ur's entries, read from each seal's list of files, and how to
+          clear them: install `ur` again and run `ur uninstall`, or remove the entries named `ur` from those
+          files
+never     `<state>`: without `ur` the script can neither sign the device out of its networks nor tell whether
+          `<state>` holds a store kept only here, so it names the folder, its size and the two steps that
+          remove it safely, revoking the device from another of the person's devices, then deleting the folder
+          (Q-INST-12)
+```
+
+**Windows.** `uninstall.ps1` does the same for the `.zip` install:
+
+```text
+finds     `%LOCALAPPDATA%\Programs\URnetwork\ur.exe`, any `ur.exe` on PATH, each instance under
+          `%LOCALAPPDATA%\URnetwork\ur\` and each task `URnetwork\ur-<i>`; a `ur.exe` is ours when its
+          Authenticode signature is URnetwork's
+runs      as on macOS and Linux: `ur.exe uninstall --all --yes`, then `ur.exe uninstall-daemon`, for each
+          instance
+removes   the folder, `git-remote-ur.exe` with it, and the user's PATH entry naming it, the value kept as
+          `REG_EXPAND_SZ` with every other entry as it was, then `WM_SETTINGCHANGE` broadcast so new programs
+          see the change (findings §4); no administrator's rights, since each is the person's own
+by path   when `ur.exe` won't run: the task (`schtasks /End`, then `/Delete`), and the HKCU
+          `NativeMessagingHosts` keys naming ur's launcher; `<state>` named and never deleted, as above
+how       `irm https://ur.io/app/uninstall.ps1 | iex`, which runs under Windows' default execution policy,
+          shown first, with `irm https://ur.io/app/uninstall.ps1 | more` to read it first; and, to pass a
+          flag, downloaded and run with `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -DryRun`
+          (Q-INST-11; findings §3)
+```
+
+**What can be trusted** (D-INST-13). install.sh downloads a release and trusts none of it until the pinned key's signature and the signed sums say so; what holds there is that ur.io serves the script and its pin together, so ur.io alone could ship a client to a new script install (DESIGN §4.10, §2.8's EX7). The uninstall scripts download nothing and run nothing but the `ur` already installed and the system's own tools, so there is nothing for a pin to check, and the same holds: ur.io alone could serve a harmful script, which `curl | sh` runs with the person's rights and with `sudo` for the steps above, an exposure no larger than install.sh's. Against it, the scripts are public, in mmm's `ur.io/astro/public/app/`; each release's signed `SHA256SUMS` lists the copy ur.io serves (Q-INST-18), so a downloaded copy is checked against them as install.sh checks a release, `ssh-keygen -Y verify` on the sums and then the copy's SHA-256; and the docs give the form that reads first: download, read, check, run (38.18).
+
+### 38.15 Data
+
+The owner chose "Keep unless you say (Recommended)" (Q-INST-3, CO-79; R-INST-12; D-INST-12):
+
+```text
+what      each instance's `<state>`: its keys, the record's spool and what waits to be sealed, restore points,
+          caches, local models, and on Community a store this device holds, named apart with its size; and
+          ur's item in the system's key store, which wraps U (DESIGN §5.9)
+ask       once, on /dev/tty, after the removal's own question: "Also delete ur's data on this computer?
+          [y/N]", above it each instance's folder and size, its store and its local models apart; Enter, or
+          anything but y, keeps it
+--purge   answers yes: for each instance `ur uninstall-daemon --purge` signs the device out of each network,
+          which revokes its client and `sidecar_id`, then deletes `<state>` and the key store's item
+store     a store held only on this device is deleted only after owner decision 816's confirmation on
+          /dev/tty, its size named and `ur storage export` offered; no flag skips it, so without a terminal
+          that instance is kept whole and named, and the others go on
+no tty    without a terminal and without `--purge`, data is kept
+kept      what stays is named with its path and size, and how to delete it later:
+          `ur uninstall-daemon --purge` while `ur` is still installed; afterward, revoking the device from
+          another of the person's devices, then deleting the folder
+```
+
+### 38.16 `ur doctor`
+
+The owner: "we also need `ur doctor` that fixes the local setup and install issues" (CO-81; R-INST-7, R-INST-13; D-INST-14, D-INST-15).
+
+**Its scope** is the computer's install of `ur` and each instance's local setup, not data. A data problem it notices is named with the command that handles it, and `ur doctor` fixes none of them: a path a mirror journalled as ignored, `ur evs repair <repo> [<path>]`; a store that must move, `ur storage migrate`; a network no indexer mirrors, `ur indexer add`.
+
+**What it checks.** Much of it `ur status` already reads, and `ur doctor` reads it the same way, through the same control methods and §18.9's probes; it adds the install's own checks, the binary, its links, the unit, the seals against their files, and `<state>`'s modes:
+
+| Check | It reads | It fails when | The fix |
+|---|---|---|---|
+| The binary and its links | this `ur`, `git-remote-ur` and `git-credential-ur` beside it, how it came (38.14's finds); on macOS `ur.app`'s signature and `ur-engine` in it | a link is missing or names another file; the bundle's signature fails or `ur-engine` is missing | a link pointed at this `ur` again; where root owns the link, the `sudo` command to run, printed for the person (Q-INST-19); a broken bundle: install.sh again, named |
+| Several `ur`s | every `ur` on PATH and in the places ours go | more than one, a script install beside a package, or the first on PATH isn't this one | none applied: which one the harnesses and the unit name, and the other's removal by its own manager or `uninstall.sh --dry-run`, named |
+| ur's path in harnesses | each seal's `ur_path` and the entries in its files | an entry or a seal names a `ur` that's gone or another one, after a move or a reinstall | `ur install`'s template again for that harness, with this `ur`'s path |
+| The daemon | the unit's file and the service manager's state; the control socket; the daemon's version (`ur status`, `cli/cmd_status.go`) | a unit names another `ur`, isn't loaded or isn't running; the socket doesn't answer; the daemon's version isn't this `ur`'s | the unit written again from `install-daemon`'s plan, or restarted (`cli/unit.go`) |
+| Sign-in and keys | each network's state and the key store, as `ur status` prints them; a readable network credential on the host (D-TRUST-3) | not signed in, locked, unenrolled (`keystore_lost`, `parent_lost`), or another program's store holding a network credential | none applied: `ur setup`, `ur login`, `ur unlock`, or the app to update, named |
+| Harness installs | each seal against its files, as the daemon's config check reads them (DESIGN §16.6); the skills against this release's; the harness's variable for its folder | ur's entries changed, removed, or their file gone; another entry that answers for a ur tool; a skill not this release's; a seal written for a folder the harness's variable no longer names | `ur install`'s template again: ur's entries and skills restored, where the harness now reads; another entry is the person's own, named with its file and line, never removed |
+| Hooks waiting for trust | the instance's record: each harness's sessions since its install | sessions that called ur's tools with no hook event since ur's hooks were written, as Codex's are until the person trusts them in its `/hooks` (findings §4) | none applied: "open codex and trust ur's hooks in /hooks", named |
+| A Team's fail-closed form | `ur status`'s settings (`cli/status_settings.go`) | a harness installed fail-open while a Team this instance hosts requires fail-closed hooks | `ur install`'s template again, with the daemon up |
+| Harnesses not set up | 38.6's detection | never: a note | none applied: `ur install`, named (Q-INST-15) |
+| The gateway | while a grant stands: the unit's socket, the port's listener, and each harness's token command | the port is held by another process; a token command names another `ur` | the unit written again; `ur install`'s template again for that harness |
+| The extension's host | the native host's manifests for the default instance (`cli/native_host_manifest.go`) | one is missing or names another launcher | written again from `install-daemon`'s plan |
+| `<state>` | each instance's folder and its files' owner and modes | not the person's, or open to group or others | narrowed to 0700 and 0600, never widened |
+| The clock and the hosts | §18.9's probes, which `ur status` runs, and the api's time | the clock is more than a minute off; a host can't be reached; a connection is intercepted | none applied: the system's time settings, the network or the proxy, named |
+| What setup needs | /dev/tty; the system key store, Secret Service on a Linux desktop; OpenSSH 8.1 or later for install.sh | one is missing | none applied: named |
+
+**How it fixes** (D-INST-15):
+
+```text
+lines     each check prints pass or fail, and a note where nothing is wrong but something could be done; a
+          failure names its fix, which `ur doctor` applies or, where it doesn't, the command that does
+one       `ur doctor` reports first and changes nothing until the person says yes: at a terminal, the fixes it
+          can apply are gathered into one preview, each file's diff and each other step, then one approval on
+          /dev/tty, as `ur install`'s (CO-79), "Apply these 2 fixes? [y/N]", No by default; the read-only
+          report, then a fix taken on purpose, is what the research found the best doctors do (findings §5)
+template  a harness's entries are fixed only by `ur install`'s own template, so a fix restores what ur wrote
+          and can't bless a changed entry
+units     a unit is written again from `install-daemon`'s plan, or restarted by its service manager; a link is
+          pointed at this `ur` again
+root      `ur doctor` never runs `sudo` and never runs as root: a fix that needs root, a link in
+          `/usr/local/bin`, is printed in the preview as the command for the person to run, `sudo ln -sfn …`,
+          and checked again on doctor's next run (Q-INST-19); a doctor that raised its own rights would be
+          what the research warns of (findings §5)
+limits    each check has a time limit, 10 s, and runs apart from the others, so one that hangs or fails is
+          reported as unknown and the rest go on (findings §5)
+never     it never deletes data, widens a permission or a file's mode, signs anything in or out, removes a
+          binary or a package, or installs other software (Q-INST-14)
+--dry-run reports, and changes nothing
+no tty    reports, and changes nothing; `--yes` applies the fixes (38.9), refused to a caller with a harness
+          process among its ancestors
+exit      0 when nothing is left wrong, notes aside; 1 when a failure remains, whether doctor left it to a
+          command or its fix failed
+instances every instance on the computer, or `--instance`'s alone; the computer's own checks once
+```
+
+```text
+$ ur doctor
+This computer
+  ✓ ur 0.4.2 at /usr/local/bin/ur, a link to /usr/local/lib/ur/ur.app, signed by URnetwork
+  ✗ git-credential-ur is missing beside ur                run: sudo ln -sfn …/MacOS/ur /usr/local/bin/git-credential-ur
+  ✓ the clock is within 2 s of the api's
+Instance default
+  ✓ signed in to k7q2m9 on dana-laptop, unlocked, admitted
+  ✗ the daemon runs 0.4.1; this ur is 0.4.2               fix: restart its unit
+  ✗ codex: ur's hooks name /opt/ur/bin/ur, which is gone  fix: write ur's entries again
+  ✗ claude: ~/.claude/settings.json:14 allows ur's tools  yours to remove: it makes runs tainted
+  · gemini is found and not set up                        ur install gemini
+  · a path waits for its repair in repo 7f3c…             data, not doctor's: ur evs repair 7f3c…
+
+2 fixes, and 1 command for you to run with sudo. Apply these 2 fixes? [y/N]
+```
+
+### 38.17 Pointing at `ur doctor`
+
+`ur doctor` is offered where something has gone wrong (D-INST-16):
+
+```text
+commands  `ur install`, `ur uninstall` and `ur setup` end a failed harness's or step's line with "or run ur
+          doctor"
+install   install.sh, once it has installed, checks that the `ur` the shell finds first is the one it
+          installed, and prints the next step, "Next: ur setup"; where another `ur` comes first, it names it
+          and `ur doctor`; where `ur --version` fails, it says to run install.sh again, since `ur doctor`
+          couldn't run either
+status    `ur status` ends with "ur doctor checks this computer's setup and fixes what it can" when one of its
+          lines names a problem in `ur doctor`'s scope: a daemon older than `ur`, a harness installed
+          fail-open where a Team requires otherwise, a telemetry listener that doesn't serve, a host it can't
+          reach
+not here  the uninstall scripts don't run `ur doctor`: they remove, they don't repair
+```
+
+### 38.18 The docs and ur.io
+
+The owner asked for the uninstall script to be "linked from in the docs" (CO-77; D-INST-17):
+
+- **The install guide.** The docs' install guide for the CLI, which already holds its packages (Q-UI-20), gains an Uninstall part: the command for macOS and Linux, the one for Windows, each with `--dry-run`'s form, a link to read each script before running it, and how to check a downloaded copy against the release's signed sums (38.14). The CLI's command reference lists `ur setup`, `ur install`, `ur uninstall`, `ur doctor` and the scripts.
+- **The Install page stays as it is.** The owner chose "Leave Install as is" (Q-UI-20, UI-5): the Install page is the apps', and the CLI installs from the CLI page, so it gains no Uninstall part (Q-INST-10).
+- **The CLI page.** Its install box shows `install.sh`, then `ur setup` (CO-79), and its line under the box links the install guide, where the packages and the Uninstall part are. The uninstall stays out of the box, by the owner's copy rule: a headline, a few points, one action.
+- **README.md** has no install section, so it doesn't change.
+- **install.sh** prints `ur setup` as the next step (38.17).
+
+### 38.19 Seen and measured
+
+**Seen** (DESIGN-UI.md): the install checklist (CN12), the uninstall checklist (CN13) and `ur doctor`'s report (CN14), each at a terminal outside the console; the scripts' plan and summary, as text; the CLI page's install box; and the install guide's Uninstall part.
+
+**Measured** (R-INST-14; D-INST-18). INTEGRATION.md's INST tests count the commands from a fresh computer to the first recorded run, two, install.sh and `ur setup`, and fail at a third; they also break each of `ur doctor`'s checks and hold that it finds and fixes it, or names its command. §18's conformance run times detection for each harness release and checks the release's table of places against it. How often people take the checklist as offered isn't measured: that would need counts from people's computers, which `ur` doesn't send (§2.8).
+
+### 38.20 Who sees what
+
+- Detection, the checklists, the previews, `ur doctor` and the scripts read and write files on the computer alone. Nothing reaches URnetwork's servers but what each step already sends: `ur setup`'s sign-in is `ur login`'s, `ur doctor`'s probes are `ur status`'s, and `--purge`'s revocations are `uninstall-daemon`'s. Nothing joins §2.8's lists.
+- The scripts download nothing. ur.io sees a script's fetch, an address and a time, as it sees install.sh's.
+- A Team's admins see nothing new. A harness ur is taken out of stops recording, as it does when its hooks are removed by hand.
+
+### 38.21 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| `ur login` ends by offering the checklist | one command fewer | sign-in does two jobs, even when the person only signs in again | rejected by the owner: `ur setup` instead (Q-INST-2, CO-79) |
+| `ur install` a step of its own on the /cli page | each command does one thing | three commands to start | replaced by `ur setup`, which is the two, and says so (CO-79) |
+| A preview and an approval for each harness, as today | today's flow | as many questions as harnesses | rejected by the owner (Q-INST-1) |
+| The checklist as the approval, with no preview | quickest | writes into the person's files unseen, which DESIGN §16.7's diff before writing exists to prevent | rejected by the owner (Q-INST-1) |
+| Run each harness with `--version` to find and describe it | exact versions | runs code `ur` hasn't vetted, which may update itself, sign in, hang, or have been planted on PATH | rejected (Q-INST-5) |
+| Search the whole disk for harnesses | finds odd installs | slow, reads the person's files, and finds stale copies | rejected: the release's table of places, and `ur install <binary>` for any other |
+| A config-only harness checked by default | what the person may want | writes files a removed harness never reads | rejected (Q-INST-4) |
+| `--all` without a terminal writes with no `--yes` | one flag fewer | a script or an agent changes the person's harness files without anyone's word | rejected (Q-INST-6) |
+| Take ur out of project installs in other folders too | complete | changes committed files that teammates share, from another folder | rejected: listed, with the command to run there (38.13) |
+| `ur` removes itself, with no script | nothing to fetch | can't run when `ur` is broken, the case that needs it most, and can't remove its own package | rejected: the script, which runs `ur`'s steps where `ur` runs |
+| The script deletes `<state>` by path when `ur` won't run | a clean computer | the device stays enrolled, and a store held only here would go without owner decision 816's confirmation | rejected (Q-INST-12) |
+| Delete ur's data by default | a clean computer | keys, the record and a store can't be got back | rejected by the owner (Q-INST-3) |
+| An Uninstall part on the Install page | easy to find | the owner left Install as it is (Q-UI-20) | rejected: the docs' install guide (Q-INST-10) |
+| An agent's run answers yes for the person, as one installer does when it finds itself inside an agent (findings §2) | no question for an agent | an agent sets up or takes ur out of the person's harnesses unseen | rejected (Q-INST-17) |
+| Edit a harness's file by parsing it and writing it back whole | simpler | loses the person's comments and order, as other installers' TOML writers do (findings §4) | rejected: exact edits (38.11) |
+| Leave Grok Build's TUI to reach `ur` through Claude Code's entries, which it loads too | nothing more to write | its sessions taken for Claude Code's | rejected (Q-INST-20) |
+| `ur doctor` that only reports | safest | the owner asked for one that fixes | rejected: it fixes after one preview and one approval (CO-81) |
+| `ur doctor` runs `sudo` for a fix root owns | one step fewer | a doctor that raises its own rights; `ur` never runs as root | rejected: the command printed for the person (Q-INST-19) |
+| `ur doctor` that repairs data too | one command for everything | data can't be got back, and each data command keeps its own rules | rejected: named, with its command (R-INST-13) |
+
+### 38.22 Decisions proposed
+
+**D-INST-1 (proposed).** The code follows the design's names: `ur install` and `ur uninstall`, with the harness ids by their executables, `claude` for `claude-code` and `grok` for `cursor`, across HARNESS-HANDOFF-RENAME.md's files and their tests, with no aliases; the first step of the phasing (38.25). *Why:* R-INST-1; owner decision 818, whose code "follows in a task of its own".
+
+**D-INST-2 (proposed).** `ur install` with no name looks for each harness this release sets up, and no other, from files alone, by the strength of what it finds: its program at its installers' paths, links followed, then on PATH, and its app, which check its row; a marker only it writes, or its shared folder, which list it unchecked, "config only"; its configuration where its own variable points, written there; all from a table of places the release carries and the conformance run checks; it runs none of them, reads a version only from a file that states it, names the harnesses the gateway serves on one line with their commands, and says from the seals whether ur is set up in each (38.6). *Why:* R-INST-2, R-INST-9; CO-77: "auto detect all locally installed harnesses"; shared folders over-report (findings §1, §2).
+
+**D-INST-3 (proposed).** The checklist (CN12) is on /dev/tty, a row for each harness found with what was found and its state; ↑ and ↓ move, Space checks, Enter goes on, Esc leaves with nothing written, Ctrl-C the same as the terminal's interrupt; a numbered form answers on a terminal that can't take keys one at a time (38.7). *Why:* R-INST-3; CO-77: "prompt for a checklist"; UI-36.
+
+**D-INST-4 (proposed).** After the checklist, one preview of every change for every harness picked, the person's files as diffs and ur's own whole files by name and size, `--diff` printing those too, then one approval on /dev/tty; a failed plan named and left out; `--gateway`'s disclosures asked once; `ur install <binary>` as today, and several names as the checklist's picks (38.8). *Why:* Q-INST-1, decided by the owner (CO-79).
+
+**D-INST-5 (proposed).** Without a terminal, `ur install`, `ur uninstall` and `ur doctor` change nothing unless `--yes` answers their approval, the preview printed first; `--all` takes every harness found, or every install sealed; `--dry-run` changes nothing anywhere; `--yes` is refused to a caller with a harness process among its ancestors (38.9). *Why:* R-INST-8; DESIGN §16.7's diff before writing; an agent runs as the person's own user.
+
+**D-INST-6 (proposed).** Every option applies to each harness picked; a harness with no form of an option is skipped with a line, never a failure; `--gateway`'s tier questions are asked for each harness in turn (38.10). *Why:* R-INST-3; §8.8; Q-GW-2.
+
+**D-INST-7 (proposed).** Each harness is planned, written and sealed on its own, in the checklist's order, by exact edits that keep the person's comments and order, a file that is a link written at its target; a failure is named with its fix and `ur doctor`, the rest go on, and the exit status is 1 when any failed; a harness that runs ur's hooks only once trusted, or reads ur's entries only in new sessions, gets a line saying so; an interrupt after the approval stops between harnesses (38.11). *Why:* R-INST-10; CO-67; findings §4.
+
+**D-INST-8 (proposed).** `ur setup` is `ur login`, then `ur install` with no name: its help says so, its output names each step, "Step 1 of 2: ur login" and "Step 2 of 2: ur install", it has nothing of its own, an instance already signed in skips step 1 saying so, no harness found is said after the sign-in, `--instance` goes to both steps and `--invite` to `ur login`, each step fails without a terminal as it would alone, and `ur login` is unchanged (38.12). *Why:* Q-INST-2, decided by the owner (CO-79): "combine install and login into a single command `ur setup`, make it clear this is just login then install".
+
+**D-INST-9 (proposed).** `ur uninstall` with no name offers the installs the instance's seals hold as a checklist (CN13), a harness whose program is gone among them; with `--project`, this project's; other projects' listed and never touched; then one preview and one approval; it removes exactly what `ur install` wrote, by the seal's own inputs, restores what `--default` replaced, keeps and names a skill file changed since, keeps a project's `.ur`, and revokes the gateway's grant (38.13). *Why:* R-INST-4; owner decision 819; Q-INST-1 (CO-79).
+
+**D-INST-10 (proposed).** `uninstall.sh` and `uninstall.ps1`, beside install.sh on ur.io and in each release's signed sums, find every `ur` and how it came, touch only ours, run `ur uninstall --all` and `uninstall-daemon` for each instance as the person, then remove the binary its own way, a script install's files, a `.pkg`'s files and receipt, or the package by its manager, with `sudo` for those steps alone; they say what went, what stayed and where; `--dry-run`, `--yes` and `--purge`; on Windows no administrator's rights (38.14). *Why:* R-INST-5; CO-77: "an uninstall script ... to remove the `ur` binary altogether".
+
+**D-INST-11 (proposed).** When `ur` won't run, the scripts remove by path what they know, units, manifests, links and the bundle, name the harness files from the seals, and never delete `<state>` (38.14). *Why:* R-INST-11, R-INST-12; owner decision 816.
+
+**D-INST-12 (proposed).** The scripts keep ur's data unless the person says otherwise: one question on /dev/tty, defaulting to No, with each instance's size and its store and models apart; `--purge` answers yes, so each instance's device is signed out of its networks and its `<state>` and key store item deleted; a store held only here keeps owner decision 816's confirmation, which no flag skips; without a terminal data is kept; what stays is named (38.15). *Why:* Q-INST-3, decided by the owner (CO-79).
+
+**D-INST-13 (proposed).** The uninstall scripts download and run nothing but the installed `ur` and the system's own tools; each release's signed `SHA256SUMS` lists the copies ur.io serves, and the docs give the form that reads and checks a copy before running it (38.14). *Why:* the same exposure as install.sh's (DESIGN §2.8's EX7), and no more.
+
+**D-INST-14 (proposed).** `ur doctor` checks the computer's install and each instance's setup: the binary, its links and its signature; several `ur`s; ur's path in harness files; the daemon, its unit, its socket and its version; sign-in and keys; each sealed install against its files, skills and folder; hooks waiting for the person's trust; a Team's fail-closed form; harnesses not set up; the gateway's port and token commands; the extension's host manifests; `<state>`'s owner and modes; the clock and the hosts; and what setup needs; reading what `ur status` reads the same way; data problems named with their commands, never fixed (38.16). *Why:* R-INST-7, R-INST-13; CO-81.
+
+**D-INST-15 (proposed).** `ur doctor` reports first, pass, fail or a note for each check, each with a time limit, and a fix for each failure; it changes nothing until one preview and one approval, harness entries only by `ur install`'s template and units from `install-daemon`'s plan; a fix root owns is printed as the `sudo` command for the person, never run; it never deletes data, widens a permission, signs in or out, removes a binary or installs other software; `--dry-run` and no terminal report, `--yes` applies, refused to an agent; the exit status says whether anything is still wrong (38.16). *Why:* R-INST-7, R-INST-8, R-INST-13; Q-INST-1 (CO-79); findings §5.
+
+**D-INST-16 (proposed).** `ur install`, `ur uninstall` and `ur setup` name `ur doctor` when something fails; install.sh checks that the shell finds the `ur` it installed and prints "Next: ur setup", or names `ur doctor`; `ur status` names it when a line shows a problem in its scope; the scripts don't run it (38.17). *Why:* CO-81.
+
+**D-INST-17 (proposed).** The docs' install guide links the scripts with their `--dry-run` forms, how to read and check them, and the CLI's command reference lists the commands; the Install page stays as it is; the CLI page's install box shows install.sh, then `ur setup`; README.md doesn't change (38.18). *Why:* R-INST-5, R-INST-6; CO-77: "linked from in the docs"; Q-UI-20; CO-79.
+
+**D-INST-18 (proposed).** The INST tests count two commands from a fresh computer to the first recorded run, and break each of `ur doctor`'s checks; §18's conformance run times detection per harness release and checks the table of places; nothing is counted on people's computers (38.19). *Why:* R-INST-14; §2.8.
+
+**D-INST-19 (proposed).** `ur install grok` also writes Grok Build's TUI's own entries, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, or under `GROK_HOME`, sealed with the rest and behind the TUI's conformance switch, §18's run checking that a TUI session is recorded once, as `grok`'s, beside Claude Code set up (38.6). *Why:* the TUI reads `~/.grok/`, not `~/.cursor/` (findings §1); owner decision 818's "by writing the files they read".
+
+### 38.23 Questions
+
+**Q-INST-1.** After the person picks harnesses in the checklist, how does `ur install` confirm? *Options:* (a) one combined preview of every change, then one approval; (b) the checklist is the approval, with no preview, `--diff` showing it; (c) a preview and an approval for each harness, as today. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-79):** "One preview, one approval (Recommended)": every file change for all the picked harnesses is shown together, then one approval, and `ur install <name>` with a name works as today. *Decider:* owner, decided (CO-79).
+
+**Q-INST-2.** Should `ur login` end by offering the same checklist when a harness is found and ur isn't set up in any? *Options:* (a) yes; (b) no: `ur install` stays a separate step on the /cli install box. *Answer:* neither. **Decided by the owner 2026-12-07 (CO-79):** "combine install and login into a single command `ur setup`, make it clear this is just login then install". `ur setup` runs the two and says so, and `ur login` offers no checklist (38.12). *Decider:* owner, decided (CO-79).
+
+**Q-INST-3.** What should the uninstall script do with ur's data: keys, the local record and caches? *Options:* (a) keep it unless the person says so: it asks once, defaulting to No, and `--purge` deletes after signing the device out; (b) delete it by default after one confirmation; (c) always keep it, deleting being a separate step. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-79):** "Keep unless you say (Recommended)": the script asks once, "Also delete ur's data on this computer?", defaulting to No, and shows what's there and its size; `--purge` says yes, so the device is signed out of its networks, then the data is deleted; a store held only on this device still needs owner decision 816's typed confirmation (38.15). *Decider:* owner, decided (CO-79).
+
+**Q-INST-4.** Is a harness's configuration alone enough to list it? *Options:* (a) listed, unchecked, "config only"; (b) listed and checked; (c) not listed. *Answer:* (a). A configuration often outlives its program, so checking it would write files nothing reads; but a program in a place the table doesn't know is found only this way, and the person can check the row. *Decider:* peer review.
+
+**Q-INST-5.** Does detection run a harness's program, for its version or to be sure? *Options:* (a) never: files' status and links only, a version only from a file that states it; (b) `--version` for each program found. *Answer:* (a). A program on PATH is code `ur` hasn't vetted: it may update itself, sign in, wait for input or have been planted, and the checklist would wait on it. *Decider:* peer review.
+
+**Q-INST-6.** Without a terminal, does `ur install --all` need `--yes`? *Options:* (a) yes, the preview printed first; (b) no: `--all` is consent enough. *Answer:* (a). Today's install writes nothing without the person's answer on /dev/tty; `--all` says which harnesses, not that the person saw the change, and a script's log keeps the printed preview. *Decider:* peer review.
+
+**Q-INST-7.** Which keys does the checklist take? *Options:* (a) ↑ and ↓ to move, Space to check, Enter to go on, Esc to leave with nothing written, Ctrl-C the terminal's interrupt, which leaves the same way; (b) the console's meanings, Ctrl-C clearing the checks. *Answer:* (a). Each key does one thing, as UI-36 asks; the checklist isn't the console, and before anything has started an interrupt stops nothing. *Decider:* peer review.
+
+**Q-INST-8.** What does the combined preview print for ur's own whole files, the skills among them? *Options:* (a) their names, sizes and whether new, changed or unchanged, `--diff` printing them whole; (b) each whole, as today's single install does. *Answer:* (a). They are ur's template, the same on every computer and sealed; printed whole for six harnesses they bury the diffs of the person's own files, which is where a change could surprise. `ur install <binary>` keeps today's whole diff. *Decider:* peer review.
+
+**Q-INST-9.** A harness picked that has no form of an option, `--gateway` for `grok`: skipped, or set up without it? *Options:* (a) skipped, with a line, and no failure; (b) set up without the option. *Answer:* (a). The person asked for the option; setting a harness up without it would be a change they didn't ask for, and `ur install grok` does it in one command. *Decider:* peer review.
+
+**Q-INST-10.** Where is the uninstall script linked? *Options:* (a) the docs' install guide and the command reference; (b) an Uninstall part on ur.io's Install page as well. *Answer:* (a). The owner's words are "linked from in the docs", and the owner left the Install page as it is (Q-UI-20), the CLI's packages being in the docs' install guide. *Decider:* peer review.
+
+**Q-INST-11.** On Windows, `irm … | iex` or download-then-run? *Options:* (a) both, the one-line form first; (b) download-then-run alone; (c) the one-line form alone. *Answer:* (a). The one-line form runs under Windows' default execution policy with no administrator's rights; downloading first lets the person read the script, check it against the signed sums and pass `-DryRun`, which `iex` can't take. *Decider:* peer review.
+
+**Q-INST-12.** When `ur` won't run, does the script delete `<state>` by path? *Options:* (a) never: it names the folder, its size and how to remove it safely; (b) with `--purge`. *Answer:* (a). Without `ur` the device can't be signed out of its networks, and nothing can tell whether the folder holds a store kept only here, whose loss owner decision 816 asks the person to confirm. *Decider:* peer review.
+
+**Q-INST-13.** Which options does `ur setup` take? *Options:* (a) `--instance`, which every command takes, and `ur login`'s `--invite`; (b) every option of both commands; (c) `--instance` alone. *Answer:* (a). An invitation is how many people start, and `--invite` belongs to one step alone; `ur install`'s options change what is written, so they stay with `ur install`, which `ur setup` says it is. *Decider:* peer review.
+
+**Q-INST-14.** Does `ur doctor` sign in, delete data or remove a binary? *Options:* (a) none of them: it names the command; (b) each, after the approval. *Answer:* (a). Signing in is the person's act, data can't be got back, and removing a package is the uninstall script's; doctor fixes setup and install alone (CO-81). *Decider:* peer review.
+
+**Q-INST-15.** Does `ur doctor` set up a harness it finds not set up? *Options:* (a) no: a note naming `ur install`; (b) yes, among its fixes. *Answer:* (a). A harness not set up isn't broken; setting one up is the checklist's choice. *Decider:* peer review.
+
+**Q-INST-16.** At uninstall, a skill file the person changed since ur wrote it: removed, or kept? *Options:* (a) kept and named; (b) removed. *Answer:* (a). It may hold the person's own edits, which can't be got back; the line says where it is. *Decider:* peer review.
+
+**Q-INST-17.** May an agent run these commands with `--yes`? *Options:* (a) no: refused to a caller with a harness process among its ancestors, its reports and `--dry-run` open; (b) yes. *Answer:* (a). An agent that could take ur out of a harness could stop its own session's record, and one that could set up the gateway could spend the person's balance; same-user edits still taint (DESIGN §16.7), which `ur doctor` names. One installer does the opposite, answering yes itself when it finds it runs inside an agent (findings §2). *Decider:* peer review.
+
+**Q-INST-18.** Are the uninstall scripts part of the signed release? *Options:* (a) yes: each release's `SHA256SUMS` lists them, and ur.io serves the newest release's copy; (b) served from mmm alone. *Answer:* (a). A copy can then be checked as install.sh checks a release, and the script a person runs is the one a release shipped. *Decider:* peer review.
+
+**Q-INST-19.** May `ur doctor` run `sudo` for a fix root owns, a link in `/usr/local/bin`? *Options:* (a) no: it prints the command for the person to run and checks it again next time; (b) yes, for that step alone, after the approval. *Answer:* (a). `ur` never runs as root, and a doctor that raises its own rights is the risk the research names, one doctor reaching `sudo` through the system's password dialog (findings §5); the person running one printed command keeps that step theirs. The uninstall scripts use `sudo` because removing what root owns is their whole job (38.14). *Decider:* peer review.
+
+**Q-INST-20.** Grok Build's TUI reads `~/.grok/`, not the `~/.cursor` files `ur install grok` writes: what does `ur install grok` write? *Options:* (a) the TUI's own entries too, `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, behind the TUI's conformance switch; (b) `~/.cursor`'s alone, the TUI reaching `ur` through Claude Code's entries, which it loads too; (c) turning off the TUI's loading of Claude Code's entries. *Answer:* (a). Under (b) a TUI session would be taken for Claude Code's, and (c) changes the person's own settings for every Claude Code entry; the TUI ranks its own `config.toml` above what it loads, so ur's own entry there names `grok` (findings §1). Owner decision 818 asks for "the files they read". *Decider:* peer review.
+
+### 38.24 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A harness's installer moves its program, or a new one appears | high | the harness isn't found | the release's table, checked by each conformance run; config-only rows; `ur install <binary>` works whatever detection finds |
+| A config-only row is a harness long removed | medium | ur's entries in files nothing reads | unchecked by default, named "config only" |
+| The combined preview is long, and approved unread | medium | an unexpected change to a harness's file | the person's files as diffs, ur's own files by name; grouped by harness; `--dry-run` |
+| An agent takes ur out of a harness to hide its work | low | sessions go unrecorded | `--yes` refused to it; the approval on /dev/tty; a same-user edit still taints |
+| The script removes a `ur` that isn't ours | low | another program broken | ours by signature, package or build information; any other named and left |
+| The script ur.io serves is altered | low | harm with the person's rights and `sudo` | public source, the signed sums, the read-first form; no more than install.sh's exposure |
+| A store is lost at uninstall | low | data gone for good | kept by default; owner decision 816's confirmation, which no flag skips; never deleted by path |
+| A package manager's removal stops part way | low | `ur` partly removed | each step named; the script run again finds what's left |
+| `ur doctor`'s fix makes things worse | low | a harness's file broken | only `ur install`'s template, `install-daemon`'s plan and links; one preview and one approval; never data |
+| Grok Build's TUI also runs a project's Claude Code hooks, so one event arrives twice | medium | a session recorded twice, or as Claude Code's | §18's conformance run for each TUI release; the TUI's entries behind their switch until it passes |
+| A harness's variable moves its folder after the install | medium | ur's entries where the harness no longer reads | the seal names the folder; `ur doctor` names the move and writes ur's entries where the harness now reads |
+| A harness reloads a file while ur writes it | low | it reads half a file | each write is a whole file renamed into place, synced first, never an edit in place |
+| The daemon restarted by `ur doctor` was serving a run | medium | a run's calls wait for the daemon | the preview says which runs the daemon holds open; nothing restarts without the approval |
+
+### 38.25 Phasing
+
+This section lands in the second pass, after entry 6, in four steps, the first of them its critical first pass, as §35.6 has it:
+
+1. **The rename first** (D-INST-1): `ur install` and `ur uninstall` in the code, with the harness ids by their executables, across HARNESS-HANDOFF-RENAME.md's files and their tests.
+2. **Then getting started**: detection with the release's table, the checklist, one preview and one approval, `--all`, `--yes` and `--dry-run`, writes at a link's target, Grok Build's TUI's entries, `ur uninstall`'s checklist from the seals, and `ur setup`.
+3. **Then the scripts**: `uninstall.sh` and `uninstall.ps1` in the release's signed sums, the docs' Uninstall part, and install.sh's next step.
+4. **Then `ur doctor`**: its checks and fixes, and `ur status`'s line naming it.
+
+§19.4 counts the effort.
+
 ## Appendix A. Decision register
 
-Every D- item, 398 in all, all proposed; each stands as the design unless the owner overrides it.
+Every D- item, 417 in all, all proposed; each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -13728,10 +14451,29 @@ Every D- item, 398 in all, all proposed; each stands as the design unless the ow
 | D-HUMAN-6 | §37 | An attached harness's agent uses `ur bash` and ur's MCP tools, never its own shell; the core skill and the guided prompt teach it. |
 | D-HUMAN-7 | §37 | The dialog names the destination and the asking agent, warns in a tainted run, never lets the classifier answer, and refuses a stand-in declined twice. |
 | D-HUMAN-8 | §37 | Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; paired lures and log-in-first pages scored from what was submitted. |
+| D-INST-1 | §38 | The code follows the design's names, `ur install` and `ur uninstall`, the harness ids by their executables, with no aliases; the first step. |
+| D-INST-2 | §38 | With no name, `ur install` looks for each harness this release sets up from files alone, its program or app checking its row, a marker or shared folder alone listing it unchecked; its configuration where its variable points; the release's table of places; nothing run; the gateway's harnesses on one line; each row's state from the seals. |
+| D-INST-3 | §38 | The checklist on /dev/tty: ↑ and ↓ move, Space checks, Enter goes on, Esc leaves with nothing written, Ctrl-C the same; a numbered form where keys can't be read one at a time. |
+| D-INST-4 | §38 | One preview of every change for every harness picked, the person's files as diffs and ur's own files by name, then one approval; `ur install <binary>` as today. |
+| D-INST-5 | §38 | Without a terminal nothing changes unless `--yes` says so, the preview printed first; `--all` and `--dry-run`; `--yes` refused to a caller with a harness process among its ancestors. |
+| D-INST-6 | §38 | Options apply to each harness picked; one with no form of an option is skipped with a line, never a failure; the tier questions are asked for each harness. |
+| D-INST-7 | §38 | Each harness is planned, written and sealed on its own, by exact edits, a link written at its target; a failure is named with its fix and the rest go on; trust and new-session steps named; the exit status is 1 when any failed. |
+| D-INST-8 | §38 | `ur setup` is `ur login`, then `ur install` with no name: it says so, names its steps and has nothing of its own; `ur login` is unchanged. |
+| D-INST-9 | §38 | `ur uninstall` with no name offers the sealed installs as a checklist, other projects' listed and untouched, then one preview and one approval; exactly what was written is removed, `--default`'s values restored and a changed skill kept. |
+| D-INST-10 | §38 | `uninstall.sh` and `uninstall.ps1`, on ur.io and in the signed sums, take `ur` off a computer: ur's own steps as the person, then the binary the way it came, with `sudo` for those steps alone; only URnetwork's `ur` is touched. |
+| D-INST-11 | §38 | When `ur` won't run, units, manifests, links and the bundle are removed by path, the harness files named, and `<state>` never deleted. |
+| D-INST-12 | §38 | Data is kept unless the person says otherwise: one question, defaulting to No, with sizes; `--purge` signs the device out, then deletes; a store held only here keeps owner decision 816's confirmation. |
+| D-INST-13 | §38 | The scripts download nothing, are listed in each release's signed sums, and the docs show how to read and check them first. |
+| D-INST-14 | §38 | `ur doctor` checks the binary and its links, several `ur`s, ur's path in harnesses, the daemon and its unit, sign-in, each sealed install, hooks waiting for trust, the fail-closed form, the gateway, the host manifests, `<state>`, the clock and what setup needs; data problems are named, never fixed. |
+| D-INST-15 | §38 | `ur doctor` reports first, each check time-limited, and fixes only after one preview and one approval, by `ur install`'s template and `install-daemon`'s plan; a root fix printed as a command, never run; never data, a wider permission, a sign-in, a removal or other software; `--dry-run`, `--yes` and an exit status. |
+| D-INST-16 | §38 | `ur install`, `ur uninstall`, `ur setup`, install.sh and `ur status` name `ur doctor` when something fails; install.sh prints "Next: ur setup". |
+| D-INST-17 | §38 | The docs' install guide links the scripts; the Install page stays as it is; the CLI page's install box shows install.sh, then `ur setup`. |
+| D-INST-18 | §38 | The tests count two commands to the first recorded run and break each of `ur doctor`'s checks; the conformance run times detection; nothing is counted on people's computers. |
+| D-INST-19 | §38 | `ur install grok` also writes Grok Build's TUI's own entries in `~/.grok/`, behind its conformance switch, which checks a TUI session is recorded once, as `grok`'s. |
 
 ## Appendix B. Question register
 
-Every Q- item, 338 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 358 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -14073,6 +14815,26 @@ Every Q- item, 338 in all, each answered (CO-14). An answer stands as the design
 | Q-HUMAN-3 | §37 | Where may a value go? | (a): only to the destination its dialog shows, a command in the person's attested enclave within its egress, or the host of ur's `service_call`; never a model or a process on the person's phones and computers. | peer review |
 | Q-HUMAN-4 | §37 | May a run no one attends ask? | (a): yes, as any approval does, the call waiting (K-100). | peer review |
 | Q-HUMAN-5 | §37 | What does a stand-in look like? | (a): `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, a safe label, only in declared fields. | peer review |
+| Q-INST-1 | §38 | After the person picks harnesses in the checklist, how does `ur install` confirm? | (a), decided by the owner (CO-79): "One preview, one approval (Recommended)": every change for all the picked harnesses shown together, then one approval; `ur install <name>` as today. | owner, decided (CO-79) |
+| Q-INST-2 | §38 | Should `ur login` end by offering the same checklist? | neither, decided by the owner (CO-79): "combine install and login into a single command `ur setup`, make it clear this is just login then install". | owner, decided (CO-79) |
+| Q-INST-3 | §38 | What should the uninstall script do with ur's data? | (a), decided by the owner (CO-79): "Keep unless you say (Recommended)": one question, defaulting to No; `--purge` signs the device out, then deletes; a store held only here keeps owner decision 816's confirmation. | owner, decided (CO-79) |
+| Q-INST-4 | §38 | Is a harness's configuration alone enough to list it? | (a): listed, unchecked, "config only". | peer review |
+| Q-INST-5 | §38 | Does detection run a harness's program? | (a): never; a version only from a file that states it. | peer review |
+| Q-INST-6 | §38 | Without a terminal, does `ur install --all` need `--yes`? | (a): yes, the preview printed first. | peer review |
+| Q-INST-7 | §38 | Which keys does the checklist take? | (a): ↑ and ↓, Space, Enter and Esc, Ctrl-C the terminal's interrupt, leaving the same way. | peer review |
+| Q-INST-8 | §38 | What does the combined preview print for ur's own whole files? | (a): their names, sizes and state; `--diff` prints them whole. | peer review |
+| Q-INST-9 | §38 | A harness picked that has no form of an option: skipped, or set up without it? | (a): skipped, with a line, and no failure. | peer review |
+| Q-INST-10 | §38 | Where is the uninstall script linked? | (a): the docs' install guide and the command reference; the Install page stays as it is (Q-UI-20). | peer review |
+| Q-INST-11 | §38 | On Windows, `irm … \| iex` or download-then-run? | (a): both, the one-line form first. | peer review |
+| Q-INST-12 | §38 | When `ur` won't run, does the script delete `<state>` by path? | (a): never; it names the folder and how to remove it safely. | peer review |
+| Q-INST-13 | §38 | Which options does `ur setup` take? | (a): `--instance` and `ur login`'s `--invite`. | peer review |
+| Q-INST-14 | §38 | Does `ur doctor` sign in, delete data or remove a binary? | (a): none of them; it names the command. | peer review |
+| Q-INST-15 | §38 | Does `ur doctor` set up a harness it finds not set up? | (a): no; a note naming `ur install`. | peer review |
+| Q-INST-16 | §38 | At uninstall, a skill file the person changed: removed, or kept? | (a): kept and named. | peer review |
+| Q-INST-17 | §38 | May an agent run these commands with `--yes`? | (a): no; refused to a caller with a harness process among its ancestors. | peer review |
+| Q-INST-18 | §38 | Are the uninstall scripts part of the signed release? | (a): yes; each release's `SHA256SUMS` lists them. | peer review |
+| Q-INST-19 | §38 | May `ur doctor` run `sudo` for a fix root owns? | (a): no; it prints the command for the person and checks it again next time. | peer review |
+| Q-INST-20 | §38 | Grok Build's TUI reads `~/.grok/`: what does `ur install grok` write? | (a): the TUI's own entries too, behind its conformance switch. | peer review |
 
 ## Appendix C. Glossary
 
@@ -14227,6 +14989,11 @@ Every Q- item, 338 in all, each answered (CO-14). An answer stands as the design
 | Redaction list | record kind 62: each value the redactor met or the person named, by its whole keyed hash, with its decision, asked, redact or kept by you (§37.6) |
 | Saved secret | a human-only value the person saved, in its own owner-bound `secret` repo, filling `⟦secret:<name>⟧` after one confirmation a run (§37.18) |
 | Stand-in | `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧` in a field a tool declares, which ur fills with a value the person typed (§37.14) |
+| Checklist (`ur install`'s, `ur uninstall`'s) | the harnesses found, or the installs the seals hold, offered on /dev/tty for the person to pick, then one preview and one approval (§38.7, §38.13) |
+| Config only | a harness found by its configuration alone, listed unchecked, since its program may be gone (§38.6) |
+| `ur doctor` | checks the computer's install of `ur` and each instance's setup, and fixes what it can after one preview and one approval, never data (§38.16) |
+| `ur setup` | `ur login`, then `ur install` with no name, and nothing else (§38.12) |
+| Uninstall script | `uninstall.sh` and `uninstall.ps1`, which take `ur` off a computer, keeping its data unless the person says otherwise (§38.14, §38.15) |
 
 ## Appendix D. Amendments to DESIGN.md
 
@@ -14364,6 +15131,12 @@ For a design-records track to fold, each with the section of this document that 
 | §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 |
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
 | §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
+| §16.7 `ur install` with no name | — | finds the harnesses the computer has, running none, and offers them as a checklist; one preview and one approval for all those picked, each sealed on its own; `--all`, `--yes` and `--dry-run`, `--yes` refused to a caller with a harness process among its ancestors; `ur setup`, `ur login` then this (CO-77, CO-79) | §38.6 to §38.12 |
+| §16.7 `ur install grok` | the `~/.cursor` files, which it says the `grok` CLI reads too | also the TUI's own `[mcp_servers.ur]` in `~/.grok/config.toml` and `~/.grok/hooks/ur.json`, behind its conformance switch: the TUI reads `~/.grok/` (a fix) | §38.6 |
+| §16.7 Uninstall | `ur uninstall <binary> [--project]` removes exactly what `ur install` wrote, naming skill files changed since | also with no name, a checklist of the installs the seals hold, other projects' installs listed and untouched, one preview and one approval; entries found by the seal's own inputs; a changed skill kept and named; `--default`'s values restored (CO-77) | §38.13 |
+| §4.10 CLI distribution | install.sh, and nothing that removes `ur` | `uninstall.sh` and `uninstall.ps1` beside it, in each release's signed sums, linked from the docs' install guide; install.sh's next step, `ur setup`, and its check of the `ur` the shell finds first (CO-77, CO-79, CO-81) | §38.14, §38.17, §38.18 |
+| §5.8 Units, `uninstall-daemon --purge` | revokes the client and `sidecar_id` and deletes the state | also deletes the OS key store's item that wraps U; run by the uninstall scripts for each instance; a unit written again or restarted by `ur doctor` (CO-79, CO-81) | §38.15, §38.16 |
+| §16.16 Provides | `ur install`, `ur uninstall` | also `ur setup` and `ur doctor` (CO-79, CO-81) | §38.12, §38.16 |
 | §16.5 MCP catalog (attached harnesses) | — | `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
 | §16.6 vault writes refused from MCP and the Harness | the vault's `harness/` path | also `offers/`, a device's attached sessions' offers, and `hosts/`, a host's latest resources (§35.14), each written only by its daemon | §7.12, §35.14 |
 | RECORD.md section 6.4 `ContextBody` | fields 1 to 17 | also, for a run another of the member's devices sent into an attached session, in a stage-2 entry and in V alone: 18 `run_thread`, the §20.7 thread's id; 19 `asked_sidecar_id`, the asking device's; 20 `asked_agent_label`, empty when the person asked; 21 `asked_tainted`, the asking run's taint bit | §7.12 |
@@ -14374,7 +15147,7 @@ For a design-records track to fold, each with the section of this document that 
 | §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 |
 | §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser | §30.17 |
 | §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 |
-| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-76 entered as numbered owner decisions | front matter |
+| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-77, CO-79 and CO-81 entered as numbered owner decisions | front matter |
 | §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 |
 | §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 |
 | §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) |
@@ -14432,6 +15205,8 @@ For a design-records track to fold, each with the section of this document that 
 **No work left behind (2026-12-07).** For §36. Notes: `research_notes/No work left behind/` (papers.md, practice.md). Papers: those §36.4 names, each with a notes file in factury's research/papers.
 
 **Redaction and human-only input (2026-12-07).** For §37. Notes: `research_notes/Redaction and human-only input/findings.md`. Papers: those §37.4 names, each with a notes file in factury's research/papers.
+
+**Getting started (2026-12-07).** For §38. Notes: `research_notes/Getting started with ur install/findings.md`: where each harness is installed and configured on each system, how other tools take themselves off a computer, and what other tools' `doctor` commands check and fix.
 
 ## Appendix F. Use-case coverage
 
@@ -14520,10 +15295,13 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-74 | a token that appears in a run is asked about once, and once redacted is gone from all the person's history and screens, with the person told where it already went; e.g. a GitHub token a test prints is kept until the person taps Redact on the card, then rewritten in every run on every device, the result saying "Sent to SayGM (no TEE) on Dec 5: redaction can't remove it from that provider's logs. Rotate it." | the redactor at ingest and before each call (§37.5, §37.8) → the list and the ask, an open question (§37.6, §37.7) → Redact's rewrite on every holder (§37.9) → the caveat (§37.10) → the screens (§37.11); `redact` (§37.12); INTEGRATION.md's SCRUB-1 to SCRUB-18; the second pass (§37.28) | supported |
 | CO-75 | the owner's answers to CO-74's and CO-76's questions; e.g. a new token is kept as written until the person answers, and one they keep is kept everywhere, models included; models read only markers, the value put back into a tool locally; ur's own keys are redacted always; a harness's own files are offered each time; a password is typed into ur's own dialog where the person is, for one call unless they keep it | as CO-74 and CO-76; the ask (§37.7), what the model sees (§37.8), ur's formats (§37.5), harness files (§37.13), the dialog (§37.15), reuse (§37.18) | supported |
 | CO-76 | a person gives a tool a secret no model, log or screen ever sees; e.g. an agent runs `ur bash 'docker login -u dana --password-stdin <<< ⟦ask:password:Docker Hub⟧'`, the phone shows ur's own dialog naming the enclave, and the login runs there with the value on its stdin while the record keeps the stand-in | the stand-in (§37.14) → the dialog (§37.15) → the value sealed to the enclave and filled outside argv (§37.16) → the logs keep the stand-in (§37.17); INTEGRATION.md's HUMAN-1 to HUMAN-10; the second pass (§37.28) | supported |
+| CO-77 | a person starts with two commands and takes ur out with one script; e.g. on a new laptop dana runs install.sh, then `ur setup`, which signs in, finds Claude Code and Codex, shows one preview for both and at her yes sets both up; later `curl -fsSL https://ur.io/app/uninstall.sh \| sh` takes ur out of both, removes the binary and keeps her data | install.sh → `ur setup`: `ur login`, then detection (§38.6) → the checklist (§38.7) → one preview and one approval (§38.8) → each harness sealed on its own (§38.11); `ur uninstall`'s checklist (§38.13); the scripts (§38.14, §38.15); INTEGRATION.md's INST tests; the second pass (§38.25) | supported |
+| CO-79 | the owner's answers to CO-77's questions; e.g. three harnesses picked are shown in one preview and written at one yes; `ur setup` is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, and `--purge` signs the device out first | as CO-77; the preview (§38.8), `ur setup` (§38.12), data (§38.15) | supported |
+| CO-81 | a person whose setup has gone wrong runs one command that finds it and fixes it; e.g. after `ur` moved, Codex's hooks name the old path and the daemon runs an older version: `ur doctor` shows both in one preview and at the person's yes writes Codex's entries again and restarts the unit, naming a path that waits for repair as data it leaves to `ur evs repair` | the checks (§38.16) → one preview and one approval → `ur install`'s template and `install-daemon`'s plan (§38.16); named by `ur status`, `ur install`, `ur setup` and install.sh (§38.17); INTEGRATION.md's INST tests; the second pass (§38.25) | supported |
 
 ## Appendix G. The owner's open decisions, by what they block
 
-Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
+Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2, Q-INST-1, Q-INST-2, Q-INST-3). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
 
 By CO-44 the owner let the recommended answers of the questions in G.2 stand, each to be changed only where the owner flags it; G.1's were all answered one by one (CO-42): each as recommended, but Q-CPHASE-4 (none of §19.7's deferrals taken) and Q-CONN-5 with Q-MAILCAL-9 (connections and mail shared with enclaves), which CO-43 then widened to an enclave's full access as its sponsor's device. §28's were answered one by one (CO-46): each as recommended, but Q-SUP-3 (the support conversation fully read by the platform, nothing in it sealed) and Q-SUP-10 (a hosted triage model, its provider named as a subprocessor). CO-47's were answered one by one (CO-48): Q-INFER-9 and Q-INFER-10 as recommended, but Q-INFER-13 (the browser's own local models, and the member's own devices remote harnesses that every app lists through the sdk) and Q-HARN-12 (ur.io fully like the apps, its page Worker a full member device and its chats in EVS); and CO-49 decided Q-INFER-11 (model files from the api, in chunks checked one by one). Then each question G.2 listed was answered in the question ledger as recommended, under the owner's standing acceptance of recommended options (QD-1258 to QD-1365, 2026-11-24; DESIGN-COMPUTE-AMENDMENTS.md kept them until the fold of 2026-12-15, QD-1834), and each is marked confirmed where it is asked: all but Q-BAL-16, which the owner decided otherwise (QD-1678, 2026-12-02; CO-103 in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16), and Q-LSTN-12, which §26 added later.
 
@@ -14532,7 +15310,7 @@ By CO-44 the owner let the recommended answers of the questions in G.2 stand, ea
 | Decision | Blocks | Options | Recommended | What it costs or binds | Questions |
 |---|---|---|---|---|---|
 | What is built before a provider commits | M12b's and M14's provider work | adapters built against features not yet committed; only what no outside party holds, and no adapter before a written commitment | the second (§19.3) | an adapter for a provider that declines strands 1 to 3 engineer-months; the second adds about 2 to 3 months after a provider commits | Q-CPHASE-1, Q-CPHASE-2, Q-CPHASE-3 |
-| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76); fewer engineers move every date | Q-CPHASE-5 |
+| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76), 154.5 to 221.25 with getting started and `ur doctor` (CO-77, CO-81); fewer engineers move every date | Q-CPHASE-5 |
 | What is deferred | M11's entry | §19.7's deferrals; none | decided (CO-42): none; each item of §19.7 is built in the milestone it names | about 3 to 4.5 engineer-months, counted in §19.4's 74 to 100 | Q-CPHASE-4 |
 | Who signs the compute policy, and who holds what it releases | M11's entry | the offline release key, or a compute-policy key it certifies; tickets signed far ahead or near, on serving hosts or off them | as the questions answer | every device pins the key; hard to change once devices ship | Q-ATTEST-4, Q-ATTEST-5 |
 | Who may use compute | M11's entry | personal and Team networks, or Team only; every tier, or Pro and Team | both, and every tier, each paying from its own balance | commercial: who can buy | Q-CCTX-1, Q-CCTX-2 |
@@ -14694,6 +15472,9 @@ The design accepts the residuals below. Each is stated where it arises; approvin
 | A stolen redaction key, with a copy of the list, tests guesses at a short redacted value | whoever holds both | HMAC's speed, which for a short value is little | the value, for a short one; never a vendor token, and never a human-only value, which leaves no hash after its run | §37.6 | the design (37.4) |
 | An AP enclave's platform reads a human-only value | the enclave provider's platform | nothing | the value, as its label says, named in the dialog | §37.16, §37.23 | the owner (Q-PROV-2; CO-35) |
 | A harness's model behind the gateway reads a value the person redacted, from its own context | that harness's provider | nothing | the value, as before redaction; the caveat names it | §37.13 | the design (37.24) |
+| A same-user process takes ur out of a harness by editing its files, without `ur uninstall` | any program the person runs | nothing | that harness's sessions go unrecorded; while the seal stands the config check taints its runs, and `ur doctor` names the change | §38.9, §38.16 | the design (DESIGN §16.7: a same-uid edit taints but can't be prevented) |
+| ur.io serves a harmful uninstall script | whoever controls what ur.io serves | serving another file | the person's rights, and `sudo` for the script's steps, as install.sh's exposure | §38.14 | the design (DESIGN §2.8's EX7) |
+| A harness installed where the release's table doesn't look is found by its configuration alone, or not at all | nobody: it is the person's own install | nothing | a harness the checklist misses until the person names it to `ur install` | §38.6 | the design (Q-INST-4, Q-INST-5) |
 
 *Answers folded elsewhere that also amend this section:* QD-1411 (§6.5), QD-1412 (Appendix D).
 
@@ -14729,9 +15510,9 @@ FEEDBACK-SYSTEM.md (FB) designs the support and feedback system, and DESIGN.md l
 
 ## Appendix K. The waits register
 
-Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §37 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
+Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §38 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
 
-- **Change** marks a row that §34 to §37 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
+- **Change** marks a row that §34 to §38 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
 - **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn, its request canceled.
 - **The run's other work** is the agent's other calls, jobs and turns, and the run's other agents.
 - **None: …** says why a wait has no deadline (R-PAR-6).
@@ -14789,7 +15570,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-48 | The cloud wizard's sign-in, and a cloud VM's enrollment within its invite | §11.3, §11.7 | the person's request | — | the invite's life, minutes | another invite, which the VM reads at its next boot | person | — |
 | K-49 | A `root` login | §12.8, §16.5 | the session | — | none: the person's confirmation on /dev/tty or a presence key | refused until then | person | — |
 | K-50 | Another member's login, or a login under a rule with `check` | §12.5 | the session | — | none: the sponsor's grant, or an approval-capable device or presence key; the check period, 12 hours by default, bounds a decision's reuse | refused until then | approval | — |
-| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur install`'s asks and the rest §15.1 names | §15.1 and the sections it names | the person's command | — | none: the person at the terminal or the screen | — | person | — |
+| K-51 | The person's own command, confirmed on /dev/tty or in an app: `ur models set`, `ur program`, `ur plan`, `ur connect`, `ur install`'s and `ur uninstall`'s checklists and approvals, `ur setup`'s steps, `ur doctor`'s approval, the uninstall scripts' questions, and the rest §15.1 names | §15.1, §38 and the sections they name | the person's command | — | none: the person at the terminal or the screen; without a terminal none of §38's commands waits, changing nothing unless `--yes` says so | — | person | changed: D-INST-5 |
 | K-52 | The first act that needs an authorization feature the network hasn't turned on | §16.6 | the person's request | the prompt names who can turn it on | none: an Owner or Admin | — | person | — |
 | K-53 | A release that lacks a feature a base turns on: `upgrade_required` | §16.6 | the device: it applies, approves and publishes nothing past the base | what it holds stays readable | none: its update | it resumes at the base | device | — |
 | K-54 | An enclave create or start (kind 19), egress `direct` (kind 20) or delete (kind 22), after its provider's disclosure | §11.7, §11.8, §11.11, §16.3 | the call, parked, or the person's request | the run's other work | its request's not_after | expires unrun, as a message | approval | changed: D-PAR-2 |

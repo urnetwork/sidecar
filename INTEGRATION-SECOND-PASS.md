@@ -35,7 +35,7 @@ As of 2026-12-15, the twenty-seven entries add 420 tests, 211 of them P0, 202 P1
 | [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 4's fold | — |
 | [6](DESIGN-SECOND-PASS.md#6-redaction-and-human-only-input-co-74-co-76) | Redaction and human-only input (CO-74, CO-76) | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 (28) | 11 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 7, made at its fold | `patch17_scrub.py` |
 | [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 6's fold | — |
-| [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup` | `patch18_inst.py` |
+| [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup`, made at its fold | `patch18_inst.py` |
 | [9](DESIGN-SECOND-PASS.md#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | Files and `open` (CO-78, UI-48) | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 (22) | 11 | second pass, wave 8 | none | `patch19_file.py` |
 | [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | TEE inference at launch (CO-82, CO-84, CO-85, CO-97) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
 | [11](DESIGN-SECOND-PASS.md#11-burner-mail-email-security-records-checked-with-tap-to-fix-co-86-ui-49-co-88) | Mail records checked, with tap to fix (CO-86, UI-49, CO-88) | MAILDNS-1 to MAILDNS-23 (23) | 11 | second pass, wave 8 | none | `patch21_maildns.py` |
@@ -238,33 +238,33 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [INST-1](DESIGN-SECOND-PASS.md#inst-1) | Every harness on the computer is found, and none is run | **P0** | second pass, on M3; agy, gemini and copilot on M10 | stack (fixture homes) |
-| [INST-2](DESIGN-SECOND-PASS.md#inst-2) | The checklist's keys, and its plain form | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
-| [INST-3](DESIGN-SECOND-PASS.md#inst-3) | One preview, one approval, for every harness picked | **P0** | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
-| [INST-4](DESIGN-SECOND-PASS.md#inst-4) | Grok Build's TUI is set up in `~/.grok/`, and its session recorded once | P1 | second pass, on M3 | stack (recorded harnesses) |
-| [INST-5](DESIGN-SECOND-PASS.md#inst-5) | Without a terminal nothing changes, unless `--yes` says so | **P0** | second pass, on M3 | stack (fixture homes, recorded harnesses) |
-| [INST-6](DESIGN-SECOND-PASS.md#inst-6) | One harness fails, and the others are set up | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
-| [INST-7](DESIGN-SECOND-PASS.md#inst-7) | Options apply to each harness picked, and skip one that can't take them | P1 | second pass, on M13a | stack (a pseudo-terminal, FakeInferenceProvider) |
-| [INST-8](DESIGN-SECOND-PASS.md#inst-8) | `ur setup`: two commands to a harness that records | **P0** | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
-| [INST-9](DESIGN-SECOND-PASS.md#inst-9) | `ur setup` when already signed in, and with no harness found | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
-| [INST-10](DESIGN-SECOND-PASS.md#inst-10) | `ur setup` without a terminal fails as each step would | P1 | second pass, on M3 | stack (fixture homes) |
-| [INST-11](DESIGN-SECOND-PASS.md#inst-11) | `ur uninstall` takes out exactly what was written, and restores the default | **P0** | second pass, on M3; the gateway on M12a | stack (a pseudo-terminal, recorded harnesses) |
-| [INST-12](DESIGN-SECOND-PASS.md#inst-12) | Other projects' installs are listed and left; this project's taken out | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
-| [INST-13](DESIGN-SECOND-PASS.md#inst-13) | An agent can't say yes | **P0** | second pass, on M3 | stack (recorded harnesses) |
-| [INST-14](DESIGN-SECOND-PASS.md#inst-14) | uninstall.sh takes ur off Linux, the way it came | **P0** | second pass, on M3 | stack (Linux containers) |
-| [INST-15](DESIGN-SECOND-PASS.md#inst-15) | uninstall.sh's macOS paths: the script install and the `.pkg` | P1 | second pass, on M3 | stack (fixture) |
-| [INST-16](DESIGN-SECOND-PASS.md#inst-16) | `--dry-run` changes nothing | P1 | second pass, on M3 | stack (Linux containers) |
-| [INST-17](DESIGN-SECOND-PASS.md#inst-17) | Data stays unless the person says; `--purge` signs out first; a store asks | **P0** | second pass, on M5 | stack (store, island) |
-| [INST-18](DESIGN-SECOND-PASS.md#inst-18) | uninstall.sh when ur won't run | P1 | second pass, on M3 | stack (Linux containers) |
-| [INST-19](DESIGN-SECOND-PASS.md#inst-19) | uninstall.ps1 for Windows | P1 | second pass, on M3 | stack (fixture) |
-| [INST-20](DESIGN-SECOND-PASS.md#inst-20) | The docs link the uninstall scripts, and ur.io serves them as text | P2 | second pass, on M13a | stack (Node, headless) |
-| [INST-21](DESIGN-SECOND-PASS.md#inst-21) | `ur doctor`: the binary, its links, and several `ur`s | P1 | second pass, on M3 | stack (Linux containers) |
-| [INST-22](DESIGN-SECOND-PASS.md#inst-22) | `ur doctor`: each harness install against its seal | **P0** | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
-| [INST-23](DESIGN-SECOND-PASS.md#inst-23) | `ur doctor`: the daemon, its unit, the gateway and the extension's host | P1 | second pass, on M3; the gateway on M12a | stack (Linux containers) |
-| [INST-24](DESIGN-SECOND-PASS.md#inst-24) | `ur doctor`: sign-in, `<state>`, the clock and the hosts | P1 | second pass, on M3 | stack (a pseudo-terminal) |
-| [INST-25](DESIGN-SECOND-PASS.md#inst-25) | `ur doctor --dry-run`, no terminal, and `--yes` | P1 | second pass, on M3 | stack (fixture homes) |
-| [INST-26](DESIGN-SECOND-PASS.md#inst-26) | `ur doctor` leaves data alone | **P0** | second pass, on M5 | stack (store, island) |
-| [INST-27](DESIGN-SECOND-PASS.md#inst-27) | Each command points at `ur doctor`, and install.sh at `ur setup` | P1 | second pass, on M3 | stack (a pseudo-terminal, Linux containers) |
+| [INST-1](INTEGRATION.md#inst-1) | Every harness on the computer is found, and none is run | **P0** | second pass, on M3; agy, gemini and copilot on M10 | stack (fixture homes) |
+| [INST-2](INTEGRATION.md#inst-2) | The checklist's keys, and its plain form | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-3](INTEGRATION.md#inst-3) | One preview, one approval, for every harness picked | **P0** | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-4](INTEGRATION.md#inst-4) | Grok Build's TUI is set up in `~/.grok/`, and its session recorded once | P1 | second pass, on M3 | stack (recorded harnesses) |
+| [INST-5](INTEGRATION.md#inst-5) | Without a terminal nothing changes, unless `--yes` says so | **P0** | second pass, on M3 | stack (fixture homes, recorded harnesses) |
+| [INST-6](INTEGRATION.md#inst-6) | One harness fails, and the others are set up | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-7](INTEGRATION.md#inst-7) | Options apply to each harness picked, and skip one that can't take them | P1 | second pass, on M13a | stack (a pseudo-terminal, FakeInferenceProvider) |
+| [INST-8](INTEGRATION.md#inst-8) | `ur setup`: two commands to a harness that records | **P0** | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-9](INTEGRATION.md#inst-9) | `ur setup` when already signed in, and with no harness found | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-10](INTEGRATION.md#inst-10) | `ur setup` without a terminal fails as each step would | P1 | second pass, on M3 | stack (fixture homes) |
+| [INST-11](INTEGRATION.md#inst-11) | `ur uninstall` takes out exactly what was written, and restores the default | **P0** | second pass, on M3; the gateway on M12a | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-12](INTEGRATION.md#inst-12) | Other projects' installs are listed and left; this project's taken out | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-13](INTEGRATION.md#inst-13) | An agent can't say yes | **P0** | second pass, on M3 | stack (recorded harnesses) |
+| [INST-14](INTEGRATION.md#inst-14) | uninstall.sh takes ur off Linux, the way it came | **P0** | second pass, on M3 | stack (Linux containers) |
+| [INST-15](INTEGRATION.md#inst-15) | uninstall.sh's macOS paths: the script install and the `.pkg` | P1 | second pass, on M3 | stack (fixture) |
+| [INST-16](INTEGRATION.md#inst-16) | `--dry-run` changes nothing | P1 | second pass, on M3 | stack (Linux containers) |
+| [INST-17](INTEGRATION.md#inst-17) | Data stays unless the person says; `--purge` signs out first; a store asks | **P0** | second pass, on M5 | stack (store, island) |
+| [INST-18](INTEGRATION.md#inst-18) | uninstall.sh when ur won't run | P1 | second pass, on M3 | stack (Linux containers) |
+| [INST-19](INTEGRATION.md#inst-19) | uninstall.ps1 for Windows | P1 | second pass, on M3 | stack (fixture) |
+| [INST-20](INTEGRATION.md#inst-20) | The docs link the uninstall scripts, and ur.io serves them as text | P2 | second pass, on M13a | stack (Node, headless) |
+| [INST-21](INTEGRATION.md#inst-21) | `ur doctor`: the binary, its links, and several `ur`s | P1 | second pass, on M3 | stack (Linux containers) |
+| [INST-22](INTEGRATION.md#inst-22) | `ur doctor`: each harness install against its seal | **P0** | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-23](INTEGRATION.md#inst-23) | `ur doctor`: the daemon, its unit, the gateway and the extension's host | P1 | second pass, on M3; the gateway on M12a | stack (Linux containers) |
+| [INST-24](INTEGRATION.md#inst-24) | `ur doctor`: sign-in, `<state>`, the clock and the hosts | P1 | second pass, on M3 | stack (a pseudo-terminal) |
+| [INST-25](INTEGRATION.md#inst-25) | `ur doctor --dry-run`, no terminal, and `--yes` | P1 | second pass, on M3 | stack (fixture homes) |
+| [INST-26](INTEGRATION.md#inst-26) | `ur doctor` leaves data alone | **P0** | second pass, on M5 | stack (store, island) |
+| [INST-27](INTEGRATION.md#inst-27) | Each command points at `ur doctor`, and install.sh at `ur setup` | P1 | second pass, on M3 | stack (a pseudo-terminal, Linux containers) |
 
 ### Entry 9: Files and `open` (CO-78, UI-48)
 

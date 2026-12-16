@@ -655,6 +655,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	if refused != nil {
 		return nil, refused, nil
 	}
+	// the tools this request offers, in the mode its context was rendered in, admit the answer's tool calls
+	// (harness_tool_schema.go)
+	toolAdmission := newHarnessToolAdmission(request, self.contextMode())
 	var observed *inferDispatchedCall
 	if receipt != nil {
 		observed = &receipt.dispatched
@@ -745,6 +748,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	if asksPerson {
 		message.object.set(harnessQuestionTurnIdMember, entry.Id())
 	}
+	message.toolAdmission = toolAdmission
 	return message, nil, nil
 }
 
