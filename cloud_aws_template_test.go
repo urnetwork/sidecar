@@ -876,7 +876,7 @@ func TestCloudAwsTemplateScopeMatchesDesign(t *testing.T) {
 		t.Errorf("the trust anchor: %v", anchor)
 	}
 	profile := cloudAwsTestProperties(t, template, "Profile", conditions)
-	if profile["DurationSeconds"] != DefaultCloudAwsSettings().SessionDuration.Seconds() ||
+	if profile["DurationSeconds"] != DefaultCloudSettings().TokenLifetime.Seconds() ||
 		!reflect.DeepEqual(profile["RoleArns"], []any{map[string]any{"Fn::GetAtt": []any{"Role", "Arn"}}}) ||
 		profile["ManagedPolicyArns"] != nil || profile["SessionPolicy"] != nil {
 		t.Errorf("the profile: %v", profile)
@@ -893,7 +893,7 @@ func TestCloudAwsTemplateScopeMatchesDesign(t *testing.T) {
 
 func TestCloudAwsTemplateImdsV2AndSevSnp(t *testing.T) {
 	template := cloudAwsTestTemplate(t)
-	settings := DefaultCloudAwsSettings()
+	settings := cloudAwsTestSettings()
 	for _, kind := range []string{"indexer", "indexer_enclave", "agents_enclave"} {
 		conditions := map[string]bool{"Plain": kind == "indexer", "Attributes": true, "AnchorsByTag": true}
 		launch := cloudAwsTestProperties(t, template, "Launch", conditions)["LaunchTemplateData"].(map[string]any)
@@ -927,7 +927,7 @@ func TestCloudAwsTemplateImdsV2AndSevSnp(t *testing.T) {
 		allowed = append(allowed, value.(string))
 	}
 	shapes := []string{}
-	for _, instanceType := range settings.ShapeInstanceTypes {
+	for _, instanceType := range settings.offer.ShapeMachineTypes {
 		shapes = append(shapes, instanceType)
 	}
 	slices.Sort(allowed)
@@ -938,7 +938,7 @@ func TestCloudAwsTemplateImdsV2AndSevSnp(t *testing.T) {
 	if parameters["Invite"].(map[string]any)["NoEcho"] != true {
 		t.Error("the console would show the invite")
 	}
-	if parameters["DataDiskGiB"].(map[string]any)["MaxValue"] != float64(settings.DataDiskMaxGiB) {
+	if parameters["DataDiskGiB"].(map[string]any)["MaxValue"] != float64(settings.offer.DataDiskMaxGiB) {
 		t.Error("the template's largest disk is not the settings'")
 	}
 }
@@ -979,7 +979,7 @@ func TestCloudAwsTemplateImagesFromTheRelease(t *testing.T) {
 
 func TestCloudAwsReturnUrlMatchesTemplate(t *testing.T) {
 	template := cloudAwsTestTemplate(t)
-	settings := DefaultCloudAwsSettings()
+	settings := cloudAwsTestSettings()
 	output := template["Outputs"].(map[string]any)["ReturnToApp"].(map[string]any)["Value"].(map[string]any)["Fn::Sub"].(string)
 	if !strings.HasPrefix(output, settings.ReturnUrl+"#") {
 		t.Fatalf("the template returns to %q", output)

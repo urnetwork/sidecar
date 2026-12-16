@@ -20,11 +20,15 @@ import (
 	"time"
 )
 
-// Settings with a synthetic release template url, which no default carries.
-func cloudAwsTestSettings() *CloudAwsSettings {
-	settings := DefaultCloudAwsSettings()
-	settings.TemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
-	return settings
+// The adapter's view of the default settings with a synthetic release template url, which no default carries.
+func cloudAwsTestSettings() *cloudAwsConfig {
+	settings := DefaultCloudSettings()
+	settings.Aws.TemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
+	config, err := newCloudAwsConfig(settings)
+	if err != nil {
+		panic(err)
+	}
+	return config
 }
 
 // An enclave's link values for a fresh stack, with the device's CA and its key.
@@ -113,13 +117,13 @@ func TestCloudAwsLinkRefusesWhatAwsDoesNotOffer(t *testing.T) {
 	for _, change := range []struct {
 		name     string
 		want     error
-		settings func(settings *CloudAwsSettings)
+		settings func(settings *cloudAwsConfig)
 		values   func(t *testing.T, values *cloudAwsLinkValues)
 	}{
 		{name: "no release template", want: errCloudAwsSettings,
-			settings: func(settings *CloudAwsSettings) { settings.TemplateUrl = "" }},
+			settings: func(settings *cloudAwsConfig) { settings.TemplateUrl = "" }},
 		{name: "a plain-http template", want: errCloudAwsSettings,
-			settings: func(settings *CloudAwsSettings) { settings.TemplateUrl = "http://templates.example/t.json" }},
+			settings: func(settings *cloudAwsConfig) { settings.TemplateUrl = "http://templates.example/t.json" }},
 		{name: "an unknown kind", want: errCloudAwsNotOffered,
 			values: func(t *testing.T, values *cloudAwsLinkValues) { values.kind = "gpu_enclave" }},
 		{name: "an unknown shape", want: errCloudAwsNotOffered,
@@ -294,8 +298,10 @@ func TestCloudAwsReturnLinkFragmentOnly(t *testing.T) {
 
 func TestCloudAwsEnclaveRegions(t *testing.T) {
 	settings := cloudAwsTestSettings()
-	if !slices.Equal(settings.EnclaveRegions, []string{"us-east-2", "eu-west-1"}) {
-		t.Fatalf("enclave regions %q, §11.3 has US East (Ohio) and Europe (Ireland) alone", settings.EnclaveRegions)
+	enclaveRegions := settings.offer.KindRegions[cloudAwsKindIndexerEnclave]
+	if !slices.Equal(enclaveRegions, []string{"us-east-2", "eu-west-1"}) ||
+		!slices.Equal(settings.offer.KindRegions[cloudAwsKindAgentsEnclave], enclaveRegions) {
+		t.Fatalf("enclave regions %q, §11.3 has US East (Ohio) and Europe (Ireland) alone", enclaveRegions)
 	}
 	for _, kind := range []string{cloudAwsKindIndexerEnclave, cloudAwsKindAgentsEnclave} {
 		for _, region := range []string{"us-east-2", "eu-west-1", "us-east-1", "us-west-2", "eu-central-1"} {
@@ -321,7 +327,7 @@ func TestCloudAwsEnclaveRegions(t *testing.T) {
 	for _, region := range regionAssertion[0].([]any) {
 		templateRegions = append(templateRegions, region.(string))
 	}
-	if !slices.Equal(templateRegions, settings.EnclaveRegions) || !cloudAwsTemplateTestRef(regionAssertion[1], "AWS::Region") {
+	if !slices.Equal(templateRegions, enclaveRegions) || !cloudAwsTemplateTestRef(regionAssertion[1], "AWS::Region") {
 		t.Errorf("the template's enclave regions %q", templateRegions)
 	}
 }

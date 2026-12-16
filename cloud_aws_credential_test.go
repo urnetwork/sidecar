@@ -15,10 +15,10 @@ import (
 )
 
 // Settings whose every endpoint is server.
-func cloudAwsTestServerSettings(server *httptest.Server) *CloudAwsSettings {
+func cloudAwsTestServerSettings(server *httptest.Server) *cloudAwsConfig {
 	settings := cloudAwsTestSettings()
 	for _, service := range []string{cloudAwsServiceEc2, cloudAwsServiceCloudFormation, cloudAwsServiceRolesAnywhere} {
-		settings.EndpointUrls[service] = server.URL
+		settings.offer.EndpointUrls[service] = server.URL
 	}
 	return settings
 }
@@ -155,7 +155,7 @@ func TestCloudAwsCreateSessionRefusals(t *testing.T) {
 
 	// nothing is sent to an endpoint that is not https, or for a region that is not a region's name
 	settings := cloudAwsTestSettings()
-	settings.EndpointUrls[cloudAwsServiceRolesAnywhere] = "http://rolesanywhere.{region}.example"
+	settings.offer.EndpointUrls[cloudAwsServiceRolesAnywhere] = "http://rolesanywhere.{region}.example"
 	if _, err := cloudAwsCreateSession(context.Background(), &http.Client{}, settings, identities, key, certificate,
 		cloudAwsTestSuiteTime); !errors.Is(err, errCloudAwsSettings) {
 		t.Errorf("plain http: %v", err)

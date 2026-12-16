@@ -99,10 +99,9 @@ func cloudAwsStackName(stackId Id) string {
 
 // The quick-create link for values, refused unless every value has the template's form and the settings offer it, so
 // a link for something AWS does not offer is never opened.
-func cloudAwsQuickCreateLink(settings *CloudAwsSettings, values *cloudAwsLinkValues) (string, error) {
-	consoleUrl, err := url.Parse(settings.ConsoleUrl)
-	if err != nil || consoleUrl.Scheme != "https" || consoleUrl.Host == "" || consoleUrl.RawQuery != "" ||
-		consoleUrl.Fragment != "" || !strings.HasPrefix(settings.QuickCreateRoute, "/") {
+func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValues) (string, error) {
+	consoleUrl, err := cloudAwsConsoleUrl(settings, settings.QuickCreateRoute)
+	if err != nil || settings.offer == nil {
 		return "", errCloudAwsSettings
 	}
 	templateUrl, err := url.Parse(settings.TemplateUrl)
@@ -113,13 +112,13 @@ func cloudAwsQuickCreateLink(settings *CloudAwsSettings, values *cloudAwsLinkVal
 		!cloudAwsKindIsKnown(values.kind) {
 		return "", errCloudAwsNotOffered
 	}
-	instanceType := settings.ShapeInstanceTypes[values.shape]
-	if instanceType == "" || values.dataDiskGiB < 1 || settings.DataDiskMaxGiB < values.dataDiskGiB {
+	instanceType := settings.offer.ShapeMachineTypes[values.shape]
+	if instanceType == "" || values.dataDiskGiB < 1 || settings.offer.DataDiskMaxGiB < values.dataDiskGiB {
 		return "", errCloudAwsNotOffered
 	}
 	enclave := cloudAwsKindIsEnclave(values.kind)
 	if enclave {
-		if !slices.Contains(settings.EnclaveRegions, values.region) {
+		if !slices.Contains(settings.offer.KindRegions[values.kind], values.region) {
 			return "", errCloudAwsNotOffered
 		}
 		if len(values.bootstrap) == 0 || len(values.nonce) != cloudAwsNonceByteCount {
@@ -172,6 +171,31 @@ func cloudAwsQuickCreateLink(settings *CloudAwsSettings, values *cloudAwsLinkVal
 	return link.String() + "#" + fragment.String(), nil
 }
 
+// The console's page, refused unless it is https with no query or fragment and route is a fragment path.
+func cloudAwsConsoleUrl(settings *cloudAwsConfig, route string) (*url.URL, error) {
+	consoleUrl, err := url.Parse(settings.ConsoleUrl)
+	if err != nil || consoleUrl.Scheme != "https" || consoleUrl.Host == "" || consoleUrl.RawQuery != "" ||
+		consoleUrl.Fragment != "" || !strings.HasPrefix(route, "/") {
+		return nil, errCloudAwsSettings
+	}
+	return consoleUrl, nil
+}
+
+// The console's page of the stack's outputs in region, where the person takes Return to the app again: a sign-in for
+// a stack that exists. It carries nothing but the stack's name and region.
+func cloudAwsOutputsLink(settings *cloudAwsConfig, stackName string, region string) (string, error) {
+	consoleUrl, err := cloudAwsConsoleUrl(settings, settings.OutputsRoute)
+	if err != nil {
+		return "", err
+	}
+	if !cloudAwsStackNamePattern.MatchString(stackName) || !cloudAwsRegionPattern.MatchString(region) {
+		return "", errCloudAwsNotOffered
+	}
+	link := *consoleUrl
+	link.RawQuery = "region=" + region
+	return link.String() + "#" + settings.OutputsRoute + "?stackId=" + stackName, nil
+}
+
 // Refuses a device CA the stack's trust anchor should not trust: not a CA, not self-signed, not this stack's by its
 // OU, or not a P-256 key, the device key's curve (question storage-plan-cloud-kept-key).
 func cloudAwsCheckDeviceCa(certificate *x509.Certificate, stackId Id) error {
@@ -191,7 +215,7 @@ func cloudAwsCheckDeviceCa(certificate *x509.Certificate, stackId Id) error {
 // Takes a Return to the app link for the stack named stackName, refusing it whole unless it is the settings' return
 // url followed by a fragment holding each of the six values once and nothing else, the ARNs all in the account and
 // region it names.
-func cloudAwsParseReturnLink(settings *CloudAwsSettings, link string, stackName string) (*cloudAwsReturn, error) {
+func cloudAwsParseReturnLink(settings *cloudAwsConfig, link string, stackName string) (*cloudAwsReturn, error) {
 	if settings.ReturnUrl == "" || strings.ContainsAny(settings.ReturnUrl, "?#") {
 		return nil, errCloudAwsSettings
 	}

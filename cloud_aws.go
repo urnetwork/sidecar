@@ -7,28 +7,49 @@
 // cloud_aws_template.go), and the stack's Return to the app output brings its account, region and identities back
 // to this device alone. What the device keeps afterwards is one credential per device: IAM Roles Anywhere sessions
 // signed with the device's own key (cloud_aws_credential.go), which the template's role scopes to the stack's tagged
-// instances, volumes and trust anchors, and which call EC2's and CloudFormation's Query APIs (cloud_aws_query.go).
-// No credential, token or key of the person's cloud reaches a URnetwork-run component or the VM's user data (FI-35),
-// and every act is the person's, confirmed, never an MCP tool's (D-MCP-39), which the engine's methods enforce.
+// instances, volumes and trust anchors, and which call EC2's and CloudFormation's Query APIs (cloud_aws_query.go) and
+// Roles Anywhere's trust anchor calls (cloud_aws_anchor.go). No credential, token or key of the person's cloud reaches
+// a URnetwork-run component or the VM's user data (FI-35), and every act is the person's, confirmed, never an MCP
+// tool's (D-MCP-39), which the engine's methods enforce.
 //
-// The engine (cloud-engine, T65) owns CloudAdapter, the wizard and CloudSettings, which carries these settings;
-// until it lands nothing here is reachable from a daemon method.
+// Within the engine (cloud_adapter.go) the adapter is a CloudConsoleCreator: create's create step asks it for the
+// quick-create link carrying the invite and this device's CA certificate, and opens that link as a setup sign-in;
+// cloud.sign_in_end takes the Return to the app link, which EndSignIn checks by the stack's first session and its
+// DescribeStacks before the wizard keeps the credential; the next create finds the stack by its name and its tag. A
+// sign-in for an existing stack (cloud.sign_in_begin with its id) opens the stack's outputs page in the console, where
+// the person takes Return to the app again. The adapter never creates a stack itself: its CreateStack refuses.
+//
+// What this build does not do yet: an enclave's stack, whose bootstrap bundle B and nonce the device makes (§11.7's
+// step 2, cloud-enclave-provider) and whose evidence the engine does not verify yet (cloud-attest), so create refuses
+// an enclave kind CLOUD_EVIDENCE; a lapsed invite's stack update, which the person approves in the console (question
+// storage-plan-cloud-restarts), so a lapsed invite answers CLOUD_ENROLL; and the typed 12-digit account number, which
+// waits on M8's check of alias ARNs for Roles Anywhere.
 
 package sidecar
 
 import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 )
 
 // The wizard's three kinds (§18.5's SidecarCloudSpec.Kind), as the template's Kind parameter names them.
 const (
 	// A plain VM with a persistent disk running ur daemon, no enclave (DESIGN §3.6).
-	cloudAwsKindIndexer = "indexer"
+	cloudAwsKindIndexer = CloudKindIndexer
 	// The network's indexer enclave (DESIGN-COMPUTE §11.10).
-	cloudAwsKindIndexerEnclave = "indexer_enclave"
+	cloudAwsKindIndexerEnclave = CloudKindIndexerEnclave
 	// A member's agents' enclave (DESIGN-COMPUTE §11.4).
-	cloudAwsKindAgentsEnclave = "agents_enclave"
+	cloudAwsKindAgentsEnclave = CloudKindAgentsEnclave
 )
 
 // The tag every resource of a stack carries, its value the stack id in Id's 8-4-4-4-12 form, the OU of the device
@@ -44,6 +65,19 @@ const (
 	cloudAwsServiceEc2            = "ec2"
 	cloudAwsServiceCloudFormation = "cloudformation"
 	cloudAwsServiceRolesAnywhere  = "rolesanywhere"
+)
+
+// The names a stack's resources keep by role (CloudStackResources.Names): the CloudFormation stack, its VM and data
+// volume, the Roles Anywhere trust anchor the template made for the creating device and the profile and role the
+// sessions take. A trust anchor added for another device is kept as cloudAwsNameTrustAnchor/<its certificate's
+// SHA-256>.
+const (
+	cloudAwsNameStack       = "stack"
+	cloudAwsNameInstance    = "instance"
+	cloudAwsNameVolume      = "volume"
+	cloudAwsNameTrustAnchor = "trust_anchor"
+	cloudAwsNameProfile     = "profile"
+	cloudAwsNameRole        = "role"
 )
 
 var (
@@ -65,8 +99,10 @@ var (
 	errCloudAwsResponse = errors.New("aws answered with a response that was refused")
 )
 
-// The AWS adapter's settings. DefaultCloudAwsSettings is the only source of a default (QD-702); the engine's
-// CloudSettings carries one, and tests point EndpointUrls at a fake.
+// The AWS adapter's own settings, which CloudSettings.Aws carries. DefaultCloudAwsSettings is the only source of a
+// default (QD-702). AWS's regions, shapes, disk bounds and endpoints are the engine's offer (CloudSettings.Clouds
+// [CloudAws]), and a session's lifetime is CloudSettings.TokenLifetime, so no default is kept twice; tests point the
+// offer's EndpointUrls at a fake.
 type CloudAwsSettings struct {
 	// The CloudFormation console page a quick-create link opens, https, with no query or fragment; the link adds
 	// ?region= and its fragment route.
@@ -74,6 +110,9 @@ type CloudAwsSettings struct {
 	// The console's quick-create route, the fragment's path before its query
 	// (https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cfn-console-create-stacks-quick-create-links.html).
 	QuickCreateRoute string
+	// The console's route to a stack's outputs, the fragment's path before its ?stackId=: where a sign-in for an
+	// existing stack sends the person for its Return to the app link.
+	OutputsRoute string
 	// The url of the release's template in its S3 bucket, https: the exact cloud_aws_stack.json the release pipeline
 	// publishes with its images filled in (cloud-images, T72). No default, so a link is refused until a release sets
 	// it, and no link names a template the release did not publish.
@@ -81,20 +120,6 @@ type CloudAwsSettings struct {
 	// The app link the template's ReturnToApp output starts with, its outputs in the fragment alone; it must equal
 	// the template's (TestCloudAwsReturnUrlMatchesTemplate).
 	ReturnUrl string
-	// Each service's endpoint, https://<host> with no path, {region} standing for the region: ec2, cloudformation and
-	// rolesanywhere.
-	EndpointUrls map[string]string
-	// The regions whose shared tenancy offers AWS's SEV-SNP enclaves: US East (Ohio) and Europe (Ireland) alone
-	// (§11.3); a Dedicated Host, which would allow any region, is not offered. The template's Enclaves rule says the
-	// same (TestCloudAwsEnclaveRegions).
-	EnclaveRegions []string
-	// The machine type of each shape (§11.3's table); the template's InstanceType allows exactly these.
-	ShapeInstanceTypes map[string]string
-	// The largest data disk a link may ask, in GiB: an EBS gp3 volume's largest, which the template's DataDiskGiB
-	// allows.
-	DataDiskMaxGiB int64
-	// The lifetime a Roles Anywhere session asks and the template's profile allows, 900 s, its least (§11.3).
-	SessionDuration time.Duration
 	// Whether the stack's role conditions ec2:ModifyInstanceAttribute on ec2:Attribute/InstanceType for a resize and
 	// on ec2:Attribute/UserData for a restart's fresh invite (vendor detail 2; QD-1542). Off, the role omits the
 	// action, and a resize or a replaced invite is a stack update in the console, which the wizard says.
@@ -105,34 +130,57 @@ type CloudAwsSettings struct {
 	// The most bytes one AWS response may carry; a longer one is refused whole, unread past this.
 	ResponseByteCount int64
 	// The most console output bytes one read keeps, decoded: EC2 returns the latest 64 KiB, which holds the boot line
-	// and the evidence lines (question storage-plan-cloud-evidence-channel).
+	// and the evidence lines (question storage-plan-cloud-evidence-channel). The engine's ConsoleReadMaxByteCount
+	// bounds it further.
 	ConsoleOutputByteCount int64
+	// How far a session's client certificate starts before the device's clock, so an AWS clock a little behind it
+	// still takes the certificate; never before the stack CA's own start.
+	LeafBackdate time.Duration
+	// How long before its expiration a held session is replaced by a new one.
+	SessionRenewBefore time.Duration
+	// The release's dated price table (question storage-plan-cloud-prices, QD-1541), which each promoted release
+	// publishes and lists in its sums; the zero table, undated and empty, as in every build no release has set one in,
+	// shows no price.
+	PriceTable CloudPriceTable
+	// The fee AWS adds for an enclave on shared tenancy, in percent of the on-demand rate (§11.3: 10%).
+	SevSnpFeePercent int64
 }
 
 // A new instance on every call, so no caller shares another's maps or lists.
 func DefaultCloudAwsSettings() *CloudAwsSettings {
 	return &CloudAwsSettings{
-		ConsoleUrl:       "https://console.aws.amazon.com/cloudformation/home",
-		QuickCreateRoute: "/stacks/create/review",
-		ReturnUrl:        "ur://cloud/aws",
-		EndpointUrls: map[string]string{
-			cloudAwsServiceEc2:            "https://ec2.{region}.amazonaws.com",
-			cloudAwsServiceCloudFormation: "https://cloudformation.{region}.amazonaws.com",
-			cloudAwsServiceRolesAnywhere:  "https://rolesanywhere.{region}.amazonaws.com",
-		},
-		EnclaveRegions: []string{"us-east-2", "eu-west-1"},
-		ShapeInstanceTypes: map[string]string{
-			"cpu-2": "m6a.large",
-			"cpu-4": "m6a.xlarge",
-			"cpu-8": "m6a.2xlarge",
-		},
-		DataDiskMaxGiB:         16 * 1024,
-		SessionDuration:        900 * time.Second,
+		ConsoleUrl:             "https://console.aws.amazon.com/cloudformation/home",
+		QuickCreateRoute:       "/stacks/create/review",
+		OutputsRoute:           "/stacks/outputs",
+		ReturnUrl:              "ur://cloud/aws",
 		AttributeConditioned:   true,
 		AnchorTagConditioned:   true,
 		ResponseByteCount:      1024 * 1024,
 		ConsoleOutputByteCount: 64 * 1024,
+		LeafBackdate:           5 * time.Minute,
+		SessionRenewBefore:     time.Minute,
+		SevSnpFeePercent:       10,
 	}
+}
+
+// What the adapter's calls read: its own settings, and the engine's AWS offer and token lifetime.
+type cloudAwsConfig struct {
+	*CloudAwsSettings
+	// The engine's offer for AWS: its kinds, regions per kind, shapes, disk bounds and endpoints.
+	offer *CloudOfferSettings
+	// The lifetime a Roles Anywhere session asks and the template's profile allows, 900 s, its least (§11.3).
+	sessionDuration time.Duration
+}
+
+// The adapter's view of settings, refused where the AWS row or the adapter's own settings are missing.
+func newCloudAwsConfig(settings *CloudSettings) (*cloudAwsConfig, error) {
+	if settings == nil || settings.Aws == nil || settings.Clouds[CloudAws] == nil {
+		return nil, errCloudAwsSettings
+	}
+	if err := checkCloudAwsPriceTable(&settings.Aws.PriceTable); err != nil {
+		return nil, err
+	}
+	return &cloudAwsConfig{CloudAwsSettings: settings.Aws, offer: settings.Clouds[CloudAws], sessionDuration: settings.TokenLifetime}, nil
 }
 
 // Whether kind runs in an enclave, AWS's SEV-SNP.
@@ -143,4 +191,591 @@ func cloudAwsKindIsEnclave(kind string) bool {
 // Whether kind is one of the three.
 func cloudAwsKindIsKnown(kind string) bool {
 	return kind == cloudAwsKindIndexer || cloudAwsKindIsEnclave(kind)
+}
+
+// What an AWS adapter runs on: the wizard's keyring and credential store, so it signs with the same per-stack key and
+// reads the same kept credentials.
+type CloudAwsAdapterArgs struct {
+	// The device's per-stack keys and CAs.
+	Keyring *CloudKeyring
+	// The kept credentials.
+	Credentials *CloudCredentialStore
+	// What reaches AWS; nil is a client of the adapter's own, on a transport that takes no proxy from the environment.
+	Client *http.Client
+	// The time the signatures and sessions read; nil is the system's.
+	Now func() time.Time
+	// Nil is DefaultCloudSettings.
+	Settings *CloudSettings
+}
+
+// A setup sign-in's state on AWS: the stack it is for.
+type cloudAwsSignInState struct {
+	stackId   Id
+	stackName string
+	region    string
+}
+
+// The AWS adapter (the file's comment). Safe for concurrent use.
+type cloudAwsAdapter struct {
+	args   *CloudAwsAdapterArgs
+	config *cloudAwsConfig
+	client *http.Client
+	now    func() time.Time
+	// how long a console's create stays pending here: the engine's sign-in lifetime
+	signInLifetime time.Duration
+
+	stateLock sync.Mutex
+	// each stack's session, held in memory alone until it expires (D-ENC-21)
+	sessions map[Id]*cloudAwsCredentials
+	// the stacks whose quick-create link is open, by when it lapses
+	consoleCreates map[Id]time.Time
+}
+
+// An AWS adapter on args, refused without the wizard's keyring and credential store.
+func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
+	if args == nil || args.Keyring == nil || args.Credentials == nil {
+		return nil, fmt.Errorf("%w: the aws adapter needs the wizard's keyring and credential store", ErrCloud)
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultCloudSettings()
+	}
+	config, err := newCloudAwsConfig(settings)
+	if err != nil {
+		return nil, err
+	}
+	client := args.Client
+	if client == nil {
+		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}}
+	}
+	now := args.Now
+	if now == nil {
+		now = RealClock{}.Now
+	}
+	return &cloudAwsAdapter{
+		args: args, config: config, client: client, now: now, signInLifetime: settings.SignInLifetime,
+		sessions: map[Id]*cloudAwsCredentials{}, consoleCreates: map[Id]time.Time{},
+	}, nil
+}
+
+// The AWS adapter over this Sidecar's keychain, with hardware as its key store where the host has one: what ur's daemon
+// and the apps register for the wizard (cli/cloud_aws.go).
+func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
+	secrets := self.currentCoreSecrets()
+	if secrets == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	settings := self.settings.Cloud
+	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: hardware, Now: self.clock.Now, Settings: settings})
+	if err != nil {
+		return nil, err
+	}
+	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Now: self.clock.Now, Settings: settings})
+}
+
+// A wizard's refusal for an AWS failure: its access removed, an offer AWS lacks, a Return to the app link refused, or
+// a state AWS refused the act in. Any other failure is returned as it is, which the wizard may retry; none carries a
+// credential, a token, an invite or a response body.
+func cloudAwsRefusal(err error) error {
+	statusError := &cloudAwsStatusError{}
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrCloud):
+		return err
+	case errors.Is(err, errCloudAwsAccessRemoved):
+		return cloudRefusal(CloudCodeAccessRemoved, "AWS refused this device's access: its trust anchor, profile or role was removed or disabled in the AWS console; sign in again")
+	case errors.Is(err, errCloudAwsNotOffered):
+		return cloudRefusal(CloudCodeNotOffered, "AWS does not offer this kind, shape or region here")
+	case errors.Is(err, errCloudAwsSettings):
+		return cloudRefusal(CloudCodeNotOffered, "this build's AWS settings name no release template or endpoint for it")
+	case errors.Is(err, errCloudAwsReturnLink):
+		return cloudRefusal(CloudCodeSignIn, "the Return to the app link is not this stack's")
+	case errors.As(err, &statusError) && slices.Contains([]string{"IncorrectInstanceState", "VolumeInUse", "IncorrectModificationState"}, statusError.code):
+		return cloudRefusal(CloudCodeConflict, "AWS refused the act in the VM's or disk's present state: "+statusError.code)
+	}
+	return err
+}
+
+// The cloud's name.
+func (self *cloudAwsAdapter) Cloud() string {
+	return CloudAws
+}
+
+// The plan's instance type from the offer, and its price from the release's table where it lists one.
+func (self *cloudAwsAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
+	offer := self.config.offer
+	if args == nil || args.Cloud != CloudAws || !slices.Contains(offer.Kinds, args.Kind) ||
+		!slices.Contains(offer.KindRegions[args.Kind], args.Region) {
+		return nil, cloudAwsRefusal(errCloudAwsNotOffered)
+	}
+	machineType := offer.ShapeMachineTypes[args.Shape]
+	disk := args.DataDiskGiB
+	if disk == 0 {
+		disk = offer.DataDiskMinGiB
+	}
+	if machineType == "" || disk < offer.DataDiskMinGiB || offer.DataDiskMaxGiB < disk {
+		return nil, cloudAwsRefusal(errCloudAwsNotOffered)
+	}
+	plan := &CloudPlan{
+		Cloud: CloudAws, Kind: args.Kind, Shape: args.Shape, Region: args.Region, MachineType: machineType, DataDiskGiB: disk,
+	}
+	price, err := cloudAwsPlanPrice(self.config, plan)
+	if err != nil {
+		return nil, err
+	}
+	plan.Price = price
+	return plan, nil
+}
+
+// Refuses: an AWS stack is made by the person in their console (BeginConsoleCreate), never by the device.
+func (self *cloudAwsAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	return nil, cloudRefusal(CloudCodeSignIn, "an AWS stack is made in the person's own console from its quick-create link")
+}
+
+// The quick-create link for the stack args name, carrying the invite and this device's CA certificate (§11.7's step 3
+// on AWS), as a sign-in whose Return to the app EndSignIn takes.
+func (self *cloudAwsAdapter) BeginConsoleCreate(ctx context.Context, args *CloudCreateArgs) (*CloudSignInStart, error) {
+	if args == nil || args.Plan == nil || args.Identity == nil || args.StackId == (Id{}) {
+		return nil, cloudRefusal(CloudCodeInvalid, "a console create names its stack, plan and identity")
+	}
+	if cloudAwsKindIsEnclave(args.Plan.Kind) {
+		// §11.7's step 2: B and the nonce are cloud-enclave-provider's to make, and the evidence cloud-attest's to check
+		return nil, cloudRefusal(CloudCodeEvidence, "this build makes no AWS enclave's bootstrap bundle")
+	}
+	deviceCa, err := x509.ParseCertificate(args.Identity.CaCertificateDer)
+	if err != nil {
+		return nil, cloudRefusal(CloudCodeInvalid, "the device's CA certificate does not read")
+	}
+	link, err := cloudAwsQuickCreateLink(self.config, &cloudAwsLinkValues{
+		stackId: args.StackId, region: args.Plan.Region, kind: args.Plan.Kind, shape: args.Plan.Shape,
+		dataDiskGiB: args.Plan.DataDiskGiB, invite: args.Invite, deviceCa: deviceCa,
+	})
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	start := &CloudSignInStart{Url: link}
+	start.SetAdapterState(&cloudAwsSignInState{stackId: args.StackId, stackName: cloudAwsStackName(args.StackId), region: args.Plan.Region})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.consoleCreates[args.StackId] = self.now().Add(self.signInLifetime)
+	return start, nil
+}
+
+// A sign-in for an existing stack: its outputs page in the console, whose Return to the app EndSignIn takes. A new
+// stack's sign-in is its quick-create link, which create opens, so one with no stack is refused.
+func (self *cloudAwsAdapter) BeginSignIn(ctx context.Context, args *CloudSignInBeginArgs) (*CloudSignInStart, error) {
+	if args == nil || args.StackId == (Id{}) {
+		return nil, cloudRefusal(CloudCodeInvalid, "AWS's setup is the stack's quick-create link, which cloud.create opens")
+	}
+	stackName := cloudAwsStackName(args.StackId)
+	link, err := cloudAwsOutputsLink(self.config, stackName, args.Region)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	start := &CloudSignInStart{Url: link}
+	start.SetAdapterState(&cloudAwsSignInState{stackId: args.StackId, stackName: stackName, region: args.Region})
+	return start, nil
+}
+
+// Takes the stack's Return to the app link: its values checked whole for the stack the sign-in was for, then by the
+// stack's first session under this device's key and the stack's DescribeStacks, and kept as this device's credential.
+func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInStart, answer string) (*CloudCredential, error) {
+	state, ok := start.AdapterState().(*cloudAwsSignInState)
+	if !ok || state == nil {
+		return nil, cloudRefusal(CloudCodeSignIn, "no AWS sign-in is open for this")
+	}
+	identities, err := cloudAwsParseReturnLink(self.config, answer, state.stackName)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if identities.region != state.region {
+		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
+	}
+	credential := &CloudCredential{
+		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,
+		Identifiers: map[string]string{
+			cloudAwsNameTrustAnchor: identities.trustAnchorArn, cloudAwsNameProfile: identities.profileArn,
+			cloudAwsNameRole: identities.roleArn,
+		},
+	}
+	session, err := self.newSession(ctx, credential)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	stack, err := cloudAwsDescribeStack(ctx, self.client, self.config, session, identities.region, state.stackName, self.now())
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if stack == nil || !stack.usable() {
+		return nil, cloudRefusal(CloudCodeSignIn, "the stack is not complete in the AWS console")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sessions[state.stackId] = session
+	delete(self.consoleCreates, state.stackId)
+	return credential, nil
+}
+
+// The stack's session: the one held while it lives, else a new one from the kept credential.
+func (self *cloudAwsAdapter) session(ctx context.Context, stackId Id) (*cloudAwsCredentials, *CloudCredential, error) {
+	credential, err := self.args.Credentials.Get(stackId)
+	if err != nil {
+		return nil, nil, err
+	}
+	if credential == nil || credential.Cloud != CloudAws {
+		return nil, nil, cloudRefusal(CloudCodeSignIn, "this device keeps no AWS credential for the stack")
+	}
+	now := self.now()
+	self.stateLock.Lock()
+	held := self.sessions[stackId]
+	self.stateLock.Unlock()
+	if held != nil && now.Add(self.config.SessionRenewBefore).Before(held.expiration) {
+		return held, credential, nil
+	}
+	session, err := self.newSession(ctx, credential)
+	if err != nil {
+		return nil, nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sessions[stackId] = session
+	return session, credential, nil
+}
+
+// A new session of the credential's role: a client certificate issued now by this device's CA for the stack, over the
+// same key, and Roles Anywhere's CreateSession signed with it.
+func (self *cloudAwsAdapter) newSession(ctx context.Context, credential *CloudCredential) (*cloudAwsCredentials, error) {
+	signer, err := self.args.Keyring.Signer(credential.StackId, false)
+	if errors.Is(err, ErrCloudKeyAbsent) {
+		return nil, cloudRefusal(CloudCodeSignIn, "this device holds no key for the stack")
+	}
+	if err != nil {
+		return nil, err
+	}
+	issuer, err := self.args.Keyring.Issuer(credential.StackId, false)
+	if err != nil {
+		return nil, err
+	}
+	ca, err := x509.ParseCertificate(issuer.CertificateDer())
+	if err != nil {
+		return nil, err
+	}
+	now := self.now()
+	notBefore := now.Add(-self.config.LeafBackdate)
+	if notBefore.Before(ca.NotBefore) {
+		notBefore = ca.NotBefore
+	}
+	subject := pkix.Name{OrganizationalUnit: []string{credential.StackId.String()}, CommonName: "ur-device"}
+	leafDer, err := issuer.IssueLeaf(subject, notBefore, now.Add(self.config.sessionDuration))
+	if err != nil {
+		return nil, err
+	}
+	leaf, err := x509.ParseCertificate(leafDer)
+	if err != nil {
+		return nil, err
+	}
+	identities := &cloudAwsReturn{
+		account: credential.Account, region: credential.Region, stackName: cloudAwsStackName(credential.StackId),
+		trustAnchorArn: credential.Identifiers[cloudAwsNameTrustAnchor], profileArn: credential.Identifiers[cloudAwsNameProfile],
+		roleArn: credential.Identifiers[cloudAwsNameRole],
+	}
+	return cloudAwsCreateSession(ctx, self.client, self.config, identities, signer, leaf, now)
+}
+
+// The stack by its name and tag under the device's kept credential; nil where AWS holds no stack of that name, or
+// where this device keeps no credential for it yet and no quick-create link of its is open.
+func (self *cloudAwsAdapter) FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error) {
+	credential, err := self.args.Credentials.Get(stackId)
+	if err != nil {
+		return nil, err
+	}
+	if credential == nil {
+		self.stateLock.Lock()
+		lapses, open := self.consoleCreates[stackId]
+		self.stateLock.Unlock()
+		if open && self.now().Before(lapses) {
+			return nil, cloudRefusal(CloudCodeSignIn, "the stack's quick-create link is open: take Return to the app in the AWS console")
+		}
+		return nil, nil
+	}
+	session, credential, err := self.session(ctx, stackId)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	now := self.now()
+	stackName := cloudAwsStackName(stackId)
+	stack, err := cloudAwsDescribeStack(ctx, self.client, self.config, session, credential.Region, stackName, now)
+	if err != nil || stack == nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if !stack.usable() {
+		return nil, cloudRefusal(CloudCodeInvalid, "the stack is "+stack.status+" in the AWS console")
+	}
+	instances, err := cloudAwsDescribeInstances(ctx, self.client, self.config, session, credential.Region, stackId, "", now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	volumes, err := cloudAwsDescribeVolumes(ctx, self.client, self.config, session, credential.Region, stackId, "", now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if len(instances) != 1 || len(volumes) != 1 {
+		return nil, cloudRefusal(CloudCodeInvalid, "the stack's VM or disk is gone: delete the stack in the AWS console and create again")
+	}
+	names := map[string]string{
+		cloudAwsNameStack: stackName, cloudAwsNameInstance: instances[0].instanceId, cloudAwsNameVolume: volumes[0].volumeId,
+	}
+	for role, value := range credential.Identifiers {
+		names[role] = value
+	}
+	return &CloudStackResources{StackId: stackId, Cloud: CloudAws, Account: credential.Account, Region: credential.Region, Names: names}, nil
+}
+
+// The session for stack's resources, and the instance or volume name role names, refused where the resources are not
+// an AWS stack's or lack it.
+func (self *cloudAwsAdapter) resourceSession(ctx context.Context, stack *CloudStackResources, role string) (*cloudAwsCredentials, string, error) {
+	if stack == nil || stack.Cloud != CloudAws || stack.Names[role] == "" {
+		return nil, "", cloudRefusal(CloudCodeInvalid, "not an AWS stack's resources")
+	}
+	session, credential, err := self.session(ctx, stack.StackId)
+	if err != nil {
+		return nil, "", cloudAwsRefusal(err)
+	}
+	if credential.Region != stack.Region || credential.Account != stack.Account {
+		return nil, "", cloudRefusal(CloudCodeInvalid, "the stack's resources are not those of the kept credential")
+	}
+	return session, stack.Names[role], nil
+}
+
+// The VM's latest console output, at most the smaller of maxByteCount and the settings' bound.
+func (self *cloudAwsAdapter) ReadConsole(ctx context.Context, stack *CloudStackResources, maxByteCount int64) ([]byte, error) {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return nil, err
+	}
+	output, err := cloudAwsConsoleOutput(ctx, self.client, self.config, session, stack.Region, instanceId,
+		min(maxByteCount, self.config.ConsoleOutputByteCount), self.now())
+	return output, cloudAwsRefusal(err)
+}
+
+// Starts the stopped VM.
+func (self *cloudAwsAdapter) Start(ctx context.Context, stack *CloudStackResources) error {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return err
+	}
+	return cloudAwsRefusal(cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "StartInstances", instanceId, self.now()))
+}
+
+// Stops the running VM.
+func (self *cloudAwsAdapter) Stop(ctx context.Context, stack *CloudStackResources) error {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return err
+	}
+	return cloudAwsRefusal(cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "StopInstances", instanceId, self.now()))
+}
+
+// Moves the stopped VM to machineType and grows its data volume to dataDiskGiB (0: unchanged), under the role's
+// ec2:Attribute/InstanceType condition; with that condition off the role takes no resize, which is then a stack update
+// in the console.
+func (self *cloudAwsAdapter) Resize(ctx context.Context, stack *CloudStackResources, machineType string, dataDiskGiB int64) error {
+	if !self.config.AttributeConditioned {
+		return cloudRefusal(CloudCodeInvalid, "this stack's role takes no resize: update the stack in the AWS console")
+	}
+	if !slices.Contains(cloudAwsOfferedMachineTypes(self.config.offer), machineType) {
+		return cloudAwsRefusal(errCloudAwsNotOffered)
+	}
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return err
+	}
+	now := self.now()
+	instances, err := cloudAwsDescribeInstances(ctx, self.client, self.config, session, stack.Region, stack.StackId, instanceId, now)
+	if err != nil {
+		return cloudAwsRefusal(err)
+	}
+	if len(instances) != 1 {
+		return cloudRefusal(CloudCodeInvalid, "the stack's VM is gone")
+	}
+	if instances[0].state != "stopped" {
+		return cloudRefusal(CloudCodeConflict, "stop the VM before it is resized")
+	}
+	volumes, err := cloudAwsDescribeVolumes(ctx, self.client, self.config, session, stack.Region, stack.StackId, stack.Names[cloudAwsNameVolume], now)
+	if err != nil {
+		return cloudAwsRefusal(err)
+	}
+	if len(volumes) != 1 {
+		return cloudRefusal(CloudCodeInvalid, "the stack's disk is gone")
+	}
+	if dataDiskGiB != 0 && dataDiskGiB < volumes[0].sizeGiB {
+		return cloudRefusal(CloudCodeInvalid, "a data disk never shrinks")
+	}
+	if instances[0].instanceType != machineType {
+		if err := cloudAwsModifyInstanceType(ctx, self.client, self.config, session, stack.Region, instanceId, machineType, now); err != nil {
+			return cloudAwsRefusal(err)
+		}
+	}
+	if dataDiskGiB != 0 && dataDiskGiB != volumes[0].sizeGiB {
+		if err := cloudAwsModifyVolume(ctx, self.client, self.config, session, stack.Region, volumes[0].volumeId, dataDiskGiB, now); err != nil {
+			return cloudAwsRefusal(err)
+		}
+	}
+	return nil
+}
+
+// Every machine type the offer names, one per shape.
+func cloudAwsOfferedMachineTypes(offer *CloudOfferSettings) []string {
+	types := []string{}
+	for _, machineType := range offer.ShapeMachineTypes {
+		types = append(types, machineType)
+	}
+	return types
+}
+
+// Terminates the VM, deletes its data volume, and deletes each trust anchor the stack's resources name, this device's
+// last, which ends its access. What the role cannot delete stays: the stack's network, role and profile, which the
+// person deletes with the stack in the console. A volume still attached while the VM terminates is refused
+// CLOUD_CONFLICT, and a second delete goes on from there.
+func (self *cloudAwsAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return err
+	}
+	now := self.now()
+	if err := cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "TerminateInstances", instanceId, now); err != nil &&
+		!cloudAwsIsNotFound(err) {
+		return cloudAwsRefusal(err)
+	}
+	if volumeId := stack.Names[cloudAwsNameVolume]; volumeId != "" {
+		if err := cloudAwsDeleteVolume(ctx, self.client, self.config, session, stack.Region, volumeId, now); err != nil && !cloudAwsIsNotFound(err) {
+			return cloudAwsRefusal(err)
+		}
+	}
+	anchors := []string{}
+	for role, arn := range stack.Names {
+		if strings.HasPrefix(role, cloudAwsNameTrustAnchor+"/") {
+			anchors = append(anchors, arn)
+		}
+	}
+	slices.Sort(anchors)
+	if arn := stack.Names[cloudAwsNameTrustAnchor]; arn != "" {
+		anchors = append(anchors, arn)
+	}
+	for _, arn := range anchors {
+		if _, err := cloudAwsDeleteTrustAnchor(ctx, self.client, self.config, session, stack.Region, arn, now); err != nil && !cloudAwsIsNotFound(err) {
+			return cloudAwsRefusal(err)
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.sessions, stack.StackId)
+	return nil
+}
+
+// Adds a trust anchor for identity's CA, tagged with the stack, and keeps its ARN in stack.Names under
+// trust_anchor/<the certificate's SHA-256> for the caller to write to the stack's record (cloud-share-revoke, T69).
+func (self *cloudAwsAdapter) AddIdentity(ctx context.Context, stack *CloudStackResources, identity *CloudDeviceIdentity) error {
+	if identity == nil || len(identity.CertificateSha256) != 2*sha256.Size {
+		return cloudRefusal(CloudCodeInvalid, "no identity to add")
+	}
+	sum := sha256.Sum256(identity.CaCertificateDer)
+	if hex.EncodeToString(sum[:]) != identity.CertificateSha256 {
+		return cloudRefusal(CloudCodeInvalid, "the identity's fingerprint is not its certificate's")
+	}
+	certificate, err := x509.ParseCertificate(identity.CaCertificateDer)
+	if err != nil {
+		return cloudRefusal(CloudCodeInvalid, "the identity's CA certificate does not read")
+	}
+	if err := cloudAwsCheckDeviceCa(certificate, stack.StackId); err != nil {
+		return cloudRefusal(CloudCodeInvalid, "the identity's CA certificate is not this stack's")
+	}
+	session, _, err := self.resourceSession(ctx, stack, cloudAwsNameStack)
+	if err != nil {
+		return err
+	}
+	name := cloudAwsStackName(stack.StackId) + "-" + identity.CertificateSha256[:16]
+	anchor, err := cloudAwsCreateTrustAnchor(ctx, self.client, self.config, session, stack.Region, name, stack.StackId, identity.CaCertificateDer, self.now())
+	if err != nil {
+		return cloudAwsRefusal(err)
+	}
+	stack.Names[cloudAwsNameTrustAnchor+"/"+identity.CertificateSha256] = anchor.arn
+	return nil
+}
+
+// Deletes the trust anchor whose certificate's SHA-256 is certificateSha256, among those stack.Names keeps, which
+// closes that device's access; the role lists no anchors, so one the names do not keep is not found.
+func (self *cloudAwsAdapter) RemoveIdentity(ctx context.Context, stack *CloudStackResources, certificateSha256 string) error {
+	session, _, err := self.resourceSession(ctx, stack, cloudAwsNameStack)
+	if err != nil {
+		return err
+	}
+	now := self.now()
+	roles := []string{}
+	for role := range stack.Names {
+		if role == cloudAwsNameTrustAnchor || strings.HasPrefix(role, cloudAwsNameTrustAnchor+"/") {
+			roles = append(roles, role)
+		}
+	}
+	slices.Sort(roles)
+	for _, role := range roles {
+		anchor, err := cloudAwsGetTrustAnchor(ctx, self.client, self.config, session, stack.Region, stack.Names[role], now)
+		if err != nil {
+			return cloudAwsRefusal(err)
+		}
+		if anchor.certificateSha256 != certificateSha256 {
+			continue
+		}
+		if _, err := cloudAwsDeleteTrustAnchor(ctx, self.client, self.config, session, stack.Region, anchor.arn, now); err != nil {
+			return cloudAwsRefusal(err)
+		}
+		if role != cloudAwsNameTrustAnchor {
+			delete(stack.Names, role)
+		}
+		return nil
+	}
+	return cloudRefusal(CloudCodeInvalid, "no trust anchor of the stack holds that identity")
+}
+
+// The VM's state, its instance type and its data volume's size.
+func (self *cloudAwsAdapter) Status(ctx context.Context, stack *CloudStackResources) (*CloudVmStatus, error) {
+	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
+	if err != nil {
+		return nil, err
+	}
+	now := self.now()
+	instances, err := cloudAwsDescribeInstances(ctx, self.client, self.config, session, stack.Region, stack.StackId, instanceId, now)
+	if err != nil {
+		return nil, cloudAwsRefusal(err)
+	}
+	if len(instances) != 1 {
+		return &CloudVmStatus{State: "gone"}, nil
+	}
+	status := &CloudVmStatus{State: cloudAwsVmState(instances[0].state), MachineType: instances[0].instanceType}
+	if volumeId := stack.Names[cloudAwsNameVolume]; volumeId != "" {
+		volumes, err := cloudAwsDescribeVolumes(ctx, self.client, self.config, session, stack.Region, stack.StackId, volumeId, now)
+		if err != nil {
+			return nil, cloudAwsRefusal(err)
+		}
+		if len(volumes) == 1 {
+			status.DataDiskGiB = volumes[0].sizeGiB
+		}
+	}
+	return status, nil
+}
+
+// The wizard's state for EC2's instance state name.
+func cloudAwsVmState(state string) string {
+	switch state {
+	case "pending":
+		return "starting"
+	case "running":
+		return "running"
+	case "stopping", "shutting-down":
+		return "stopping"
+	case "stopped":
+		return "stopped"
+	}
+	return "gone"
 }

@@ -58,3 +58,9 @@ func cloudAwsTemplateParameterNames() ([]string, error) {
 	slices.Sort(names)
 	return names, nil
 }
+
+// A copy of the template the release publishes, before the pipeline fills in its images: for the release's pipeline
+// (cloud-images, T72) and sidecartest's AWS fake, which checks a quick-create link's parameters against it.
+func CloudAwsStackTemplate() []byte {
+	return slices.Clone(cloudAwsStackTemplate)
+}

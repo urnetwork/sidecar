@@ -4,7 +4,7 @@
 // AWS4-X509-ECDSA-SHA256 with the device's own P-256 key and presenting its certificate, which the stack's trust
 // anchor trusts by the device's CA, gives 15-minute credentials for the stack's role
 // (https://docs.aws.amazon.com/rolesanywhere/latest/userguide/authentication-create-session.html). The device asks
-// for CloudAwsSettings.SessionDuration, 900 s, the least, which the template's profile allows; it holds the
+// for CloudSettings.TokenLifetime, 900 s, the least, which the template's profile allows; it holds the
 // credentials in memory alone and asks again when they expire. A refusal, 401 or 403, means the anchor, the profile
 // or the role is gone or disabled in the console, which the app reports as access removed there (§11.3). The first
 // session after Return to the app is also how the device checks that link's values (§11.3, DESIGN-UI CL3).
@@ -25,11 +25,11 @@ import (
 // Asks Roles Anywhere for a session of the stack's role under the device's key, at the region of the stack's trust
 // anchor, and returns its credentials. Refuses an answer that is not exactly one credential set for that role, or
 // whose credentials have already expired.
-func cloudAwsCreateSession(ctx context.Context, client *http.Client, settings *CloudAwsSettings,
+func cloudAwsCreateSession(ctx context.Context, client *http.Client, settings *cloudAwsConfig,
 	identities *cloudAwsReturn, signer crypto.Signer, certificate *x509.Certificate,
 	now time.Time) (*cloudAwsCredentials, error) {
 	if identities == nil || identities.trustAnchorArn == "" || identities.profileArn == "" ||
-		identities.roleArn == "" || settings.SessionDuration <= 0 || settings.SessionDuration%time.Second != 0 {
+		identities.roleArn == "" || settings.sessionDuration <= 0 || settings.sessionDuration%time.Second != 0 {
 		return nil, errCloudAwsSettings
 	}
 	endpoint, err := cloudAwsEndpoint(settings, cloudAwsServiceRolesAnywhere, identities.region)
@@ -42,7 +42,7 @@ func cloudAwsCreateSession(ctx context.Context, client *http.Client, settings *C
 		RoleArn         string `json:"roleArn"`
 		TrustAnchorArn  string `json:"trustAnchorArn"`
 	}{
-		DurationSeconds: int64(settings.SessionDuration / time.Second),
+		DurationSeconds: int64(settings.sessionDuration / time.Second),
 		ProfileArn:      identities.profileArn,
 		RoleArn:         identities.roleArn,
 		TrustAnchorArn:  identities.trustAnchorArn,
