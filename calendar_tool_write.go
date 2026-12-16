@@ -680,11 +680,15 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	if err := transport.Admit(&env.AgentId); err != nil {
 		return nil, err
 	}
-	call, err := calendarToolOpen(ctx, links, transport, entry)
+	call, err := calendarToolOpen(ctx, links, transport, entry, env.Ask)
 	if err != nil {
 		return nil, err
 	}
 	defer call.close()
+	// a write reads the events it changes: a limited_use connection's run marked first (§25.13's Models row)
+	if err := calendarToolMarked(ctx, env, call); err != nil {
+		return nil, err
+	}
 	zone := calendarToolZone(entry.Link)
 	key, err := CalendarWriteKey(env.RunId, env.ToolCallId)
 	if err != nil {
@@ -822,13 +826,15 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	secrets, _ := self.secrets()
 	stored, err := CalendarWriteAction(&CalendarWriteActionArgs{
-		Link:     call.entry.Link,
-		RepoId:   call.entry.RepoId,
-		Calendar: calendarName,
-		Audience: audience,
-		Events:   actionEvents,
-		Secrets:  secrets,
-		Safety:   self.safety,
+		Link:       call.entry.Link,
+		RepoId:     call.entry.RepoId,
+		Connection: call.account,
+		Host:       call.host,
+		Calendar:   calendarName,
+		Audience:   audience,
+		Events:     actionEvents,
+		Secrets:    secrets,
+		Safety:     self.safety,
 	})
 	if err != nil {
 		return nil, err
@@ -872,9 +878,10 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	// each event's answer from the use's receipts, as the component's dispatch left them (the action's events are the
 	// live items, in order)
 	var verified *CalendarWriteAnswers
+	var approvalId Id
 	if nativeAdd {
 		if nativeEffect != nil {
-			verified = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
+			verified, approvalId = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
 		}
 		if verified == nil {
 			for _, item := range live {
@@ -916,7 +923,7 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	answer, err := calendarToolWriteResult(result)
 	if err == nil && verified != nil {
-		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified)
+		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified, approvalId)
 	}
 	return answer, err
 }

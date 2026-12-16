@@ -2,7 +2,8 @@
 // re-derives (D-ACL-22), with §16.6's approval capability and §7.9's tag right, each through DESIGN-COMPUTE §16.6's
 // config_signer (acl_compute_predicates.go).
 //
-// d is consented for M when its admission names M, it is neither ephemeral nor parked, and one clause holds
+// d is consented for M when its admission names M, it is neither ephemeral, paired (bit 5, D-ACL-29) nor parked, and
+// one clause holds
 // on a signature by neither a sidecar then in a compromise cascade's set P nor a recovery key whose binding
 // one signed:
 //
@@ -136,7 +137,7 @@ func (self *AclState) replayConsent() {
 	firstDevices := map[Id]int32{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.readOnly {
+		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.readOnly || sidecar.paired {
 			continue
 		}
 		first, found := firstDevices[sidecar.memberId]
@@ -153,7 +154,8 @@ func (self *AclState) replayConsent() {
 	events := []aclConsentEvent{}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral {
+		// a paired device (bit 5) is consented for no one, so it signs no clause either (D-ACL-29)
+		if !sidecar.valid || sidecar.tagged || sidecar.ephemeral || sidecar.paired {
 			continue
 		}
 		row := sidecar.facts.Row

@@ -73,9 +73,6 @@ var (
 	ErrConfigWriterNothing = errors.New("config writer: nothing new to publish")
 )
 
-// The prospective bit shared by the private settings witness and the writer veto.
-const configImplicitTagSettingsFeature = 1 << 4
-
 // The points a fault schedule holds a writer at (§22.8), keyed by the network id. The plan's: after the plan read the
 // config head and before it judges under the follow lock whether the log moved since it took its state, so an entry
 // applied there moves the tip under the plan. The signing's: after a plan was made or kept and before signBase judges
@@ -626,13 +623,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, fmt.Errorf("%w: publication now requires a further config head edit", ErrConfigHeadConflict)
 	}
 	if headChanged || foldedThrough != base.GetFoldedThrough() || version != base.GetConfigVersion() {
-		// Refuse the disabled bit before preparing a new head or publishing a pending one.
+		// Refuse, before preparing a new head or publishing a pending one, a head turning implicit_tag_owners on whose
+		// tags file is not the inventory its settings seal, which the compile would refuse (acl_compile_implicit_tags.go)
 		settings, _, err := next.ServiceSettings()
 		if err != nil {
 			return nil, err
 		}
-		if settings.GetAuthFeatures()&configImplicitTagSettingsFeature != 0 {
-			return nil, fmt.Errorf("%w: %s", ErrAuthFeatureUnsupported, AuthFeature(configImplicitTagSettingsFeature))
+		if err := configCheckImplicitTagSeal(next, settings); err != nil {
+			return nil, err
 		}
 	}
 	if headChanged {
@@ -933,7 +931,8 @@ func (self *ConfigWriter) PendingHead() (uint64, time.Time) {
 
 // POST /network/config/projection (§7.9's base row): a config writer's base with its rows, base 1's genesis and the
 // pushes that walk to its head. Answers the entry's (n, A_n): a new entry, or for a retry of a base api holds, that
-// entry. 409 is ErrConfigTipMoved, 403 an ErrConfigRefused; each is a *SidecarApiError too.
+// entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409
+// remains a *SidecarApiError, so the writer does not retry it as a moved tip.
 func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	route := "POST /network/config/projection"
 	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
@@ -957,7 +956,9 @@ func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBa
 		if errors.As(err, &apiError) {
 			switch apiError.Status {
 			case http.StatusConflict:
-				return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+				if !apiError.localStoreMoved() {
+					return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+				}
 			case http.StatusForbidden:
 				return nil, fmt.Errorf("%w: %w", ErrConfigRefused, err)
 			}

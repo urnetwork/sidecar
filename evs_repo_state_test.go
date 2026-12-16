@@ -116,3 +116,63 @@ func TestEvsRepoObjectCodecHoldsItsShape(t *testing.T) {
 		t.Error("the kinds table")
 	}
 }
+
+// A repo/ object in a migration's state under migrationLabel, a moved one naming mode.
+func evsTestMigrationObject(state protocol.EvsRepoState, migrationLabel string, mode protocol.EvsStoreMode) *protocol.EvsRepoObject {
+	object := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "")
+	object.State = state
+	object.MigrationId = evsTestId(migrationLabel).Bytes()
+	object.MovedTo = mode
+	return object
+}
+
+// §11.12's Migration's edges (D-EVS-77; owner decision 816): active to moving and back under its migration, moving to
+// moved under it naming a mode, arriving to active clearing it, a moved tombstone arriving again only under another
+// migration (QD-1559); every state naming its migration, moved alone its mode, and no other edge.
+func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
+	active := evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "")
+	moving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVING, "m1", 0)
+	moved := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	arriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
+	cases := []struct {
+		prior, next *protocol.EvsRepoObject
+		ok          bool
+	}{
+		{prior: active, next: moving, ok: true},
+		{prior: moving, next: active, ok: true},
+		{prior: moving, next: moved, ok: true},
+		{prior: arriving, next: active, ok: true},
+		{prior: moved, next: arriving, ok: true},
+		{prior: moved, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m1", 0)},
+		{prior: moving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m3", protocol.EvsStoreMode_EVS_STORE_NETWORK)},
+		{prior: moving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", 0)},
+		{prior: active, next: moved},
+		{prior: moved, next: active},
+		{prior: arriving, next: moving},
+		{prior: active, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVING, "m1", protocol.EvsStoreMode_EVS_STORE_HOSTED)},
+		{prior: active, next: &protocol.EvsRepoObject{RepoId: moving.RepoId, Kind: moving.Kind, State: moving.State, Format: moving.Format, NetworkId: moving.NetworkId}},
+		{prior: moving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "m1", 0)},
+		{prior: moved, next: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion")},
+		{prior: moved, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
+	}
+	for i, c := range cases {
+		err := CheckEvsRepoTransition(c.prior, c.next)
+		if c.ok != (err == nil) {
+			t.Errorf("case %d, %s to %s: %v", i, c.prior.GetState(), c.next.GetState(), err)
+		}
+	}
+	for _, object := range []*protocol.EvsRepoObject{moving, moved, arriving} {
+		objectBytes, err := MarshalEvsRepoObject(object)
+		if err != nil {
+			t.Fatalf("%s: %v", object.GetState(), err)
+		}
+		if parsed, err := ParseEvsRepoObject(evsTestId("repo"), objectBytes); err != nil || parsed.GetState() != object.GetState() {
+			t.Fatalf("%s parses as %v: %v", object.GetState(), parsed, err)
+		}
+	}
+	short := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	short.MigrationId = short.MigrationId[:8]
+	if _, err := MarshalEvsRepoObject(short); !errors.Is(err, ErrEvsRepoInvalid) {
+		t.Fatalf("a migration id of 8 bytes: %v", err)
+	}
+}

@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionPrograms = 4
+const supportLogRegistryVersionPrograms = 6
 
 // The programs component.
 const SupportLogComponentPrograms SupportLogComponent = 31
@@ -32,6 +32,16 @@ const (
 	SupportLogCodeProgramsPromptRecorded SupportLogCode = 31100
 	// programs.prompt_unrecorded, degraded: run
 	SupportLogCodeProgramsPromptUnrecorded SupportLogCode = 31101
+	// programs.favorite_written, info: entry
+	SupportLogCodeProgramsFavoriteWritten SupportLogCode = 31200
+	// programs.stopped, info: count
+	SupportLogCodeProgramsStopped SupportLogCode = 31201
+	// programs.list_partial, degraded: count
+	SupportLogCodeProgramsListPartial SupportLogCode = 31202
+	// programs.run_started, info: run
+	SupportLogCodeProgramsRunStarted SupportLogCode = 31300
+	// programs.run_refused, info: no fields
+	SupportLogCodeProgramsRunRefused SupportLogCode = 31301
 )
 
 var supportLogRegistryPartPrograms = supportLogRegistryPart{
@@ -47,5 +57,10 @@ var supportLogRegistryPartPrograms = supportLogRegistryPart{
 		SupportLogCodeProgramsStandingReadFailed:      {component: SupportLogComponentPrograms, name: "standing_read_failed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
 		SupportLogCodeProgramsPromptRecorded:          {component: SupportLogComponentPrograms, name: "prompt_recorded", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
 		SupportLogCodeProgramsPromptUnrecorded:        {component: SupportLogComponentPrograms, name: "prompt_unrecorded", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
+		SupportLogCodeProgramsFavoriteWritten:         {component: SupportLogComponentPrograms, name: "favorite_written", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberEntry}},
+		SupportLogCodeProgramsStopped:                 {component: SupportLogComponentPrograms, name: "stopped", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
+		SupportLogCodeProgramsListPartial:             {component: SupportLogComponentPrograms, name: "list_partial", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
+		SupportLogCodeProgramsRunStarted:              {component: SupportLogComponentPrograms, name: "run_started", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
+		SupportLogCodeProgramsRunRefused:              {component: SupportLogComponentPrograms, name: "run_refused", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
 	},
 }

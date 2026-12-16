@@ -115,7 +115,7 @@ func (self *testDaemonWebSearchWorld) call(params *DaemonWebSearchParams, confir
 // A run of a harness process, created in the world's store.
 func (self *testDaemonWebSearchWorld) harnessRun(pid int) *RunFile {
 	self.t.Helper()
-	run := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: pid, ProcessStartMillis: int64(pid) * 10}
+	run := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: pid, ProcessStartMillis: int64(pid) * 10}
 	if err := self.runs.Create(context.Background(), run); err != nil {
 		self.t.Fatal(err)
 	}
@@ -366,13 +366,13 @@ func TestWebSearchAncestorRunsOn(t *testing.T) {
 	table.add(30, 20, 300, "codex")
 	table.add(40, 30, 400, "bash")
 	table.add(50, 40, 500, "ur")
-	table.add(21, 10, 210, "cursor")
+	table.add(21, 10, 210, "grok")
 	ctx := context.Background()
-	outer := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 200}
+	outer := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}
 	older := &RunFile{RunId: NewId(), Harness: "codex", ProcessId: 30, ProcessStartMillis: 300}
 	newer := &RunFile{RunId: NewId(), Harness: "codex", ProcessId: 30, ProcessStartMillis: 300}
 	reused := &RunFile{RunId: NewId(), Harness: "codex", ProcessId: 30, ProcessStartMillis: 30}
-	other := &RunFile{RunId: NewId(), Harness: "cursor", ProcessId: 21, ProcessStartMillis: 210}
+	other := &RunFile{RunId: NewId(), Harness: "grok", ProcessId: 21, ProcessStartMillis: 210}
 	for _, run := range []*RunFile{outer, older, newer, reused, other} {
 		if err := runs.Create(ctx, run); err != nil {
 			t.Fatal(err)

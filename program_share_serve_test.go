@@ -1,0 +1,842 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !sidecar_page && !ios_extension
+
+// Serving program shares (DESIGN-COMPUTE §29.11; PROG-M13-16): the share server's pass registers each host its active
+// shares name as a system publish on the tls component, through the real front on the issued certificate, and its
+// page answers a visitor as §29.11's routes say. The source stands in for the vault and the compute policy
+// (ProgramStore's reads are program_share_serve_vault_test.go's), and the archive is a real frozen .agentx read by
+// the one reader and renderer.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The vault and policy a share server reads, in memory: the active shares, each share's frozen bytes by its SHA-256,
+// and programs.share.
+type testProgramShareSource struct {
+	stateLock sync.Mutex
+	shares    []*ProgramCommunityShare
+	frozen    map[[sha256.Size]byte][]byte
+	mode      protocol.ProgramsShareMode
+	modeErr   error
+	sharesErr error
+	// how many times the shares were read
+	reads int
+}
+
+// See programShareSource.
+func (self *testProgramShareSource) Shares(ctx context.Context) (*ProgramCommunityShares, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.reads += 1
+	if self.sharesErr != nil {
+		return nil, self.sharesErr
+	}
+	return &ProgramCommunityShares{Shares: slices.Clone(self.shares)}, nil
+}
+
+// See programShareSource: the bytes held under the body's SHA-256, checked as ProgramStore.ShareFrozen checks them.
+func (self *testProgramShareSource) Frozen(ctx context.Context, share *protocol.ProgramShareBody) (*ProgramShareFrozen, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	content, ok := self.frozen[[sha256.Size]byte(share.GetAgentxSha256())]
+	if !ok {
+		return nil, ErrProgramShareFrozenUnavailable
+	}
+	return newProgramShareFrozenOf(content), nil
+}
+
+// See programShareSource.
+func (self *testProgramShareSource) Mode() (protocol.ProgramsShareMode, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.mode, self.modeErr
+}
+
+// Holds archive under its digest and adds an active share of it on host, created at createdMillis; its id.
+func (self *testProgramShareSource) add(host string, archive []byte, description string, history bool, createdMillis int64) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	digest := sha256.Sum256(archive)
+	if self.frozen == nil {
+		self.frozen = map[[sha256.Size]byte][]byte{}
+	}
+	self.frozen[digest] = archive
+	shareId := NewId().Bytes()
+	self.shares = append(self.shares, &ProgramCommunityShare{EntryId: NewId(), Body: &protocol.ProgramShareBody{
+		ShareId: shareId, ProgramId: NewId().Bytes(), Host: host, Piece: ProgramSharePieceWhole, History: history,
+		AgentxSha256: digest[:], AgentxSize: uint64(len(archive)), BlobEntryIds: [][]byte{NewId().Bytes()},
+		Description: description, CreatedMillis: createdMillis,
+	}})
+	return programShareIdText(shareId)
+}
+
+// Takes the share whose id is id out of the active shares, as its revocation does.
+func (self *testProgramShareSource) revoke(id string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.shares = slices.DeleteFunc(self.shares, func(share *ProgramCommunityShare) bool {
+		return programShareIdText(share.Body.GetShareId()) == id
+	})
+}
+
+// Sets programs.share.
+func (self *testProgramShareSource) setMode(mode protocol.ProgramsShareMode) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.mode = mode
+}
+
+// How many reads of the shares so far.
+func (self *testProgramShareSource) readCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.reads
+}
+
+// Publishes each host on a test tls component as serveProgramSharePublish does on a Sidecar's: the system publish's
+// composition, registering through the test registrar only while held says so, as ListenProgramSharePublish does.
+type testProgramSharePublisher struct {
+	t             *testing.T
+	component     *TlsComponent
+	parts         *tlsListenParts
+	registrations *testTlsListenRegistrations
+	clock         Clock
+
+	stateLock sync.Mutex
+	// each publish by host, the newest
+	publishes map[string]*TlsSystemPublish
+	// each registration by host, the newest
+	hostRegistrations map[string]*testTlsListenRegistration
+}
+
+// See programSharePublisher.
+func (self *testProgramSharePublisher) Publish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (io.Closer, error) {
+	parts := *self.parts
+	parts.Policy = policy
+	parts.Register = func(ctx context.Context, address string, settings *SocketListenSettings) (tlsListenRegistration, error) {
+		if !held(self.clock.Now()) {
+			return nil, &SocketCodeError{Err: ErrSocketDenied}
+		}
+		registration, err := self.registrations.register(ctx, address, settings)
+		if err != nil {
+			return nil, err
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.hostRegistrations[host] = registration.(*testTlsListenRegistration)
+		return registration, nil
+	}
+	publish, err := self.component.serveSystemPublishAs(ctx, host, handler, nil, &parts)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.publishes[host] = publish
+	return publish, nil
+}
+
+// See programSharePublisher: the device's config as the test policy holds it.
+func (self *testProgramSharePublisher) ConfigPolicy() TlsFrontPolicy {
+	return self.parts.Policy
+}
+
+// See programSharePublisher.
+func (self *testProgramSharePublisher) NetworkName(ctx context.Context) string {
+	return "example-network"
+}
+
+// The newest publish and registration of host.
+func (self *testProgramSharePublisher) of(host string) (*TlsSystemPublish, *testTlsListenRegistration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.publishes[host], self.hostRegistrations[host]
+}
+
+// A share server over a test tls component holding the network's issued certificate, its passes run by hand.
+type testProgramShareWorld struct {
+	t         *testing.T
+	fixture   *tlsCertFixture
+	source    *testProgramShareSource
+	publisher *testProgramSharePublisher
+	server    *ProgramShareServer
+	// the device's config policy, which answers membership
+	config   *tlsFrontTestPolicy
+	host     string
+	memberId Id
+}
+
+func newTestProgramShareWorld(t *testing.T) *testProgramShareWorld {
+	t.Helper()
+	return newTestProgramShareWorldOf(t, &testProgramShareSource{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE}, NewId())
+}
+
+// A world whose server reads source, the vault of memberId: two such worlds are two of one member's devices.
+func newTestProgramShareWorldOf(t *testing.T, source *testProgramShareSource, memberId Id) *testProgramShareWorld {
+	t.Helper()
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.ensureIssued()
+	registrations := &testTlsListenRegistrations{edgeNetworkId: NewId()}
+	component, parts := newTlsListenTestComponent(t, fixture, registrations)
+	host, err := ProgramCommunityShareHost(memberId, StorageStoreRef{Mode: StorageModeNetwork}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := &testProgramShareWorld{
+		t:        t,
+		fixture:  fixture,
+		source:   source,
+		config:   parts.Policy.(*tlsFrontTestPolicy),
+		host:     host,
+		memberId: memberId,
+	}
+	world.publisher = &testProgramSharePublisher{
+		t: t, component: component, parts: parts, registrations: registrations, clock: fixture.clock,
+		publishes: map[string]*TlsSystemPublish{}, hostRegistrations: map[string]*testTlsListenRegistration{},
+	}
+	world.server, err = newProgramShareServer(t.Context(), &programShareServerArgs{
+		Source: world.source, Publisher: world.publisher, Clock: fixture.clock, Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(world.server.Close)
+	return world
+}
+
+// The host's DNS name under the fixture's network.
+func (self *testProgramShareWorld) serverName(host string) string {
+	return host + "." + tlsCertTestLabel + "." + tlsCertTestRoot
+}
+
+// A visitor's client for host's newest registration.
+func (self *testProgramShareWorld) client(host string) *http.Client {
+	self.t.Helper()
+	_, registration := self.publisher.of(host)
+	if registration == nil {
+		self.t.Fatalf("no registration for the host")
+	}
+	serverName := self.serverName(host)
+	grantExpire := self.fixture.clock.Now().Add(24 * time.Hour)
+	return tlsListenTestClient(self.t, serverName, func() net.Conn {
+		return tlsListenTestVisit(self.t, registration, serverName, grantExpire)
+	})
+}
+
+// A request for path on host, a top-level navigation, carrying session where it is not "".
+func (self *testProgramShareWorld) request(host string, path string, session string, navigation bool) *http.Request {
+	self.t.Helper()
+	request := tlsListenTestRequest(self.t, self.serverName(host), path)
+	if navigation {
+		request.Header.Set(tlsHttpHeaderFetchSite, tlsFetchSiteNone)
+		request.Header.Set(tlsHttpHeaderFetchMode, tlsFetchModeNavigate)
+		request.Header.Set(tlsHttpHeaderFetchDest, tlsFetchDestDocument)
+	} else {
+		request.Header.Set(tlsHttpHeaderFetchSite, tlsFetchSiteSameOrigin)
+		request.Header.Set(tlsHttpHeaderFetchMode, "cors")
+		request.Header.Set(tlsHttpHeaderFetchDest, "empty")
+	}
+	if session != "" {
+		request.AddCookie(&http.Cookie{Name: tlsSessionCookieName, Value: session})
+	}
+	return request
+}
+
+// A members session of a member of this network on host's front, the member active in the device's config.
+func (self *testProgramShareWorld) memberSession(host string) string {
+	self.t.Helper()
+	visitorId := NewId()
+	self.config.stateLock.Lock()
+	if self.config.members == nil {
+		self.config.members = map[Id]bool{}
+	}
+	self.config.members[visitorId] = true
+	self.config.stateLock.Unlock()
+	return self.seal(host, &tlsSession{kind: tlsSessionKindMembers, memberId: visitorId, networkId: self.fixture.networkId})
+}
+
+// An account session of another network's user on host's front, signed in under accounts.
+func (self *testProgramShareWorld) accountSession(host string) string {
+	self.t.Helper()
+	return self.seal(host, &tlsSession{kind: tlsSessionKindAccount, userId: NewId(), networkId: NewId(),
+		networkName: "visitor-network", audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS})
+}
+
+// session sealed on host's front for its origin.
+func (self *testProgramShareWorld) seal(host string, session *tlsSession) string {
+	self.t.Helper()
+	publish, _ := self.publisher.of(host)
+	if publish == nil {
+		self.t.Fatal("no front for the host")
+	}
+	now := self.fixture.clock.Now()
+	session.issueTime = now
+	session.expireTime = now.Add(time.Hour)
+	copy(session.sessionId[:], NewId().Bytes())
+	value, err := publish.front.sessions.sealSession("https://"+self.serverName(host), session)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return value
+}
+
+// A frozen archive with a declared plan and, where name is given, that JSON string as the program's name.
+func testProgramShareServeArchive(t *testing.T, name string) []byte {
+	t.Helper()
+	return testProgramShareServeArchiveWithRole(t, name, "")
+}
+
+// testProgramShareServeArchive, where role is given that JSON string as the entry agent's role.
+func testProgramShareServeArchiveWithRole(t *testing.T, name string, role string) []byte {
+	t.Helper()
+	members := testAgentxPreviewMembers()
+	if role != "" {
+		members[2].data = []byte(strings.Replace(string(members[2].data), `"role":"Entry"`, `"role":`+role, 1))
+	}
+	raw, _ := testAgentxTar(t, members, func(manifest []byte) []byte {
+		if name != "" {
+			manifest = []byte(strings.Replace(string(manifest), `"name": "Example"`, `"name": `+name, 1))
+		}
+		return testAgentxAppendManifestFields(manifest, `"work":{"goal":"Review synthetic records","steps":[{"id":"a","title":"Read the files","state":"todo"}]}`)
+	})
+	return testAgentxGzip(t, raw)
+}
+
+// The headers every answer of the share page carries (§29.11), and no cookie.
+func requireProgramShareHeaders(t *testing.T, label string, response *http.Response) {
+	t.Helper()
+	want := map[string]string{
+		"Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'",
+		"X-Robots-Tag":            "noindex, nofollow",
+		"Referrer-Policy":         "no-referrer",
+		"X-Content-Type-Options":  "nosniff",
+		"Cache-Control":           "no-store",
+	}
+	for key, value := range want {
+		if got := response.Header.Get(key); got != value {
+			t.Errorf("%s: %s %q, want %q", label, key, got, value)
+		}
+	}
+	if cookies := response.Header.Values("Set-Cookie"); len(cookies) != 0 {
+		t.Errorf("%s: set cookies %v", label, cookies)
+	}
+}
+
+// The recorded direct path (PROG-M13-16's first path): a member's active share in the vault registers its host as a
+// system publish, through the real front on the network's issued certificate, and the page answers as §29.11 says:
+// anyone with the link sees the description and Sign in, the graph and the file send a visitor with no session to edge
+// login, a signed-in visitor of the share's audience sees the graph with the declared steps and gets the frozen bytes
+// for Import and Download, and "/", an unknown share and any other path answer 404, every answer with the page's
+// headers.
+func TestProgramShareServeDirectPath(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	archive := testProgramShareServeArchive(t, "")
+	id := world.source.add(world.host, archive, "Reviews the example's files.", true, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC).UnixMilli())
+	world.server.pass(t.Context())
+	if hosts := world.server.Hosts(); !slices.Equal(hosts, []string{world.host}) {
+		t.Fatalf("serving %v", hosts)
+	}
+	if world.publisher.registrations.count() != 1 || world.publisher.registrations.addresses[0] != "tls/443/"+world.host {
+		t.Fatalf("registered %v", world.publisher.registrations.addresses)
+	}
+	if settings := world.publisher.registrations.settings[0]; settings.AppMode != "http" || settings.Decision != nil {
+		t.Errorf("the registration's settings %+v", settings)
+	}
+	client := world.client(world.host)
+
+	// anyone with the link
+	response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true))
+	if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("/<id>: %d %s", response.StatusCode, response.Header.Get("Content-Type"))
+	}
+	requireProgramShareHeaders(t, "/<id>", response)
+	for _, want := range []string{"Example", "Reviews the example&#39;s files.", "<dd>2</dd>", "2026-12-16", "example-network",
+		`href="/` + id + `/graph"`, "Sign in with URnetwork", `href="/` + id + `/share.css"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/<id> lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "program-share-graph-data") || strings.Contains(body, "Read the files") || strings.Contains(body, "program.agentx") {
+		t.Error("/<id> shows the signed-in page's graph, steps or file")
+	}
+
+	// the graph and the file need a session: a navigation goes to edge login, a fetch gets 401
+	for _, path := range []string{"/" + id + "/graph", "/" + id + "/program.agentx"} {
+		response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, "", true))
+		if response.StatusCode != http.StatusFound || !strings.HasPrefix(response.Header.Get("Location"), tlsFrontTestIssuer+tlsEdgeLoginAuthorizePath) {
+			t.Errorf("%s with no session: %d %s", path, response.StatusCode, response.Header.Get("Location"))
+		}
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, "", false)); response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s fetched with no session: %d", path, response.StatusCode)
+		}
+	}
+
+	// signed in under the share's audience
+	session := world.memberSession(world.host)
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session, true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("/<id>/graph signed in: %d %q", response.StatusCode, body)
+	}
+	requireProgramShareHeaders(t, "/<id>/graph", response)
+	for _, want := range []string{`id="program-share-graph-data"`, `"name":"entry"`, `"name":"helper"`, `"kind":"launches"`, `"seen":2`,
+		"Declared steps", "Review synthetic records", "Read the files", `href="/` + id + `/program.agentx"`,
+		`href="/` + id + `/program.agentx?download=1"`, `src="/` + id + `/share.js"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/<id>/graph lacks %q", want)
+		}
+	}
+	if entry, helper := strings.Index(body, `"name":"entry"`), strings.Index(body, `"name":"helper"`); entry < 0 || helper < entry {
+		t.Error("the entry agent is not first")
+	}
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx", session, true))
+	if response.StatusCode != http.StatusOK || body != string(archive) || response.Header.Get("Content-Type") != "application/vnd.urnetwork.agentx" ||
+		response.Header.Get("Content-Disposition") != `inline; filename="program.agentx"` {
+		t.Errorf("Import: %d %s %s, %d bytes", response.StatusCode, response.Header.Get("Content-Type"), response.Header.Get("Content-Disposition"), len(body))
+	}
+	requireProgramShareHeaders(t, "Import", response)
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx?download=1", session, true))
+	if response.StatusCode != http.StatusOK || body != string(archive) || response.Header.Get("Content-Disposition") != `attachment; filename="program.agentx"` {
+		t.Errorf("Download: %d %s", response.StatusCode, response.Header.Get("Content-Disposition"))
+	}
+
+	// the page's own files, public
+	for asset, mediaType := range map[string]string{"share.css": "text/css", "share.js": "text/javascript", "declared_steps.css": "text/css", "declared_steps.js": "text/javascript"} {
+		response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/"+asset, "", false))
+		if response.StatusCode != http.StatusOK || !strings.HasPrefix(response.Header.Get("Content-Type"), mediaType) || body == "" {
+			t.Errorf("%s: %d %s", asset, response.StatusCode, response.Header.Get("Content-Type"))
+		}
+	}
+
+	// the host lists nothing
+	unknown := programShareIdText(NewId().Bytes())
+	for _, path := range []string{"/", "/" + unknown, "/" + unknown + "/graph", "/" + id + "/", "/" + id + "/other", "/" + id + "/graph/x",
+		"/" + strings.ToUpper(id), "/favicon.ico"} {
+		response, body := tlsFrontTestDo(t, client, world.request(world.host, path, session, true))
+		if response.StatusCode != http.StatusNotFound || strings.Contains(body, "Example") {
+			t.Errorf("%s: %d", path, response.StatusCode)
+		}
+		requireProgramShareHeaders(t, path, response)
+	}
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/", "", true)); response.StatusCode != http.StatusNotFound {
+		t.Errorf("/ with no session: %d", response.StatusCode)
+	}
+}
+
+// Two of one member's desktops, each running ur daemon over the member's vault, both register the share's host and
+// serve it, so the edge may pick either (§29.11's Find picks one); a revocation answers 404 on both at the next
+// request, and each withdraws at its next pass.
+func TestProgramShareServeServedFromEitherOfTwoDesktops(t *testing.T) {
+	source := &testProgramShareSource{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE}
+	memberId := NewId()
+	desktops := []*testProgramShareWorld{newTestProgramShareWorldOf(t, source, memberId), newTestProgramShareWorldOf(t, source, memberId)}
+	archive := testProgramShareServeArchive(t, "")
+	id := source.add(desktops[0].host, archive, "", false, 1)
+	for index, desktop := range desktops {
+		desktop.server.pass(t.Context())
+		if hosts := desktop.server.Hosts(); !slices.Equal(hosts, []string{desktop.host}) {
+			t.Fatalf("desktop %d serves %v", index, hosts)
+		}
+		client := desktop.client(desktop.host)
+		response, body := tlsFrontTestDo(t, client, desktop.request(desktop.host, "/"+id+"/program.agentx", desktop.memberSession(desktop.host), true))
+		if response.StatusCode != http.StatusOK || body != string(archive) {
+			t.Errorf("desktop %d: %d, %d bytes", index, response.StatusCode, len(body))
+		}
+	}
+	source.revoke(id)
+	for index, desktop := range desktops {
+		if response, _ := tlsFrontTestDo(t, desktop.client(desktop.host), desktop.request(desktop.host, "/"+id, "", true)); response.StatusCode != http.StatusNotFound {
+			t.Errorf("desktop %d after the revocation: %d", index, response.StatusCode)
+		}
+		desktop.server.pass(t.Context())
+		if len(desktop.server.Hosts()) != 0 {
+			t.Errorf("desktop %d still serves", index)
+		}
+	}
+}
+
+// A revoked share answers 404 at its next request, before any pass; the pass then withdraws the host, which no other
+// active share names, closing its registration.
+func TestProgramShareServeRevoked404AtNextRequest(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	session := world.memberSession(world.host)
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session, true)); response.StatusCode != http.StatusOK {
+		t.Fatalf("before the revocation: %d", response.StatusCode)
+	}
+	world.source.revoke(id)
+	for _, path := range []string{"/" + id, "/" + id + "/graph", "/" + id + "/program.agentx"} {
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, session, true)); response.StatusCode != http.StatusNotFound {
+			t.Errorf("%s after the revocation: %d", path, response.StatusCode)
+		}
+	}
+	_, registration := world.publisher.of(world.host)
+	world.server.pass(t.Context())
+	if hosts := world.server.Hosts(); len(hosts) != 0 {
+		t.Errorf("still serving %v", hosts)
+	}
+	if _, err := registration.AcceptSocket(t.Context()); err == nil {
+		t.Error("the withdrawn host's registration still accepts")
+	}
+}
+
+// With no active share no host registers; a share registers its host at the next pass, a second share on it adds no
+// registration, and once neither is active the host is withdrawn. A host only an unknown or malformed share names
+// never registers.
+func TestProgramShareServeListenerWithdrawnWhenNoneActive(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	world.server.pass(t.Context())
+	if world.publisher.registrations.count() != 0 || len(world.server.Hosts()) != 0 {
+		t.Fatal("a host registered with no active share")
+	}
+	archive := testProgramShareServeArchive(t, "")
+	first := world.source.add(world.host, archive, "", false, 1)
+	world.source.add("mta-sts", archive, "", false, 1)
+	world.source.add("programs-NOT-BASE32", archive, "", false, 1)
+	world.server.pass(t.Context())
+	if hosts := world.server.Hosts(); !slices.Equal(hosts, []string{world.host}) || world.publisher.registrations.count() != 1 {
+		t.Fatalf("serving %v after %d registrations", hosts, world.publisher.registrations.count())
+	}
+	second := world.source.add(world.host, archive, "", false, 2)
+	world.server.pass(t.Context())
+	if world.publisher.registrations.count() != 1 {
+		t.Errorf("a second share on the host registered it again: %d", world.publisher.registrations.count())
+	}
+	world.source.revoke(first)
+	world.server.pass(t.Context())
+	if hosts := world.server.Hosts(); !slices.Equal(hosts, []string{world.host}) {
+		t.Errorf("one share left, serving %v", hosts)
+	}
+	world.source.revoke(second)
+	world.server.pass(t.Context())
+	if hosts := world.server.Hosts(); len(hosts) != 0 {
+		t.Errorf("none left, serving %v", hosts)
+	}
+	// a vault that does not read serves nothing, and the host registers again once it reads
+	world.source.add(world.host, archive, "", false, 3)
+	world.source.stateLock.Lock()
+	world.source.sharesErr = ErrProgramVaultUnavailable
+	world.source.stateLock.Unlock()
+	world.server.pass(t.Context())
+	if len(world.server.Hosts()) != 0 {
+		t.Error("serving with a vault that does not read")
+	}
+	world.source.stateLock.Lock()
+	world.source.sharesErr = nil
+	world.source.stateLock.Unlock()
+	world.server.pass(t.Context())
+	if len(world.server.Hosts()) != 1 || world.publisher.registrations.count() != 2 {
+		t.Errorf("serving %v after %d registrations", world.server.Hosts(), world.publisher.registrations.count())
+	}
+}
+
+// programs.share (§29.12): under team the graph and file take members, a members session passing and an account's not;
+// under anyone too, since kind 60 names no audience of its own yet and a share reads as one that asked the team;
+// under off, or a policy not read, every request answers 404 at once and the next pass withdraws the host.
+func TestProgramShareServeTeamModeTakesMembers(t *testing.T) {
+	for _, mode := range []protocol.ProgramsShareMode{protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE} {
+		world := newTestProgramShareWorld(t)
+		world.source.setMode(mode)
+		id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+		world.server.pass(t.Context())
+		publish, _ := world.publisher.of(world.host)
+		grant := publish.front.policy.PublishGrant("tls/443/"+world.host, world.host, world.fixture.clock.Now())
+		if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_MEMBERS || !grant.OpenRoutes ||
+			grant.AppMode != protocol.AclAppMode_ACL_APP_MODE_HTTP || len(grant.GrantIds) != 0 || !grant.Expires.IsZero() {
+			t.Fatalf("%s: the host's grant %+v", mode, grant)
+		}
+		client := world.client(world.host)
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", world.memberSession(world.host), true)); response.StatusCode != http.StatusOK {
+			t.Errorf("%s: a member: %d", mode, response.StatusCode)
+		}
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", world.accountSession(world.host), false)); response.StatusCode == http.StatusOK {
+			t.Errorf("%s: an account of another network reached the graph", mode)
+		}
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true)); response.StatusCode != http.StatusOK {
+			t.Errorf("%s: the public page: %d", mode, response.StatusCode)
+		}
+	}
+
+	world := newTestProgramShareWorld(t)
+	id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	session := world.memberSession(world.host)
+	world.source.setMode(protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF)
+	for _, path := range []string{"/" + id, "/" + id + "/graph"} {
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, session, true)); response.StatusCode != http.StatusNotFound {
+			t.Errorf("%s under off: %d", path, response.StatusCode)
+		}
+	}
+	world.server.pass(t.Context())
+	if len(world.server.Hosts()) != 0 {
+		t.Error("serving under off")
+	}
+	world.source.stateLock.Lock()
+	world.source.mode = protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	world.source.modeErr = ErrComputePolicyUnread
+	world.source.stateLock.Unlock()
+	world.server.pass(t.Context())
+	if len(world.server.Hosts()) != 0 {
+		t.Error("serving under a policy not read")
+	}
+}
+
+// The person's text is text: a name, a description and a role holding markup and a URL show escaped, never as a link
+// or markup, on the public page and in the graph's data.
+func TestProgramShareServeEscapesTextAndNeverLinks(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	description := "<script>alert(1)</script> See https://evil.example/x and <a href=\"https://evil.example/\">this</a>"
+	id := world.source.add(world.host, testProgramShareServeArchiveWithRole(t, `"<b>Bold</b> https://evil.example/name"`, `"<i>Role</i>"`), description, false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	_, public := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true))
+	_, graph := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", world.memberSession(world.host), true))
+	for label, body := range map[string]string{"public": public, "graph": graph} {
+		for _, refused := range []string{"<script>alert", "<b>Bold", `href="https://evil`, "<a href=\"https://evil"} {
+			if strings.Contains(body, refused) {
+				t.Errorf("%s holds %q", label, refused)
+			}
+		}
+		for _, want := range []string{"&lt;b&gt;Bold&lt;/b&gt;", "https://evil.example/name"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q", label, want)
+			}
+		}
+	}
+	if !strings.Contains(public, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Error("the description is not escaped text")
+	}
+	if !strings.Contains(graph, `\u003ci\u003eRole`) || strings.Contains(graph, "<i>Role") || !strings.Contains(graph, "&lt;i&gt;Role&lt;/i&gt;") {
+		t.Error("the role is not escaped in the graph's data and its list")
+	}
+}
+
+// The frozen file is served only once its bytes are the record's: a source answering other bytes, or none, gives 404
+// on the page, the graph and the file.
+func TestProgramShareServeFrozenFileHashChecked(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	archive := testProgramShareServeArchive(t, "")
+	id := world.source.add(world.host, archive, "", false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	session := world.memberSession(world.host)
+	digest := sha256.Sum256(archive)
+	world.source.stateLock.Lock()
+	world.source.frozen[digest] = testProgramShareServeArchive(t, `"Other"`)
+	world.source.stateLock.Unlock()
+	for _, path := range []string{"/" + id, "/" + id + "/graph", "/" + id + "/program.agentx"} {
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, session, true)); response.StatusCode != http.StatusNotFound {
+			t.Errorf("%s with other bytes: %d", path, response.StatusCode)
+		}
+	}
+	world.source.stateLock.Lock()
+	delete(world.source.frozen, digest)
+	world.source.stateLock.Unlock()
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx", session, true)); response.StatusCode != http.StatusNotFound {
+		t.Errorf("with no bytes: %d", response.StatusCode)
+	}
+	// the reader itself errs at the end of bytes that are not the file's
+	frozen := newProgramShareFrozenOf(archive)
+	frozen.sha256[0] ^= 1
+	if _, err := io.Copy(io.Discard, frozen.Open()); !errors.Is(err, ErrProgramShareFrozenUnavailable) {
+		t.Errorf("a reader over other bytes: %v", err)
+	}
+}
+
+// Each request reads the vault's shares again, so a revocation holds at the next request; the routes come from the last
+// pass, so a share made since then shows its public page at once and its graph after the next pass; and past
+// ShareServeMaxCount the newest shares are served.
+func TestProgramShareServeReadsAtEachRequestAndBounds(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	world.server.settings.ShareServeMaxCount = 1
+	archive := testProgramShareServeArchive(t, "")
+	older := world.source.add(world.host, archive, "", false, 1)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	session := world.memberSession(world.host)
+	reads := world.source.readCount()
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+older, "", true)); response.StatusCode != http.StatusOK {
+		t.Fatalf("the share: %d", response.StatusCode)
+	}
+	if world.source.readCount() <= reads {
+		t.Error("a request did not read the shares again")
+	}
+	newer := world.source.add(world.host, archive, "", false, 2)
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+newer, "", true)); response.StatusCode != http.StatusOK {
+		t.Errorf("a share made since the pass, its public page: %d", response.StatusCode)
+	}
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+newer+"/graph", session, true)); response.StatusCode != http.StatusNotFound {
+		t.Errorf("a share made since the pass, its graph before the next: %d", response.StatusCode)
+	}
+	world.server.pass(t.Context())
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+newer+"/graph", session, true)); response.StatusCode != http.StatusOK {
+		t.Errorf("the newest share's graph after the pass: %d", response.StatusCode)
+	}
+	for _, path := range []string{"/" + older, "/" + older + "/graph"} {
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, path, session, true)); response.StatusCode != http.StatusNotFound {
+			t.Errorf("%s past the bound: %d", path, response.StatusCode)
+		}
+	}
+}
+
+// §13.9's system publish takes a share host beside mta-sts (PROG-M13-16): the front takes a handler for
+// tls/443/programs-<h> and tls/443/programs-<h>.<scope>, and refuses one on another port, one whose hash is not
+// lowercase base32, an empty one, two scope labels, and a share host as an ordinary endpoint.
+func TestSystemPublishTargetTakesShareHostAndMtaSts(t *testing.T) {
+	handler := http.NotFoundHandler()
+	target := func(name string, serverName string, systemPublish bool) *TlsFrontTarget {
+		target := &TlsFrontTarget{Name: name, ServerNames: []string{serverName}, AppMode: "http", SystemPublish: systemPublish}
+		if systemPublish {
+			target.Handler = handler
+		} else {
+			target.LocalAddress = "127.0.0.1:8080"
+		}
+		return target
+	}
+	for _, name := range []string{"tls/443/mta-sts", "tls/443/programs-abcdefgh", "tls/443/programs-a2b3c4d5.team"} {
+		if _, err := newTlsFrontTarget(target(name, "x.example-label.sidecar.example", true)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"tls/8443/programs-abcdefgh", "tls/443/programs-abcdefg1", "tls/443/programs-", "tls/443/programs-abc.a.b",
+		"tls/443/programsabcdefgh", "tls/443/app"} {
+		if _, err := newTlsFrontTarget(target(name, "x.example-label.sidecar.example", true)); !errors.Is(err, errInvalidSettings) {
+			t.Errorf("%s as the system publish: %v", name, err)
+		}
+	}
+	if _, err := newTlsFrontTarget(target("tls/443/programs-abcdefgh", "x.example-label.sidecar.example", false)); !errors.Is(err, errInvalidSettings) {
+		t.Errorf("a share host as an ordinary endpoint: %v", err)
+	}
+	for name, want := range map[string]bool{
+		"tls/443/programs-abcdefgh": true, "tls/443/programs-abcdefgh.team": true, "tls/443/programs-": false,
+		"tls/443/programs-abcdefgh.": false, "tls/8443/programs-abcdefgh": false, "smtp/443/programs-abcdefgh": false,
+		"tls/443/mta-sts": false, "tls/443/programs-ABCDEFGH": false,
+	} {
+		if socketProgramShareName(name) != want {
+			t.Errorf("socketProgramShareName(%s) is not %t", name, want)
+		}
+	}
+	if !socketProgramShareHostReserved("programs-anything") || socketProgramShareHostReserved("program-s") {
+		t.Error("the reserved prefix")
+	}
+	// the composition takes the share host and mta-sts, and no other name
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.ensureIssued()
+	registrations := &testTlsListenRegistrations{edgeNetworkId: NewId()}
+	component, parts := newTlsListenTestComponent(t, fixture, registrations)
+	if _, err := component.serveSystemPublishAs(t.Context(), "app", handler, nil, parts); !errors.Is(err, ErrTlsListenInvalid) {
+		t.Errorf("another host: %v", err)
+	}
+	if registrations.count() != 0 {
+		t.Error("a refused host registered")
+	}
+	publish, err := component.serveSystemPublishAs(t.Context(), "programs-abcdefgh", handler, nil, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publish.Close()
+	if registrations.addresses[0] != "tls/443/programs-abcdefgh" ||
+		publish.front.target.ServerNames[0] != "programs-abcdefgh."+tlsCertTestLabel+"."+tlsCertTestRoot {
+		t.Errorf("registered %v as %v", registrations.addresses, publish.front.target.ServerNames)
+	}
+}
+
+// A share host's listener (PROG-M13-16; socket_admission.go's share host paragraph): its own entry registers
+// tls/443/programs-<h> in app mode http with no call to §5.4's gate and no tls/ grant, only while the share server says
+// it serves an active share naming the host; edges' splices are admitted on that word, which each live stream asks
+// again, so once it is withdrawn PolicyChanged resets the stream and the next open is denied. The entry refuses raw,
+// an expiry and a host that is no share host's, and an ordinary Listen of any programs- host is denied, the gate never
+// asked.
+func TestProgramShareServeListenTakesTheShareServersWord(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	fixture.component.listenAction = func(ctx context.Context, generation *socketGeneration, name string, settings *SocketListenSettings) (*SidecarAction, error) {
+		return &SidecarAction{Kind: SidecarActionListen, Canonical: []byte(name), Risk: SidecarRiskNormal}, nil
+	}
+	fixture.generation.authorize = func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+		fixture.authorized = append(fixture.authorized, action)
+		return errors.New("the test's gate refuses")
+	}
+	var served atomic.Bool
+	share := &socketProgramShareListen{held: func(now time.Time) bool { return served.Load() }}
+	host := "programs-abcdefgh"
+	if _, err := fixture.component.listenProgramSharePublish(t.Context(), host, nil, share); !errors.Is(err, ErrSocketDenied) {
+		t.Fatalf("with no active share: %v", err)
+	}
+	served.Store(true)
+	for label, settings := range map[string]*SocketListenSettings{"raw": {AppMode: "raw"}, "an expiry": {Expires: time.Hour}} {
+		if _, err := fixture.component.listenProgramSharePublish(t.Context(), host, settings, share); !errors.Is(err, errSocketRegistrationInvalid) {
+			t.Errorf("%s: %v", label, err)
+		}
+	}
+	for _, other := range []string{"programs-ABCDEFGH", "programs-", "app", "mta-sts"} {
+		if _, err := fixture.component.listenProgramSharePublish(t.Context(), other, nil, share); err == nil {
+			t.Errorf("%s took the share host's entry", other)
+		}
+	}
+	for _, address := range []string{"tls/443/" + host, "tls/443/programs-abcdefgh.team", "tls/8443/programs-abcdefgh", "tls/443/programs-anything"} {
+		parsed, err := ParseSocketAddress(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.component.listen(t.Context(), parsed, nil, false); !errors.Is(err, ErrSocketDenied) {
+			t.Errorf("an ordinary Listen of %s: %v", address, err)
+		}
+	}
+	if len(fixture.authorized) != 0 {
+		t.Fatalf("a share host went through §5.4's gate: %+v", fixture.authorized)
+	}
+	select {
+	case page := <-fixture.service.pages:
+		t.Fatalf("a refused share host registered %+v", page.Registrations)
+	default:
+	}
+
+	listener, err := fixture.component.listenProgramSharePublish(t.Context(), host, nil, share)
+	if err != nil {
+		t.Fatalf("a served share host: %v", err)
+	}
+	defer listener.Close()
+	page := testSocketAwait(t, fixture.service.pages, "the page")
+	if registration := page.Registrations[0]; registration.Name != "tls/443/"+host || registration.Protocol != "tls" || registration.AppMode != "http" ||
+		registration.GrantExpireMillis != 0 {
+		t.Fatalf("the registration %+v", registration)
+	}
+	edgeOpen := func() (*socketPipeEnd, error) {
+		ticketBytes := fixture.ticket(t, listener, func(ticket *protocol.SocketTicket) {
+			ticket.DialerNetworkId = fixture.service.urnetworkEdge.Bytes()
+		})
+		return fixture.open(listener, &socketAdmissionRequest{ticketBytes: ticketBytes, sourceId: fixture.dialerId, edge: true})
+	}
+	live, err := edgeOpen()
+	if err != nil {
+		t.Fatalf("an edge splice of a served share host: %v", err)
+	}
+	served.Store(false)
+	fixture.component.PolicyChanged()
+	_, err = live.Read(make([]byte, 1))
+	var resetErr *socketStreamResetError
+	if !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
+		t.Errorf("once the share server withdrew the host: %v", err)
+	}
+	if _, err := edgeOpen(); testRejectCode(err) != protocol.StreamRejectCode_SR_DENIED {
+		t.Errorf("an open after the withdrawal: %v", err)
+	}
+}

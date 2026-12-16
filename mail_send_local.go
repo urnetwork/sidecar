@@ -27,6 +27,10 @@
 //	          member's or sponsor's, and is answered MailSendNoDepositRight at every other one: only a burner's reply
 //	          reaches that answer, its From held to the live label rather than to a grant (mail_burner_reply.go), since
 //	          the From check refuses any other send of such a sender first
+//	holder    on Community a deposit goes over the holder's evs/store (D-MAIL-18): with the holder away the write queue
+//	          keeps it and delivers it once the holder is back, landing once by its push id, and the recipient's
+//	          outcome reads queued, WaitingFor naming the holder, so the sent copy shows it waiting rather than
+//	          delivered; nothing waits on URnetwork's servers
 //	receipts  a deposit right that is §16.8's receipt deposit carries no mail, the one a reader of an owner-bound repo
 //	          that does not write holds there: ingest leaves such a depositor's ref to the record's receipts
 //	          (MailIngestAclAuthority.DepositorClass), so a send into it refuses closed as MailSendNoDepositRight rather
@@ -159,11 +163,13 @@ type mailSendTarget struct {
 }
 
 // Deposits message to each target's repo, one deposit a repo naming its own recipients only, in order: each target's
-// outcome, delivered or failed. A definitive failure permits the next target. An ambiguous reserved deposit must
-// be reconciled first, using its saved push. Each deposit's plaintext is message read again at offsets with that
-// repo's trailer after it, never a copy of the two (owner decision 815).
-func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) mailSendDepositRepo, message BlobSource, mailFrom string, targets []*mailSendTarget, checkpointName string, checkpoint *mailSendCheckpoint) ([]MailSendOutcome, error) {
+// outcome, delivered, queued or failed, and for a queued one the holder it waits for (the file header's holder row). A
+// definitive failure permits the next target. An ambiguous reserved deposit must be reconciled first, using its saved
+// push. Each deposit's plaintext is message read again at offsets with that repo's trailer after it, never a copy of
+// the two (owner decision 815).
+func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) mailSendDepositRepo, message BlobSource, mailFrom string, targets []*mailSendTarget, checkpointName string, checkpoint *mailSendCheckpoint) ([]MailSendOutcome, []string, error) {
 	outcomes := make([]MailSendOutcome, len(targets))
+	waitingFor := make([]string, len(targets))
 	for index, target := range targets {
 		if checkpoint != nil && index < len(checkpoint.Deposits) {
 			outcomes[index] = checkpoint.Deposits[index]
@@ -185,9 +191,15 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 			}
 			key := target.repoId.String()
 			testHookBarrier("mail.send.deposit.before", key)
-			_, err = depositRepo.Deposit(ctx, args)
+			var result *EvsDepositResult
+			result, err = depositRepo.Deposit(ctx, args)
 			plaintext.Close()
-			if err == nil {
+			switch {
+			case err != nil:
+			case result != nil && result.Queued != nil:
+				outcomes[index] = MailSendQueued
+				waitingFor[index] = self.storageHolderName()
+			default:
 				outcomes[index] = MailSendDelivered
 			}
 			testHookBarrier("mail.send.deposit.after", key)
@@ -195,14 +207,14 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 		if checkpoint != nil {
 			if checkpoint.Pending != nil && outcomes[index] != MailSendDelivered {
 				// Its original push may have committed. Receipt recovery must use those same bytes.
-				return nil, ErrMailSendUncertain
+				return nil, nil, ErrMailSendUncertain
 			}
 			checkpoint.Pending = nil
 			checkpoint.Deposits = append(checkpoint.Deposits, outcomes[index])
 			if err := self.writeSendCheckpoint(checkpointName, checkpoint); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	return outcomes, nil
+	return outcomes, waitingFor, nil
 }

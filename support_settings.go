@@ -75,6 +75,10 @@ type SupportSettings struct {
 	FileMaxCount int
 	// One file's bytes: 10 MiB (§28.7, FB section 9).
 	FileMaxByteCount int64
+	// The longest place of a file a message reads from storage, a name relative to its root (AN-39,
+	// support_send_files.go): 1,023 bytes, the smaller native path limit, macOS's 1,024 less its terminating NUL, so
+	// the same name opens on every platform and the descriptor walk it bounds stays shallow.
+	FilePathMaxByteCount int
 	// An agent's messages: 5 an hour and 20 a day (§28.14).
 	AgentHourMaxCount int
 	AgentDayMaxCount  int
@@ -118,6 +122,21 @@ type SupportSettings struct {
 	// The most one ur support export archive holds: 40 MiB, so the daemon's reply, base64 in JSON, stays within ur's
 	// 64 MiB answer (DaemonClientSettings.AnswerByteCount); one message's, 3 files of 10 MiB and its bundle, fits.
 	ExportMaxByteCount int64
+	// The most a sent message's bundle opens to when the person reads it whole: 64 MiB, sixteen times
+	// BundleMaxByteCount, past what the ring's events render to. A bundle past it is refused, never cut.
+	BundleDocumentMaxByteCount int64
+	// The times a page of the person's conversation or their read mark (support_reading.go), or a Send or the outbox's
+	// pass (support_state.go's write owner), takes its store's scope (support_sent_bundle.go) before it answers
+	// ErrSupportUnavailable: 4. A scope refuses at once, without waiting, while an enrollment, keychain or document
+	// step holds one of its locks. A captured operation keeps that owner, and each later check of it, a write's rename
+	// among them, takes the same count of tries for a lock held; a non-positive count takes one attempt.
+	ScopeAttemptCount int
+	// The wait between two such attempts, on the client's clock: 25 ms, past a keychain or document write's sync. Zero
+	// tries again at once, for a host whose clock moves only when a test moves it.
+	ScopeRetryInterval time.Duration `settings:"zero"`
+	// The items a page of the person's conversation holds when its caller names no count (AN-46): 50, a screen's
+	// scroll or two.
+	PageItemCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -144,6 +163,7 @@ func DefaultSupportSettings() *SupportSettings {
 		MessageMaxByteCount:      DefaultCanonicalActionSettings().SupportTextMaxByteCount,
 		FileMaxCount:             DefaultCanonicalActionSettings().SupportFileMaxCount,
 		FileMaxByteCount:         10 * 1024 * 1024,
+		FilePathMaxByteCount:     1023,
 		AgentHourMaxCount:        5,
 		AgentDayMaxCount:         20,
 		NetworkDayMaxCount:       50,
@@ -166,5 +186,10 @@ func DefaultSupportSettings() *SupportSettings {
 		StateMaxByteCount:        64 * 1024 * 1024,
 		WatchWait:                25 * time.Second,
 		ExportMaxByteCount:       40 * 1024 * 1024,
+		// sixteen times BundleMaxByteCount
+		BundleDocumentMaxByteCount: 16 * 4 * 1024 * 1024,
+		ScopeAttemptCount:          4,
+		ScopeRetryInterval:         25 * time.Millisecond,
+		PageItemCount:              50,
 	}
 }

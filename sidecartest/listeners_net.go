@@ -36,7 +36,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -140,8 +139,9 @@ func (self *ListenersNet) AddMemberDevice(name string) *BridgeNetDevice {
 }
 
 // A sidecar tagged tagId, the owner's device admitting it for TaggedLifetime: a server, a CI runner or an agent. Its tag
-// must be one the owner's member owns, by the head's tags file with no document (AdmissionNet.SetTagOwners) or by the
-// document's tagOwners with one (AclTagAtom). A host compiles a device's client ids from the bindings it holds when it
+// must be one the owner's member owns, by the document's tagOwners (AclTagAtom), or, with no document, one the network's
+// reviewed implicit tag inventory lists once implicit_tag_owners is on (AdmissionNet.ActivateImplicitTagOwners), which
+// the owner's own admission names directly. A host compiles a device's client ids from the bindings it holds when it
 // starts, so add the device before the hosts that should know it.
 func (self *ListenersNet) AddTaggedDevice(name string, tagId sidecar.Id) *BridgeNetDevice {
 	self.bridgeNet.t.Helper()
@@ -189,41 +189,6 @@ func (self *ListenersNet) NetworkAck(ctx context.Context) *sidecar.BridgeListene
 	return nil
 }
 
-// ACL's own compile (AclAdmissionCompile), but for a network with no document whose head declares tag owners in its
-// tags file (AdmissionNet.SetTagOwners): those laid over the compile's atoms, as the suite's stand-in compile lays
-// them, so the network can admit the tagged sidecars DESIGN-COMPUTE §26.6 and §26.7 put there (CI runners, cloud agents,
-// enclaves' root agents), which the implicit document's listeners rule names. The compile gives a tag an owner only from
-// a document's tagOwners, so no network with no document admits a tagged sidecar today (question
-// lstn-m13-12-no-document-tag-owners); this stands in for that, and only that. A head with a document is the compile's
-// alone. Pure, as a compile must be.
-func ListenersNetAclCompile(head *sidecar.ConfigHead, rows *sidecar.ConfigCompileRows) (*sidecarprotocol.AclRows, error) {
-	compiled, err := AclAdmissionCompile(head, rows)
-	if err != nil || head.File(sidecar.ConfigHeadPolicyPath) != nil {
-		return compiled, err
-	}
-	tagsBytes := head.File(sidecar.ConfigHeadTagsPath)
-	if tagsBytes == nil {
-		return compiled, nil
-	}
-	declared := &sidecarprotocol.AclRows{}
-	if err := proto.Unmarshal(tagsBytes, declared); err != nil {
-		return nil, err
-	}
-	atoms := slices.DeleteFunc(slices.Clone(compiled.GetAtoms()), func(atom *sidecarprotocol.AclAtom) bool {
-		return slices.ContainsFunc(declared.GetAtoms(), func(declaredAtom *sidecarprotocol.AclAtom) bool {
-			return bytes.Equal(declaredAtom.GetAtom(), atom.GetAtom())
-		})
-	})
-	for _, atom := range declared.GetAtoms() {
-		atoms = append(atoms, proto.Clone(atom).(*sidecarprotocol.AclAtom))
-	}
-	slices.SortFunc(atoms, func(a *sidecarprotocol.AclAtom, b *sidecarprotocol.AclAtom) int {
-		return bytes.Compare(a.GetAtom(), b.GetAtom())
-	})
-	compiled.Atoms = atoms
-	return compiled, nil
-}
-
 // The owner acknowledges listeners:publish for the network, which has no document (§26.6's for the network): its
 // device signs the disclosure-ack statement at the tip, and the writer saves it as the block-alone compute record's
 // entry with its base, the compute_policy feature turned on first, since a compute block compiles only under it. Every
@@ -251,7 +216,7 @@ func (self *ListenersNet) AcknowledgeForNetwork() uint64 {
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  owner.SidecarId.Bytes(),
-		Signature: ed25519.Sign(owner.Key, bridge.SignedBytes(sidecar.ComputeDisclosureAckPurpose, signedType, body)),
+		Signature: SigningKeyOf(owner.Key).Sign(sidecar.ComputeDisclosureAckPurpose, signedType, body),
 		Type:      uint32(signedType),
 	})
 	if err != nil {

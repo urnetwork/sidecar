@@ -72,16 +72,20 @@ func testInferTeeAdmissionWorld(t *testing.T, failed []string, otherInstances ..
 	if err != nil {
 		t.Fatal(err)
 	}
-	return world, testInferTeeCatalogCall(world.tdx.policy, provider.Id), verifier, dialer
+	return world, testInferTeeCatalogCall(t, world.tdx.policy, provider.Id, world.tdx.clock.Now()), verifier, dialer
 }
 
 // Joins a synthetic catalog model with its signed policy through the device's normal join.
-func testInferTeeCatalogCall(policy *ComputePolicy, provider string) *InferCall {
+func testInferTeeCatalogCall(t *testing.T, policy *ComputePolicy, provider string, now time.Time) *InferCall {
+	t.Helper()
 	model := &protocol.InferCatalogModel{
 		Provider: provider, Model: testChutesModel, Kind: protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE,
 		Label: string(ComputeLabelAp), Efforts: []string{"off"}, DefaultEffort: "off", ProviderModelId: "unsigned-catalog-id",
 	}
-	entry := inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, policy)
+	entry := inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, policy, now)
+	if entry == nil {
+		t.Fatalf("signed catalog omitted the admission fixture for %q", provider)
+	}
 	return &InferCall{
 		Request: &InferRequest{}, Entry: entry, Effort: InferEffortOff, Name: entry.Name(InferEffortOff),
 		Policy: policy, Floor: ComputeLabelAp,
@@ -143,6 +147,9 @@ func TestInferTeeAdmissionUsesSignedRouteAndBoundInstance(t *testing.T) {
 		invoke.attestation.GetInstanceId() != world.instanceId || !bytes.Equal(invoke.attestation.GetKeySha256(), key[:]) {
 		t.Fatal("the invoke did not bind the independently attested instance and key")
 	}
+	if pass := verifier.Passes().Get(scope.provider, world.instanceId, key, call.Policy.Version); pass != nil {
+		t.Fatal("a successful provisional handoff published a pass in the shared verifier")
+	}
 	if again, err := admission.takeInvocation(ctx, prepared, http.MethodPost, transport.Invoke, transport.Envelope); again != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
 		t.Fatalf("a second handoff took the same admission: %v", err)
 	}
@@ -196,6 +203,10 @@ func TestInferTeeAdmissionRefusesClaimedMajorityWithOneVerifiedKey(t *testing.T)
 	if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), "verified 1 of 5") {
 		t.Fatalf("three prepare rows with only one verified key yielded %v, %v", invoke, err)
 	}
+	key := sha256.Sum256(world.e2eKey)
+	if pass := verifier.Passes().Get(call.Entry.Provider, world.instanceId, key, call.Policy.Version); pass != nil {
+		t.Fatal("the failed quorum published its singleton pass in the shared verifier")
+	}
 }
 
 func TestInferTeeAdmissionBoundsHandoffToEvidenceChallenge(t *testing.T) {
@@ -234,7 +245,7 @@ func TestInferTeeAdmissionRefusesProfileExpiredAfterVerification(t *testing.T) {
 	provider.Profiles = []*ComputePolicyProfile{&profile}
 	policy.Providers = []*ComputePolicyProvider{&provider}
 	world.tdx.policy = testInferTeeAdmissionSign(t, &policy)
-	call := testInferTeeCatalogCall(world.tdx.policy, provider.Id)
+	call := testInferTeeCatalogCall(t, world.tdx.policy, provider.Id, world.tdx.clock.Now())
 	ctx := context.Background()
 	admission, err := beginInferTeeAdmission(ctx, call, verifier)
 	if err != nil {
@@ -243,12 +254,13 @@ func TestInferTeeAdmissionRefusesProfileExpiredAfterVerification(t *testing.T) {
 
 	// Advance the trusted test clock after the real verifier has produced a
 	// pass. This leaves the evidence challenge and pass lifetime current.
-	readPolicy := verifier.policy
+	admissionVerifier := admission.state.Load().verifier
+	readPolicy := admissionVerifier.policy
 	key := sha256.Sum256(world.e2eKey)
 	verified := false
-	verifier.policy = func() (*ComputePolicy, error) {
+	admissionVerifier.policy = func() (*ComputePolicy, error) {
 		policy, err := readPolicy()
-		if policy != nil && verifier.passes.Get(provider.Id, world.instanceId, key, policy.Version) != nil {
+		if policy != nil && admissionVerifier.Passes().Get(provider.Id, world.instanceId, key, policy.Version) != nil {
 			verified = true
 			world.tdx.clock.Set(profileExpires)
 		}
@@ -329,12 +341,12 @@ func TestInferTeeScopeSeparatesSignedProviders(t *testing.T) {
 	dual.Providers = []*ComputePolicyProvider{first, &second}
 	policy := testInferTeeAdmissionSign(t, &dual)
 
-	call := testInferTeeCatalogCall(policy, first.Id)
+	call := testInferTeeCatalogCall(t, policy, first.Id, world.tdx.clock.Now())
 	firstScope, err := inferTeeScopeOf(call, verifier.settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondCall := testInferTeeCatalogCall(policy, second.Id)
+	secondCall := testInferTeeCatalogCall(t, policy, second.Id, world.tdx.clock.Now())
 	secondScope, err := inferTeeScopeOf(secondCall, verifier.settings)
 	if err != nil {
 		t.Fatal(err)

@@ -99,6 +99,10 @@ type InferProviderAnswer struct {
 	Header     http.Header
 	// Its body: the provider's stream on the direct path, the plaintext the envelope's opener yields on the TEE path.
 	Body io.Reader
+	// On the TEE path, the provider's id for the model as the signed policy pins it, which the call was sealed under: a
+	// half whose opened answer names its model refuses one that names another, before any of it is emitted (the model
+	// pin, D-TEEP-4). Empty on the direct path, whose receipt check holds the model.
+	ProviderModelId string
 }
 
 // What a stream reported at its end.

@@ -210,7 +210,7 @@ func newFs97WorldOn(t *testing.T, beforeDevice func(net *sidecartest.Net)) *fs97
 		NetworkId:         suite.NetworkId().Bytes(),
 		SidecarId:         identity.SidecarId.Bytes(),
 		IdentityPublicKey: identity.IdentityPublicKey,
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          owner.MemberId.Bytes(),
 	}))
 	world := &fs97World{

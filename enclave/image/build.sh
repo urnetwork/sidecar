@@ -1,0 +1,147 @@
+#!/bin/sh
+set -eu
+
+if test "$#" -ne 3 && test "$#" -ne 4; then
+    echo 'usage: build.sh ABSOLUTE_INPUT_DIRECTORY ABSOLUTE_OUTPUT_DIRECTORY IMAGE_VERSION [debian|ubuntu]' >&2
+    exit 2
+fi
+case "$1:$2" in
+    /*:/*) ;;
+    *) echo 'use absolute input and output directories' >&2; exit 2 ;;
+esac
+case "$3" in
+    ''|*[!0-9A-Za-z._+-]*) echo 'invalid image version' >&2; exit 2 ;;
+esac
+
+input=$1
+output=$2
+version=$3
+recipe=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Debian 13 by default. AWS lists no Debian release for SEV-SNP, so its enclave image is the same recipe on
+# Ubuntu 24.04 LTS (DESIGN-COMPUTE.md §11.5, D-ENC-22): ubuntu/ holds that distribution's mkosi.conf for
+# each role and its snapshot. Every other file is this recipe's own.
+snapshot="$recipe/snapshot.conf"
+configs="$recipe"
+distribution=${4:-debian}
+case "$distribution" in
+    debian) ;;
+    ubuntu)
+        snapshot="$recipe/ubuntu/snapshot.conf"
+        configs="$recipe/ubuntu"
+        ;;
+    *) echo 'the distribution is debian or ubuntu' >&2; exit 2 ;;
+esac
+export LC_ALL=C
+# The pinned snapshot's timestamp, shared with mkosi.
+SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")
+case "$SOURCE_DATE_EPOCH" in
+    ''|*[!0-9]*) echo 'missing snapshot build epoch' >&2; exit 1 ;;
+esac
+export SOURCE_DATE_EPOCH
+
+work=$(mktemp -d)
+publish=
+cleanup() {
+    rm -rf "$work"
+    if test -n "$publish"; then
+        rm -f "$publish"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Take private copies before checking hashes, and use those bytes for every later build input.
+staged="$work/inputs"
+mkdir -m 0700 "$staged"
+cp "$input/artifacts.sha256" "$staged/artifacts.sha256"
+for artifact in ur pig rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do
+    cp "$input/$artifact" "$staged/$artifact"
+    test -s "$staged/$artifact"
+    if ! awk -v name="$artifact" 'length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ && substr($0, 67) == name { count++ } END { exit count != 1 }' "$staged/artifacts.sha256"; then
+        echo "missing digest for $artifact" >&2
+        exit 1
+    fi
+done
+test "$(wc -l < "$staged/artifacts.sha256")" -eq 6
+chmod 0400 "$staged"/*
+(cd "$staged" && sha256sum --check --strict artifacts.sha256)
+
+# Validate the entire exact-version closure and require every named package to be in it.
+for role in container guest; do
+    profile="$work/$role"
+    mkdir -p "$profile/mkosi.pkgmngr/etc/apt/apt.conf.d" "$profile/mkosi.extra"
+    cp "$staged/$role.packages.lock" "$profile/packages.lock"
+    cp "$recipe/mkosi.finalize" "$profile/mkosi.finalize"
+    cp "$recipe/verify-staged-image.sh" "$profile/verify-staged-image.sh"
+    cp "$recipe/verify-staged-units.py" "$profile/verify-staged-units.py"
+    sort -cu "$profile/packages.lock"
+    if grep -vqE '^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?=[0-9][0-9A-Za-z+.:~_-]*$' "$profile/packages.lock"; then
+        echo "an unlocked package in $role" >&2
+        exit 1
+    fi
+    if grep -Eq '^(openssh-server|dropbear|dropbear-bin|cloud-init|qemu-guest-agent|waagent)(:[a-z0-9-]+)?=' "$profile/packages.lock"; then
+        echo "an access or provisioning service was locked into $role" >&2
+        exit 1
+    fi
+    for package in $(cat "$recipe/$role/packages"); do
+        if ! grep -Eq "^${package}(:amd64)?=" "$profile/packages.lock"; then
+            echo "no $role version for $package" >&2
+            exit 1
+        fi
+    done
+    # Snapshot Release files can be old. APT still verifies their signatures and package hashes.
+    echo 'Acquire::Check-Valid-Until "false";' > "$profile/mkosi.pkgmngr/etc/apt/apt.conf.d/99snapshot"
+    cat "$configs/$role/mkosi.conf" "$snapshot" > "$profile/mkosi.conf"
+    {
+        echo '[Output]'
+        printf 'ImageVersion=%s\n' "$version"
+        echo '[Content]'
+        printf 'Packages=%s\n' "$(paste -sd ' ' "$profile/packages.lock")"
+    } >> "$profile/mkosi.conf"
+done
+
+container="$work/container/mkosi.extra"
+install -D -m 0755 "$staged/pig" "$container/usr/bin/pig"
+mkdir -p "$container/opt/rust-toolchain" "$container/usr/local/bin"
+tar --extract --file "$staged/rust-toolchain.tar" --directory "$container/opt/rust-toolchain" --no-same-owner
+for tool in cargo rustc rustdoc; do
+    test -x "$container/opt/rust-toolchain/bin/$tool"
+    ln -s "/opt/rust-toolchain/bin/$tool" "$container/usr/local/bin/$tool"
+done
+(cd "$work/container" && mkosi build)
+
+guest="$work/guest/mkosi.extra"
+root="$work/container/ur-enclave-container"
+test -d "$root"
+mkdir -p "$guest/usr/lib/ur/container" "$guest/var/lib/ur/scratch" "$work/guest/mkosi.packages"
+cp -a "$root" "$guest/usr/lib/ur/container/rootfs"
+cp "$staged/linux-image-ur-enclave.deb" "$work/guest/mkosi.packages/"
+cp -a "$recipe/guest/repart" "$work/guest/mkosi.repart"
+cp "$recipe/kernel.config" "$work/guest/kernel.config"
+cp "$recipe/verify-built-uki.py" "$work/guest/verify-built-uki.py"
+cp "$recipe/ur-enclave-boot.service" "$work/guest/ur-enclave-boot.service"
+install -D -m 0755 "$staged/ur" "$guest/usr/bin/ur"
+install -D -m 0644 "$recipe/ur-enclave-boot.service" "$guest/etc/systemd/system/ur-enclave-boot.service"
+# The image's marker, by which ur update names the cloud wizard's planned move as this ur's way to update
+# (DESIGN-SECOND-PASS.md entry 17, CO-105).
+mkdir -p "$guest/etc/ur"
+printf 'ur-enclave %s %s\n' "$version" "$distribution" > "$guest/etc/ur/image"
+chmod 0644 "$guest/etc/ur/image"
+install -D -m 0644 "$recipe/../container/90-ur-enclave-container.conf" "$guest/etc/sysctl.d/90-ur-enclave-container.conf"
+for name in ur-agents.nspawn ur-edit.nspawn; do
+    install -D -m 0644 "$recipe/../container/$name" "$guest/etc/systemd/nspawn/$name"
+done
+install -D -m 0644 "$recipe/../container/seccomp.json" "$guest/usr/lib/ur/container/seccomp.json"
+dracut="$guest/usr/lib/dracut/modules.d/32ur-enclave-firewall"
+install -D -m 0755 "$recipe/dracut/module-setup.sh" "$dracut/module-setup.sh"
+install -D -m 0755 "$recipe/dracut/early-firewall.sh" "$dracut/early-firewall.sh"
+install -D -m 0644 "$recipe/dracut/early-firewall.nft" "$dracut/early-firewall.nft"
+install -D -m 0644 "$recipe/dracut/ur-enclave.conf" "$guest/etc/dracut.conf.d/90-ur-enclave.conf"
+(cd "$work/guest" && mkosi build)
+
+mkdir -p "$output"
+publish=$(mktemp "$output/.ur-enclave.raw.XXXXXX")
+install -m 0644 "$work/guest/ur-enclave.raw" "$publish"
+python3 "$recipe/verify-built-uki.py" "$publish" "$recipe" "$work/guest/ur-enclave-boot-reference.json"
+mv -fT -- "$publish" "$output/ur-enclave.raw"
+publish=

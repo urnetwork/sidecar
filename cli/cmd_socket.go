@@ -16,6 +16,10 @@
 //	ur socket dial <addr>                   stdin and stdout relayed to one stream, for ssh -o ProxyCommand, through
 //	                                        the daemon's socket hello mode (SOCK.md reading 13)
 //	ur socket ls [<net>]                    the network's names, unsealed on this device (GET /socket/list)
+//	ur socket listeners <addr>              who listens on the name in its network now, each entry kept only once
+//	                                        its claim verifies under its listener's binding, the rest counted
+//	                                        (POST /socket/listeners; D-SOCK-21, D-SOCK-22): a hint, which admission
+//	                                        still holds to safety numbers
 //	ur socket drain <addr>                  drains the daemon's sockets on the address
 //
 // The relay writes nothing of its own to stdout: past the daemon's status line stdout carries the stream's bytes
@@ -46,6 +50,7 @@ func init() {
 			"  ur socket listen <addr> <target> [--expires=<d>]",
 			"  ur socket dial <addr> [--listen=<local>]",
 			"  ur socket ls [<net>]",
+			"  ur socket listeners <addr>",
 			"  ur socket drain <addr>",
 		}, "\n"),
 		summary: "listen on, dial, list and drain the network's sockets",
@@ -95,6 +100,8 @@ func runUrSocket(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["ls"] == true:
 		network, _ := options.String("<net>")
 		return runUrSocketList(ctx, cli, network)
+	case options["listeners"] == true:
+		return runUrSocketListeners(ctx, cli, address)
 	case options["drain"] == true:
 		return runUrSocketDrain(ctx, cli, address)
 	}
@@ -256,6 +263,56 @@ func runUrSocketList(ctx context.Context, cli *urCli, network string) error {
 		}
 		cli.printf("warning: the listing is incomplete, %s\n", code)
 	}
+	return nil
+}
+
+// One line a listener: its sidecar, its client and what it registered; an evs/store holder's mark and its store
+// Genesis's hash, which admission holds the store's Signed Genesis to.
+func formatUrSocketListener(listener *sidecar.SocketListenerInfo) string {
+	parts := []string{"sidecar " + listener.SidecarId.String(), "client " + listener.ListenerClientId.String()}
+	if listener.AppMode != "" {
+		parts = append(parts, listener.AppMode)
+	}
+	if 0 < len(listener.StoreGenesis) {
+		parts = append(parts, fmt.Sprintf("genesis %x", listener.StoreGenesis))
+	}
+	parts = append(parts, fmt.Sprintf("%s v%d", listener.Protocol, listener.Version))
+	switch {
+	case listener.Draining:
+		parts = append(parts, "draining")
+	case !listener.Serving:
+		parts = append(parts, "not serving")
+	}
+	return strings.Join(parts, "  ")
+}
+
+func runUrSocketListeners(ctx context.Context, cli *urCli, address string) error {
+	network, err := urSocketAddressNetwork(address)
+	if err != nil {
+		return err
+	}
+	reply := &sidecar.SocketListeners{}
+	params := &sidecar.DaemonSocketListenersParams{Network: network, Address: address}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListeners, params, false, reply); err != nil {
+		return err
+	}
+	if len(reply.Listeners) == 0 {
+		cli.printf("no verified listeners\n")
+	}
+	for _, listener := range reply.Listeners {
+		cli.printf("%s\n", formatUrSocketListener(listener))
+	}
+	if 0 < reply.DroppedCount {
+		cli.printf("%d entries did not verify against their listeners' bindings and are not shown\n", reply.DroppedCount)
+	}
+	if !reply.Complete {
+		code := "the listing stopped at its page bound"
+		if reply.Error != nil {
+			code = "a page was refused: " + string(reply.Error.Code)
+		}
+		cli.printf("warning: the listing is incomplete, %s\n", code)
+	}
+	cli.printf("a listing is a hint: compare safety numbers before trusting a listener\n")
 	return nil
 }
 

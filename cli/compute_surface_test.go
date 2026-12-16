@@ -58,7 +58,11 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "gateway grants", owner: "GW-M12-02"},
 	{form: "gateway config", owner: "GW-M12-07"},
 	{form: "gateway run", owner: "GW-M12-08"},
-	{form: "install-harness --gateway", owner: "GW-M12-07"},
+	{form: "install --gateway", owner: "GW-M12-07"},
+	{form: "uninstall --gateway", owner: "GW-M12-07"},
+	// the whole uninstall beside it (§15.1's `ur uninstall <binary>`; DESIGN §16.7; owner decision 819), the plan's
+	// harness-uninstall-command, which no ledger task names
+	{form: "uninstall", owner: "HARNESS-818-T20"},
 	// the compute balance (§9, §16.4, §21.9)
 	{form: "compute status", owner: "BAL-M12-18"},
 	{form: "compute buy", owner: "BAL-M12-18"},
@@ -96,7 +100,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "ssh agent", owner: "SSH-M14-06"},
 	{form: "ssh known-hosts", owner: "SSH-M14-06"},
 	{form: "git", owner: "GIT-M13-07"},
-	// the recURd skill (§20)
+	// the sidecar skill (§20)
 	{form: "agents ls", owner: "SKILL-M11-08"},
 	{form: "agents send", owner: "SKILL-M11-08"},
 	{form: "agents broadcast", owner: "SKILL-M11-08"},
@@ -135,6 +139,20 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "approvals --json", owner: "SAFE-M13-10"},
 	{form: "approvals mode --kind", owner: "SAFE-M13-10"},
 	{form: "approvals digest --day --json", owner: "SAFE-M13-11"},
+	// programs (§29.6 to §29.12), each subcommand registering into ur program's table from its task's own file
+	{form: "program ls --running --scheduled --favorites --json", owner: "PROG-M13-04"},
+	{form: "program show", owner: "PROG-M13-04"},
+	{form: "program run --input --enclave", owner: "PROG-M13-05"},
+	{form: "program stop", owner: "PROG-M13-04"},
+	{form: "program export --history -o", owner: "PROG-M13-08"},
+	{form: "program export --goal", owner: "PROG-M13-09"},
+	{form: "program import", owner: "PROG-M13-10"},
+	{form: "program trust", owner: "PROG-M13-10"},
+	{form: "program share --goal --history", owner: "PROG-M13-15"},
+	{form: "program unshare --all", owner: "PROG-M13-15"},
+	{form: "program favorite --off", owner: "PROG-M13-04"},
+	{form: "program schedule --runner", owner: "PROG-M13-11"},
+	{form: "program unschedule", owner: "PROG-M13-11"},
 	// the support conversation and its log (§28.4, §28.6, §28.7)
 	{form: "support --json", owner: "support-skill"},
 	{form: "support show", owner: "support-skill"},
@@ -190,6 +208,11 @@ var urComputeCommandUnbuilt = []string{
 	"approvals --json",
 	"approvals mode --kind",
 	"approvals digest --day --json",
+	"program export --goal",
+	"program share --goal --history",
+	"program unshare --all",
+	"program schedule --runner",
+	"program unschedule",
 }
 
 // A command word of a usage line or a form: lowercase letters, digits and hyphens, as ur's commands are spelled.

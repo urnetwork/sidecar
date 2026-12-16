@@ -20,9 +20,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -556,11 +559,66 @@ func testSessionChain(parentChain []byte, itemSha256 []byte) [32]byte {
 
 // MAILCAL's presence check as a test sets it: what it answers for every reference, nil for standing.
 type testSessionMailPresence struct {
-	err error
+	err       error
+	reference *sidecar.SessionMailReference
 }
 
 func (self *testSessionMailPresence) Stands(ctx context.Context, reference *sidecar.SessionMailReference) error {
+	self.reference = reference
 	return self.err
+}
+
+// The mail tool records whether it withheld sign-in mail. A legacy call flag must leave that signed reference
+// intact and have no effect on the request or its hash (QD-1630).
+func TestSessionMailReferenceIgnoresLegacyCallFlag(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	recorder := newTestSessionRecorder(t, world)
+	system := recorder.message("", testSessionRebuildSystem("Summarize my mail."), "")
+	prompt := recorder.message(system, testSessionRebuildUser("What is unread?"), "")
+	asked := recorder.message(prompt, testSessionRebuildAssistant("", "", &sidecar.HarnessPiToolCall{
+		Id: "call_m", Name: "mail_read", Arguments: json.RawMessage(`{"id":"m1"}`),
+	}), "")
+	read := sidecar.NewHarnessPiEntryId()
+	reference := &sidecar.SessionMailReference{RepoId: sidecar.NewId(), MessageIds: []string{"m1"}, MaxChars: 4000, SignInWithheld: true}
+	result := testSessionRebuildResult("call_m", "mail_read", "a sign-in code from login.example (withheld)")
+	recorder.journal(sidecar.NewHarnessPiMessageEntry(read, asked, recorder.now(), result), "",
+		&sidecar.SessionToolResult{Name: "mail_read", BuiltIn: true, MailReference: reference})
+	current := recorder.call(read, system)
+	legacy := proto.CloneOf(current)
+	legacy.SignInWithheld = true
+	recorder.write(legacy)
+
+	_, _, view := world.openOn(t, recorder.run.RunId)
+	var first *sidecar.SessionRebuilt
+	for i, flag := range []bool{false, true} {
+		call, ok := view.Call(i + 1)
+		if !ok || call.Body.GetContext().GetSignInWithheld() != flag {
+			t.Fatalf("missing signed call with legacy flag %t", flag)
+		}
+		mail := &testSessionMailPresence{}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, Mail: mail})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckInexact || rebuilt.MailReferences != 1 || !reflect.DeepEqual(mail.reference, reference) {
+			t.Fatalf("legacy flag %t changed the signed mail reference or its check", flag)
+		}
+		if rebuilt.Request == nil || !bytes.Equal(rebuilt.RequestSha256[:], current.GetRequestSha256()) {
+			t.Fatalf("legacy flag %t failed to rebuild the signed request hash", flag)
+		}
+		if first != nil && !reflect.DeepEqual(rebuilt.Request, first.Request) {
+			t.Fatal("the legacy flag changed the displayed request")
+		}
+		first = rebuilt
+	}
+	for _, renderType := range []reflect.Type{
+		reflect.TypeFor[sidecar.SessionRenderInput](),
+		reflect.TypeFor[sidecar.SessionRenderContext](),
+	} {
+		if _, found := renderType.FieldByName("SignInWithheld"); found {
+			t.Errorf("%s still accepts the legacy call flag", renderType)
+		}
+	}
 }
 
 // A mail tool's result is kept by reference, never as text, and never re-rendered (QD-1631, S-REACH-6): the call that
@@ -841,8 +899,10 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 	current := recorder.call(secondResult, system)
 	device, _, view := world.openOn(t, recorder.run.RunId)
 	old := testSessionRebuildCall(t, view, 1)
-	if old.Check != sidecar.SessionCheckUnverifiable || old.Fault != "" || old.Request != nil ||
-		old.Renderer != sidecar.SessionRendererHarness1 || !bytes.Equal(old.CallSha256, legacySum[:]) {
+	// harness-1 stays registered to replay calls recorded before the meter, so the older call verifies as recorded
+	if old.Check != sidecar.SessionCheckVerified || old.Fault != "" || old.Request == nil ||
+		old.Renderer != sidecar.SessionRendererHarness1 || !bytes.Equal(old.CallSha256, legacySum[:]) ||
+		old.RequestSha256 != legacySum {
 		t.Fatalf("the older call did not retain its recorded identity: %+v", old)
 	}
 	for _, node := range old.Path {

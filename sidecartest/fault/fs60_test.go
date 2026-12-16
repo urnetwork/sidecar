@@ -142,7 +142,7 @@ func (self *evacuationWorld) putRepo(state protocol.EvsRepoState) {
 func (self *evacuationWorld) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 	return &bridge.Signed{
 		Body: bytes.Clone(body), SignerId: self.signerId.Bytes(), Type: uint32(signedType),
-		Signature: ed25519.Sign(self.signingKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(self.signingKey).Sign(purpose, signedType, body),
 	}, nil
 }
 
@@ -546,10 +546,14 @@ func TestFs60RestartMovesOnlyWhatNoContainerHolds(t *testing.T) {
 	for i := 0; i < 70; i += 1 {
 		world.commit()
 	}
-	// the first run, an hour's minutes later, takes these 70 and dies before its first batch delete
+	// the first run, an hour's minutes later, takes these 70 and dies before its first batch delete. It parcels them:
+	// each record and each statement of the log page carries its signer's 3,373-byte double signature (owner decision
+	// 821), about 520 KB of aged material in all, past the default 256 KiB at which a run packs, so the bound here is
+	// 1 MiB
 	world.age()
 	world.pageOut()
 	later := world.commit()
+	world.settings.PackByteCount = 1024 * 1024
 	world.killAt(sidecartest.FaultOpDelete, "pb/", 1)
 	world.killedRun()
 	firstContainers := world.keys("meta-1", "hp/")

@@ -13,6 +13,8 @@
 //	Mount                           EVS1-M2-33 (evs_local_mount.go), on desktop legs only
 //	Delete, Restore, Shred          here
 //
+// Signed path checks bind each slot in the network's listeners repository to its owner (DESIGN-COMPUTE §26.6).
+//
 // Paths are this device's own: raw names joined by /, never normalized, so NFC and NFD are two paths (§11.6). They
 // are tokenized before anything leaves the device and never logged (I-13).
 //
@@ -21,10 +23,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -77,6 +83,12 @@ type EvsReadArgs struct {
 	// past it is refused with ErrEvsReadTooLarge once its fields open, before a record of its chain is fetched or read,
 	// so a caller bounded to far less never has a 2 GiB file read (the evs_read tools; owner decision 815).
 	MaxByteCount int64
+	// ReadHead and ReadVersion, where the store's holder is another device that cannot be reached (§11.11's offline
+	// row; D-EVS-76): a version this device's cache holds is read from it either way, and of content it lacks the read
+	// answers EVS_HOLDER_OFFLINE (*EvsHolderOfflineError, naming the holder) at once rather than wait for the holder
+	// to come back, as an MCP tool asks (§16; D-MCP-36). A read that does not ask waits, until its ctx ends. A Fresh
+	// read asks for the holder's head, which no cache answers, so it is never read from the cache.
+	NoWait bool
 }
 
 // One file version as a read shows it, verified against its signed statement (§11.9).
@@ -98,6 +110,7 @@ type EvsFileInfo struct {
 	Size   uint64
 	// The ref's head the read verified and pinned.
 	HeadVersion uint64
+	headChain   [32]byte
 	// Under the repo's prefix write rules (DESIGN-DETAILS 16.2.5): the versions over this one that this device
 	// ignores, 0 where it is evs's newest; and held or update where a rule set this device cannot read yet, pending
 	// or a later release's, holds back everything above the version shown, empty otherwise.
@@ -113,6 +126,24 @@ type EvsFileInfo struct {
 	// Where a DROP that passed this device's checks lists the version and its window has not ended, drop_pending: the
 	// version reads, with its drop named (§11.9). Nil for every other version; a dropped one reads EvsDroppedError.
 	Drop *EvsDropState
+	// Where the store's holder was away and the version came from this device's cache (§11.11's offline row): the
+	// holder, and when the version was fetched and verified. Nil for a version the store served.
+	Offline *EvsOfflineRead
+	// The path's newest change in this device's write queue, which ReadQueued shows as its newest version,
+	// `queued:<id>` (§11.11's queue row; evs_queue_read.go): nil where none waits, and for every other read.
+	Queued *EvsQueued
+}
+
+// A version read from this device's cache while its store's holder was away (§11.11's offline row; D-EVS-76): as
+// verified when it was fetched, and as of the device's pins, never below the path's read record (FI-32).
+type EvsOfflineRead struct {
+	// The holder, its config device name ("" where the device has not read it) and since when it is away: the app's
+	// "on <Holder>, offline".
+	HolderId Id
+	Holder   string
+	Since    time.Time
+	// When this device fetched the version from the holder and verified it.
+	CachedAt time.Time
 }
 
 // How a push's provenance reads (QD-159).
@@ -250,14 +281,35 @@ type EvsWriteArgs struct {
 	Versioning string
 	// A whole checkpoint under a fresh key even where a diff would do: KEYS-M2-26's ur evs rekey.
 	ForceCheckpoint bool
+	// §16.2's base_version, the path version the write was made on (EvsPathWrite.IfBaseVersion), nil for no check. On
+	// Community, while a change of the path waits in the write queue, a write naming a version is a conflict at once,
+	// D-MCP-36's any other base_version: it names the queued change instead (IfQueued; evs_queue.go).
+	IfBaseVersion *uint64
+	// The queued change the write is made on, `queued:<id>` (ParseEvsQueuedBase; §11.11's queue row, D-MCP-36): the
+	// write queues behind it and is delivered held to the version that change lands at. One that is not the path's
+	// newest queued change is a conflict at once. Nil for none.
+	IfQueued *Id
+	// The effect key of the use the write is (§16.6), by which QueueLookup finds it while it is queued and after it
+	// ended; "" for none.
+	EffectKey string
 }
 
-// What a committed Write did.
+// What a committed Write did, or where it waits.
 type EvsWriteResult struct {
 	PushId Id
 	// The ref version it committed at, and the path's new version.
 	Version     uint64
 	PathVersion uint64
+	// On Community, a write the write queue holds while the store's holder is away (§11.11's queue row; D-SDK-37):
+	// its queue_id and the queue's count, PushId, Version and PathVersion zero. Nil for a write that committed.
+	Queued *EvsQueued
+}
+
+// A change the write queue holds (evs_queue.go; §11.11's queue row, D-MCP-36): its queue_id, which a later write of
+// the same path names as `queued:<id>` (EvsWriteArgs.IfQueued), and how many changes wait in the queue with it.
+type EvsQueued struct {
+	QueueId Id
+	Count   int
 }
 
 // What Deposit appends to this sidecar's deposit ref (§11.12's deposits row; EVS1-M2-29).
@@ -267,6 +319,14 @@ type EvsDepositArgs struct {
 	// A composing device can durably checkpoint the exact request before posting it and restore it on retry.
 	pending *evsDepositRequest
 	prepare func(*evsDepositRequest) error
+	// The effect key of the use the deposit is (§16.6), by which QueueLookup finds it once queued; "" for none.
+	EffectKey string
+	// The deposit commits in this device's own store or not at all (D-MAIL-18): never queued, and refused with
+	// ErrEvsNotHolder where the store's holder is another device, as a Community mail receiver's deposit is, whose 250
+	// must mean durable where the mailbox is.
+	RequireHolder bool
+	// the write queue's own delivery (evs_queue_deliver.go), which never queues again
+	queued bool
 }
 
 // A prepared deposit. Its segments have uploaded, and only the signed request can publish the entry.
@@ -282,6 +342,9 @@ type EvsDepositResult struct {
 	EntryId EvsToken
 	// The deposit ref's version it committed at, from the push's EvsDepositHead.
 	Version uint64
+	// On Community, a deposit the write queue holds while the store's holder is away (§11.11's queue row, a deposit
+	// among them): its queue_id and the queue's count, EntryId and Version zero. Nil for a deposit that committed.
+	Queued *EvsQueued
 }
 
 // What Consume deletes from a deposit ref after ingest (EVS1-M2-29).
@@ -493,4 +556,190 @@ func (self *EvsRepo) callLifecycle(ctx context.Context, call *evsCall) error {
 		}
 	}
 	return err
+}
+
+// The directory of per-sidecar inventory slots.
+const listenersFilePathPrefix = "s/"
+
+// The path of the sidecar's sole inventory slot.
+func ListenersFilePath(sidecarId Id) string {
+	return listenersFilePathPrefix + sidecarId.String()
+}
+
+// A slot names exactly one canonical, nonzero sidecar id.
+func listenersPathSidecarId(path string) (Id, bool) {
+	text, ok := strings.CutPrefix(path, listenersFilePathPrefix)
+	if !ok {
+		return Id{}, false
+	}
+	id, err := ParseId(text)
+	return id, err == nil && id != (Id{}) && path == ListenersFilePath(id)
+}
+
+// Only a standing config writer may administer the singleton. A repo admin row never confers that authority.
+func listenersRepoConfigWriter(view GkmAuthView, repoId Id, sidecarId Id, now time.Time) bool {
+	if config, ok := view.(interface {
+		Acl() (*AclState, error)
+		TimeMs() int64
+	}); ok {
+		if now.IsZero() {
+			now = time.UnixMilli(config.TimeMs())
+		}
+		acl, err := config.Acl()
+		return err == nil && acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceGkm, now).Rights.Has(AclEvsAdmin)
+	}
+	config, ok := view.(interface{ IsConfigWriter(Id) bool })
+	if !ok {
+		return false
+	}
+	row := view.SidecarRow(sidecarId)
+	return gkmRowStanding(row) && gkmRowMemberDevice(row) && !gkmRowReadOnly(row) && config.IsConfigWriter(sidecarId)
+}
+
+// Writing the repo and still reading it at now is required. The latter includes expiry and suspension.
+func listenersRepoWriter(view GkmAuthView, repoId Id, sidecarId Id, now time.Time) bool {
+	if view == nil {
+		return false
+	}
+	if config, ok := view.(interface{ Acl() (*AclState, error) }); ok {
+		acl, err := config.Acl()
+		return err == nil && acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsWrite)
+	}
+	row := view.SidecarRow(sidecarId)
+	return gkmRowStanding(row) && !gkmRowReadOnly(row) &&
+		slices.Contains(view.RepoWriters(repoId), sidecarId) &&
+		slices.Contains(view.RepoReadersAt(repoId, now), sidecarId)
+}
+
+// Only a permanent revocation counts as removal for a cleanup. Parking and suspension are reversible.
+func listenersRepoCanRemove(view GkmAuthView, repoId Id, signerId Id, targetId Id, now time.Time) bool {
+	return listenersRepoConfigWriter(view, repoId, signerId, now) && view.SidecarRow(targetId).GetRevokedAt() != 0
+}
+
+// A policy decision on a plaintext slot, made before ordinary writes fetch keys or build a plan.
+func checkListenersRepoWrite(view GkmAuthView, repoId Id, signerId Id, refName []byte, writes []*EvsPathWrite, flags uint32, now time.Time) error {
+	refused := func(reason string) error {
+		return fmt.Errorf("%w: listeners repo %s", ErrEvsWriteInvalid, reason)
+	}
+	if (refName != nil && !bytes.Equal(refName, EvsMainRefName)) || flags != 0 || len(writes) != 1 || writes[0] == nil {
+		return refused("takes one slot operation on main")
+	}
+	write := writes[0]
+	targetId, ok := listenersPathSidecarId(write.Path)
+	if !ok || !listenersRepoWriter(view, repoId, signerId, now) {
+		return refused("requires a canonical slot and an admitted writer")
+	}
+	if write.Remove {
+		if write.Content != nil || !listenersRepoCanRemove(view, repoId, signerId, targetId, now) {
+			return refused("cleanup requires a config writer and a revoked slot owner")
+		}
+		return nil
+	}
+	if targetId != signerId || write.Content == nil || write.Touch ||
+		(write.Mode != 0 && write.Mode != EvsGitModeFile) {
+		return refused("takes a regular file in the signer's slot")
+	}
+	return nil
+}
+
+// The listener shape visible in every signed push. The server can check flags and mode without learning a name.
+// Path epochs relocate the same signed versions after key rotation; they introduce no inventory content.
+func EvsCheckListenersRepoRef(push *protocol.EvsPush) error {
+	const flags = uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH | protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD)
+	if protocol.EvsRefMode(push.GetRefMode()) != protocol.EvsRefMode_EVS_REF_FILE ||
+		protocol.EvsRefKind(push.GetRefKind()) != protocol.EvsRefKind_EVS_REF_SHARED ||
+		len(push.GetOwnerSidecarId()) != 0 || push.GetFlags()&^flags != 0 {
+		return fmt.Errorf("%w: a listeners repo takes shared file-mode pushes and path epoch maintenance", ErrEvsStatementRefused)
+	}
+	return nil
+}
+
+// Generic views have not been made safe for signed listener slots. Read named slots with ReadHead or ReadVersion.
+var ErrListenersRepoViewNotBuilt = errors.New("evs: this generic view is not supported for the listeners repo")
+
+// The current verified state for the listeners kind. A nil view and no error means a verified different kind,
+// never an unavailable config or an unknown repo.
+func (self *EvsRepo) listenersRepoState() (GkmAuthView, error) {
+	view, err := self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	row := view.Repo(self.repoId)
+	if row == nil || !aclRepoKindKnown(row.GetKind()) {
+		return nil, fmt.Errorf("%w: the config does not identify the repo kind", ErrEvsNoConfig)
+	}
+	if row.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		return view, nil
+	}
+	return nil, nil
+}
+
+// An unclassified repo must wait for signed config. A known listeners repo takes only verified slot reads.
+func (self *EvsRepo) checkListenersGenericView() error {
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return err
+	}
+	if view != nil {
+		return ErrListenersRepoViewNotBuilt
+	}
+	return nil
+}
+
+// Refuses an unnamed or noncanonical slot before reading it. A raw ref id must still identify main.
+func (self *EvsRepo) checkListenersRepoRead(ctx context.Context, refId Id, args *EvsReadArgs) error {
+	_, valid := listenersPathSidecarId(args.Path)
+	if !valid || (args.RefName != nil && !bytes.Equal(args.RefName, EvsMainRefName)) {
+		return fmt.Errorf("%w: listeners repo reads require a canonical slot on main", ErrEvsVersionIgnored)
+	}
+	mainRefId, err := self.resolveRefId(ctx, EvsMainRefName, nil)
+	if err != nil {
+		return err
+	}
+	if mainRefId != refId {
+		return fmt.Errorf("%w: listeners repo reads require main", ErrEvsVersionIgnored)
+	}
+	return nil
+}
+
+// The signed event the read verified, including a removal the head walk proved after its marker aged out.
+func listenersRepoReadStatement(version *EvsVerifiedPath) *EvsStatement {
+	if version.Absent && version.WalkedRemoval != nil {
+		return version.WalkedRemoval.Statement
+	}
+	return version.Statement
+}
+
+// Checks signed attribution before reconstruction releases any bytes. Cleanup needs a proved config writer and
+// revoked target at its own pin. A removal of a parent directory cannot stand for a slot cleanup.
+func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, version *EvsVerifiedPath, now time.Time) error {
+	if version.Absent && version.WalkedRemoval == nil {
+		return nil
+	}
+	targetId, valid := listenersPathSidecarId(path)
+	statement := listenersRepoReadStatement(version)
+	if !valid || version.Base != nil || statement == nil {
+		return ErrEvsVersionIgnored
+	}
+	push := statement.Push
+	signerId, err := IdFromBytes(push.GetSignerSidecarId())
+	if err != nil || !listenersRepoWriter(view, repoId, signerId, now) {
+		return ErrEvsVersionIgnored
+	}
+	if version.Removal != nil || version.Absent {
+		changePath := version.ChangePath
+		if version.Absent {
+			changePath = version.WalkedRemoval.ChangePath
+		}
+		at, err := view.At(push.GetAuth())
+		if len(changePath) != 2 || err != nil || !listenersRepoCanRemove(at, repoId, signerId, targetId, time.Time{}) {
+			return ErrEvsVersionIgnored
+		}
+		return nil
+	}
+	if targetId != signerId || version.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) ||
+		version.Entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		return ErrEvsVersionIgnored
+	}
+	return nil
 }

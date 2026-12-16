@@ -41,6 +41,17 @@ import (
 var nativeHostRelayedMethods = []string{
 	urMethodStatus,
 	sidecar.DaemonMethodEvents,
+	// storage's plain methods (D-CORE-22; §5.8's allow-list): the state the extension's bar shows, the cache, which
+	// evicts only clean content, the migrations the bar's wizard lists and the export, which changes no store;
+	// storage.cap, storage.import and every migration act stay the person's on /dev/tty or in an app's UI, so the
+	// native host refuses them
+	sidecar.DaemonMethodStorageStatus,
+	sidecar.DaemonMethodStorageCache,
+	sidecar.DaemonMethodStorageMigrations,
+	sidecar.DaemonMethodStorageExport,
+	// the island's pairings and candidates (§5.8's storage.pairings), a plain read; storage.pair and storage.unpair are
+	// the person's acts, so the native host refuses them
+	sidecar.DaemonMethodStoragePairings,
 }
 
 // The relayed methods whose call waits on the daemon for an event rather than runs to an answer: the stream's end

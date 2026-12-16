@@ -207,6 +207,57 @@ func TestPageConnectGenerationOverCarrier(t *testing.T) {
 	}
 }
 
+// The compute service client of a page's Sidecar reaches the broker by the page's fetch, as api goes, never by a
+// transport of its own; an app's Sidecar keeps its own, held to §6.9's rule (DESIGN-COMPUTE §7.5; HARN-M13-04).
+func TestPageComputeClientGoesByThePageFetch(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestPagePlatform(t)
+	carrier := &testPageCarrier{platform: platform, asked: make(chan string, 16)}
+	fetch := &testPageFetch{}
+	settings := cheapKeychainSettings()
+	testPageSocketless(settings)
+	settings.Infer.ComputeServiceUrl = "https://compute.page.example"
+	if err := ApplyPageConnect(settings, carrier, fetch); err != nil {
+		t.Fatal(err)
+	}
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	compute, err := running.ComputeServiceClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, settings.Infer.ComputeServiceUrl+"/v1/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := compute.client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	fetch.stateLock.Lock()
+	urls := slices.Clone(fetch.urls)
+	fetch.stateLock.Unlock()
+	if !slices.Contains(urls, settings.Infer.ComputeServiceUrl+"/v1/models") {
+		t.Errorf("the broker was not reached by the page's fetch: %v", urls)
+	}
+	if _, ok := compute.client.Transport.(*serviceTlsTransport); ok {
+		t.Error("the page's compute client built a transport of its own")
+	}
+
+	appInstance, appEnrollment := newTestEnrolledInstance(t)
+	app := newTestRunningSidecar(t, appInstance, &appEnrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	appCompute, err := app.ComputeServiceClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := appCompute.client.Transport.(*serviceTlsTransport); !ok {
+		t.Errorf("an app's compute client is not held to §6.9's rule: %T", appCompute.client.Transport)
+	}
+	if redirect := compute.client.CheckRedirect; redirect == nil || redirect(request, nil) != http.ErrUseLastResponse {
+		t.Error("the page's compute client follows a broker's redirect")
+	}
+}
+
 // Nothing falls back to a socket: a page's platform with no carrier opens no client, and the page's connect client is
 // not put in settings without a carrier, without a fetch, or over another platform.
 func TestPageConnectRefusesWithoutItsCarrier(t *testing.T) {
@@ -455,7 +506,7 @@ func (self *testPageOverlayNetwork) Sign(purpose string, signedType bridge.Signe
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.identity.SidecarId.Bytes(),
-		Signature: ed25519.Sign(self.identityKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: testIdentitySign(self.identityKey, purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -529,7 +580,7 @@ func newTestPageOverlayWorld(t *testing.T, edit func(settings *PageOverlaySettin
 	link := &bridge.BridgeRuleLink{
 		TargetClientId:          NewId().Bytes(),
 		TargetSidecarId:         peerId.Bytes(),
-		TargetIdentityPublicKey: bytes.Repeat([]byte{9}, ed25519.PublicKeySize),
+		TargetIdentityKeySha256: bytes.Repeat([]byte{9}, bridge.SigningKeyHashSize),
 	}
 	world := &testPageOverlayWorld{
 		t:             t,
@@ -544,7 +595,7 @@ func newTestPageOverlayWorld(t *testing.T, edit func(settings *PageOverlaySettin
 	world.network = &testPageOverlayNetwork{
 		identity: &SidecarIdentity{
 			NetworkId: NewId(), SidecarId: NewId(), ClientId: NewId(),
-			IdentityPublicKey: identityKey.Public().(ed25519.PublicKey),
+			IdentityPublicKey: testIdentityPublicKey(identityKey),
 		},
 		identityKey:   identityKey,
 		generationCtx: generationCtx,
@@ -984,7 +1035,7 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	if witnessed, err := peer.subprotocol.HeadCheckNow(t.Context(), Id(pageSide.clientId)); err == nil || witnessed {
 		t.Errorf("a page with no state answered: witnessed %t", witnessed)
 	}
-	if at := witness.witnessedAt(); !at.IsZero() {
+	if at := witness.WitnessedAt(); !at.IsZero() {
 		t.Errorf("a page with no state was witnessed at %s", at)
 	}
 
@@ -999,9 +1050,9 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	}
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), testPageTimeout)
 	defer cancelWait()
-	for witness.witnessedAt().IsZero() {
+	for witness.WitnessedAt().IsZero() {
 		_, changed := transport.exchangeCount.Get()
-		if !witness.witnessedAt().IsZero() {
+		if !witness.WitnessedAt().IsZero() {
 			break
 		}
 		select {
@@ -1059,7 +1110,7 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 		fork:      func() *HeadFork { return nil },
 	}
 	witness := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
-	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); err != nil {
+	if _, err := witness.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}}, StorageStoreRef{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := running.headSealAllowed(groupId); err != nil {
@@ -1085,13 +1136,13 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	}
 	held := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 	defer held.close()
-	if _, err := held.stopState(&SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}); err != nil {
+	if _, err := held.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}}, StorageStoreRef{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Errorf("a fork held from before: %v", err)
 	}
-	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); !errors.Is(err, ErrSidecarClosed) {
+	if _, err := witness.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}}, StorageStoreRef{}); !errors.Is(err, ErrSidecarClosed) {
 		t.Errorf("a closed witness: %v", err)
 	}
 }

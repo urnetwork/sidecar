@@ -567,16 +567,7 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 	if replay.record == nil || replay.record.burner == nil {
 		return nil, ErrMailConfigAddressAbsent
 	}
-	record := replay.record
-	return &MailBurnerInfo{
-		Label:            label,
-		State:            record.burner.GetState(),
-		MailboxRepoId:    record.mailboxRepoId,
-		Replying:         record.burner.GetReplying(),
-		CreatedMillis:    record.burner.GetCreated(),
-		CreatorSidecarId: record.creatorSidecarId,
-		Granted:          self.authority != nil && self.authority.HonorsRecord(record.creatorSidecarId, record.alias, self.clock.Now()),
-	}, nil
+	return self.burnerInfo(label, replay.record, self.clock.Now()), nil
 }
 
 // Whether the version read is the standing, honored record of the selected group.
