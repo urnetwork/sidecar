@@ -64,20 +64,23 @@ func testSupportLogCanaryDriveDns(t *testing.T, log *SupportLog) {
 	}
 }
 
+// One DNS write's reply and the one support-log event it must leave.
+type testDnsRecordWriteSupportScenario struct {
+	name    string
+	status  int
+	body    string
+	err     error
+	retry   bool
+	remove  bool
+	version uint64
+	wantErr bool
+	code    string
+	reason  string
+}
+
 func TestDnsRecordWriteSupportOutcomes(t *testing.T) {
 	privateError := errors.New(testSupportLogCanaryStrings[2])
-	for _, scenario := range []struct {
-		name    string
-		status  int
-		body    string
-		err     error
-		retry   bool
-		remove  bool
-		version uint64
-		wantErr bool
-		code    string
-		reason  string
-	}{
+	for _, scenario := range []*testDnsRecordWriteSupportScenario{
 		{name: "confirmed", status: http.StatusOK, body: "{\"version\":12}", version: 12, code: "records_confirmed"},
 		{name: "unknown_reply_fields", status: http.StatusOK, body: "{\"version\":12,\"meta\":{\"version\":14}}", version: 12, code: "records_confirmed"},
 		{name: "zero_version", status: http.StatusOK, body: "{\"version\":0}", remove: true, code: "records_confirmed"},
@@ -98,61 +101,69 @@ func TestDnsRecordWriteSupportOutcomes(t *testing.T) {
 		{name: "duplicate_version", status: http.StatusOK, body: "{\"version\":12,\"version\":14}", version: 14, code: "records_unconfirmed", reason: "invalid_reply"},
 		{name: "identical_duplicate_version", status: http.StatusOK, body: "{\"version\":12,\"version\":12}", version: 12, code: "records_unconfirmed", reason: "invalid_reply"},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
-			requests, forgotten := 0, 0
-			client := newTestDnsSupportClient(t, testDnsSupportTransport(func(request *http.Request) (*http.Response, error) {
-				requests++
-				if request.Method != http.MethodPost || request.URL.Path != DnsRecordsPath {
-					t.Errorf("unexpected DNS route for request %d", requests)
-				}
-				if requests == 1 && scenario.retry {
-					return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(""))}, nil
-				}
-				if scenario.err != nil {
-					return nil, scenario.err
-				}
-				body := scenario.body
-				if scenario.wantErr && scenario.status != http.StatusOK {
-					body = string(mustJson(&dnsApiErrorBody{Code: DnsApiCodeRefused, Message: testSupportLogCanaryStrings[0]}))
-				}
-				return &http.Response{StatusCode: scenario.status, Body: io.NopCloser(strings.NewReader(body))}, nil
-			}), log)
-			client.forgetServiceToken = func(string, []string) { forgotten++ }
+		checkDnsRecordWriteSupportScenario(t, scenario)
+	}
+}
 
-			var answer *DnsRecordsAnswer
-			var err error
-			name := "rr.lbl0000001.root.example."
-			if scenario.remove {
-				answer, err = client.DeleteRecord(t.Context(), &DnsRecordDelete{Name: name, Type: "TXT"}, nil)
-			} else {
-				answer, err = client.SetRecord(t.Context(), &DnsRecordUpsert{Name: name, Type: "TXT", Values: []string{"sample"}}, nil)
-			}
-			if (err != nil) != scenario.wantErr || err == nil && (answer == nil || answer.Version != scenario.version) {
-				t.Fatalf("the write changed its reply: %+v, %v", answer, err)
-			}
-			wantRequests, wantForgotten := 1, 0
-			if scenario.retry {
-				wantRequests, wantForgotten = 2, 1
-			}
-			if requests != wantRequests || forgotten != wantForgotten {
-				t.Fatalf("got %d requests and %d token invalidations", requests, forgotten)
-			}
-			var dnsEvents []*SupportLogBundleEvent
-			for _, event := range testSupportLogBundle(t, log, nil).Document.Events {
-				if event.Component == "dns" {
-					dnsEvents = append(dnsEvents, event)
-				}
-			}
-			if len(dnsEvents) != 1 || dnsEvents[0].Code != scenario.code {
-				t.Fatalf("expected one %s event, got %+v", scenario.code, dnsEvents)
-			}
-			fields := dnsEvents[0].Fields
-			if scenario.reason == "" && len(fields) != 0 ||
-				scenario.reason != "" && (len(fields) != 1 || fields["dns_write_reason"] != scenario.reason) {
-				t.Errorf("unexpected event fields: %+v", fields)
-			}
-		})
+// Runs one scenario's write on a fresh support log and checks its reply, its requests and its one dns event. A
+// failure names the scenario and ends only that scenario, so the table's other rows still run.
+func checkDnsRecordWriteSupportScenario(t *testing.T, scenario *testDnsRecordWriteSupportScenario) {
+	t.Helper()
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	requests, forgotten := 0, 0
+	client := newTestDnsSupportClient(t, testDnsSupportTransport(func(request *http.Request) (*http.Response, error) {
+		requests++
+		if request.Method != http.MethodPost || request.URL.Path != DnsRecordsPath {
+			t.Errorf("%s: unexpected DNS route for request %d", scenario.name, requests)
+		}
+		if requests == 1 && scenario.retry {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		if scenario.err != nil {
+			return nil, scenario.err
+		}
+		body := scenario.body
+		if scenario.wantErr && scenario.status != http.StatusOK {
+			body = string(mustJson(&dnsApiErrorBody{Code: DnsApiCodeRefused, Message: testSupportLogCanaryStrings[0]}))
+		}
+		return &http.Response{StatusCode: scenario.status, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}), log)
+	client.forgetServiceToken = func(string, []string) { forgotten++ }
+
+	var answer *DnsRecordsAnswer
+	var err error
+	name := "rr.lbl0000001.root.example."
+	if scenario.remove {
+		answer, err = client.DeleteRecord(t.Context(), &DnsRecordDelete{Name: name, Type: "TXT"}, nil)
+	} else {
+		answer, err = client.SetRecord(t.Context(), &DnsRecordUpsert{Name: name, Type: "TXT", Values: []string{"sample"}}, nil)
+	}
+	if (err != nil) != scenario.wantErr || err == nil && (answer == nil || answer.Version != scenario.version) {
+		t.Errorf("%s: the write changed its reply: %+v, %v", scenario.name, answer, err)
+		return
+	}
+	wantRequests, wantForgotten := 1, 0
+	if scenario.retry {
+		wantRequests, wantForgotten = 2, 1
+	}
+	if requests != wantRequests || forgotten != wantForgotten {
+		t.Errorf("%s: got %d requests and %d token invalidations", scenario.name, requests, forgotten)
+		return
+	}
+	var dnsEvents []*SupportLogBundleEvent
+	for _, event := range testSupportLogBundle(t, log, nil).Document.Events {
+		if event.Component == "dns" {
+			dnsEvents = append(dnsEvents, event)
+		}
+	}
+	if len(dnsEvents) != 1 || dnsEvents[0].Code != scenario.code {
+		t.Errorf("%s: expected one %s event, got %+v", scenario.name, scenario.code, dnsEvents)
+		return
+	}
+	fields := dnsEvents[0].Fields
+	if scenario.reason == "" && len(fields) != 0 ||
+		scenario.reason != "" && (len(fields) != 1 || fields["dns_write_reason"] != scenario.reason) {
+		t.Errorf("%s: unexpected event fields: %+v", scenario.name, fields)
 	}
 }
 
