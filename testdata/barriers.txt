@@ -911,6 +911,8 @@ barrier record.auto_flag.after record_run.go
 barrier record.auto_flag.before record_run.go
 barrier record.capture.commit.after record_capture.go
 barrier record.capture.commit.before record_capture.go
+barrier record.capture.recover.after record_capture.go
+barrier record.capture.recover.before record_capture.go
 barrier record.chain.fsync.after record_chain.go
 barrier record.chain.fsync.before record_chain.go
 barrier record.chain.head.after record_chain.go

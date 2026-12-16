@@ -558,6 +558,15 @@ func (self *SidecarRecord) SetFetchEveryBody(fetchEveryBody func(logId Id) bool)
 	self.reader.SetFetchEveryBody(fetchEveryBody)
 }
 
+// A destination already installed when capture removal failed. Only the sealed journal keeps its opening.
+type recordCapturePosition struct {
+	logId, entryId                 Id
+	seq                            uint64
+	leaf, signedHash, bodyHash     [sha256.Size]byte
+	keyHash, saltHash, captureHash [sha256.Size]byte
+	version                        uint32
+}
+
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
 	sidecarId         Id
@@ -587,7 +596,9 @@ type recordWriter struct {
 	sealLock sync.RWMutex
 	// A committed capture may still need installation, including on first open. Guarded by sealLock.
 	capturePending bool
-	loadLock       sync.Mutex
+	// Installed destinations awaiting durable removal of the capture before queue handoff. Guarded by sealLock.
+	captureInstalled []recordCapturePosition
+	loadLock         sync.Mutex
 	// Under loadLock, the remainder of local acknowledgements interrupted during restart.
 	recovering []*recordPushPlan
 
@@ -913,6 +924,8 @@ type recordSpoolDraft struct {
 	expectedHead *RecordChainHead
 	// A native model_call can only seal beside its verified assistant. This restriction is never spooled.
 	requiredVault *Id
+	// This attempt's capture may have been renamed despite a commit error. Never spool it again.
+	captureUncertain bool
 }
 
 // Reports whether the ordinary route seals just one entry in the assistant's vault.
@@ -1140,7 +1153,7 @@ func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordCh
 		}
 	}
 	refs, err := self.sealRoutes(spoolDraft, routes, nil)
-	if requiredVault != nil {
+	if requiredVault != nil || spoolDraft.captureUncertain {
 		return refs, err
 	}
 	if err != nil && (recordDraftNeverSeals(err) || errors.Is(err, ErrProgramJournalUnavailable)) {
@@ -1290,11 +1303,13 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 	if self.spool == nil {
 		return nil
 	}
+	// Resolve the previous drain's capture before sampling its cursor, even if this drain waited
+	// while that one was committing. load takes sealLock for capture recovery.
+	self.drainLock.Lock()
+	defer self.drainLock.Unlock()
 	if err := self.load(); err != nil {
 		return err
 	}
-	self.drainLock.Lock()
-	defer self.drainLock.Unlock()
 	taint, other, mark, generation := func() (func(SpoolRecordId, *SpoolRecord) error, func(SpoolRecordId, *SpoolRecord) error, *SpoolRecordId, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1331,7 +1346,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		if err == nil {
 			_, err = self.sealRoutes(draft, routes, encodeSpoolRecordId(id))
 		}
-		if err != nil && !recordDraftNeverSeals(err) {
+		if err != nil && (draft.captureUncertain || !recordDraftNeverSeals(err)) {
 			// locked again, or a write that failed: the drain stops here and takes this record again later
 			return err
 		}
