@@ -523,8 +523,9 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := log.until(t, HarnessEventAgentSettled)
+	// the situation note's message, then the prompt's (harness_situation_prompt.go)
 	want := []string{
-		"agent_start", "turn_start", "message_start", "message_end",
+		"agent_start", "turn_start", "message_start", "message_end", "message_start", "message_end",
 		"message_start", "update:toolcall_start", "update:toolcall_delta", "update:toolcall_end", "message_end",
 		"tool_execution_start", "tool_execution_end", "message_start", "message_end", "usage", "turn_end",
 		"turn_start", "message_start", "update:text_start", "update:text_delta", "usage", "update:text_end", "message_end",
@@ -661,9 +662,10 @@ func TestHarnessFollowUpBeforeRunEnds(t *testing.T) {
 	if starts != 1 || len(requests) != 2 {
 		t.Fatalf("%d runs, %d requests", starts, len(requests))
 	}
+	// the follow-up opens a new prompt, so its situation note comes between the answer and its words
 	messages := requests[1].Messages
 	if last := messages[len(messages)-1]; last.Role != InferRoleUser || last.Text() != "and then summarize" ||
-		messages[len(messages)-2].Text() != "first answer" {
+		!strings.HasPrefix(messages[len(messages)-2].Text(), "Situation\n") || messages[len(messages)-3].Text() != "first answer" {
 		t.Fatalf("the follow-up's request ends %q", last.Text())
 	}
 }
@@ -689,6 +691,12 @@ func TestHarnessJournalBeforeCompletingEvent(t *testing.T) {
 		for _, node := range world.journal.runNodes[agentRun()] {
 			if journaled := node.Entry.Message(); journaled != nil && journaled.Role() == message.Role() &&
 				journaled.Text() == message.Text() && journaled.ToolCallId() == message.ToolCallId() {
+				return
+			}
+			// a custom message, the situation note's, is journaled as a custom_message entry
+			if node.Entry.Type() == HarnessPiEntryCustomMessage && message.Role() == HarnessPiRoleCustom &&
+				node.Entry.object.str("customType") == message.object.str("customType") &&
+				node.Entry.object.str("content") == message.object.str("content") {
 				return
 			}
 		}
@@ -912,9 +920,14 @@ func TestHarnessContinueStartsOnRebuiltContext(t *testing.T) {
 	messages := router.made()[1].Messages
 	texts := []string{}
 	for _, message := range messages[1:] {
-		texts = append(texts, message.Text())
+		text := message.Text()
+		if strings.HasPrefix(text, "Situation\n") {
+			// each prompt's situation note (harness_situation_prompt.go)
+			text = "situation"
+		}
+		texts = append(texts, text)
 	}
-	if want := []string{"the first run's question", "the first run's answer", "go on"}; !slices.Equal(texts, want) {
+	if want := []string{"situation", "the first run's question", "the first run's answer", "situation", "go on"}; !slices.Equal(texts, want) {
 		t.Fatalf("the continued request: %v", texts)
 	}
 	systemNode := world.journal.node(continued.Run().Id(), continued.(*harnessAgent).systemNodeId)

@@ -22,7 +22,8 @@ import (
 // Turns over the synthetic policy at the original request render, before the router opens it.
 type testHarnessGuidedRenderer struct {
 	SessionRenderer
-	afterRender func(*InferRequest)
+	// offered each live request until it answers that it took one
+	afterRender func(*InferRequest) bool
 }
 
 // Renders normally and runs the one fixture action after the live request is available.
@@ -31,7 +32,9 @@ func (self *testHarnessGuidedRenderer) Render(input *SessionRenderContext) (*Inf
 	if err == nil && self.afterRender != nil {
 		after := self.afterRender
 		self.afterRender = nil
-		after(request)
+		if !after(request) {
+			self.afterRender = after
+		}
 	}
 	return request, err
 }
@@ -212,11 +215,17 @@ func testHarnessGuidedPrompt(t *testing.T, scenario string) {
 	}, journal)
 
 	var framedRequest, laterRequest *InferRequest
-	renderer := &testHarnessGuidedRenderer{SessionRenderer: journal.renderer, afterRender: func(request *InferRequest) {
+	renderer := &testHarnessGuidedRenderer{SessionRenderer: journal.renderer, afterRender: func(request *InferRequest) bool {
+		// the turn's request ends with the prompt; the situation note's sizing renders the context before it
+		// (harness_situation_prompt.go)
+		if count := len(request.Messages); count == 0 || request.Messages[count-1].Text() != testHarnessResponsePrompt {
+			return false
+		}
 		framedRequest = request
 		if scenario == "admit the replacement" {
 			infer.policy.setPolicy(policyB, nil)
 		}
+		return true
 	}}
 	journal.renderer = renderer
 	budgetId := NewId()
