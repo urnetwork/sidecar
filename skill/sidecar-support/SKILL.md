@@ -26,3 +26,7 @@ description: >-
   go on with your work; if support cannot be reached, your message waits and goes later
 - never ask support to change your person's account, billing, keys or access: support acts on those only when
   your person asks in the app
+
+## Send a message
+
+Call `support_send` with the message in `text`.
