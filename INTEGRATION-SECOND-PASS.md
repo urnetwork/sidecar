@@ -270,28 +270,28 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [FILE-1](DESIGN-SECOND-PASS.md#file-1) | A file made a moment ago is found by name, with no walk | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [FILE-2](DESIGN-SECOND-PASS.md#file-2) | Names ranked as people search them | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [FILE-3](DESIGN-SECOND-PASS.md#file-3) | Every mention keeps a link, from each source | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
-| [FILE-4](DESIGN-SECOND-PASS.md#file-4) | Found by how it was described | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [FILE-5](DESIGN-SECOND-PASS.md#file-5) | Links survive renames, resume and fork | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [FILE-6](DESIGN-SECOND-PASS.md#file-6) | A link never shows a file to someone who can't read it | **P0** | second pass, on M11; teams on M6 | stack (ScriptedModel) |
-| [FILE-7](DESIGN-SECOND-PASS.md#file-7) | A redaction takes its links with it | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [FILE-8](DESIGN-SECOND-PASS.md#file-8) | The agent's `find`, `evs_find` and `rg --files` | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
-| [FILE-9](DESIGN-SECOND-PASS.md#file-9) | Names on every device, and offline | P1 | second pass, on M11; ur.io on M13a; enclaves on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [FILE-10](DESIGN-SECOND-PASS.md#file-10) | Measured: Coverage and the bench's find tasks | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [FILE-11](DESIGN-SECOND-PASS.md#file-11) | Nothing leaves in the clear | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [OPEN-1](DESIGN-SECOND-PASS.md#open-1) | `open notes/123.md` lets me edit my notes | **P0** | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel) |
-| [OPEN-2](DESIGN-SECOND-PASS.md#open-2) | `/open` with words, a tapped mention, and the agent's card | P1 | second pass, on M11; apps on M12a | stack (ScriptedModel) |
-| [OPEN-3](DESIGN-SECOND-PASS.md#open-3) | At a terminal, the person's own editor, else ur's | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, a scripted editor) |
-| [OPEN-4](DESIGN-SECOND-PASS.md#open-4) | A file in EVS or on another host, through the person's editor | **P0** | second pass, on M11; enclaves on M14 | stack (a pseudo-terminal, a scripted editor, FakeEnclaveProvider) |
-| [OPEN-5](DESIGN-SECOND-PASS.md#open-5) | ur's editor keeps the bytes it doesn't touch | P1 | second pass, on M11; apps on M12a | stack (ScriptedModel) |
-| [OPEN-6](DESIGN-SECOND-PASS.md#open-6) | Leaving keeps a draft, an open thread until saved or dropped | **P0** | second pass, on M11; apps on M12a | stack (ScriptedModel, a pseudo-terminal) |
-| [OPEN-7](DESIGN-SECOND-PASS.md#open-7) | Crossing edits: merged only where safe, or chosen, nothing lost | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a scripted editor) |
-| [OPEN-8](DESIGN-SECOND-PASS.md#open-8) | The edit in the record, and the agents told | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
-| [OPEN-9](DESIGN-SECOND-PASS.md#open-9) | A file on a remote harness or in an enclave | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [OPEN-10](DESIGN-SECOND-PASS.md#open-10) | Share and Export on each surface, and their record | P1 | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel, a pseudo-terminal) |
-| [OPEN-11](DESIGN-SECOND-PASS.md#open-11) | The console's editor: every key does one thing | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [FILE-1](INTEGRATION.md#file-1) | A file made a moment ago is found by name, with no walk | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-2](INTEGRATION.md#file-2) | Names ranked as people search them | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-3](INTEGRATION.md#file-3) | Every mention keeps a link, from each source | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [FILE-4](INTEGRATION.md#file-4) | Found by how it was described | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-5](INTEGRATION.md#file-5) | Links survive renames, resume and fork | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-6](INTEGRATION.md#file-6) | A link never shows a file to someone who can't read it | **P0** | second pass, on M11; teams on M6 | stack (ScriptedModel) |
+| [FILE-7](INTEGRATION.md#file-7) | A redaction takes its links with it | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-8](INTEGRATION.md#file-8) | The agent's `find`, `evs_find` and `rg --files` | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [FILE-9](INTEGRATION.md#file-9) | Names on every device, and offline | P1 | second pass, on M11; ur.io on M13a; enclaves on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [FILE-10](INTEGRATION.md#file-10) | Measured: Coverage and the bench's find tasks | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [FILE-11](INTEGRATION.md#file-11) | Nothing leaves in the clear | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [OPEN-1](INTEGRATION.md#open-1) | `open notes/123.md` lets me edit my notes | **P0** | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel) |
+| [OPEN-2](INTEGRATION.md#open-2) | `/open` with words, a tapped mention, and the agent's card | P1 | second pass, on M11; apps on M12a | stack (ScriptedModel) |
+| [OPEN-3](INTEGRATION.md#open-3) | At a terminal, the person's own editor, else ur's | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, a scripted editor) |
+| [OPEN-4](INTEGRATION.md#open-4) | A file in EVS or on another host, through the person's editor | **P0** | second pass, on M11; enclaves on M14 | stack (a pseudo-terminal, a scripted editor, FakeEnclaveProvider) |
+| [OPEN-5](INTEGRATION.md#open-5) | ur's editor keeps the bytes it doesn't touch | P1 | second pass, on M11; apps on M12a | stack (ScriptedModel) |
+| [OPEN-6](INTEGRATION.md#open-6) | Leaving keeps a draft, an open thread until saved or dropped | **P0** | second pass, on M11; apps on M12a | stack (ScriptedModel, a pseudo-terminal) |
+| [OPEN-7](INTEGRATION.md#open-7) | Crossing edits: merged only where safe, or chosen, nothing lost | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a scripted editor) |
+| [OPEN-8](INTEGRATION.md#open-8) | The edit in the record, and the agents told | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [OPEN-9](INTEGRATION.md#open-9) | A file on a remote harness or in an enclave | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [OPEN-10](INTEGRATION.md#open-10) | Share and Export on each surface, and their record | P1 | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel, a pseudo-terminal) |
+| [OPEN-11](INTEGRATION.md#open-11) | The console's editor: every key does one thing | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
 
 ### Entry 10: TEE inference at launch (CO-82, CO-84, CO-85, CO-97)
 
