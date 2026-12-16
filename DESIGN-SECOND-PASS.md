@@ -56,7 +56,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 20 | [Frontier labs: every route named first, and TEE only closing them](#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112) | CO-112, CO-115 | 2026-12-11 | DESIGN-COMPUTE.md: a new §47, 58 edits across the front matter, §2, §3, §6, §7, §15, §16, §18, §19, §28, §30, §38, §40, §46 and Appendices A to G and I, and 1 to Appendix K; DESIGN.md: 2 edits to §16.5 and §16.7; DESIGN-UI.md: 7 edits, T4, T22, T49 and CN12 among them; INTEGRATION.md section 10: FL-1 to FL-10, with no existing test changed; its notes in research_notes/Frontier labs and data use/. It folds in after entry 19 and changes no earlier owner position. The owner decided its five questions with the recommended options (CO-115): TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names the setting that stops its training, and `ur install <binary>`'s line and the labs' texts are built before the merge, so the Team launch's frontier-labs follow-up can name who reads first (mmm/outbound/PLAN.md Q-OB-55) | decided; blocks the current build: two pieces built before the merge |
 | 21 | [Where TEE work runs: verified sellers compete, and the device shows who holds the machine](#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | CO-113, CO-116 | 2026-12-11 | DESIGN-COMPUTE.md: two new subsections, §4.3.1 and §6.6.1, and 72 edits across the front matter, §2, §4 to §7, §11, §16, §18, §19, §29 and Appendices A to C and F to I, and 2 to Appendix K, K-137 and K-138 among them; DESIGN-UI.md: 9 edits, T62 among them; INTEGRATION.md section 10: TEE-1 to TEE-14; its notes in research_notes/TEE placement and trust/ and its report in design/reports/TEE placement and trust.md. It folds in after entry 20 and changes two earlier owner positions, each by the owner's answer (CO-18 and Q-INFER-6 by Q-TEE-2, Q-TEEP-13 by Q-TEE-13). The owner decided its thirteen questions one at a time (CO-116), nine with the recommended option, the claim among them, "Verified sellers compete for your work, so you can pay the lowest verified price"; four otherwise: the asks to TEE sellers wait until after launch, enclaves and partner weights may run on any attested TEE with the risk disclosed, and all of it is built in the second pass | decided; blocks the current build: D-TEE-8's instance pin built before the merge (entry 25, CO-137) |
 | 22 | [Harness2's learnings: improvement loops that checks admit, in sidecar's own Harness](#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | CO-114, CO-117 | 2026-12-11 | DESIGN-COMPUTE.md: a new §31.14.1, and 96 edits across the front matter, §2.4, §3.2, §7, §8, §11, §15, §18, §19, §24, §29, §31, §41.19, §42.10, §42.19 and Appendices A to C and E to I, and none to Appendix K; DESIGN.md: 2 edits, §4.4's layering and §4.5's compute row, recording that the Harness stays in the root package; DESIGN-UI.md: 6 edits, to T14, T51, T53 and the words; INTEGRATION.md section 10: HIMP-1 to HIMP-14, HIMP-12 gating version 0, with no existing test changed; its notes in research_notes/Harness2 and the PiG fork/ and its report in design/reports/Harness2 and the PiG fork.md. It folds in after entry 21 and changes three earlier owner positions: CO-1's PiG in enclaves with Q-HARN-4, and QD-1255's PiG pin, by the owner's answer to Q-HIMP-7, and the rule that design changes land after the current design, for its one piece built before the merge, by the answer to Q-HIMP-20; Q-HARN-1, asked again, is kept. The owner decided its ten questions (CO-117): the learnings built in sidecar's own Harness, with no fork of PiG; Harness2's loop as the bench's proposer, within the existing cap; drafts in the eval suite, each waiting for the person's tap; Harness2's ideas, not its code; refined runs as a metered opt-in per program; no PiG in enclaves, which left the eighth moot; the Harness kept in the root package, since the dependency rules allow a package of its own only with new seams; and PiG dropped from the current build now, before M14, with DROP-PIG-HANDOFF.md and DROP-PIG-E2E-HANDOFF.md for its developers | decided; blocks the current build: PiG dropped before the merge |
-| 23 | [Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved](#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118) | CO-118 to CO-128, CO-129, CO-130, CO-131 | 2026-12-15 | DESIGN-COMPUTE.md: a new §48, and 54 edits across the front matter, §9, §11, §14, §15 and Appendices A to D, F, H and I, Appendix D's six amendments carrying DESIGN.md's storage, Team billing, custom domains and storage's transfer, and none to Appendix K; DESIGN-UI.md: 12 edits, UI-54 to UI-60, UI-62 to UI-68, T63 to T68, B21, the products page, its stack and Q-UI-19 among them, mocked in design/mocks/ui-products-compute.html and ui-products-stack.html, combined in ui-products-final.html; one price list, §48.12; INTEGRATION.md section 10: TIER-1 to TIER-22, which gate version 0, with PAY-1 and PAY-3 changed now. Built before the merge with M9, M12a, M13a and M14, it folds in after entry 22 and changes fifteen earlier owner positions, each by the owner's own words or answers, among them Pro's hosted storage, custom domains Team only, and the rule that design changes land after the current design. The owner set the plans, their prices and what each includes (CO-118 to CO-128), answered its twenty-seven questions one at a time (CO-124, CO-129), twenty with the recommended option, and otherwise kept Mini at 5 credits, deleted unpaid hosted storage after 30 days, put storage's transfer on the transfer balance, wrote the encryption line, put credits for enclaves and models and local and self-hosted on every plan, and kept "Local islands"; and put custom domains (CO-130) and the TLS edge, mail, IP routing and connected harnesses (CO-131) on every plan | decided; blocks the current build: built before the merge |
+| 23 | [Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved](#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118) | CO-118 to CO-128, CO-129, CO-130, CO-131, CO-138, CO-139 | 2026-12-15, amended 2026-12-16 | DESIGN-COMPUTE.md: a new §48, and 54 edits across the front matter, §9, §11, §14, §15 and Appendices A to D, F, H and I, Appendix D's six amendments carrying DESIGN.md's storage, Team billing, custom domains and storage's transfer, and none to Appendix K; DESIGN-UI.md: 13 edits, UI-54 to UI-60, UI-62 to UI-74, T63 to T68, B21, ST3, the products page, its stack and Q-UI-19 among them, mocked in design/mocks/ui-products-compute.html and ui-products-stack.html, combined in ui-products-final.html; one price list, §48.12; INTEGRATION.md section 10: TIER-1 to TIER-29, which gate version 0, with PAY-1 and PAY-3 changed now. Built before the merge with M9, M12a, M13a and M14, it folds in after entry 22 and changes seventeen earlier owner positions, each by the owner's own words or answers, among them Pro's hosted storage, custom domains Team only, and the rule that design changes land after the current design. The owner set the plans, their prices and what each includes (CO-118 to CO-128), answered its twenty-seven questions one at a time (CO-124, CO-129), twenty with the recommended option, and otherwise kept Mini at 5 credits, deleted unpaid hosted storage after 30 days, put storage's transfer on the transfer balance, wrote the encryption line, put credits for enclaves and models and local and self-hosted on every plan, and kept "Local islands"; and put custom domains (CO-130) and the TLS edge, mail, IP routing and connected harnesses (CO-131) on every plan. Amended 2026-12-16: the owner asked that hosted storage reserve its retention ahead (CO-138), 48.11's retention reserve, 30 days of held bytes in `compute_reserve`, with TIER-23 to TIER-29, and answered its nine questions, all as recommended (CO-139), so hosted copies after a fall stay charged and reserved; and changed the stack (UI-69, UI-74) and the encryption line (UI-70); refreshed the price list from Chutes' TEE catalog with input blended at each model's expected cache use (UI-72, UI-73); and added a two-row comparison with the frontier labs (UI-71) | decided; blocks the current build: built before the merge; amended 2026-12-16, decided: storage's retention reserve (CO-138, CO-139), the refreshed price list, blended input and the frontier comparison (UI-71 to UI-74); one billing question open (Q-TIER-37) |
 | 24 | [An independent reviewer at delivery, apart from the mentor](#24-an-independent-reviewer-at-delivery-apart-from-the-mentor-co-133) | CO-132, CO-133, CO-134 | 2026-12-15 | DESIGN-COMPUTE.md: a new §49, and 26 edits across the front matter, §6.3, §7.5, §16.3, §31.10, §31.11, §31's Q-AMP-4, §40.7, §42.13 and Appendices A to C, F, H and I, one of them a rule renaming §31.10's paired reviewer the mentor, and 1 to Appendix K, K-139; DESIGN-UI.md: 9 edits, UI-61, T18 and T69 to T71 among them, T28 becoming Add a mentor; INTEGRATION.md section 10: IREV-1 to IREV-12, with the tests that name §31.10's reviewer renamed at the fold. It folds in after entry 23 and changes two earlier owner positions, by the owner's answers: the word "reviewer" for the paired model (UI-29, UI-31), and Q-AMP-4's "The person names it" for the independent reviewer. The owner decided the reviewer: optional, at delivery only, on programs and unattended runs, another family by default (CO-133); then answered its fourteen questions (CO-134), thirteen as recommended, the names (Q-IREV-9) and the second pass (Q-IREV-14) among them, and Q-IREV-7 otherwise: on by default for every program and every unattended run | decided |
 | 25 | [The prompt cache: maximized to minimize cost](#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136) | CO-135, CO-136, CO-137 | 2026-12-15 | DESIGN-COMPUTE.md: a new §50, and 34 edits across the front matter, §4's D-TEE-8, §6.3, §6.4, §6.6, §6.6.1, §7.4, §8.3, §9.4, §9.6, §15.1, §31.6, §31.11, §48.12 and Appendices A to C, F, H and I, and 1 to Appendix K, K-140; DESIGN-UI.md: 4 edits, T7, T49 and the products page's cached line among them; INTEGRATION.md section 10: CACHE-1 to CACHE-25, and entry 21's TEE-1 changed. Its core is built before the merge, the TEE pin, the meter and its 95% and 80% alarms, the prefix contract with its release test and summary fork, affinity and the markers, on M11, M12a, M12b and M13b; the fan-out, program heads, pauses and pings in the second pass. It folds in after entry 24 and changes one earlier owner position by the owner's answer: D-TEE-8's pin, in the second pass by CO-116, is built before the merge. The owner asked that the prompt cache be maximized to minimize cost (CO-135, CO-136) and answered all eighteen questions with the recommended option (CO-137), three as the research revised them, keeping the salt first; the research is design/reports/Harness prompt cache utilization.md | decided; blocks the current build: core built before the merge |
 
@@ -48733,10 +48733,26 @@ gate the second pass, after the tests of entries 19 to 21. They follow the owner
 
 > UI-68: on the stack's beam: "for the product stack, can we have a cylinder of connector shape rings that exends out of the base like a spotlight shooting up when the expand reached the bottom? it's showing an infinite reach of privacy", and its caption, in the owner's own words: "Privacy with no bounds" (2026-12-15)
 
+> CO-138: on hosted storage's retention: "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period." (2026-12-16)
+
+> UI-69: on the stack's focus and its beam: "the products stack needs to give more space above the current selected layer, like the layers on top need to move up but also back out of the way so they don't block the selected screen. the connector shape spotlight needs to encircle the network and phone not be inside it, make it 2x-3x the size" (2026-12-16)
+
+> UI-70: on the products page's encryption line, two messages in order (2026-12-16): first "All plans include end-to-end encryption, so that everything you do stays private to only you."; then, superseding it, "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you."
+
+> CO-139: Answered the retention reserve's questions, one at a time (2026-12-16): Q-TIER-28, "30 days for every byte (Recommended)"; Q-TIER-29, "Hourly (Recommended)"; Q-TIER-30, "Full price (Recommended)"; Q-TIER-31, "Excluded unless hosted (Recommended)"; Q-TIER-32, "One reserve per network (Recommended)"; Q-TIER-33, "Plan credits first (Recommended)"; Q-TIER-34, "Estimate above 1 credit (Recommended)"; Q-TIER-35, "Not counted (Recommended)"; Q-TIER-36, "Stay charged and reserved (Recommended)"
+
+> UI-71: on the price list's comparison with frontier models: "on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok."; then, asked whether to compare the list as it stood or refresh it first, "Refresh list, then redo (Recommended)"; and, after the first comparison showed the old list doing badly, "Only the two favorable rows (Recommended)" (2026-12-16)
+
+> UI-72: on the catalog's four community builds: first "Leave them off the page (Recommended)"; then "Actually leave uncensored on" and "leave community builds on" (2026-12-16)
+
+> UI-73: on blended input: "I want to combine "input" and "cached" into a blended credit that is the expected mix of input and cached for that model", and "tapping the column can expand out the raw numbers and show the cache utilization expected for each model" (2026-12-16)
+
+> UI-74: on the stack's rings: "On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"; then, asked how the larger ring meets the section's foot, "Fade at the foot (Recommended)" (2026-12-16)
+
 Last, the owner asked: "Update DESIGN-SECOND-PASS.md with the pricing and site design" (2026-12-15). That request changes nothing by itself, so it has no id; 48.12's price list and the DESIGN-UI.md section's products page and stack answer it.
 CO-121 supersedes CO-120's limit on Apple: Compute Mini is sold in every app, Apple's included. The rest of CO-120 stands: the smallest enclave, crypto for credits, and no yearly tiers.
 
-Drafted 2026-12-15 and decided the same day. The owner set the three tiers, their prices and where they are sold (CO-118, CO-120, CO-121), credits in $5 steps at one price, by card or crypto (CO-118, CO-120), the upsell's order and compute's place after onboarding (CO-118), the option to reserve an enclave's month (CO-119), the smallest enclave (CO-120), Pro in every tier, a Team's shared balance and its usage billing, and pay as you go on every plan (CO-122), the six plans' order (CO-123), pay as you go's billing, a metered Stripe subscription (CO-124), a self-service cloud, local compute and local islands for Community and Pro, with hosted storage on compute credits for the rest, and a price list in credits (CO-125), storage's price, 0.05 credits a GB-month (CO-126), the tables' wording (CO-127, CO-128), and the products page's hero and encryption note, Q-OB-29 holding (UI-58, UI-59). Then the owner answered all twenty-four questions one at a time (CO-129): nineteen with the recommended option, Q-TIER-19's among them, so the entry is built before the merge; Q-TIER-12 otherwise, keeping Mini at 5 credits; Q-TIER-22 otherwise, deleting unpaid hosted storage 30 days after suspension; Q-TIER-23 with the recommended charge and one more rule, storage's transfer in and out on the transfer balance; Q-TIER-24 in the owner's own words; and Q-TIER-13, answered before (CO-124). Last, the owner put custom domains on every plan (CO-130) and the TLS edge, mail, IP routing and connected harnesses on every plan too (CO-131), and set the products page's stack, its order, its focus, its beam and its hero (UI-62 to UI-68). Later that day the owner answered the page's three copy questions as well (CO-129): Q-TIER-25 in the owner's own words, credits on every plan for enclaves and models, and local and self-hosted on every plan; Q-TIER-26 as recommended, "Mail and indexing enclave"; and Q-TIER-27 otherwise, keeping "Local islands". No question is open.
+Drafted 2026-12-15 and decided the same day. The owner set the three tiers, their prices and where they are sold (CO-118, CO-120, CO-121), credits in $5 steps at one price, by card or crypto (CO-118, CO-120), the upsell's order and compute's place after onboarding (CO-118), the option to reserve an enclave's month (CO-119), the smallest enclave (CO-120), Pro in every tier, a Team's shared balance and its usage billing, and pay as you go on every plan (CO-122), the six plans' order (CO-123), pay as you go's billing, a metered Stripe subscription (CO-124), a self-service cloud, local compute and local islands for Community and Pro, with hosted storage on compute credits for the rest, and a price list in credits (CO-125), storage's price, 0.05 credits a GB-month (CO-126), the tables' wording (CO-127, CO-128), and the products page's hero and encryption note, Q-OB-29 holding (UI-58, UI-59). Then the owner answered all twenty-four questions one at a time (CO-129): nineteen with the recommended option, Q-TIER-19's among them, so the entry is built before the merge; Q-TIER-12 otherwise, keeping Mini at 5 credits; Q-TIER-22 otherwise, deleting unpaid hosted storage 30 days after suspension; Q-TIER-23 with the recommended charge and one more rule, storage's transfer in and out on the transfer balance; Q-TIER-24 in the owner's own words; and Q-TIER-13, answered before (CO-124). Last, the owner put custom domains on every plan (CO-130) and the TLS edge, mail, IP routing and connected harnesses on every plan too (CO-131), and set the products page's stack, its order, its focus, its beam and its hero (UI-62 to UI-68). Later that day the owner answered the page's three copy questions as well (CO-129): Q-TIER-25 in the owner's own words, credits on every plan for enclaves and models, and local and self-hosted on every plan; Q-TIER-26 as recommended, "Mail and indexing enclave"; and Q-TIER-27 otherwise, keeping "Local islands". Amended 2026-12-16, after the entry was merged: the owner asked that hosted storage reserve its retention ahead, so that deleting data today is already paid for (CO-138), which 48.11's retention reserve designs, its details put to the owner as Q-TIER-28 to Q-TIER-36, which the owner answered the same day, all nine with the recommended option, Q-TIER-31 as revised to cover hosted bytes on any plan (CO-139); moved the layers above the stack's selected one up and back, and made the beam's rings 2 to 3 times larger, around the network and the phone (UI-69); and changed the products page's encryption line twice, the second time to "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-70). Later that day the owner refreshed the price list from Chutes' TEE catalog, its four community builds listed and marked (UI-72), showed input blended at each model's expected cache use, the raw prices a tap away (UI-73), added a card comparing two private models' cost with the frontier labs' closest models, for that card alone setting aside the rule of no competitor talk (UI-71), and made the stack's rings about 1.25 times larger again, around every node, fading at the section's foot (UI-74). One question is open: whether billing ever follows the blend (Q-TIER-37), whose recommended answer, actual tokens, stands for the build.
 
 ### Summary
 
@@ -48749,6 +48765,8 @@ Drafted 2026-12-15 and decided the same day. The owner set the three tiers, thei
 **Pay as you go, on every plan.** Set up on the web, a metered Stripe subscription adds $5 blocks of credit as the balance runs low, and bills them monthly, or sooner at a billing threshold, under a cap the payer sets (CO-122, CO-124). It replaces §9.8's immediate top-up, so there is one automatic mode (Q-TIER-15).
 
 **A Team shares one balance.** Every member draws the network's one compute balance, under §16.4's budgets, and the Team may bill compute by usage on its own Stripe subscription, with its seats (CO-122).
+
+**Storage's retention, reserved** (amended 2026-12-16; CO-138). Every hour, with the storage sample, a hosted store sets aside its retention ahead: what it holds, live and retained, at 0.05 credits a GB-month, for 30 days, the longest that bytes it holds can be kept unpaid, Q-TIER-22's path after suspension. So deleting data today is already paid for, and upload-and-delete churn can't leave storage the balance can't cover. The reserve sits in `compute_reserve` beside an enclave's month, only storage charges draw it, and it comes back to the balance as stored bytes go. When the balance can't fund it, writes that add bytes are refused with the compute balance's answer, and reads, deletes and downloads go on. 100 GB reserves 4.93 credits.
 
 **Storage, and what Community and Pro get.** Community and Pro run mail and search in a self-service cloud, the person's own Google Cloud or AWS through owner decision 817's wizard, or on credits, which every plan may buy for enclaves and models; use local models, which work on every plan, as self-hosting does; and keep their storage on local islands, owner decision 816's devices (CO-125, CO-129). The compute plans and Team keep hosted storage, charged to the compute balance per GB-month of what they store, at 0.05 credits, $0.05, a GB-month, as the owner set it (CO-126); Pro's 100 GB of hosted storage, and a Team's per seat, give way to it. Its uploads and downloads count against the transfer balance, as owner decision 10 counts all traffic; and unpaid, it goes read-only at suspension and is deleted 30 days later, after warnings (CO-129).
 
@@ -48763,6 +48781,8 @@ Drafted 2026-12-15 and decided the same day. The owner set the three tiers, thei
 **The smallest enclave.** A new shape, `cpu-1`, 1 vCPU and 2 GiB, is the mail and search indexer's default, with a requirement and a test that it fits (CO-120, Q-TIER-8).
 
 ### When it lands
+
+The retention reserve (amended 2026-12-16) is built with M12a's `storage` charge, bringing `compute_reserve` to M12a with its storage kind; the enclave month's kind joins at M14. Its tests, TIER-23 to TIER-29, gate version 0 at M12a.
 
 Before the merge, as the owner decided (CO-129): Q-TIER-19, "Before the merge (Recommended)". So the current build takes it with M12a, the balance and the store products: the tiers, Pro through them, credits by card and crypto, pay as you go, a Team's usage billing, the upsell, the first suggestions, the `storage` charge with Pro's move to local islands, and its transfer; with M13a, the products page; with M14, the month reserve, `cpu-1` and `cpu-2s`; and with M9, custom domains on every plan. M12a builds no packs, consumables or §9.8 modes, and M14 no 7-day reserve. Its tests, TIER-1 to TIER-22, gate version 0, at those milestones, in waves 4 to 6; PAY-1 and PAY-3 change now. The fold keeps its place after entry 22, since its items quote the text entries 1 to 22 leave; until then the current build reads this entry beside the documents, as it reads entries 10 and 17, and HANDOFF.md section 11 says so (Other files).
 
@@ -48800,6 +48820,7 @@ It changes how the compute balance is funded and how an enclave's time is set as
 | R-TIER-16 | Custom domains on every plan | CO-130: "We need to add custom domains available on all the plans" |
 | R-TIER-17 | The TLS edge, mail, IP routing and connected harnesses on every plan | CO-131: "TLS edge, mail, ip routing, conencted harnesses are available on all plans also" |
 | R-TIER-18 | Hosted storage's transfer in and out counts against the transfer balance | CO-129, Q-TIER-23: "storage also changes the transfer balance for transfer in and out" |
+| R-TIER-19 | On a regular interval, hosted storage reserves its retention ahead, out to the longest period it can be kept, so deleting data today is already paid for | CO-138: "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period." |
 
 #### 48.3 What exists (2026-12-15)
 
@@ -48962,7 +48983,44 @@ So every tier pays for itself at every store's fee if fully used, but for Pro's 
 
 **Nothing included** (Q-TIER-21). A plan's grant pays for storage as for anything else, so Compute Mini's $5 holds about 100 GB a month if no model spends it.
 
-**When the balance runs out** (D-TIER-25; CO-129, Q-TIER-22: "Read-only, delete after 30 days"). Hosted storage is never deleted silently. At suspension (§9.9) it goes read-only: reads, exports and the migration wizard work; writes that add bytes are refused, maintenance and erasures not. Every Owner's and Billing admin's device is asked to add credits or to move the data to local islands with owner decision 816's wizard. Deletion comes 30 days after suspension, with warnings at 14, 7 and 1 days, by mail and on devices, as §11.10 warns before a store volume is deleted; a top-up at any point deletes nothing and makes it writable again.
+**The retention reserve** (amended 2026-12-16; D-TIER-28 to D-TIER-33; CO-138; Q-TIER-28 to Q-TIER-36, decided by the owner, CO-139). The owner: "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period."
+
+*How long hosted bytes can outlive a deletion.* DESIGN.md's rules for the hosted store, as they stand:
+
+| What the person does | How long the bytes stay | Where |
+|---|---|---|
+| Deletes a versioned file | its versions stay in history for the repo's life, still stored and charged; no clock starts | owner decision 158; DESIGN §2.8's evs rows |
+| Drops a path's history | a 7-day window any repo admin can cancel, then deletion once evacuation's horizon passes, about a day more: about 8 days | owner decisions 183, 204 |
+| Deletes a repo | a soft delete, its keys shredded after 7 days unless it is restored, then its objects | owner decision 82 |
+| Leaves a segment no retained push names any longer | 7 days | DESIGN §2.8's evs-4 |
+| Uploads and never commits | 49 to 75 hours | owner decision 203 |
+| Overwrites a path with versioning off | about a minute, at most about 26 hours | owner decision 158 |
+| Lets the balance run out | read-only at suspension, deleted 30 days later | Q-TIER-22 (CO-129) |
+| Falls from a paid plan to Community | hosted copies kept 90 days on a lapse, 30 on a chosen downgrade | DESIGN §20.7 (owner answers 7 and 13); Q-TIER-36 |
+
+Two more keep bytes past anything the person did, and neither counts: a preservation hold, under which a deletion "reads and bills as finished" (owner decision 184), and URnetwork's deferred clean-up of bytes no one can read, a record-class repo's expired segments, keyless (owner decision 246), and a dropped version's records awaiting a later compaction (owner decision 247). The count the storage charge uses leaves them out, and so does the reserve (Q-TIER-35).
+
+So a paying network's deletions keep bytes at most about 8 days, and Q-TIER-22's path keeps everything a network holds 30 days unpaid. The reserve covers the longest that applies: 30 days for every byte held (Q-TIER-28). A per-byte bound, each byte's own retention still ahead, would hold less, but any byte can be deleted now, or the balance can run out now, and either starts its longest clock.
+
+*The reserve.* Each hour, with Q-TIER-23's storage sample (Q-TIER-29):
+1. the hour's `storage` charge draws the reserve;
+2. the target is recomputed: the network's held bytes, live and retained, as evs's count reports them, × 0.05 credits a GB-month × 720 hours ÷ 730, retained bytes at full price (Q-TIER-30): 4.93 credits for 100 GB, 49.3 for 1 TB;
+3. the difference moves: up, from the balance into the reserve, in §9's draw order, the month's grant first, then purchased credits, then a pay-as-you-go block where the balance falls below T; down, from the reserve back to the balance, as credits, never to a card.
+
+So while the balance pays, it pays the hourly charge, and the reserve stays one month's storage ahead, a deposit paid once as bytes grow and returned as they go.
+
+- **It lives in `compute_reserve`,** as kind 2, `storage`, one row a network beside its enclaves' months (48.13, 48.17), and only `storage` charges draw it. It counts in neither `available` nor the balance §9.9's states read.
+- **Released as bytes go.** A retained byte that expires, a dropped history's segment deleted, a repo shredded, or a live total that shrinks lowers the next target, and the difference returns to the balance at that hour.
+- **When the balance can't fund it.** The reserve keeps what it has, and the network joins evs's over-limit list for `storage` (DESIGN §20.7): uploads and pushes that add payload are refused with the compute balance's answer, `insufficient_quota`, which opens the upsell sheet for a person who may buy (48.15; Q-TIER-10), or pay as you go adds a block. Reads, downloads, exports, deletes, erasures, maintenance pushes and the migration wizard go on, and nothing is deleted. A top-up that funds the target takes the network off the list at the next hour.
+- **At suspension** (§9.9), Q-TIER-22's path holds: read-only, the wizard offered, deletion 30 days later after warnings at 14, 7 and 1 days. The reserve already holds those 30 days, so the storage they keep is paid; a top-up deletes nothing.
+- **A chargeback** (§9.11) takes the storage reserve last of all, with the indexer's month.
+- **Within an hour,** a network can add bytes past what its balance can reserve, until the next recompute puts it on the list; the transfer balance counts each upload (Q-TIER-23), and the bound is one hour's uploads (Appendix I).
+- **Where it applies.** Every hosted store: a compute plan's or Team's, and any hosted bytes a Community or Pro network keeps on credits, which take the same reserve; local islands hold no hosted bytes and reserve nothing (Q-TIER-31: "Excluded unless hosted (Recommended)"). A Team's reserve is the network's, on its shared balance, whichever member's device adds the bytes (Q-TIER-32).
+- **A plan's grant funds it first** (Q-TIER-33). The deposit is about one month's storage, paid once as bytes grow, and the monthly charge is unchanged: Compute Mini's 5 credits still pay for about 100 GB a month once that much is reserved, reached from the grant alone over a few months, or at once with about 5 credits bought. The plan sheets and T7 say so.
+- **What the person sees.** T7 shows "Reserved for storage retention: 4.93 credits" beside an enclave's reserved month; Account › Storage (ST3) shows what the store holds and its reserve, and why: "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes." Before an upload, push or copy that would raise the reserve by more than 1 credit, `ur` and the apps show its estimate once, "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store", and refuse it at once where the balance can't fund it (Q-TIER-34).
+- **A fall from a paid plan** (Q-TIER-36: "Stay charged and reserved (Recommended)", which changes owner answers 7 and 13). Hosted copies kept after a fall to Pro or Community stay charged on the balance, the reserve holding their 30 days, and Q-TIER-22's path applies at suspension; DESIGN §20.7's 90-day and 30-day keeps, written for storage a plan included, no longer apply to a store charged on credits.
+
+**When the balance runs out** (D-TIER-25; CO-129, Q-TIER-22: "Read-only, delete after 30 days"). Hosted storage is never deleted silently. At suspension (§9.9) it goes read-only: reads, exports and the migration wizard work; writes that add bytes are refused, maintenance and erasures not. Every Owner's and Billing admin's device is asked to add credits or to move the data to local islands with owner decision 816's wizard. Deletion comes 30 days after suspension, with warnings at 14, 7 and 1 days, by mail and on devices, as §11.10 warns before a store volume is deleted; a top-up at any point deletes nothing and makes it writable again. Since the 2026-12-16 amendment, the retention reserve pays those 30 days.
 
 **What changes for Team.** A Team's pooled storage, Pro's for each paid seat, and its Stripe storage meter give way to the `storage` charge on its shared balance; its 2 TiB refusal above the pool becomes the balance's own bound, which §9.11's $10,000 cap and the states hold.
 
@@ -48970,7 +49028,7 @@ So every tier pays for itself at every store's fee if fully used, but for Pro's 
 
 #### 48.12 The price list
 
-The one price list for the plans and for what credits buy (D-TIER-24; CO-121, CO-125 to CO-128). One credit is one US dollar of compute. The list is an example as of 2026-12-15: the shipped page, the apps' sheets and `ur compute plan --prices` read every price live from the catalog (`GET api/compute/tiers`, §6.3) and hardcode none, so a provider's change reaches them within a day (§9.6).
+The one price list for the plans and for what credits buy (D-TIER-24; CO-121, CO-125 to CO-128). One credit is one US dollar of compute. The list is an example as of 2026-12-15, its private models refreshed on 2026-12-16 (below): the shipped page, the apps' sheets and `ur compute plan --prices` read every price live from the catalog (`GET api/compute/tiers`, §6.3) and hardcode none, so a provider's change reaches them within a day (§9.6).
 
 **The plans** (CO-118 to CO-123):
 
@@ -48996,28 +49054,51 @@ The one price list for the plans and for what credits buy (D-TIER-24; CO-121, CO
 
 A shape names its least vCPU and memory, so the room that meets it may be larger; "about a month" is an average month, 730 hours. GPU machines are priced per machine, later.
 
-| Private models, per 10 million tokens | Input | Output |
-|---|---:|---:|
-| Qwen3.8 27B | 0.47 | 15.00 |
-| Gemma 4 31B Turbo | 1.44 | 4.44 |
-| Qwen3.5 27B | 2.40 | 21.00 |
-| Qwen3.6 27B | 3.00 | 24.00 |
-| Kimi K2.6 | 4.68 | 21.60 |
-| DeepSeek V4 Flash | 5.28 | 15.84 |
-| Qwen3.5 397B A17B | 5.40 | 36.00 |
-| GLM-5.1 | 10.80 | 34.80 |
-| DeepSeek V3.2 | 12.00 | 12.00 |
-| GLM-5.2 | 15.00 | 47.40 |
-| Kimi K3 | 22.20 | 114.00 |
+**Private models** (amended 2026-12-16; D-TIER-34, D-TIER-35; UI-72, UI-73). Refreshed from Chutes' TEE catalog, the models `llm.chutes.ai/v1/models` marks `confidential_compute`, read 2026-12-16: all 16, the four community builds among them, each marked "community build" (UI-72). Each price is Chutes' price a million × 1.20, rounded up to 0.001, shown per 10 million. The list shows two prices, Input (blended) and Output (UI-73). Blended input = (1 − h) × input + h × cached, h the model's expected cache use: the bench's measured h for the model (§50.5) once it has one, 90% projected until then, rounded up to the cent per 10 million. Tapping the column's header, or any blended price, expands Input, Cached and "Expected cache use" beside it, "90% projected" until measured; tapping again closes them. The list is ordered by blended input. Expanded, it reads:
 
-Cached input costs a tenth of input. Local models are free. Partner P's models join when priced.
+| Private models, per 10 million tokens | Input | Cached | Input (blended) | Output |
+|---|---:|---:|---:|---:|
+| Qwen4 35B A3B | 0.35 | 0.02 | 0.06 | 2.10 |
+| Gemma 4 26B A4B | 0.39 | 0.11 | 0.14 | 1.41 |
+| Inkling 2 Mini | 0.29 | 0.14 | 0.16 | 1.16 |
+| Qwen3.8 27B | 0.72 | 0.20 | 0.26 | 15.00 |
+| Qwen3.8 27B Uncensored, community build | 0.72 | 0.36 | 0.40 | 18.00 |
+| Qwen3.5 27B | 2.16 | 0.54 | 0.71 | 18.00 |
+| Gemma 4 31B Turbo | 1.44 | 0.85 | 0.91 | 4.44 |
+| DeepSeek V4.1 Flash 1214 | 4.20 | 0.59 | 0.96 | 16.80 |
+| DeepSeek V4.1 Flash 1017 Uncensored, community build | 4.20 | 0.59 | 0.96 | 16.80 |
+| GLM-5.3 Flash Uncensored, community build | 1.98 | 0.92 | 1.03 | 6.60 |
+| Qwen3.6 27B | 2.99 | 1.14 | 1.33 | 29.16 |
+| Amazon Ergo | 10.20 | 0.35 | 1.34 | 31.80 |
+| Gemma 4 31B Heretic, community build | 4.80 | 2.40 | 2.64 | 14.40 |
+| GLM-5.2 | 15.00 | 1.50 | 2.85 | 47.40 |
+| GLM-5.1 | 11.28 | 2.05 | 2.98 | 35.40 |
+| Kimi K3 | 22.20 | 1.69 | 3.75 | 114.00 |
+
+The page's footnote, in draft as given: "Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens." and "Local models are free." Partner P's models join when priced. Gone since 2026-11-23: Kimi K2.6, DeepSeek V4 Flash, Qwen3.5 397B A17B and DeepSeek V3.2. The line "Cached input costs a tenth of input" is dropped: the catalog prices cached input per model, from 3% of input (Amazon Ergo) to 59% (Gemma 4 31B Turbo). The catalog, the apps' sheets and `ur compute plan --prices` show the same blend, read live.
+
+**Billing stays on actual tokens** (D-TIER-37; Q-TIER-37, open). The blend is how the page shows input. Charges stay on the input and cached tokens a call actually uses, at the model's own input and cached prices (§9.6), as recommended until the owner answers: a blended rate would charge light-cache work, short chats and first turns, less than it costs, and heavy-cache agent work more.
+
+**Compared with frontier models** (amended 2026-12-16; D-TIER-36; UI-71). Under the price list, a card, "Compared with frontier models, per 10 million tokens", compares the private models' cost with the closest models of Claude, OpenAI (Codex), Google (Antigravity) and Grok. For this card alone it sets aside the owner's rule of 2026-11-26, no competitor talk in customer copy, by the owner's own words (UI-71). Asked first, the owner chose "Refresh list, then redo (Recommended)", and, after the first comparison showed the old list doing badly, "Only the two favorable rows (Recommended)". It shows two rows, prices per 10 million, each lab's cell the multiple by which the private model costs less:
+
+| Private | Score | Claude | OpenAI (Codex) | Google (Antigravity) | Grok |
+|---|---:|---|---|---|---|
+| DeepSeek V4.1 Flash 1214, 4.20 / 16.80 | 53.0% | Opus 5.5, 6.5× less | GPT-6.1 Terra, 1.6× less | Gemini 4 Hydrogen, 2.4× less | Grok 4.7, 6.6× less; scores much lower |
+| Qwen4 35B A3B, 0.35 / 2.10 | 21.2% | Haiku 5.5, 3.4× less | GPT-6 Luna, 3.4× less | Gemini 3.8 Flash, 26× less | Grok 4.7, 109× less |
+
+- **Score:** Artificial Analysis' Terminal-Bench 4.1; each lab's closest model is its current model with the nearest score; "scores much lower" means at most half the score and 5 points apart.
+- **Multiples:** cost on an agent mix of 230 input tokens per output token, 90% of them cached, each model at its own input, cached-input and output prices, uncached input at the plain input price.
+- **The footnote** says so, names the sources, and carries the one caveat: on Artificial Analysis' broader Intelligence Index, DeepSeek V4.1 Flash 1214 scores nearer Claude Haiku 5.5 than Opus 5.5. It ends "Private models run in sealed hardware from verified sellers. The labs' subscription plans, which you can also connect, are priced differently."
+- **Sources:** the labs' API pricing pages, read 2026-12-15; Artificial Analysis' Terminal-Bench 4.1 and Intelligence Index, read 2026-12-15 and 2026-12-16. The full analysis, all 11 scored private models against the four labs, is in design/mocks/ui-products-compute.html's Notes, "Compared with frontier models".
+- **Two cautions** stand: Chutes runs most of these as FP4 or FP8 builds, which Artificial Analysis may not have scored, and DeepSeek V4.1 Flash 1214 was two days old when read, so its scores may move. Community builds have no public score of their own, so the card leaves them out.
+- **On the shipped page** the card's rows, scores, pairings and multiples are computed from the catalog's prices, the labs' list prices and the benchmark, refreshed at each release and never hardcoded; a row that stops being favorable drops off until the owner chooses again.
 
 | Storage and search | Credits |
 |---|---:|
 | Storage, per GB a month | 0.05 |
 | Web search, per search | 0.012 |
 
-**The method.** A model's, an enclave's and a search's price is the provider's times the 1.20 markup (Q-BAL-2), rounded up to 0.001 per million tokens, per hour or per search (§9.6): the models from Chutes' TEE catalog as of 2026-11-23 (research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md), the enclaves from Cathedral's sealed rooms at $0.005, $0.01, $0.02 and $0.04 an hour, and web search from Parallel's $0.01, under §21's ceiling of $0.015. The page shows a model's per-million prices times ten (CO-127). Storage is the owner's set price, 0.05 a GB-month (CO-126), not a provider's; Q-TIER-20 checks before launch that it covers the cost per GB stored, since DESIGN §20.15 finds a price at cost per usable TB recovers only about 60% of cost. Web search is charged on every plan, a local model's searches included (CO-16).
+**The method.** A model's, an enclave's and a search's price is the provider's times the 1.20 markup (Q-BAL-2), rounded up to 0.001 per million tokens, per hour or per search (§9.6): the models from Chutes' TEE catalog, `llm.chutes.ai/v1/models`'s `confidential_compute` models, as of 2026-12-16 (first read 2026-11-23, research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md), the enclaves from Cathedral's sealed rooms at $0.005, $0.01, $0.02 and $0.04 an hour, and web search from Parallel's $0.01, under §21's ceiling of $0.015. The page shows a model's per-million prices times ten (CO-127). Storage is the owner's set price, 0.05 a GB-month (CO-126), not a provider's; Q-TIER-20 checks before launch that it covers the cost per GB stored, since DESIGN §20.15 finds a price at cost per usable TB recovers only about 60% of cost. Web search is charged on every plan, a local model's searches included (CO-16).
 
 #### 48.13 The month reserve
 
@@ -49033,7 +49114,7 @@ Cached input costs a tenth of input. Local models are free. Partner P's models j
 - **Not enough to reserve** opens the upsell sheet (48.15); the start goes on without a reserve only if the person turns it off.
 - **A chargeback** (§9.11) is taken from what isn't reserved first, then from the reserves, the indexer's last; a reserve its funding no longer covers is cut, and its enclave stops when the cut reserve runs out, the indexer then on its grace.
 
-It replaces the indexer's 7-day reserve (§9.9, §11.10). The 72-hour grace stays. An enclave in the person's own cloud has no reserve, its cloud billing them (D-BAL-16).
+The same table holds storage's retention reserve, kind 2 (48.11); an enclave's month is kind 1. It replaces the indexer's 7-day reserve (§9.9, §11.10). The 72-hour grace stays. An enclave in the person's own cloud has no reserve, its cloud billing them (D-BAL-16).
 
 #### 48.14 The smallest enclave
 
@@ -49091,19 +49172,25 @@ CREATE TABLE compute_tier (              -- a network's compute tier (§48.5)
   state            smallint NOT NULL,    -- 1 active, 2 in the store's or Stripe's retry, 3 ends at period_end, 4 ended
   update_time      timestamptz NOT NULL
 );
-CREATE TABLE compute_reserve (           -- an enclave's month, set aside (§48.13)
-  enclave_id       uuid NOT NULL,
-  period_start     timestamptz NOT NULL,
+CREATE TABLE compute_reserve (           -- credit set aside: an enclave's month (§48.13), or storage's retention (§48.11)
+  reserve_id       uuid PRIMARY KEY,
+  kind             smallint NOT NULL,    -- 1 an enclave's month, 2 storage retention (amended 2026-12-16)
+  enclave_id       uuid,                 -- kind 1
+  period_start     timestamptz NOT NULL, -- kind 2: when the network's hosted store first held bytes
   network_id       uuid NOT NULL,
-  period_end       timestamptz NOT NULL, -- 30 days on, or the tier's next renewal
-  amount_nano_usd  bigint NOT NULL,      -- the period's price at the reserve's catalog version
-  drawn_nano_usd   bigint NOT NULL,      -- what its enclave_run and enclave_disk charges took
-  returned_nano_usd bigint,              -- what an early end returned to the balance
+  period_end       timestamptz,          -- kind 1: 30 days on, or the tier's next renewal; kind 2: none
+  amount_nano_usd  bigint NOT NULL,      -- kind 1: the period's price at the reserve's catalog version;
+                                         -- kind 2: what the reserve holds now
+  target_nano_usd  bigint,               -- kind 2: held bytes x 0.05 a GB-month x 720/730, at the last recompute
+  held_bytes       bigint,               -- kind 2: the logical bytes that recompute covered
+  drawn_nano_usd   bigint NOT NULL,      -- what its enclave_run and enclave_disk, or storage, charges took
+  returned_nano_usd bigint,              -- what an early end, or a shrinking target, returned to the balance
   end_time         timestamptz,
-  source           smallint NOT NULL,    -- 1 the person, 2 a tier's renewal, 3 a renewal from the balance
+  source           smallint NOT NULL,    -- 1 the person, 2 a tier's renewal, 3 a renewal from the balance, 4 the hourly recompute
   renew            boolean NOT NULL,
-  PRIMARY KEY (enclave_id, period_start)
+  UNIQUE (enclave_id, period_start)      -- kind 1
 );
+CREATE UNIQUE INDEX compute_reserve_storage ON compute_reserve (network_id) WHERE kind = 2;
 CREATE TABLE compute_paygo (             -- a network's pay as you go (§48.9)
   network_id       uuid PRIMARY KEY,
   stripe_sub       text NOT NULL,        -- the metered subscription, a Team's own (§48.10)
@@ -49143,7 +49230,8 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 | `ur enclave create … --reserve-month`, `ur enclave start <name> [--reserve-month]`, `ur enclave reserve <name> on\|off` | the month reserve (48.13) |
 
 - **The sdk.** `Compute()` gains `Tiers() json`, `Subscribe(tier) url`, `BuyCredits(usd, method) json`, `Paygo() json`, `Reserve(enclave, on) json`, `Request(action) error` and `Upsell(action) json`, and `Packs` and `AutoRenew` go.
-- **The apps.** The sheets T63 to T66, the start sheet T67, the first suggestions T68, and T3, T7 and B10's changes (DESIGN-UI.md). Each store build sells the tiers through its store and reports them through `Compute().StorePurchase` as now.
+- **The apps.** The sheets T63 to T66, the start sheet T67, the first suggestions T68, and T3, T7, B10's and ST3's changes (DESIGN-UI.md).
+- **Storage's reserve** (amended 2026-12-16). `ur compute status` and `Compute().Balance()` list it beside each enclave's reserve; before a push, copy or upload that would raise it by more than 1 credit, `ur` and the apps show the estimate once, and refuse the write at once where the balance can't fund it (48.11). Each store build sells the tiers through its store and reports them through `Compute().StorePurchase` as now.
 - **MCP and the bot.** Nothing new: `compute_balance` shows the balance and a run's cost, and no tool buys, but x402 (48.8).
 
 #### 48.19 Who sees what
@@ -49163,6 +49251,9 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 |---|---|
 | Mini only on Android and Stripe, as CO-120 first suggested | the owner chose otherwise: Mini in every app (CO-121); at Apple's 30% it still earns 17% if fully used |
 | Yearly tiers | the owner chose otherwise (CO-120) |
+| Charge a deletion's retention at the deletion, not ahead | the owner asked that it be reserved ahead (CO-138): a balance that has run out can't pay it then |
+| Reserve only a deletion's retention, about 8 days | it leaves Q-TIER-22's 30 days after suspension unpaid (Q-TIER-28) |
+| A separate reserve table for storage | the enclave month's table already holds credit set aside, with its draws and returns; a kind keeps one mechanism (D-TIER-30) |
 | Credits as store consumables at a store price, as §9.5's packs | one global price (CO-118) under a 15% to 30% fee loses money on every credit |
 | A compute group of its own in each store, apart from Pro's | a Pro subscriber taking a tier would pay for Pro twice until they cancel it |
 | Tiers by crypto | an invoice doesn't renew by itself, and a tier is a renewal |
@@ -49220,7 +49311,7 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 
 **D-TIER-20 (decided by the owner).** A Team's usage billing is pay as you go on its own Stripe subscription, invoiced with its seats, set by its Owner or a Billing admin; a Team may also take a tier, drawn first (48.10). *Why:* CO-129; R-TIER-9; Q-TIER-16.
 
-**D-TIER-21 (decided by the owner).** The third first suggestion shows once Burner or Bot has been used or both dismissed; the products page shows the six plans with a comparison table, What credits buy, credits, pay as you go and a Team's shared balance, as in the mock, its hero "Privacy Super App" with "One app for your network, mail, storage, and AI, and only you hold the keys." (UI-58), its encryption line the owner's, "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you.", and the audit only as its own scoped link (48.16; DESIGN-UI.md). *Why:* CO-129: Q-TIER-17, Q-TIER-18, Q-TIER-24; UI-58, UI-59; Q-OB-29.
+**D-TIER-21 (decided by the owner).** The third first suggestion shows once Burner or Bot has been used or both dismissed; the products page shows the six plans with a comparison table, What credits buy, credits, pay as you go and a Team's shared balance, as in the mock, its hero "Privacy Super App" with "One app for your network, mail, storage, and AI, and only you hold the keys." (UI-58), its encryption line the owner's, since 2026-12-16 "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-70), and the audit only as its own scoped link (48.16; DESIGN-UI.md). *Why:* CO-129: Q-TIER-17, Q-TIER-18, Q-TIER-24; UI-58, UI-59; Q-OB-29.
 
 **D-TIER-22 (decided by the owner).** Compute Mini keeps its 5 compute credits whatever Pro costs; Pro's average monthly cost for each subscriber is measured from payouts before launch, as a note (48.6). *Why:* CO-129, Q-TIER-12: "Keep Mini at 5 credits".
 
@@ -49233,6 +49324,26 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 **D-TIER-26 (decided by the owner).** Custom domains on every plan, as Team's are: the verified TXT, the CSR proxy and DNS-01, owner decision 39's CAA pin and entry 11's mail records checks on every plan's custom domains, within each plan's `dns_entries` and `tls_endpoints`; Community's custom-domain mail under its send caps, after a verified account (48.4). *Why:* CO-130.
 
 **D-TIER-27 (decided by the owner).** The TLS edge, mail, IP routing and connected harnesses on every plan, which the design already allows within §20.4's quotas; the comparison says so (48.4). *Why:* CO-131.
+
+**D-TIER-28 (decided by the owner).** Hosted storage reserves its retention ahead, on a regular interval, out to the longest period its bytes can be kept, so deleting data today is already paid for (48.11). *Why:* CO-138.
+
+**D-TIER-29 (decided by the owner).** The reserve's target is the network's held bytes, live and retained, as the storage charge counts them, × 0.05 credits a GB-month × 720 hours ÷ 730, retained bytes at full price, recomputed each hour with the storage sample; bytes kept only by a preservation hold or URnetwork's deferred clean-up don't count (48.11). *Why:* CO-138; Q-TIER-28, Q-TIER-29, Q-TIER-30, Q-TIER-35; CO-139.
+
+**D-TIER-30 (decided by the owner).** The reserve is kind 2 of `compute_reserve`, one row a network, drawn only by `storage` charges, grown from the balance in §9's draw order, the month's grant first, and returned to the balance as credits as held bytes fall (48.11, 48.17). *Why:* CO-138; Q-TIER-33; CO-139.
+
+**D-TIER-31 (decided by the owner).** A network whose balance can't fund its reserve's growth joins evs's over-limit list for `storage`: payload-adding writes are refused with `insufficient_quota` and the upsell, or pay as you go adds a block; reads, downloads, exports, deletes and erasures go on and nothing is deleted; at suspension the reserve pays Q-TIER-22's 30 days (48.11). *Why:* CO-138; Q-TIER-10, Q-TIER-22; CO-139.
+
+**D-TIER-32 (decided by the owner).** T7 shows "Reserved for storage retention" beside an enclave's reserve, ST3 shows the store's reserve and why, and `ur` and the apps show an estimate before a write that raises the reserve by more than 1 credit (48.11). *Why:* CO-138; Q-TIER-34; CO-139.
+
+**D-TIER-33 (decided by the owner).** The reserve applies to every hosted store, a compute plan's or Team's and any hosted bytes a Community or Pro network keeps on credits, a Team's at the network on its shared balance, never to local islands; hosted copies kept after a fall from a paid plan stay charged and reserved, DESIGN §20.7's 90-day and 30-day keeps no longer applying to them (48.11). *Why:* CO-138; Q-TIER-31, Q-TIER-32, Q-TIER-36; CO-139.
+
+**D-TIER-34 (decided by the owner).** The price list's private models are Chutes' TEE catalog's `confidential_compute` models, all of them, community builds marked "community build", each at Chutes' price × 1.20, rounded up to 0.001 a million, shown per 10 million and read live (48.12). *Why:* UI-72; CO-127.
+
+**D-TIER-35 (decided by the owner).** Each private model's input shows blended, (1 − h) × input + h × cached, h the bench's measured cache use for the model, 90% projected until then; tapping the column or a price expands Input, Cached and Expected cache use; the catalog, the apps and `ur compute plan --prices` show the same blend; the line "Cached input costs a tenth of input" goes (48.12). *Why:* UI-73.
+
+**D-TIER-36 (decided by the owner).** Under the price list a card compares two private models' cost with each frontier lab's closest model by Terminal-Bench 4.1, on the agent mix of 230 input tokens per output token, 90% cached, its rows, scores and multiples computed from the catalog, the labs' list prices and the benchmark at each release, never hardcoded; the owner's rule of no competitor talk is set aside for this card alone (48.12). *Why:* UI-71.
+
+**D-TIER-37 (proposed).** Charges stay on the input and cached tokens a call uses, at the model's own prices; the blend is display alone (48.12). *Why:* Q-TIER-37.
 
 #### 48.22 Questions
 
@@ -49290,6 +49401,26 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 
 **Q-TIER-27.** Does a store in the person's own cloud count as a local island? *Options:* (a) yes: the store indexer in their own Google Cloud or AWS account (owner decision 817) is theirs, not URnetwork's, and the cell reads "Local islands or your own cloud"; (b) no, local islands are their devices alone. *Answer:* **decided by the owner 2026-12-15 (CO-129)**: "Keep "Local islands"". The draft recommended (a). The cell stays "Local islands", and the page doesn't mention storage in the person's own cloud. It changes nothing in the storage rules: a store indexer in the person's own cloud (owner decision 817) still holds a Community or Pro network's store. *Decider:* owner, decided (CO-129).
 
+**Q-TIER-28.** Which retention does the reserve cover? *Options:* (a) the longest that applies, 30 days for every byte held, Q-TIER-22's unpaid path after suspension, which also covers a deletion's at most about 8 days; (b) a deletion's alone, about 8 days; (c) each byte's own retention still ahead. *Answer:* (a): any byte can be deleted now, or the balance run out now, which starts its longest clock, and (a) is the one bound that leaves no storage unpaid; (b) would leave 22 days of Q-TIER-22's path at URnetwork's cost; (c) holds less but needs a clock per byte the server can't see. *Decider:* owner, decided 2026-12-16 (CO-139): "30 days for every byte (Recommended)".
+
+**Q-TIER-29.** How often is the reserve recomputed? *Options:* (a) hourly, with Q-TIER-23's storage sample; (b) daily; (c) at every write. *Answer:* (a): it reads the count the charge already takes, so it adds no server work, and an hour bounds what a network can add past its funding; (c) would put the broker in every upload's path. *Decider:* owner, decided 2026-12-16 (CO-139): "Hourly (Recommended)".
+
+**Q-TIER-30.** Do retained bytes count at full price? *Options:* (a) yes, the same 0.05 a GB-month as live bytes; (b) at a discount. *Answer:* (a): URnetwork stores them as it stores live bytes, and the person chose to keep the history. *Decider:* owner, decided 2026-12-16 (CO-139): "Full price (Recommended)".
+
+**Q-TIER-31.** Are Community's and Pro's local islands left out? *Options:* as revised when put to the owner, (a) excluded unless hosted: local islands reserve nothing, and any hosted bytes a Community or Pro network keeps on credits take the same reserve; (b) reserve for a store indexer's enclave disk too. *Answer:* (a): their bytes sit on the person's devices or their own cloud; an indexer enclave's disk already has its month reserved (48.13). *Decider:* owner, decided 2026-12-16 (CO-139): "Excluded unless hosted (Recommended)".
+
+**Q-TIER-32.** How does a Team's reserve work? *Options:* (a) one reserve for the network, on its shared balance, whichever member adds the bytes, refused writes naming the admins as the upsell does; (b) a reserve per member. *Answer:* (a): the Team's storage is the network's, and its balance is one. *Decider:* owner, decided 2026-12-16 (CO-139): "One reserve per network (Recommended)".
+
+**Q-TIER-33.** How does the reserve meet a plan's grant? *Options:* (a) it draws the month's grant first, as any charge does, so a plan's credits hold less while the deposit fills, said on the plan sheets and T7; (b) exempt the grant from funding it; (c) raise the grants. *Answer:* (a): the deposit is paid once and returned as bytes go; Compute Mini's 5 credits still pay about 100 GB a month once it is in place. *Decider:* owner, decided 2026-12-16 (CO-139): "Plan credits first (Recommended)".
+
+**Q-TIER-34.** Is an estimate shown before a large upload? *Options:* (a) yes, in `ur` and the apps, once, when a write would raise the reserve by more than 1 credit, and the write refused at once where the balance can't fund it; (b) no estimate. *Answer:* (a): a person adding 40 GB should know it sets aside about 2 credits before the hour's recompute refuses their next write. *Decider:* owner, decided 2026-12-16 (CO-139): "Estimate above 1 credit (Recommended)".
+
+**Q-TIER-35.** Do bytes that only a preservation hold or URnetwork's deferred clean-up keeps count? *Options:* (a) no, neither in the charge nor in the reserve; (b) yes, as stored bytes. *Answer:* (a): owner decision 184 has a hold's deletion bill as finished, so charging it would reveal the hold; keyless expired segments and records awaiting compaction are URnetwork's to reclaim, unreadable to anyone. *Decider:* owner, decided 2026-12-16 (CO-139): "Not counted (Recommended)".
+
+**Q-TIER-36.** How long are hosted copies kept after a fall from a compute plan or Team? *Options:* (a) as long as the balance pays, charged and reserved, Q-TIER-22's path at suspension, DESIGN §20.7's 90-day and 30-day keeps no longer applying to a store charged on credits; (b) §20.7's 90 days on a lapse and 30 on a chosen downgrade, at URnetwork's cost; (c) (b), charged and reserved for 90 days. *Answer:* (a): those keeps were written for storage a plan included; with storage on credits, the balance and the reserve cover the store's life and its last 30 days. It changes owner answers 7 and 13 for such stores, so it is the owner's. *Decider:* owner, decided 2026-12-16 (CO-139): "Stay charged and reserved (Recommended)".
+
+**Q-TIER-37.** Is anything billed at the blended rate? *Options:* (a) no: the blend is how the page shows input, and charges stay on actual input and cached tokens; (b) bill input at each model's blended rate. *Answer:* (a): a blended rate would charge light-cache work, short chats and first turns, less than it costs, and heavy-cache agent work more; the footnote already says "You're billed for actual input and cached tokens." *Decider:* owner.
+
 #### 48.23 Risks
 
 | Risk | Likelihood | Impact | Mitigation |
@@ -49309,14 +49440,17 @@ A charge's kinds gain 7, `storage` (48.11). A lot's kinds gain 5, a pay-as-you-g
 | Building it before the merge adds work to M9, M12a, M13a and M14 | certain | about 1 to 1.5 engineer-months more before version 0 | it replaces the packs and monthly plans M12a would otherwise build and submit; its tests gate version 0 at their milestones (48.24) |
 | A Community custom domain sends spam under its own name | medium | complaints, a domain's reputation | Community's send caps, a verified account before its first custom-domain send, entry 11's records checks, and DESIGN §21's abuse handling |
 | A Pro subscriber's hosted content must move to local islands | medium | content to move before the build ships | the migration wizard, or a compute plan that keeps it hosted (48.11) |
+| Upload-and-delete churn leaves storage the balance can't pay | low, with the reserve | storage kept at URnetwork's cost for up to 30 days | the retention reserve, a month ahead (48.11; CO-138) |
+| A network adds bytes within an hour past what it can reserve | low | at most one hour's uploads unreserved | the hourly recompute and the over-limit list; uploads count on the transfer balance |
+| The deposit surprises a person on a small plan | medium | a plan's credits hold less while the deposit fills | the estimate before a large write; T7's and ST3's lines (48.11) |
 
 #### 48.24 Phasing
 
-Before the merge, as the owner decided (CO-129, Q-TIER-19): M12a builds the tiers, Pro's grant through them, credits in $5 steps on Stripe, the crypto item, pay as you go and Team usage billing, the upsell and the first suggestions, the `storage` charge, its transfer, and Pro's move to local islands, since DESIGN builds Pro's hosted storage at M2 and the ledger at M12a; M13a the products page; M14 the month reserve, `cpu-1` and `cpu-2s`, and TIER-12's fit; and M9 custom domains on every plan, with entry 11's checks and Community's send caps. By inference it replaces, rather than adds to, M12a's packs and monthly plans, adding about 1 to 1.5 engineer-months: the tiers in three stores and Stripe, with Pro's group and chain, 0.25 to 0.4; pay as you go and Team usage billing 0.2 to 0.3; the crypto item and x402 0.1; the upsell and its sheets in the apps 0.15 to 0.3; the reserve and the shapes 0.05 to 0.15; storage's charge, transfer and Pro's move 0.1 to 0.15; custom domains on every plan 0.1 to 0.15.
+Before the merge, as the owner decided (CO-129, Q-TIER-19): M12a builds the tiers, Pro's grant through them, credits in $5 steps on Stripe, the crypto item, pay as you go and Team usage billing, the upsell and the first suggestions, the `storage` charge, its transfer, and Pro's move to local islands, since DESIGN builds Pro's hosted storage at M2 and the ledger at M12a; M13a the products page; M14 the month reserve, `cpu-1` and `cpu-2s`, and TIER-12's fit; and M9 custom domains on every plan, with entry 11's checks and Community's send caps. By inference it replaces, rather than adds to, M12a's packs and monthly plans, adding about 1 to 1.5 engineer-months: the tiers in three stores and Stripe, with Pro's group and chain, 0.25 to 0.4; pay as you go and Team usage billing 0.2 to 0.3; the crypto item and x402 0.1; the upsell and its sheets in the apps 0.15 to 0.3; the reserve and the shapes 0.05 to 0.15; storage's charge, transfer and Pro's move 0.1 to 0.15; custom domains on every plan 0.1 to 0.15. The retention reserve, amended 2026-12-16, comes with M12a's `storage` charge, bringing `compute_reserve` to M12a with its storage kind; by inference about 0.1 to 0.15 engineer-months more: the hourly recompute and its draws, the over-limit list's new reason, T7's and ST3's lines and the estimate.
 
 ### Changes to the current text
 
-This entry adds one section, §48, and edits DESIGN-COMPUTE.md around it: the front matter; §9's scope, R-BAL-3, the ledger's tables, credits and the stores' products, a new charge kind for storage, the enclave holds and the projection, auto-renew, the low state and the indexer's reserve, who buys, the payer, refunds, the spend view's Storage, four answers of §9.16 and §9.18's phasing; §11.5's shapes and §11.10's indexer; §14.3's routes and §14.6's metadata rows; §15.1's commands and §15.3's sdk; and Appendices A to D, F, H and I. It doesn't change DESIGN.md itself: Appendix D gains six amendments for the design-records track to fold: Pro's storage on local islands under owner decision 816's rules, with the compute plans' and Team's hosted storage on the compute balance; Team billing's metered item with Pro's cycle chain's new market; custom domains on every plan, with owner decision 39's CAA pin; entry 11's mail records checks on every plan's custom domains; Community's custom-domain mail under its send caps; and hosted storage's transfer on the transfer balance (item 50); DESIGN-UI.md's Q-UI-19 changes below. Appendix K gains nothing.
+Amended 2026-12-16: the retention reserve adds to items 2 and 3 (CO-138), 10 and 22 (§9.4, §9.9), 44 to 47 (the registers), 50 (Appendix D), 51 (Appendix F) and 54 (Appendix I), and to 48.11, 48.13, 48.17 and 48.18 above. This entry adds one section, §48, and edits DESIGN-COMPUTE.md around it: the front matter; §9's scope, R-BAL-3, the ledger's tables, credits and the stores' products, a new charge kind for storage, the enclave holds and the projection, auto-renew, the low state and the indexer's reserve, who buys, the payer, refunds, the spend view's Storage, four answers of §9.16 and §9.18's phasing; §11.5's shapes and §11.10's indexer; §14.3's routes and §14.6's metadata rows; §15.1's commands and §15.3's sdk; and Appendices A to D, F, H and I. It doesn't change DESIGN.md itself: Appendix D gains six amendments for the design-records track to fold: Pro's storage on local islands under owner decision 816's rules, with the compute plans' and Team's hosted storage on the compute balance; Team billing's metered item with Pro's cycle chain's new market; custom domains on every plan, with owner decision 39's CAA pin; entry 11's mail records checks on every plan's custom domains; Community's custom-domain mail under its send caps; and hosted storage's transfer on the transfer balance (item 50); DESIGN-UI.md's Q-UI-19 changes below. Appendix K gains nothing.
 
 Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 22 folded in, and run in the document's order. Each quote occurs once in the document when its item applies. An item marked "entry N's text" quotes words that entry adds or changes. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it.
 
@@ -49343,7 +49477,7 @@ and for CO-112 to CO-117 2026-12-11, in the order given.
 with:
 
 ```text
-and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-131 2026-12-15, in the order given.
+and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-131 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
 ```
 
 3. **Owner statements, the table** (entry 22's text). After the row that starts `| CO-117 | Answered entry 22's owner questions`, add:
@@ -49363,6 +49497,8 @@ and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-131 2026-12-15, in the
 | CO-129 | Answered entry 23's questions, one at a time (2026-12-15): Q-TIER-1, "As recommended (Recommended)"; Q-TIER-2, "Becomes credits (Recommended)"; Q-TIER-3, "Own checkout only (Recommended)"; Q-TIER-4, "Credits only (Recommended)"; Q-TIER-5, "Yes, within its budget (Recommended)"; Q-TIER-6, "As recommended (Recommended)"; Q-TIER-7, "Never expire (Recommended)"; Q-TIER-8, "cpu-1 default + fit test (Recommended)"; Q-TIER-9, "Add cpu-2s (Recommended)"; Q-TIER-10, "As recommended (Recommended)"; Q-TIER-11, "One group, compute above Pro (Recommended)"; Q-TIER-12, "Keep Mini at 5 credits"; Q-TIER-14, "As recommended (Recommended)"; Q-TIER-15, "Replace it (Recommended)"; Q-TIER-16, "As recommended (Recommended)"; Q-TIER-17, "After use or dismissal (Recommended)"; Q-TIER-18, "As in the mock (Recommended)"; Q-TIER-19, "Before the merge (Recommended)"; Q-TIER-20, "Check before launch (Recommended)"; Q-TIER-21, "No included GB (Recommended)"; Q-TIER-22, "Read-only, delete after 30 days"; Q-TIER-23, "bytes stored, hourly. storage also changes the transfer balance for transfer in and out"; Q-TIER-24, the owner's own line: "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you."; then, later the same day, the page's three copy questions: Q-TIER-25, in the owner's own words: "credits on every plan for enclave and model. also note that local and self-hosted is available on every plan also"; Q-TIER-26, ""Mail and indexing enclave" (Recommended)"; and Q-TIER-27, "Keep "Local islands"" | §48.4, §48.6, §48.11, §48.12, §48.20 to §48.24; §9.6, §9.9, §9.18, §19; DESIGN-UI.md's products page; Appendices A, B, D and F to I |
 | CO-130 | "We need to add custom domains available on all the plans" (2026-12-15) | §48.4; DESIGN.md R-CTX-20, R-DNS-3, R-TLS-6, §12.8, §13.8, §15, §20.4 by Appendix D; DESIGN-UI.md's products page; Appendices A, D, F and H |
 | CO-131 | "TLS edge, mail, ip routing, conencted harnesses are available on all plans also" (2026-12-15) | §48.4; DESIGN-UI.md's products page; Appendices A and F |
+| CO-138 | "on a regular interval, currently used storage needs to reserve out to the maximum of its retention period, so that deleting the data today would already have the credit reserved. This avoids churn abuse where the credits can't cover the retention period." (2026-12-16) | §48.11, §48.13, §48.17, §48.18; §9.4, §9.9; DESIGN-UI.md T7 and ST3; Appendices A, B, D, F and I |
+| CO-139 | Answered the retention reserve's questions, one at a time (2026-12-16): Q-TIER-28, "30 days for every byte (Recommended)"; Q-TIER-29, "Hourly (Recommended)"; Q-TIER-30, "Full price (Recommended)"; Q-TIER-31, "Excluded unless hosted (Recommended)"; Q-TIER-32, "One reserve per network (Recommended)"; Q-TIER-33, "Plan credits first (Recommended)"; Q-TIER-34, "Estimate above 1 credit (Recommended)"; Q-TIER-35, "Not counted (Recommended)"; Q-TIER-36, "Stay charged and reserved (Recommended)" | §48.11, §48.21, §48.22; DESIGN.md §20.7 by Appendix D; Appendices A, B, F and H |
 ```
 
 4. **How to read, Codes** (entry 21's text). Replace:
@@ -49449,7 +49585,7 @@ with:
                                          -- 6 crypto, 7 x402 (§48.8)
 ```
 
-10. **§9.4, the tiers, reserves and pay as you go** (entry 16's text). After the lines that close `compute_overrun_question`, `  PRIMARY KEY (network_id, provider)` and `);`, add 48.17's three tables, `compute_tier`, `compute_reserve` and `compute_paygo`, as they read there.
+10. **§9.4, the tiers, reserves and pay as you go** (entry 16's text). After the lines that close `compute_overrun_question`, `  PRIMARY KEY (network_id, provider)` and `);`, add 48.17's three tables, `compute_tier`, `compute_reserve` and `compute_paygo`, and `compute_reserve`'s storage index, as they read there.
 
 11. **§9.5, a credit.** Replace:
 
@@ -49634,6 +49770,8 @@ with:
 
 ```text
 **The month reserve** (§48.13, CO-119). Starting an enclave may reserve its next 30 days, or on a tier its mail enclave's period: that much of its shape's price moves into a row of `compute_reserve`, which neither `available` nor the balance the states read counts (9.7), and which only that enclave's `enclave_run` charges draw, and, where the network's indexer enclave holds Community's store, its volume's `enclave_disk` charges. A stop, failure or removal before the period's end returns the rest to the balance, to the second, never to a card; a new incarnation of the enclave keeps drawing it; at the period's end it renews from the balance, every device of the sponsor and the billing contacts told 3 days before if `available` can't cover it, and the enclave runs on the balance if it can't. It is on by default for the network's indexer enclave and any enclave with a keeper. At suspension every enclave with no reserve stops as above; one with a reserve runs on it to its end, and the network's indexer enclave then on 72 hours of grace, its intervals held past the floor by up to 72 hours of its price, as the bound above allows; each notice from `low` on counts its days down. A chargeback's suspension (9.11) is taken from what isn't reserved first, then from the reserves, the indexer's last, a reserve its funding no longer covers cut, so the indexer stops only once its cut reserve and its grace are spent. A top-up renews a reserve that lapsed, and the keeper restarts the indexer if it stopped. Where it holds Community's store, the migration bar's wizard offers, before the grace ends, to move the store to a device or another indexer, the storage screen counting down, and when the grace ends with the store neither moved nor paid for, the adapter asks the provider to delete the volume after the final warnings, so URnetwork never pays to keep a stopped volume (§11.10). An enclave in the person's own cloud keeps no reserve, and its indexer has no grace, its cloud billing the person (9.6).
+
+**The storage retention reserve** (§48.11, CO-138; amended 2026-12-16). A compute plan's or Team's hosted store keeps a row of kind 2 in `compute_reserve`, recomputed each hour with the storage sample to its held bytes, live and retained, × 0.05 credits a GB-month for 30 days, the longest those bytes can be kept unpaid; only `storage` charges draw it, its growth comes from the balance in this section's draw order and its shrinking returns to the balance as credits. A network whose balance can't fund its growth joins evs's over-limit list for `storage`, uploads and pushes that add payload refused with `insufficient_quota`, reads, deletes and exports going on; at suspension it pays the 30 days before deletion.
 ```
 
 23. **§9.10, the table's head.** Replace:
@@ -49864,10 +50002,10 @@ Every D- item, 609 in all, all proposed but D-IMP-4, which the owner deferred (C
 with:
 
 ```text
-Every D- item, 636 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), and D-TIER-1 to D-TIER-27, which the owner decided (CO-118 to CO-131);
+Every D- item, 646 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), and D-TIER-1 to D-TIER-36, which the owner decided (CO-118 to CO-131, CO-138, CO-139, UI-71 to UI-73);
 ```
 
-45. **Appendix A, D-TIER-1 to D-TIER-27** (entry 20's text). After the row that starts `| D-FL-7 | §47 |`, add:
+45. **Appendix A, D-TIER-1 to D-TIER-37** (entry 20's text). After the row that starts `| D-FL-7 | §47 |`, add:
 
 ```text
 | D-TIER-1 | §48 | Three monthly compute tiers, Compute Mini $14.99, Compute Pro $29.99 and Compute Ultra $99.99, one price each in every app and store and on Stripe; no yearly versions. *(decided; CO-118, CO-120, CO-121)* |
@@ -49897,11 +50035,21 @@ Every D- item, 636 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-TIER-25 | §48 | Hosted storage is charge kind 7, `storage`, on logical stored bytes sampled hourly, drawing no budget; a plan includes no GB; its transfer in and out counts against the transfer balance at evs, by ciphertext as it crosses; at suspension read-only, the wizard to local islands offered, deleted 30 days later after warnings at 14, 7 and 1 days. *(decided; CO-129)* |
 | D-TIER-26 | §48 | Custom domains on every plan, as Team's are, with owner decision 39's CAA pin and entry 11's mail records checks; Community's custom-domain mail under its send caps, after a verified account. *(decided; CO-130)* |
 | D-TIER-27 | §48 | The TLS edge, mail, IP routing and connected harnesses on every plan, within §20.4's quotas. *(decided; CO-131)* |
+| D-TIER-28 | §48 | Hosted storage reserves its retention ahead, on a regular interval, out to the longest period its bytes can be kept, so deleting data today is already paid for (48.11). *(decided; CO-138)* |
+| D-TIER-29 | §48 | The reserve's target is the network's held bytes, live and retained, as the storage charge counts them, × 0.05 credits a GB-month × 720 hours ÷ 730, retained bytes at full price, recomputed each hour with the storage sample; bytes kept only by a preservation hold or URnetwork's deferred clean-up don't count (48.11). *(decided; CO-139)* |
+| D-TIER-30 | §48 | The reserve is kind 2 of `compute_reserve`, one row a network, drawn only by `storage` charges, grown from the balance in §9's draw order, the month's grant first, and returned to the balance as credits as held bytes fall (48.11, 48.17). *(decided; CO-139)* |
+| D-TIER-31 | §48 | A network whose balance can't fund its reserve's growth joins evs's over-limit list for `storage`: payload-adding writes are refused with `insufficient_quota` and the upsell, or pay as you go adds a block; reads, downloads, exports, deletes and erasures go on and nothing is deleted; at suspension the reserve pays Q-TIER-22's 30 days (48.11). *(decided; CO-139)* |
+| D-TIER-32 | §48 | T7 shows "Reserved for storage retention" beside an enclave's reserve, ST3 shows the store's reserve and why, and `ur` and the apps show an estimate before a write that raises the reserve by more than 1 credit (48.11). *(decided; CO-139)* |
+| D-TIER-33 | §48 | The reserve applies to every hosted store, a compute plan's or Team's and any hosted bytes a Community or Pro network keeps on credits, a Team's at the network on its shared balance, never to local islands; hosted copies kept after a fall from a paid plan stay charged and reserved, DESIGN §20.7's 90-day and 30-day keeps no longer applying to them (48.11). *(decided; CO-139)* |
+| D-TIER-34 | §48 | The price list's private models are Chutes' TEE catalog's `confidential_compute` models, all of them, community builds marked "community build", each at Chutes' price × 1.20, rounded up to 0.001 a million, shown per 10 million and read live (48.12). *(decided; UI-72)* |
+| D-TIER-35 | §48 | Each private model's input shows blended, (1 − h) × input + h × cached, h the bench's measured cache use for the model, 90% projected until then; tapping the column or a price expands Input, Cached and Expected cache use; the catalog, the apps and `ur compute plan --prices` show the same blend; the line "Cached input costs a tenth of input" goes (48.12). *(decided; UI-73)* |
+| D-TIER-36 | §48 | Under the price list a card compares two private models' cost with each frontier lab's closest model by Terminal-Bench 4.1, on the agent mix of 230 input tokens per output token, 90% cached, its rows, scores and multiples computed from the catalog, the labs' list prices and the benchmark at each release, never hardcoded; the owner's rule of no competitor talk is set aside for this card alone (48.12). *(decided; UI-71)* |
+| D-TIER-37 | §48 | Charges stay on the input and cached tokens a call uses, at the model's own prices; the blend is display alone (48.12). |
 ```
 
-46. **Appendix B, the count** (entry 22's text). Replace `Every Q- item, 576 in all,` with `Every Q- item, 603 in all,`.
+46. **Appendix B, the count** (entry 22's text). Replace `Every Q- item, 576 in all,` with `Every Q- item, 613 in all,`.
 
-47. **Appendix B, Q-TIER-1 to Q-TIER-27** (entry 20's text). After the row that starts `| Q-FL-5 | §47 |`, add:
+47. **Appendix B, Q-TIER-1 to Q-TIER-37** (entry 20's text). After the row that starts `| Q-FL-5 | §47 |`, add:
 
 ```text
 | Q-TIER-1 | §48 | What does each tier include each month? | (a), decided by the owner (CO-129, "As recommended (Recommended)"): Pro, the mail enclave's month on `cpu-1` at the cheapest verified seller, and 5, 15 or 70 compute credits more. | owner, decided (CO-129) |
@@ -49931,6 +50079,16 @@ Every D- item, 636 in all, all proposed but D-IMP-4, which the owner deferred (C
 | Q-TIER-25 | §48 | Does the line "On every plan, remote models, enclaves and web search draw on a compute balance you top up" stay? | (a), decided by the owner (CO-129, in the owner's words, "credits on every plan for enclave and model…"): yes; Community and Pro may buy credits for enclaves and models, their enclave cell reads "Self-service cloud, or on credits", and local and self-hosted are on every plan. | owner, decided (CO-129) |
 | Q-TIER-26 | §48 | What is the enclave's row called? | (a), decided by the owner (CO-129, ""Mail and indexing enclave" (Recommended)"): "Mail and indexing enclave". | owner, decided (CO-129) |
 | Q-TIER-27 | §48 | Does a store in the person's own cloud count as a local island? | decided by the owner (CO-129, "Keep "Local islands""): the cell stays "Local islands"; the storage rules don't change. The draft recommended (a). | owner, decided (CO-129) |
+| Q-TIER-28 | §48 | Which retention does the reserve cover? | (a), decided by the owner (CO-139, "30 days for every byte (Recommended)"): any byte can be deleted now, or the balance run out now, which starts its longest clock, and (a) is the one bound that leaves no storage unpaid; (b) would leave 22 days of Q-TIER-22's path at URnetwork's cost; (c) holds less but needs a clock per byte the server can't see. | owner, decided (CO-139) |
+| Q-TIER-29 | §48 | How often is the reserve recomputed? | (a), decided by the owner (CO-139, "Hourly (Recommended)"): it reads the count the charge already takes, so it adds no server work, and an hour bounds what a network can add past its funding; (c) would put the broker in every upload's path. | owner, decided (CO-139) |
+| Q-TIER-30 | §48 | Do retained bytes count at full price? | (a), decided by the owner (CO-139, "Full price (Recommended)"): URnetwork stores them as it stores live bytes, and the person chose to keep the history. | owner, decided (CO-139) |
+| Q-TIER-31 | §48 | Are Community's and Pro's local islands left out? | (a), decided by the owner (CO-139, "Excluded unless hosted (Recommended)"): their bytes sit on the person's devices or their own cloud; an indexer enclave's disk already has its month reserved (48.13). | owner, decided (CO-139) |
+| Q-TIER-32 | §48 | How does a Team's reserve work? | (a), decided by the owner (CO-139, "One reserve per network (Recommended)"): the Team's storage is the network's, and its balance is one. | owner, decided (CO-139) |
+| Q-TIER-33 | §48 | How does the reserve meet a plan's grant? | (a), decided by the owner (CO-139, "Plan credits first (Recommended)"): the deposit is paid once and returned as bytes go; Compute Mini's 5 credits still pay about 100 GB a month once it is in place. | owner, decided (CO-139) |
+| Q-TIER-34 | §48 | Is an estimate shown before a large upload? | (a), decided by the owner (CO-139, "Estimate above 1 credit (Recommended)"): a person adding 40 GB should know it sets aside about 2 credits before the hour's recompute refuses their next write. | owner, decided (CO-139) |
+| Q-TIER-35 | §48 | Do bytes that only a preservation hold or URnetwork's deferred clean-up keeps count? | (a), decided by the owner (CO-139, "Not counted (Recommended)"): owner decision 184 has a hold's deletion bill as finished, so charging it would reveal the hold; keyless expired segments and records awaiting compaction are URnetwork's to reclaim, unreadable to anyone. | owner, decided (CO-139) |
+| Q-TIER-36 | §48 | How long are hosted copies kept after a fall from a compute plan or Team? | (a), decided by the owner (CO-139, "Stay charged and reserved (Recommended)"): those keeps were written for storage a plan included; with storage on credits, the balance and the reserve cover the store's life and its last 30 days. It changes owner answers 7 and 13 for such stores, so it is the owner's. | owner, decided (CO-139) |
+| Q-TIER-37 | §48 | Is anything billed at the blended rate? | (a): no; the blend is display alone, and charges stay on actual input and cached tokens. | owner |
 ```
 
 48. **Appendix B, Q-BAL-3 and Q-BAL-6.** Replace:
@@ -49984,9 +50142,10 @@ and after the row that starts `| Paired islands |`, add:
 | §15.9.1's mail records checks (entry 11) | Burner's addresses and Team custom domains | every plan's custom domains too (CO-130) | §48.4 |
 | §15 and §21: Community's mail | Community's send caps, 5 connections a day (owner decision 30), on its own label | the same caps for its custom domains' mail, and a verified account before the first send from one, as owner decision 41 asks of Community's publishes (CO-130) | §48.4 |
 | §20.6, "evs transfer (HTTPS)" | the hosted store's transfer, by usage batches to the caller's network | the same, named for a compute plan's or Team's hosted storage: every request and response of evs's routes for the store, counted at evs after TLS ends, by ciphertext as it crosses, besides DESIGN-COMPUTE's `storage` charge for the bytes at rest (CO-129) | §48.11 |
+| §20.7's `storage` row and its tier changes (owner answers 7 and 13; D-QUOTA-14) | evs's over-limit list over the nightly stored count; a fall to Community keeps hosted copies 90 days on a lapse, 30 on a chosen downgrade | a compute plan's or Team's network also joins evs's over-limit list for `storage` when its balance can't fund its retention reserve, payload-adding writes refused with `insufficient_quota`, reads, deletes and exports going on; and hosted copies kept after a fall from a paid plan stay charged and reserved, the 90-day and 30-day keeps no longer applying to them (CO-138; CO-139, Q-TIER-36; amended 2026-12-16) | §48.11 |
 ```
 
-51. **Appendix F, CO-118 to CO-131** (entry 22's text). After the row that starts `| CO-117 | the owner's answers on entry 22`, add:
+51. **Appendix F, CO-118 to CO-131, CO-138 and CO-139** (entry 22's text). After the row that starts `| CO-117 | the owner's answers on entry 22`, add:
 
 ```text
 | CO-118 | the compute tiers and their upsell; e.g. Dana, on no tier, asks Bot to use a remote model with $0.40 left: the tier sheet opens, Compute Pro chosen; she takes it in the App Store, and the call goes on; at Ultra on her Mac, the sheet offers $5 credits | the action refused `insufficient_quota` (§6.6) → `Compute().Upsell` (§48.15) → T63, T64 or T65 → the store's purchase and `Compute().StorePurchase`, or Stripe Checkout (§9.5, §48.5, §48.7) → the grant (§9.8) → the call admitted (§9.7); INTEGRATION.md's TIER-1 to TIER-5, TIER-7 and TIER-15 | supported |
@@ -50003,6 +50162,8 @@ and after the row that starts `| Paired islands |`, add:
 | CO-129 | the owner's answers on entry 23: each question decided, twenty as recommended; credits for enclaves and models, and local and self-hosted, on every plan; "Local islands" kept; Mini kept at 5 credits; unpaid hosted storage deleted 30 days after suspension; storage's transfer on the transfer balance; the owner's encryption line; built before the merge | §48.20 to §48.24 → §9.6, §9.9, §48.11 → DESIGN-UI.md's products page | supported |
 | CO-130 | custom domains on every plan; e.g. Sam, on Community, adds his own domain, gets its certificate, sees its mail records checked, and sends within Community's caps | the verified TXT and DNS-01 (DESIGN §12.8, §13.8; Appendix D) → entry 11's checks (§15.9.1) → Community's send caps (owner decision 30) → TIER-22 | supported |
 | CO-131 | the TLS edge, mail, IP routing and connected harnesses on every plan | §48.4's comparison → DESIGN §13, §15, §17 and §7.12, ungated by plan → TIER-22 | supported |
+| CO-138 | hosted storage's retention reserved ahead; e.g. Dana on Compute Pro holds 200 GB and sees 9.86 credits reserved for retention; she deletes a 50 GB repo and lets her balance run out: its 7 days and the rest's 30 days after suspension are already paid, and the reserve comes back as the bytes go | §48.11 → `compute_reserve` kind 2 (§9.4, §9.9) → T7, ST3; TIER-23 to TIER-29 | supported |
+| CO-139 | the owner's answers on the retention reserve: each question decided, all nine as recommended; e.g. Sam on Pro keeps 20 GB hosted on credits and sees its 0.99 credits reserved, as a compute plan's would be | §48.11 → §48.21, §48.22 → T7, ST3; TIER-23 to TIER-29 | supported |
 ```
 
 52. **Appendix H, design changes after the current design** (entry 22's text). Replace:
@@ -50023,9 +50184,10 @@ so is entry 22's removal of PiG, before M14, its HIMP-12 gating version 0 and it
 
 ```text
 | Pay as you go credits $5 blocks before their invoice is paid | a payer whose card fails, or a fraudster with a stolen card | a card that passes Stripe's checks at setup | at most $50 of compute before a first invoice is paid, and the billing threshold after it, which the lots' reversal takes back from what is left | §9.8, §48.9 | CO-124 (the owner chose a metered subscription); the bounds, the design (Q-TIER-14) |
-| A network's hosted storage stays unpaid for up to 30 days after suspension | a network that never pays again | nothing more than not paying | 30 days of its stored bytes at URnetwork's cost, read-only, then deleted after warnings | §48.11 | CO-129 (Q-TIER-22, "Read-only, delete after 30 days") |
+| A network's hosted storage is kept up to 30 days after suspension | a network that never pays again | nothing more than not paying | since the 2026-12-16 amendment, nothing for the bytes the retention reserve holds: it pays those 30 days; read-only, then deleted after warnings | §48.11 | CO-129, CO-138 (Q-TIER-22, "Read-only, delete after 30 days") |
 | Pro's own cost inside a compute tier may pass Mini's margin | no one: a cost, not an attack | nothing | Compute Mini at a small loss in a subscriber's first Apple year, if Pro costs more than about $2.50 a month | §48.6 | CO-129 (Q-TIER-12, "Keep Mini at 5 credits") |
 | A Community custom domain is used for spam | a Community network with a verified account | its domain's reputation | at most Community's 5 connections a day of mail under that domain, before DESIGN §21's handling | §48.4 | CO-130; the design's caps |
+| A network adds bytes within an hour past what its balance can reserve | a network that uploads fast and stops paying | an upload within the hour before the recompute | at most one hour's uploads kept unreserved for up to 30 days; the transfer balance counts each upload | §48.11 | CO-138; the design (Q-TIER-29) |
 ```
 
 ### Changes to Appendix K
@@ -50034,7 +50196,7 @@ None. No piece of §48 holds a person's call, agent or run while it waits: a ref
 
 ### Changes to the owner's earlier positions
 
-Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Every one is changed by the owner: twelve by the owner's own words (CO-118 to CO-130), with a part of three of them, and two more, by the owner's answers to this entry's questions (CO-129); and the fifteenth, the rule that design changes land after the current design, by the answer to Q-TIER-19. Appendix H gains a row for each (item 53), and its row for that rule, entry 10's, names this entry (item 52).
+Each is a position the owner took or confirmed before that this entry changes, with the owner's words, what changes, and what moves it. Every one is changed by the owner: twelve by the owner's own words (CO-118 to CO-130), with a part of three of them, and two more, by the owner's answers to this entry's questions (CO-129); and the fifteenth, the rule that design changes land after the current design, by the answer to Q-TIER-19. Appendix H gains a row for each (item 53), and its row for that rule, entry 10's, names this entry (item 52). Amended 2026-12-16: a sixteenth, the hosted copies kept after a fall, changed by the owner's answer to Q-TIER-36 (CO-139); and a seventeenth, the rule of no competitor talk, set aside for one card by the owner's own words (UI-71).
 
 1. **People pay fiat for compute** (CO-10: "people pay us fiat for compute balance, and we pay the providers in gamma"). **What changes:** crypto pays for credits too, through Pro's invoice rail (§48.8); URnetwork still pays the providers in gamma. **Changed by the owner (CO-120):** "We should also allow paying for comptute credits with crypto."
 
@@ -50065,6 +50227,10 @@ Each is a position the owner took or confirmed before that this entry changes, w
 14. **Custom domains, Team only** (R-CTX-20: "Team adds custom domains", citing owner decisions [13](DESIGN.md#od-13) and [14](DESIGN.md#od-14); R-DNS-3 and R-TLS-6: "custom domains Team only", citing owner decision [911](DESIGN.md#od-911); owner decision [39](DESIGN.md#od-39): "customer ACME accounts pinned by CAA on Team custom domains"). **What changes:** custom domains on every plan, with the same verification, certificates, CAA pin and mail records checks, each plan within its own quotas, and Community's custom-domain mail under its send caps after a verified account (§48.4; Appendix D). **Changed by the owner (CO-130):** "We need to add custom domains available on all the plans"
 
 15. **Design changes land after the current design** (the owner, 2026-12-06): "this design change will be implemented after the current design lands. Can we mark design changes going forward in an addendum of changes to land in the second pass?" **What changes:** this entry is built before the merge, with M9, M12a, M13a and M14, and its tests, TIER-1 to TIER-22, gate version 0, as entries 10 and 17 and pieces of entries 20 and 22 are; its fold keeps its place after entry 22. **Changed by the owner (CO-129):** Q-TIER-19, "Before the merge (Recommended)". Appendix H's row is the one entry 10 added for this rule, which item 52 extends.
+
+16. **Hosted copies kept after a fall from a paid plan** (owner answers 7 and 13; D-QUOTA-14): "a fall to Community is either a lapse, which keeps the hosted copies 90 days, or a chosen downgrade, which keeps them 30". **What changes:** amended 2026-12-16, hosted copies kept after a fall from a compute plan or Team stay charged on the balance and reserved, Q-TIER-22's path applying at suspension, and the 90-day and 30-day keeps no longer apply to a store charged on credits (48.11). **Changed by the owner (CO-139, Q-TIER-36):** "Stay charged and reserved (Recommended)".
+
+17. **No competitor talk in customer copy** (the owner's copy rule of 2026-11-26, mmm/outbound): customer copy says simply why the products are good and names no competitor. **What changes:** amended 2026-12-16, for the price list's comparison card alone, the private models' cost is compared with the frontier labs' closest models, by name; the rest of the page and every other surface keep the rule (48.12). **Changed by the owner (UI-71):** "on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok."
 
 These hold as the owner took them:
 - Q-BAL-2 (CO-35), "1.20× everywhere": every model and shape keeps the 1.20 markup; a tier's grant is priced at it.
@@ -50098,11 +50264,13 @@ Appendix H's rows:
 | A Team's storage, Pro's for each paid seat, pooled: "each seat gets basically a pro level bump to usage caps" | UI-5 (Q-UI-19); owner decisions 911, 929, 930 | charged on its shared compute balance per GB-month, with no pool and no Stripe storage meter | CO-125 | §48.10, §48.11; DESIGN.md §20.4, §20.9 by Appendix D |
 | Storage priced "from the cluster's cost per usable TB, reviewed yearly" | owner decision 122 | $0.05 a GB-month, checked against the cost per GB stored before launch | CO-126; CO-129 (Q-TIER-20) | §48.12 |
 | Custom domains, Team only: "Team adds custom domains"; "customer ACME accounts pinned by CAA on Team custom domains" | R-CTX-20 (owner decisions 13, 14); R-DNS-3, R-TLS-6 (owner decision 911); owner decision 39 | custom domains on every plan, with Team's verification, certificates, CAA pin and mail records checks, within each plan's quotas; Community's custom-domain mail under its send caps | CO-130 | §48.4; DESIGN.md by Appendix D |
+| Hosted copies after a fall: "a lapse, which keeps the hosted copies 90 days, or a chosen downgrade, which keeps them 30" | owner answers 7 and 13 (D-QUOTA-14) | hosted copies kept after a fall from a compute plan or Team stay charged and reserved, Q-TIER-22's path at suspension; the 90-day and 30-day keeps no longer apply to a store charged on credits | CO-139 (Q-TIER-36) | §48.11; DESIGN.md §20.7 by Appendix D |
+| No competitor talk in customer copy (2026-11-26) | the owner's copy rule, mmm/outbound | the products page's "Compared with frontier models" card names the labs' closest models and their cost, for that card alone | UI-71 | §48.12; DESIGN-UI.md's products page |
 ```
 
 ### DESIGN-UI.md
 
-The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-62 to UI-68 join the owner statements. Compute balance (T7), Create remote harness (T3) and Indexer setup (B10) change; six screens join the T series, T63 to T68; the products page lists six plans, compares what each includes and says what credits buy; Pro's storage moves to local islands; and Q-UI-19's three plans become six. Each edit below cites COMPUTE §48 and the owner's statement it serves. An edit that builds on an earlier entry's edit to the same place says so.
+The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-62 to UI-74 join the owner statements. Compute balance (T7), Create remote harness (T3) and Indexer setup (B10) change; six screens join the T series, T63 to T68; the products page lists six plans, compares what each includes and says what credits buy; Pro's storage moves to local islands; and Q-UI-19's three plans become six. Each edit below cites COMPUTE §48 and the owner's statement it serves. An edit that builds on an earlier entry's edit to the same place says so.
 
 1. **Owner statements** (entry 19's text). After the line that starts `> UI-53 (2026-12-10):`, add a blank line and:
 
@@ -50134,12 +50302,25 @@ The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-
 > UI-67 (2026-12-15): "the products exploded layers need to give more space to the currently selected layer, like an accordian" (DESIGN-SECOND-PASS.md, entry 23)
 
 > UI-68 (2026-12-15): "for the product stack, can we have a cylinder of connector shape rings that exends out of the base like a spotlight shooting up when the expand reached the bottom? it's showing an infinite reach of privacy"; its caption, "Privacy with no bounds" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-69 (2026-12-16): "the products stack needs to give more space above the current selected layer, like the layers on top need to move up but also back out of the way so they don't block the selected screen. the connector shape spotlight needs to encircle the network and phone not be inside it, make it 2x-3x the size" (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-70 (2026-12-16): first "All plans include end-to-end encryption, so that everything you do stays private to only you."; then, superseding it, "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (DESIGN-SECOND-PASS.md, entry 23)
+
+> UI-71 (2026-12-16): on the price list's comparison with frontier models: "on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok."; then, asked whether to compare the list as it stood or refresh it first, "Refresh list, then redo (Recommended)"; and, after the first comparison showed the old list doing badly, "Only the two favorable rows (Recommended)" (2026-12-16)
+
+> UI-72 (2026-12-16): on the catalog's four community builds: first "Leave them off the page (Recommended)"; then "Actually leave uncensored on" and "leave community builds on" (2026-12-16)
+
+> UI-73 (2026-12-16): on blended input: "I want to combine "input" and "cached" into a blended credit that is the expected mix of input and cached for that model", and "tapping the column can expand out the raw numbers and show the cache utilization expected for each model" (2026-12-16)
+
+> UI-74 (2026-12-16): on the stack's rings: "On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"; then, asked how the larger ring meets the section's foot, "Fade at the foot (Recommended)" (2026-12-16)
 ```
 
 2. **B10, Indexer setup.** Replace "machine, monthly cost, the reserve set aside" with "machine, `cpu-1` unless the network's mail needs more, monthly cost, "Included in Compute Mini" where the network has a compute plan, the month it reserves ahead (COMPUTE §48.13, §48.14; CO-119, CO-120)".
 3. **T3, Create remote harness** (entry 21's text precedes the quote). Replace "the monthly figure if left running; Create and approve (kind 19);" with "the monthly figure if left running; Reserve this month, as T67 has it (COMPUTE §48.13; CO-119, UI-54); Create and approve (kind 19), the approval naming the reserve;".
-4. **T7, Compute balance** (entries 16's and 21's text follow the quote). Replace "The balance, auto-renew, Add credit, Redeem code;" with "The balance, each enclave's reserved month shown apart, "Reserved for mail-indexer until Jan 14 · $4.32"; the compute plan, "Compute Pro · 15 compute credits each month · renews Jan 14", with Change (T64), or with none See plans (T63), and where a store bought it, where to change it; pay as you go's state, "Adding $5 as you use it · $35 of $200 this month", set up on the web, its link shown only where the store allows one; Add credits (T65) where this device can buy credits; Redeem code (COMPUTE §48.5 to §48.13; CO-118, CO-122, UI-54);".
-5. **T63 to T68.** After entry 21's row that starts `| T62 | Where models may run |`, add:
+4. **T7, Compute balance** (entries 16's and 21's text follow the quote). Replace "The balance, auto-renew, Add credit, Redeem code;" with "The balance, each enclave's reserved month shown apart, "Reserved for mail-indexer until Jan 14 · $4.32", and beside it hosted storage's retention reserve, "Reserved for storage retention: 4.93 credits" (COMPUTE §48.11; CO-138; amended 2026-12-16); the compute plan, "Compute Pro · 15 compute credits each month · renews Jan 14", with Change (T64), or with none See plans (T63), and where a store bought it, where to change it; pay as you go's state, "Adding $5 as you use it · $35 of $200 this month", set up on the web, its link shown only where the store allows one; Add credits (T65) where this device can buy credits; Redeem code (COMPUTE §48.5 to §48.13; CO-118, CO-122, UI-54);".
+5. **ST3, Storage** (amended 2026-12-16). After "Account › Storage, on every plan (D-UI-1).", add: " On a compute plan's or Team's hosted store, what it holds and its retention reserve, "120 GB stored · 5.92 credits set aside for retention", and why: "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes."; where the balance can't fund it, "New uploads are paused until you add compute. Everything stored stays readable." (COMPUTE §48.11; CO-138)"
+6. **T63 to T68.** After entry 21's row that starts `| T62 | Where models may run |`, add:
 
 ```text
 | T63 | Compute plans | Opens where the upsell says (COMPUTE §48.15), and from T7's See plans and T68's third suggestion, never during onboarding. Why it opened, "This needs compute: remote models and your mail enclave run on it". The six plans in order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team, the network's own marked; the three compute plans as cards, each with its price a month, "Includes Pro", "Your mail enclave all month" and "5 compute credits more each month" (or 15, 70), the one that covers the action chosen; under them COMPUTE §48.4's comparison, mail and search enclave, monthly compute, storage, web search, IP routing, TLS edge, custom domains, mail and connected harnesses, Community's and Pro's reading "self-service cloud", "local", "local islands" and "per search, on credits" (UI-56), and What credits buy, behind a tap; Continue, the store's purchase in a store build or Stripe Checkout elsewhere; Not now. Where Pro renews in another store, "Your Pro renews in the App Store on Jan 3. Compute Mini includes Pro, so you can cancel it there". On a device that can buy credits, "Or add credits, $5 at a time" (T65) | UI-54, UI-55, UI-56; COMPUTE §48.4 to §48.6, §48.12, §48.15; CO-118, CO-121, CO-122, CO-123, CO-125 |
@@ -50150,13 +50331,13 @@ The compute plans join the apps and the site. The owner's UI-54 to UI-60 and UI-
 | T68 | First suggestions | After onboarding, on Burner's and Bot's first screens until done or dismissed, in order: "Set up Burner", your address on your devices; "Try Bot on this device", a local model, free; and once either is used or both dismissed, "Run your mail around the clock and use bigger models", opening T63 with Compute Mini chosen. No price shows before the third | UI-54; COMPUTE §48.16; CO-118 |
 ```
 
-6. **The products page.** Replace "**Products page** (ur.io/products). Community, Pro and Team (Q-UI-19), with" with "**Products page** (ur.io/products), as design/mocks/ui-products-compute.html draws it, prices read live from the catalog and none hardcoded (COMPUTE §48.12): the hero, the badge "Plans and pricing" (today's "VPN plans and pricing"), the heading "Privacy Super App" and one sentence, "One app for your network, mail, storage, and AI, and only you hold the keys." (UI-58, UI-65), in place of "Transparent all the way down" and its subtitle; under it, the stack (the next item); then the six plans' cards in one row, in the owner's order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (UI-55; CO-123), three columns on a tablet and one on a phone: Community free, "Get started with privacy basics."; Pro "$5 / month, or $40 / year", its "14 day free trial", losing today's Most popular badge; each compute card's first line, in gold, "Includes Pro", then "Your mail and indexing enclave, always on" and "5 compute credits each month" (15, 70), its "for whom" line, "Mail and search, working while you sleep.", "Remote models for everyday work.", "The most compute, for heavy agent work.", and Get Compute Mini, Get Compute Pro, Get Compute Ultra; Compute Pro recommended, with the page's one filled button and a blue outline and badge; Team "$10 / month", "3 seats, then $10 a seat · or $80 / year", "One network for your whole team.", Each seat gets about Pro's caps, Roles and your own sign-in, One compute balance for everyone, Compute billed by usage, monthly, and Start a team; under the cards a row, led by "On every plan, remote models, enclaves and web search draw on a compute balance you top up." (Q-TIER-25), with Compute credits, "Add compute in $5 steps, by card or crypto.", Pay as you go, "Credits are added as you use them, on any plan. Set it up on ur.io.", and Local and self-hosted, on every plan, "Local models run free on your own devices, and you can self-host in your own cloud on any plan." (draft, Q-TIER-25); then "Compare plans" (today's "Free vs UR Pro"), its first line the owner's, "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you." (UI-59, UI-60; CO-129), and apart from it, scoped, "Network encryption independently audited, 2026 →", linking to the audit page once it is published (mmm/outbound/PLAN.md Q-OB-27), no other line saying "audited" (Q-OB-29); its rows and every cell as COMPUTE §48.4's table gives them, Network data, Active hosted proxies, WireGuard, OpenVPN and SOCKS, IP routing, TLS edge, Custom domains, Mail, Connected harnesses, Mail and indexing enclave (Q-TIER-26), Storage (Q-TIER-27), Monthly compute, Web search, Compute credits and pay as you go, and Team features, scrolling sideways on a phone with the names held, and under it the note, "Every plan can buy credits for enclaves and models, and local models and self-hosting in your own cloud work on every plan." (draft, Q-TIER-25); then "What credits buy", COMPUTE §48.12's three tables, Enclaves, per day; Private models, per 10 million tokens; Storage and search, led by "1 credit = $1. Model, enclave and search prices follow the providers' and may change; the app always shows the current price." and ending "Cached input costs a tenth of input. Local models are free." (CO-125, CO-127); then the plan questions, today's with two added, "What is compute?", answered "Compute pays for remote models, enclaves and web search. On every plan, they draw on a compute balance you top up, and each compute plan adds to it every month. Local models are free and never use it.", and "Do credits expire?", answered "Credits you buy never expire, and you can add more in $5 steps at any time. Promotional credits last 30 days.", and "How can I pay for Pro?" ending "A lower regional price for Pro applies in many countries; compute plans cost the same everywhere." The page says "Pro", as the owner wrote it, where today's site and the stores say "UR Pro". Community, Pro and Team are as Q-UI-19 set them, with".
-7. **The products page, storage.** Replace "and Pro's "100 GB of hosted, encrypted, versioned storage" (UI-24)" with "and Pro's the same, its storage on local islands (UI-56; COMPUTE §48.11), the compute plans' and Team's "Hosted storage, 0.05 credits a GB a month" (CO-126)".
-8. **Q-UI-19, its answer.** Replace "**Decided (UI-5, priced by UI-16, Community's storage by UI-24):** three plans, Community, Pro and Team." with "**Decided (UI-5, priced by UI-16, Community's storage by UI-24):** three plans, Community, Pro and Team; since UI-55 (2026-12-15), six, in this order: Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (COMPUTE §48.4; DESIGN-SECOND-PASS.md, entry 23)."
-9. **The follow-on changes, the products page and the stores.** In the row that starts `| mmm/ur.io/SITEMAP.md and the Products page |`, replace "and Pro's "100 GB of hosted, encrypted, versioned storage" (Products.jsx, en.json)" with "and Pro's the same, local islands (UI-56)". After that row, add the row: "| mmm/ur.io's Products page (Products.jsx, en.json), the apps' plan sheets and the stores' listings | Six plans in one order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team; the compute plans' cards, the comparison table with its storage, web search and network features' rows, What credits buy, credits and pay as you go, as the Products page item says; in each store, the compute plans above Pro in Pro's subscription group, Team a product of its own; the mock, design/mocks/ui-products-compute.html | UI-55; COMPUTE §48.4 to §48.10 |".
-10. **The products page's stack.** After the bullet that starts "- **Products page** (ur.io/products)", as item 6 leaves it, add: "- **The products page's stack** (UI-62 to UI-64, UI-66 to UI-68), as design/mocks/ui-products-stack.html draws it, the reference while its designer refines it. Top to bottom: today's exploded phone, ExplodedConnect's teardown, its three app layers unchanged, L11 Top of stack, "Every option, in daylight", the option dialogs; L10 Connect drawer, "Routing is a choice"; L9 Connect canvas, "Watch it assemble". Under them sidecar's infrastructure as six decks on the same axis, each with its tag, title and one sentence: L8 TLS edge, "Your name, your key", "Your services at your own names, with TLS ending on your own devices."; L7 Mail, "Mail lands with you", "Burner and network mail is received by your own device or by your mail and search enclave."; L6 EVS storage, "Your files, encrypted", "Encrypted, versioned storage for your files and repos, where servers hold only ciphertext."; L5 Private enclaves, "Sealed, and named", "Sealed VMs for your agents and for your mail and search, checked by your device, with the provider named."; L4 TEE inference models, "Private models, verified", "Private models run in sealed hardware from verified sellers that compete on price; local models are free."; and L3 Connected harnesses, "Get more from your AI", "Codex, Claude Code and other harnesses reach every model through ur's gateway, beside its own Harness." Then, as the owner set it, the SDK right above the network, under all the app layers (UI-66): L2 Foundation, "Open to the metal", "Underneath, every layer above runs on the open-source SDK: the same engine in every app, free for anyone to read, audit, or embed. No private protocol, no sealed core.", its first clause new and a draft. Last, L1 IP routing, "Your own private network", "Every device, every agent, one network: each has its own private address, and the links between them are encrypted.", which opens into the person's own private network (UI-64): this phone, 100.72.0.2; a laptop, 100.72.0.3, Codex through ur's gateway; a desktop, 100.72.0.4, always on, the indexer; a home server, 100.72.0.5, their services at their names; and an enclave, 100.72.0.6, a sealed VM with its provider named, joined by encrypted links, "All yours · encrypted links · one network". The privacy line is drawn as a ring around each device the person owns: "Privacy line. It runs around each device you own. Only encrypted bytes cross it." From 1240 px, three columns, rails each side of the stage, the stage spanning a second row for the network; below, the stage, then the callouts in two columns; under 720 px the stage scaled to fit and the callouts a list, number, tag and title on each row, a tap opening its sentence and lighting its layer, with the network drawn flat as the list's last row. With reduced motion the stack settles exploded at once, seeded, with no timer or frame loop, as the live component does for its visual-parity test. Selecting a layer, by its callout, its rail or a tap on the phone, opens the stack like an accordion (UI-67): the selected layer gets wider gaps above and below it, and the other layers compress to make room, the selected one and its callout standing clear of the rest; selecting another moves the room to it, and with reduced motion it settles at once. When the expand reaches the bottom, a beam rises out of the base like a spotlight shooting up (UI-68): a cylinder of rings in the connect squircle's shape, in lime, fading as it rises, behind the layers and their callouts, showing privacy's reach without end, captioned in the owner's words, "Privacy with no bounds"; under reduced motion it stands static, and on phones it is simpler. The hero's sentence takes `text-wrap: balance`, so it never ends on a lone word. Every new string is a draft; the mock's notes are the reference for them."
-11. **B21, Burner settings** (entry 11's text). Replace "its label's, its alias's and, on a Team, its scopes'." with "its label's, its alias's, on a Team its scopes', and on every plan its custom domains, each with its mail records line (COMPUTE §48.4; CO-130)."
-12. **The follow-on changes, the words** (entry 22's text, its item 6). After entry 22's row that starts "| The apps and localizations | Refined runs' and the eval suite's drafts' words:", add the row: "| The apps and localizations | The compute plans' words: Compute Mini, Compute Pro, Compute Ultra, "Includes Pro", "Your mail enclave all month", "… compute credits more each month", See plans, Change, Upgrade, "… more this month, prorated", "Change … in the App Store on …", "Your Pro renews in … on …", Add credits, "$… · … credits", Card, Crypto, "Credits never expire", "Add credits automatically as you use them", "Adding $5 as you use it · $… of $… this month", "Raise your cap on the web", "Your … compute credits renew …", Ask your admin, "Your network's admins decide on compute", Send request, "Sent to …", Reserve this month, "Set aside from your balance for this enclave alone. If it stops early, the rest comes back.", "Reserved until …", "… a month more than the cheapest", "Set up Burner", "Try Bot on this device", "Run your mail around the clock and use bigger models", "Mail and search enclave", "self-service cloud", "Monthly compute", "local", "Storage", "local islands", "on compute credits", "Compute credits and pay as you go", "Private models, per 10 million tokens", "Web search", "per search, on credits", "IP routing", "TLS edge", "Custom domains", "Mail", "Connected harnesses", "from monthly compute", "billed by usage", What credits buy, "Hosted storage, … credits a GB a month", "Plans and pricing", "Privacy Super App", "One app for your network, mail, storage, and AI, and only you hold the keys.", the encryption line, "Network encryption independently audited, 2026 →", the cards' and the row's lines, "Compare plans" and its cells, "What credits buy" and its labels, the two new plan questions and their answers, and the stack's seven decks, its privacy line and its network's labels, in all 30 locales | COMPUTE §48; CO-118, CO-119, CO-122, CO-125, UI-54, UI-55, UI-56 |".
+7. **The products page.** Replace "**Products page** (ur.io/products). Community, Pro and Team (Q-UI-19), with" with "**Products page** (ur.io/products), as design/mocks/ui-products-compute.html draws it, prices read live from the catalog and none hardcoded (COMPUTE §48.12): the hero, the badge "Plans and pricing" (today's "VPN plans and pricing"), the heading "Privacy Super App" and one sentence, "One app for your network, mail, storage, and AI, and only you hold the keys." (UI-58, UI-65), in place of "Transparent all the way down" and its subtitle; under it, the stack (the next item); then the six plans' cards in one row, in the owner's order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (UI-55; CO-123), three columns on a tablet and one on a phone: Community free, "Get started with privacy basics."; Pro "$5 / month, or $40 / year", its "14 day free trial", losing today's Most popular badge; each compute card's first line, in gold, "Includes Pro", then "Your mail and indexing enclave, always on" and "5 compute credits each month" (15, 70), its "for whom" line, "Mail and search, working while you sleep.", "Remote models for everyday work.", "The most compute, for heavy agent work.", and Get Compute Mini, Get Compute Pro, Get Compute Ultra; Compute Pro recommended, with the page's one filled button and a blue outline and badge; Team "$10 / month", "3 seats, then $10 a seat · or $80 / year", "One network for your whole team.", Each seat gets about Pro's caps, Roles and your own sign-in, One compute balance for everyone, Compute billed by usage, monthly, and Start a team; under the cards a row, led by "On every plan, remote models, enclaves and web search draw on a compute balance you top up." (Q-TIER-25), with Compute credits, "Add compute in $5 steps, by card or crypto.", Pay as you go, "Credits are added as you use them, on any plan. Set it up on ur.io.", and Local and self-hosted, on every plan, "Local models run free on your own devices, and you can self-host in your own cloud on any plan." (draft, Q-TIER-25); then "Compare plans" (today's "Free vs UR Pro"), its first line the owner's, "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you." (UI-59, UI-60, UI-70; CO-129), the line of 2026-12-16, and apart from it, scoped, "Network encryption independently audited, 2026 →", linking to the audit page once it is published (mmm/outbound/PLAN.md Q-OB-27), no other line saying "audited" (Q-OB-29); its rows and every cell as COMPUTE §48.4's table gives them, Network data, Active hosted proxies, WireGuard, OpenVPN and SOCKS, IP routing, TLS edge, Custom domains, Mail, Connected harnesses, Mail and indexing enclave (Q-TIER-26), Storage (Q-TIER-27), Monthly compute, Web search, Compute credits and pay as you go, and Team features, scrolling sideways on a phone with the names held, and under it the note, "Every plan can buy credits for enclaves and models, and local models and self-hosting in your own cloud work on every plan." (draft, Q-TIER-25); then "What credits buy", COMPUTE §48.12's three tables, Enclaves, per day; Private models, per 10 million tokens, showing Input (blended) and Output, its column or any blended price tapped to show Input, Cached and Expected cache use, "90% projected" until measured, community builds marked "community build", "Swipe for the raw prices" on a phone (UI-72, UI-73); Storage and search, led by "1 credit = $1. Model, enclave and search prices follow the providers' and may change; the app always shows the current price." and ending "Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens." and "Local models are free." (drafts; CO-125, CO-127); then the card "Compared with frontier models, per 10 million tokens", its two rows, Private, Score, Claude, OpenAI (Codex), Google (Antigravity) and Grok, "Private … less", "Scores much lower", "Swipe for all four labs" on a phone, and its footnote, as COMPUTE §48.12 gives them, every line a draft (UI-71); then the plan questions, today's with two added, "What is compute?", answered "Compute pays for remote models, enclaves and web search. On every plan, they draw on a compute balance you top up, and each compute plan adds to it every month. Local models are free and never use it.", and "Do credits expire?", answered "Credits you buy never expire, and you can add more in $5 steps at any time. Promotional credits last 30 days.", and "How can I pay for Pro?" ending "A lower regional price for Pro applies in many countries; compute plans cost the same everywhere." The page says "Pro", as the owner wrote it, where today's site and the stores say "UR Pro". Community, Pro and Team are as Q-UI-19 set them, with".
+8. **The products page, storage.** Replace "and Pro's "100 GB of hosted, encrypted, versioned storage" (UI-24)" with "and Pro's the same, its storage on local islands (UI-56; COMPUTE §48.11), the compute plans' and Team's "Hosted storage, 0.05 credits a GB a month" (CO-126)".
+9. **Q-UI-19, its answer.** Replace "**Decided (UI-5, priced by UI-16, Community's storage by UI-24):** three plans, Community, Pro and Team." with "**Decided (UI-5, priced by UI-16, Community's storage by UI-24):** three plans, Community, Pro and Team; since UI-55 (2026-12-15), six, in this order: Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team (COMPUTE §48.4; DESIGN-SECOND-PASS.md, entry 23)."
+10. **The follow-on changes, the products page and the stores.** In the row that starts `| mmm/ur.io/SITEMAP.md and the Products page |`, replace "and Pro's "100 GB of hosted, encrypted, versioned storage" (Products.jsx, en.json)" with "and Pro's the same, local islands (UI-56)". After that row, add the row: "| mmm/ur.io's Products page (Products.jsx, en.json), the apps' plan sheets and the stores' listings | Six plans in one order, Community, Pro, Compute Mini, Compute Pro, Compute Ultra, Team; the compute plans' cards, the comparison table with its storage, web search and network features' rows, What credits buy, credits and pay as you go, as the Products page item says; in each store, the compute plans above Pro in Pro's subscription group, Team a product of its own; the mock, design/mocks/ui-products-compute.html | UI-55; COMPUTE §48.4 to §48.10 |".
+11. **The products page's stack.** After the bullet that starts "- **Products page** (ur.io/products)", as item 7 leaves it, add: "- **The products page's stack** (UI-62 to UI-64, UI-66 to UI-69, UI-74), as design/mocks/ui-products-stack.html draws it, the reference while its designer refines it. Top to bottom: today's exploded phone, ExplodedConnect's teardown, its three app layers unchanged, L11 Top of stack, "Every option, in daylight", the option dialogs; L10 Connect drawer, "Routing is a choice"; L9 Connect canvas, "Watch it assemble". Under them sidecar's infrastructure as six decks on the same axis, each with its tag, title and one sentence: L8 TLS edge, "Your name, your key", "Your services at your own names, with TLS ending on your own devices."; L7 Mail, "Mail lands with you", "Burner and network mail is received by your own device or by your mail and search enclave."; L6 EVS storage, "Your files, encrypted", "Encrypted, versioned storage for your files and repos, where servers hold only ciphertext."; L5 Private enclaves, "Sealed, and named", "Sealed VMs for your agents and for your mail and search, checked by your device, with the provider named."; L4 TEE inference models, "Private models, verified", "Private models run in sealed hardware from verified sellers that compete on price; local models are free."; and L3 Connected harnesses, "Get more from your AI", "Codex, Claude Code and other harnesses reach every model through ur's gateway, beside its own Harness." Then, as the owner set it, the SDK right above the network, under all the app layers (UI-66): L2 Foundation, "Open to the metal", "Underneath, every layer above runs on the open-source SDK: the same engine in every app, free for anyone to read, audit, or embed. No private protocol, no sealed core.", its first clause new and a draft. Last, L1 IP routing, "Your own private network", "Every device, every agent, one network: each has its own private address, and the links between them are encrypted.", which opens into the person's own private network (UI-64): this phone, 100.72.0.2; a laptop, 100.72.0.3, Codex through ur's gateway; a desktop, 100.72.0.4, always on, the indexer; a home server, 100.72.0.5, their services at their names; and an enclave, 100.72.0.6, a sealed VM with its provider named, joined by encrypted links, "All yours · encrypted links · one network". The privacy line is drawn as a ring around each device the person owns: "Privacy line. It runs around each device you own. Only encrypted bytes cross it." From 1240 px, three columns, rails each side of the stage, the stage spanning a second row for the network; below, the stage, then the callouts in two columns; under 720 px the stage scaled to fit and the callouts a list, number, tag and title on each row, a tap opening its sentence and lighting its layer, with the network drawn flat as the list's last row. With reduced motion the stack settles exploded at once, seeded, with no timer or frame loop, as the live component does for its visual-parity test. Selecting a layer, by its callout, its rail or a tap on the phone, opens the stack like an accordion (UI-67): the selected layer gets wider gaps above and below it, more above, and the other layers compress to make room; the layers above it rise and move back in depth, out of the way, so they never cover the selected screen (UI-69), the selected one and its callout standing clear of the rest; selecting another moves the room to it, and with reduced motion it settles at once. When the expand reaches the bottom, a beam rises out of the base like a spotlight shooting up (UI-68): a cylinder of rings in the connect squircle's shape, in lime, 2 to 3 times the size first drawn, encircling the network and the phone rather than inside them (UI-69), and about 1.25 times larger again, so they surround every node of the network and its label (UI-74), the ring's bottom fading at the section's foot rather than the section growing to hold it, fading as it rises, behind the layers and their callouts, showing privacy's reach without end, captioned in the owner's words, "Privacy with no bounds"; under reduced motion it stands static, and on phones it is simpler. The hero's sentence takes `text-wrap: balance`, so it never ends on a lone word. Every new string is a draft; the mock's notes are the reference for them."
+12. **B21, Burner settings** (entry 11's text). Replace "its label's, its alias's and, on a Team, its scopes'." with "its label's, its alias's, on a Team its scopes', and on every plan its custom domains, each with its mail records line (COMPUTE §48.4; CO-130)."
+13. **The follow-on changes, the words** (entry 22's text, its item 6). After entry 22's row that starts "| The apps and localizations | Refined runs' and the eval suite's drafts' words:", add the row: "| The apps and localizations | The compute plans' words: Compute Mini, Compute Pro, Compute Ultra, "Includes Pro", "Your mail enclave all month", "… compute credits more each month", See plans, Change, Upgrade, "… more this month, prorated", "Change … in the App Store on …", "Your Pro renews in … on …", Add credits, "$… · … credits", Card, Crypto, "Credits never expire", "Add credits automatically as you use them", "Adding $5 as you use it · $… of $… this month", "Raise your cap on the web", "Your … compute credits renew …", Ask your admin, "Your network's admins decide on compute", Send request, "Sent to …", Reserve this month, "Set aside from your balance for this enclave alone. If it stops early, the rest comes back.", "Reserved until …", "… a month more than the cheapest", "Set up Burner", "Try Bot on this device", "Run your mail around the clock and use bigger models", "Mail and search enclave", "self-service cloud", "Monthly compute", "local", "Storage", "local islands", "on compute credits", "Compute credits and pay as you go", "Private models, per 10 million tokens", "Web search", "per search, on credits", "IP routing", "TLS edge", "Custom domains", "Mail", "Connected harnesses", "from monthly compute", "billed by usage", What credits buy, "Hosted storage, … credits a GB a month", "Plans and pricing", "Privacy Super App", "One app for your network, mail, storage, and AI, and only you hold the keys.", the encryption line, "Network encryption independently audited, 2026 →", the cards' and the row's lines, "Compare plans" and its cells, "What credits buy" and its labels, the two new plan questions and their answers, and the stack's seven decks, its privacy line and its network's labels; and, amended 2026-12-16, "Reserved for storage retention: … credits", ST3's reserve, its why and its paused-uploads line, and the estimate before a large write; the price list's Input (blended), Expected cache use, "projected", "community build", "Swipe for the raw prices" and its footnote; and the comparison card's heading, columns, "Private … less", "Scores much lower", "Swipe for all four labs" and footnote, in all 30 locales | COMPUTE §48; CO-118, CO-119, CO-122, CO-125, CO-138, UI-54, UI-55, UI-56 |".
 
 **To mock in the second pass.** These continue the T series, numbered as above:
 - T63 opened by a remote model, Compute Pro chosen, and by an enclave, Compute Mini chosen; and with Pro renewing in another store;
@@ -50173,18 +50354,18 @@ Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
 
 ### Other files the fold touches
 
-- **INTEGRATION.md section 10,** through `patch33_tier.py`, written at the fold (Tests, below): TIER-1 to TIER-22, gating version 0 at M9, M12a, M13a and M14, in waves 4 to 6; PAY-1 and PAY-3 in full. Section 1's count by hand. The current build builds the TIER tests from this text before the fold, as it does entry 10's, 17's, 20's and 22's.
+- **INTEGRATION.md section 10,** through `patch33_tier.py`, written at the fold (Tests, below): TIER-1 to TIER-29, gating version 0 at M9, M12a, M13a and M14, in waves 4 to 6, TIER-23 to TIER-29 added by the 2026-12-16 amendment; PAY-1 and PAY-3 in full. Section 1's count by hand. The current build builds the TIER tests from this text before the fold, as it does entry 10's, 17's, 20's and 22's.
 - **HANDOFF.md section 11,** now: a bullet that the current build takes entry 23 with M9, M12a, M13a and M14, building no packs, store consumables, §9.8 modes or 7-day reserve, and that TIER-1 to TIER-22 gate version 0, as it says for entries 10, 17 and 22; and **COMPUTE-PLANS-HANDOFF.md** and **COMPUTE-PLANS-E2E-HANDOFF.md**, now, the notes for the implementation and integration test developers, beside DROP-PIG-HANDOFF.md and its E2E note.
 - **INTEGRATION-SECOND-PASS.md:** entry 23's rows, in this change: section 2's table, the wave order and milestones of section 3, what TIER's tests need in section 4 (FakeStores with three compute products in Pro's group and a metered subscription with billing thresholds and failed invoices; **a fake crypto rail** (new) that credits, credits twice and orphans an invoice; FakeEnclaveProvider with `cpu-1` and `cpu-2s`; FakeInferenceProvider; the MX world; a test clock; recorded harnesses; Node and a headless browser for the products page), the patch list of section 6 and section 7's table.
 - **design/mocks/ui-app.html:** T3, T7, B10 and T63 to T68, as "To mock" lists. **design/mocks/ui-products-compute.html:** the products page, the six plans and the comparison table, built apart.
 - **server,** built with this entry: Pro's cycle chain's new market, `compute_tier`, in server/PRO-GRANT-CYCLE.md and its model; the stores' notification paths granting Pro for `compute.*`; Stripe's tier and pay-as-you-go prices in `config/<env>/stripe.yml`, and the Team subscription's metered item; and the crypto rail's `compute_credits` item, in server/docs/CRYPTO-PAY-API.md and `controller/crypto_pay_*`.
-- **mmm:** ur.io's Products page and SITEMAP.md, as DESIGN-UI.md's item 9 says; and ExplodedConnect.jsx for the stack, as ui-products-stack.html's notes give it: the phone keeps three layers, its `z0` and `z1` unchanged and its ranges shrinking to the first 0.4 of the travel; the `sdk` layer stays in `LAYERS` and keeps its sideways slide, but with negative travel, as a deck right above the network; six decks join it, each with a rail, a deck never rising through the one above it; the network reveal over the travel's last stretch, its floor, links and four device tiles; focus, a set, setting each deck's travel, so the focused layer's gaps widen and the rest compress (UI-67); the beam, rings in the connect squircle's shape in lime rising from the base once the expand reaches the bottom, behind the layers and callouts, with its caption, static under reduced motion and simpler on phones (UI-68); the privacy rings; about forty new strings under `products.teardown*`, in each language, `teardownL1Body` (the SDK's) changing by its first clause, `teardownToast` changing and the heading and its sentence replacing `teardownHeading` and `teardownSub`; the network's labels as real, translated text; and the visual-parity baselines for /products re-taken at each size, the reduced-motion path kept synchronous and seeded so the SPA and the Astro island rasterize alike, with checks that each callout's leader ends on its layer, that the page has no sideways scroll at 360 px and that the network's labels don't collide at 1240, 1280 and 1440 px. Two of the designer's findings go with it: the live tab bar is coplanar with the chassis, so about a third of each tab clicks through, which `transform: translateZ(1px)` on the tab bar fixes; and PageHero's subtitle takes `text-wrap: balance`, an additive enhancement under DESIGN-MODERNWEB's BC2; the Terms' §16, naming compute credits among what crypto buys; mmm/BTCPAY.md §2.3's surfaces, which list compute credits beside Pro's yearly plan and data. ur.io deploys from mmm's main by another developer.
+- **mmm:** ur.io's Products page and SITEMAP.md, as DESIGN-UI.md's item 10 says; and ExplodedConnect.jsx for the stack, as ui-products-stack.html's notes give it: the phone keeps three layers, its `z0` and `z1` unchanged and its ranges shrinking to the first 0.4 of the travel; the `sdk` layer stays in `LAYERS` and keeps its sideways slide, but with negative travel, as a deck right above the network; six decks join it, each with a rail, a deck never rising through the one above it; the network reveal over the travel's last stretch, its floor, links and four device tiles; focus, a set, setting each deck's travel, so the focused layer's gaps widen and the rest compress (UI-67), the decks above it rising and moving back in depth so none covers it (UI-69); the beam, rings in the connect squircle's shape in lime, 2 to 3 times larger, encircling the network and the phone (UI-69), about 1.25 times larger again around every node and its label, fading at the section's foot (UI-74), rising from the base once the expand reaches the bottom, behind the layers and callouts, with its caption, static under reduced motion and simpler on phones (UI-68); the privacy rings; about forty new strings under `products.teardown*`, in each language, `teardownL1Body` (the SDK's) changing by its first clause, `teardownToast` changing and the heading and its sentence replacing `teardownHeading` and `teardownSub`; the network's labels as real, translated text; and the visual-parity baselines for /products re-taken at each size, the reduced-motion path kept synchronous and seeded so the SPA and the Astro island rasterize alike, with checks that each callout's leader ends on its layer, that the page has no sideways scroll at 360 px and that the network's labels don't collide at 1240, 1280 and 1440 px. Two of the designer's findings go with it: the live tab bar is coplanar with the chassis, so about a third of each tab clicks through, which `transform: translateZ(1px)` on the tab bar fixes; and PageHero's subtitle takes `text-wrap: balance`, an additive enhancement under DESIGN-MODERNWEB's BC2; the Terms' §16, naming compute credits among what crypto buys; mmm/BTCPAY.md §2.3's surfaces, which list compute credits beside Pro's yearly plan and data. ur.io deploys from mmm's main by another developer.
 - **The stores' listings:** the three compute products in URnetwork Pro's subscription group, above Pro, in the apps' App Store Connect and Play Console.
 - **Not touched:** DESIGN.md, whose storage, Team billing, Pro's chain, custom domains and storage's transfer change through Appendix D's rows (item 50); RECORD.md, since no record kind changes; the skills, since no agent buys, but by x402; README.md, which names no compute price; factury, since §48 cites no paper.
 
 ### Tests
 
-*2026-12-15. TIER-1 to TIER-22: INTEGRATION.md section 10's tests for CO-118 to CO-123, CO-125 to CO-128, CO-130 and CO-131: the compute plans, Pro inside them, credits in $5 steps by card or crypto, pay as you go, a Team's shared balance and usage billing, the upsell, onboarding, the month reserve, the smallest enclave, the six plans' order, hosted storage on the balance and its transfer, Community's and Pro's local islands, the price list in credits, and custom domains and the network's features on every plan (DESIGN-COMPUTE §48), in section 10's format. They follow the owner's answers (CO-124, CO-129), which stay outside the check's universe, as CO-117 does. They gate version 0: the owner decided the entry is built before the merge (CO-129, Q-TIER-19), so their milestones are the current design's, M9, M12a, M13a and M14, and waves 4 to 6 order them, as entry 10's, 17's, 20's and 22's tests that gate version 0 are ordered. The stack runs them on FakeStores, a fake crypto rail, the enclave and inference fakes, the fake DNS host, Pebble, the MX world and a test clock; TIER-5 and TIER-16 have a live leg in Stripe's test mode, and TIER-7 one in the App Store's sandbox and Play's test track. Fourteen are P0: the three branches of the upsell, credits by card and by crypto, the stores' products, Pro inside every plan, the month reserve, its restart and renewal, a plan's renewal, the indexer on `cpu-1`, pay as you go, hosted storage on the balance, and its transfer. PAY-1 and PAY-3 change now, since they buy packs and charge a saved card. Links to the tests of entries 1 to 22 point to those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
+*2026-12-15, amended 2026-12-16. TIER-1 to TIER-29: INTEGRATION.md section 10's tests for CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131 and, since the amendment, CO-138, whose TIER-23 to TIER-29 test storage's retention reserve at M12a: the compute plans, Pro inside them, credits in $5 steps by card or crypto, pay as you go, a Team's shared balance and usage billing, the upsell, onboarding, the month reserve, the smallest enclave, the six plans' order, hosted storage on the balance and its transfer, Community's and Pro's local islands, the price list in credits, and custom domains and the network's features on every plan (DESIGN-COMPUTE §48), in section 10's format. They follow the owner's answers (CO-124, CO-129), which stay outside the check's universe, as CO-117 does. They gate version 0: the owner decided the entry is built before the merge (CO-129, Q-TIER-19), so their milestones are the current design's, M9, M12a, M13a and M14, and waves 4 to 6 order them, as entry 10's, 17's, 20's and 22's tests that gate version 0 are ordered. The stack runs them on FakeStores, a fake crypto rail, the enclave and inference fakes, the fake DNS host, Pebble, the MX world and a test clock; TIER-5 and TIER-16 have a live leg in Stripe's test mode, and TIER-7 one in the App Store's sandbox and Play's test track. Fourteen are P0: the three branches of the upsell, credits by card and by crypto, the stores' products, Pro inside every plan, the month reserve, its restart and renewal, a plan's renewal, the indexer on `cpu-1`, pay as you go, hosted storage on the balance, and its transfer. PAY-1 and PAY-3 change now, since they buy packs and charge a saved card. Links to the tests of entries 1 to 22 point to those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
 
 Each block goes into section 10 when entry 23 is folded in, after entries 1 to 22:
 
@@ -50193,13 +50374,13 @@ Each block goes into section 10 when entry 23 is folded in, after entries 1 to 2
 | The tests at a glance | 10.4: the TIER area last |
 | TIER. Compute plans | 10.10, a new area, last |
 | PAY-1 and PAY-3, changed now | 10.10: both tests in full |
-| The map | 10.5: the new rows of CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131 and UI-54 to UI-60, and the rows the TIER tests join |
+| The map | 10.5: the new rows of CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131, CO-138 and UI-54 to UI-60, and the rows the TIER tests join |
 | Coverage by surface | 10.6: the rows the TIER tests add or change, T63 to T68 among them |
 | Order, cadence and gates | 10.7: the priorities' counts, waves 4 to 6 with the TIER tests, and the gates |
 | The owner's decisions | 10.9: decision 1 |
 | Section 10's opening | the opening's counts and its dated paragraph |
 
-**To fold.** After the folds of entries 1 to 22, in the section-10 generator (e2e-plan), run `python3 patch33_tier.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 499, 184 of them gating version 0. patch33_tier.py is written from these tests, runs after entry 22's patch32_himp.py and refuses to run before it; it adds TIER's area last, the map's new rows, the TIER rows of the coverage tables and the new outside party, PAY-1 and PAY-3 in full, waves 4 to 6 and the gates, and writes its tests to specs24.txt; CO-124 and CO-129 stay outside the check's universe. The TIER tests gate version 0, so they are built from this text before the fold puts them into section 10, as entry 10's, 17's, 20's and 22's are.
+**To fold.** After the folds of entries 1 to 22, in the section-10 generator (e2e-plan), run `python3 patch33_tier.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 506, 191 of them gating version 0. patch33_tier.py is written from these tests, runs after entry 22's patch32_himp.py and refuses to run before it; it adds TIER's area last, the map's new rows, the TIER rows of the coverage tables and the new outside party, PAY-1 and PAY-3 in full, waves 4 to 6 and the gates, and writes its tests to specs24.txt; CO-124 and CO-129 stay outside the check's universe. The TIER tests gate version 0, so they are built from this text before the fold puts them into section 10, as entry 10's, 17's, 20's and 22's are.
 
 #### The tests at a glance
 
@@ -50231,6 +50412,13 @@ Each block goes into section 10 when entry 23 is folded in, after entries 1 to 2
 | [TIER-20](#tier-20) | The price list follows providers' prices, and each plan says what it includes | P1 | M12a | stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) |
 | [TIER-21](#tier-21) | Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | P0 | M12a | stack (a test clock) |
 | [TIER-22](#tier-22) | Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | stack (the fake DNS host, Pebble, the MX world) |
+| [TIER-23](#tier-23) | A hosted store reserves its retention: held bytes at the storage price for 30 days | P0 | M12a | stack (a test clock) |
+| [TIER-24](#tier-24) | The reserve follows the held bytes, hour by hour | P0 | M12a | stack (a test clock) |
+| [TIER-25](#tier-25) | Delete, then run out: the retention is already paid | P0 | M12a | stack (a test clock) |
+| [TIER-26](#tier-26) | Retained bytes release the reserve as they expire | P1 | M12a | stack (a test clock) |
+| [TIER-27](#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | stack (FakeStores, a test clock) |
+| [TIER-28](#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
+| [TIER-29](#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
 
 #### TIER. Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
 
@@ -50752,19 +50940,20 @@ same prices and names.
 - The page shows the comparison table, credits in $5 steps by card or crypto, "Add credits automatically as you use
   them", and a Team's shared balance with Bill compute by usage.
 - No surface says "Pro" alone for a compute plan.
-- The hero reads "Privacy Super App" and "One app for your network, mail, storage, and AI, and only you hold the keys."; the
-  encryption line reads "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to
-  only you." and says nothing of an audit; "Network encryption independently audited, 2026 →" shows apart, only once
-  the audit page is published; and the comparison says "yes" to IP routing, TLS edge, Custom domains, Mail and
-  Connected harnesses on all six plans.
+- The hero reads "Privacy Super App" and "One app for your network, mail, storage, and AI, and only you hold the
+  keys."; the encryption line reads "All plans include end-to-end encryption designed for each feature, so that
+  everything you do stays private to only you." and says nothing of an audit; "Network encryption independently
+  audited, 2026 →" shows apart, only once the audit page is published; and the comparison says "yes" to IP routing,
+  TLS edge, Custom domains, Mail and Connected harnesses on all six plans.
 - The comparison's "Mail and indexing enclave" row reads "Self-service cloud, or on credits" for Community and Pro,
   their storage "Local islands", and under the table the note says every plan can buy credits for enclaves and models,
   and local models and self-hosting work on every plan.
 - The stack shows L11 to L1, the phone's three layers on top, the SDK at L2 and IP routing last, opening into the
-  person's own network of five devices; selecting a layer widens its gaps and compresses the rest; at the bottom the
-  beam rises behind the layers, captioned "Privacy with no bounds"; with reduced motion the stack settles exploded at
-  once and the beam stands static, and its baselines match at each size; every tab in the phone's tab bar takes its
-  whole area.
+  person's own network of five devices; selecting a layer widens its gaps and compresses the rest, the layers above it
+  rising and moving back so none covers it; at the bottom the beam's rings rise around the network and the phone,
+  surrounding every node and its label, behind the layers, their bottom fading at the section's foot, captioned
+  "Privacy with no bounds"; with reduced motion the stack settles exploded at once and the beam stands static, and its
+  baselines match at each size; every tab in the phone's tab bar takes its whole area.
 
 *Uses* sdk: `Compute` (Tiers); CLI: `ur compute plan`; services: api; outside: Node, a headless browser.
 
@@ -50817,7 +51006,8 @@ CO-127, CO-128, UI-56, UI-57*
 What a credit buys is the provider's price times 1.20, rounded up to 0.001, read from the catalog; and every plan
 sheet compares what each plan includes in the owner's words.
 
-**Who:** a test catalog with Cathedral's room prices and Chutes' prices of 2026-11-23; dana's app;
+**Who:** a test catalog with Cathedral's room prices and Chutes' TEE catalog of 2026-12-16, its four community builds
+among them; the labs' list prices and Terminal-Bench 4.1 scores of 2026-12-15 and 2026-12-16; dana's app;
 `ur compute plan --prices`.
 
 1. Read the price list from `Compute().Tiers()` and `ur compute plan --prices`.
@@ -50826,8 +51016,15 @@ sheet compares what each plan includes in the owner's words.
 
 **Holds**
 
-- A day of `cpu-1` is 0.144, of `cpu-2s` 0.288, of `cpu-2` 0.576 and of `cpu-4` 1.152; Qwen3.8-27B is 0.47 / 15.00 /
-  0.05 per 10 million tokens and Kimi-K3 22.20 / 114.00 / 2.22; a GB-month 0.05; a web search 0.012.
+- A day of `cpu-1` is 0.144, of `cpu-2s` 0.288, of `cpu-2` 0.576 and of `cpu-4` 1.152; per 10 million tokens Qwen3.8 27B
+  reads Input (blended) 0.26 and Output 15.00, expanding to Input 0.72, Cached 0.20 and "90% projected", and Kimi K3
+  3.75 and 114.00, expanding to 22.20 and 1.69; a GB-month 0.05; a web search 0.012.
+- All 16 models are listed by blended input, the four community builds marked "community build"; no line says cached
+  input costs a tenth of input; once the bench measures a model's cache use, its blend follows it.
+- The comparison card shows DeepSeek V4.1 Flash 1214 and Qwen4 35B A3B, their multiples against Opus 5.5, GPT-6.1
+  Terra, Gemini 4 Hydrogen and Grok 4.7, and Haiku 5.5, GPT-6 Luna, Gemini 3.8 Flash and Grok 4.7, computed from the
+  test catalog, the labs' prices and the scores, with the Intelligence Index caveat in its footnote; nothing on it is
+  hardcoded.
 - The list shows the raised price within a day; a call admitted under the earlier catalog version is charged the
   earlier price.
 - For Community and Pro the comparison reads "self-service cloud", "local", "local islands" and "per search, on
@@ -50838,7 +51035,8 @@ sheet compares what each plan includes in the owner's words.
 *Uses* sdk: `Compute` (Tiers), `Models`; CLI: `ur compute plan`; services: compute, api; outside:
 FakeInferenceProvider, FakeEnclaveProvider.
 
-*In* `user_tier_test.go`, `TestE2eUserTier20`. *Builds on* DESIGN-COMPUTE §48.12 (D-TIER-24, Q-TIER-20), §48.4, §9.6.
+*In* `user_tier_test.go`, `TestE2eUserTier20`. *Builds on* DESIGN-COMPUTE §48.12 (D-TIER-24, D-TIER-34 to D-TIER-36,
+Q-TIER-20), §48.4, §9.6.
 
 <a id="tier-21"></a>
 
@@ -50911,6 +51109,198 @@ smtpedge, api; outside: the fake DNS host, Pebble, the MX world.
 *In* `user_tier_test.go`, `TestE2eUserTier22`. *Builds on* DESIGN-COMPUTE §48.4 (D-TIER-26, D-TIER-27); DESIGN §12.8,
 §13.8, §15.9.1, §17, §20.4; owner decisions 30, 39, 41.
 
+
+<a id="tier-23"></a>
+
+##### TIER-23. A hosted store reserves its retention: held bytes at the storage price for 30 days
+
+*P0 · M12a · stack (a test clock) · from CO-138, CO-126*
+
+Each hour the network's storage retention reserve is set to its held bytes, live and retained, at 0.05 credits a
+GB-month for 30 days.
+
+**Who:** dana on Compute Pro with 100 GB held, 20 GB of it old versions of files she deleted; a test clock.
+
+1. An hour passes with the storage sample.
+2. Dana reads `ur compute status`.
+
+**Holds**
+
+- The reserve, kind 2 of `compute_reserve`, holds 4.93 credits, 100 GB × 0.05 × 720 ÷ 730, the 20 GB of history
+  counted at full price.
+- It counts in neither `available` nor the balance §9.9's states read; model calls, searches and enclaves never draw
+  it.
+- The hour's `storage` charge draws the reserve, and the recompute refills it from the balance, the month's grant
+  first.
+- `ur compute status` lists it beside the enclaves' reserves.
+
+**Also:** A Pro network keeping 20 GB hosted on credits holds the same reserve, 0.99 credits; a Community network's
+local island reserves nothing (Q-TIER-31).
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier23`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-28, D-TIER-29, D-TIER-30;
+Q-TIER-28, Q-TIER-30), §48.17.
+
+<a id="tier-24"></a>
+
+##### TIER-24. The reserve follows the held bytes, hour by hour
+
+*P0 · M12a · stack (a test clock) · from CO-138*
+
+Each hour's recompute raises the reserve as bytes grow and lowers it as they go, the difference moving between the
+balance and the reserve.
+
+**Who:** dana on Compute Pro with 100 GB held; a test clock.
+
+1. Dana adds 40 GB; an hour passes.
+2. She drops a 30 GB path's history; 8 days pass, the drop's window and evacuation's horizon with them.
+3. A preservation hold, placed on one of her repos, keeps a dropped segment past its deletion.
+
+**Holds**
+
+- After step 1 the reserve is 6.90 credits, 1.97 more, taken from the balance in §9's draw order.
+- The drop changes nothing for 7 days; once its segments are deleted, the next hour's reserve falls by 1.48 credits,
+  returned to the balance as credits, never to a card.
+- The held segment isn't counted, in the charge or the reserve, and nothing Dana sees reveals the hold.
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier24`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-29, D-TIER-30; Q-TIER-29,
+Q-TIER-35); DESIGN owner decisions 183, 184.
+
+<a id="tier-25"></a>
+
+##### TIER-25. Delete, then run out: the retention is already paid
+
+*P0 · M12a · stack (a test clock) · from CO-138, CO-125*
+
+A network that deletes data and stops paying keeps its retention paid from the reserve, through Q-TIER-22's 30 days,
+at no cost to URnetwork.
+
+**Who:** acme on Compute Mini, 200 GB held, its reserve 9.86 credits; a test clock.
+
+1. acme deletes a 50 GB repo, then spends its balance to nothing and buys nothing more.
+2. The network reaches §9.9's suspension; 30 days pass.
+
+**Holds**
+
+- The deleted repo's bytes stay held 7 days and are charged from the reserve until its keys are shredded and its
+  objects go.
+- At suspension the store goes read-only, the wizard offered, warnings at 14, 7 and 1 days, and every hour's `storage`
+  charge until deletion draws the reserve, never a negative balance.
+- At deletion the reserve has paid every hour since suspension; what is left returns to the balance.
+- Nothing URnetwork absorbed is recorded for storage.
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier25`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-28, D-TIER-31; Q-TIER-22,
+Q-TIER-28); DESIGN owner decision 82.
+
+<a id="tier-26"></a>
+
+##### TIER-26. Retained bytes release the reserve as they expire
+
+*P1 · M12a · stack (a test clock) · from CO-138*
+
+As each retention clock runs out and its bytes are deleted, the reserve falls at the next hour, and the difference
+returns to the balance as credits.
+
+**Who:** sam on Compute Pro with an upload no push adopted, a versioning-off path overwritten, and a deleted repo; a
+test clock.
+
+1. The clock moves through 75 hours, then 7 days.
+
+**Holds**
+
+- The unadopted upload's bytes leave the count by 75 hours, the overwritten version's within about a day, the repo's
+  after 7 days, and each hour's recompute after their deletion lowers the reserve by their share.
+- Each lowering returns credits to the balance, and the charge rows show the reserve's draws and returns.
+
+*Uses* sdk: `Compute` (Balance); services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier26`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-30); DESIGN owner decisions
+82, 158, 203.
+
+<a id="tier-27"></a>
+
+##### TIER-27. Unfunded, writes that add bytes are refused; reads, deletes and downloads go on
+
+*P0 · M12a · stack (FakeStores, a test clock) · from CO-138, CO-122*
+
+A network whose balance can't fund its reserve's growth joins evs's over-limit list: payload-adding writes are refused
+with the compute balance's answer, and everything else works.
+
+**Who:** dana on Compute Pro with 2 credits available and agents making model calls; then pay as you go on; a test
+clock.
+
+1. Dana uploads 30 GB, raising the reserve by 1.48 credits, within her balance; before the hour's recompute her
+   agents' model calls bring `available` to 0.40; the recompute runs.
+2. She uploads again, reads a file, downloads a repo, deletes a path and runs the migration wizard.
+3. She turns pay as you go on; the next hour runs.
+
+**Holds**
+
+- Step 1's upload showed its estimate once and went through; at the recompute the reserve kept what it had and the
+  network joined evs's over-limit list for `storage`.
+- Step 2's upload is refused by `ur` before it starts, and by evs with `insufficient_quota` when sent another way,
+  opening the upsell sheet; the read, the download, the delete and the wizard work, and nothing is deleted.
+- With pay as you go on, a $5 block funds the reserve, and the network leaves the list at that hour.
+
+*Uses* sdk: `Compute` (Balance, Upsell); CLI: `ur compute`; services: compute, api, evs; outside: FakeStores, a test
+clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier27`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-31, D-TIER-32; Q-TIER-10,
+Q-TIER-34), §48.9; DESIGN §20.7.
+
+<a id="tier-28"></a>
+
+##### TIER-28. A Team's reserve is the network's, on its shared balance
+
+*P1 · M12a · stack (a test clock) · from CO-138, CO-122*
+
+A Team keeps one storage reserve for its network, funded from its shared balance, whichever member's device adds the
+bytes.
+
+**Who:** acme on Team, three members uploading; one member who may not buy; a test clock.
+
+1. Two members upload 50 GB each; the hour runs.
+2. The shared balance can't fund the next member's upload.
+
+**Holds**
+
+- The network holds one kind-2 reserve, its target over all members' bytes, drawn from the shared balance.
+- The member who may not buy sees Ask your admin, and the Owners and Billing admins are asked to add credits.
+
+*Uses* sdk: `Compute` (Balance, Request); services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier28`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-33; Q-TIER-32), §48.10.
+
+<a id="tier-29"></a>
+
+##### TIER-29. The balance and the storage screen show the reserve, and a large write its estimate
+
+*P1 · M12a · stack · from CO-138*
+
+T7 shows the storage retention reserve beside an enclave's month, ST3 says what the store holds, its reserve and why,
+and a write that would raise the reserve by more than 1 credit shows its estimate first.
+
+**Who:** dana on Compute Pro with 120 GB held and mail-indexer's month reserved.
+
+1. Dana opens T7 and Account › Storage, and runs `ur compute status`.
+2. She starts copying 40 GB into a repo, then 10 GB.
+
+**Holds**
+
+- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
+  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
+
+*In* `user_tier_test.go`, `TestE2eUserTier29`. *Builds on* DESIGN-COMPUTE §48.11, §48.18 (D-TIER-32; Q-TIER-34);
+DESIGN-UI.md T7, ST3.
 
 #### PAY-1 and PAY-3, changed now
 
@@ -50986,9 +51376,9 @@ Holds are left out of the decision.
 
 #### The map
 
-*Into 10.5: the rows of CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131 and UI-54 to UI-60 are new; the TIER tests,
+*Into 10.5: the rows of CO-118 to CO-123, CO-125 to CO-128, CO-130, CO-131, CO-138 and UI-54 to UI-60 are new; the TIER tests,
 and PAY-1 and PAY-3 through their new sources, join the others. Rows read as they will once entries 1 to 22 and this
-one are folded in. CO-124 and CO-129, the owner's answers, stay outside the check's universe, as CO-117 does.*
+one are folded in. CO-124, CO-129 and CO-139, the owner's answers, stay outside the check's universe, as CO-117 does.*
 
 **DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
 
@@ -51005,14 +51395,15 @@ one are folded in. CO-124 and CO-129, the owner's answers, stay outside the chec
 | CO-119 | An enclave's month reserved at its start, the rest returned if it stops early | [PAY-3](INTEGRATION.md#pay-3), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11) |
 | CO-120 | The smallest enclave; crypto for credits; no yearly tiers | [PAY-1](INTEGRATION.md#pay-1), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-12](#tier-12) |
 | CO-121 | The tiers' prices, Compute Mini in every app | [TIER-2](#tier-2), [TIER-7](#tier-7) |
-| CO-122 | Pro in every tier; a Team's shared balance and usage billing; pay as you go on every plan | [PAY-3](INTEGRATION.md#pay-3), [TIER-8](#tier-8), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18) |
+| CO-122 | Pro in every tier; a Team's shared balance and usage billing; pay as you go on every plan | [PAY-3](INTEGRATION.md#pay-3), [TIER-8](#tier-8), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-27](#tier-27), [TIER-28](#tier-28) |
 | CO-123 | Six plans, in one order | [TIER-7](#tier-7), [TIER-18](#tier-18) |
-| CO-125 | Community and Pro: self-service cloud, local compute, local islands; storage on credits for the compute plans and Team; a price list in credits, web search included | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21) |
-| CO-126 | Storage at $0.05 a GB-month | [TIER-19](#tier-19), [TIER-20](#tier-20) |
+| CO-125 | Community and Pro: self-service cloud, local compute, local islands; storage on credits for the compute plans and Team; a price list in credits, web search included | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-25](#tier-25) |
+| CO-126 | Storage at $0.05 a GB-month | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-23](#tier-23) |
 | CO-127 | Private models per 10 million tokens; plan contents in compute credits | [TIER-20](#tier-20) |
 | CO-128 | "Compute credits and pay as you go" | [TIER-20](#tier-20) |
 | CO-130 | Custom domains on every plan | [TIER-22](#tier-22) |
 | CO-131 | The TLS edge, mail, IP routing and connected harnesses on every plan | [TIER-22](#tier-22) |
+| CO-138 | Hosted storage reserves its retention ahead, so a deletion today is already paid | [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -51039,7 +51430,7 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 | `GetApprovals` | 101 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13) |
 | `GetMail` | 63 | [START-1](INTEGRATION.md#start-1), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [ENC-4](INTEGRATION.md#enc-4), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5), [TIER-22](#tier-22) |
 | `Models` | 85 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20) |
-| `Compute` | 52 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21) |
+| `Compute` | 59 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
 | `AddEventListener` | 17 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14) |
 | `Enclaves` | 18 | [TEAM-3](INTEGRATION.md#team-3), [TEAM-9](INTEGRATION.md#team-9), [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-6](INTEGRATION.md#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12) |
 
@@ -51053,7 +51444,7 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 
 | Command | Tests | Which |
 |---|---|---|
-| `ur compute` | 28 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21) |
+| `ur compute` | 33 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29) |
 | `ur enclave` | 9 | [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
 | `ur gateway` | 10 | [MODEL-6](INTEGRATION.md#model-6), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14) |
 | `ur mail` | 9 | [MAIL-4](INTEGRATION.md#mail-4), [MAIL-7](INTEGRATION.md#mail-7), [ENC-4](INTEGRATION.md#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
@@ -51062,9 +51453,9 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 
 | Service or component | Tests |
 |---|---|
-| api | 422 |
-| evs | 322 |
-| compute | 211 |
+| api | 429 |
+| evs | 329 |
+| compute | 218 |
 | push | 58 |
 | taskworker | 39 |
 | mxedge | 39 |
@@ -51080,8 +51471,8 @@ changed row may move. Counts are those entries 1 to 22 leave, plus TIER's.*
 |---|---|
 | FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-20](#tier-20) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20) |
-| FakeStores | [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [TEAM-1](INTEGRATION.md#team-1), [TEAM-9](INTEGRATION.md#team-9), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-6](INTEGRATION.md#pay-6), [LIFE-4](INTEGRATION.md#life-4), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-11](#tier-11), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21) |
+| FakeStores | [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [TEAM-1](INTEGRATION.md#team-1), [TEAM-9](INTEGRATION.md#team-9), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-6](INTEGRATION.md#pay-6), [LIFE-4](INTEGRATION.md#life-4), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-11](#tier-11), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-27](#tier-27) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14) |
 | Node | [HSTR-2](#hstr-2), [TIER-18](#tier-18) |
 | a headless browser | [SITE-7](INTEGRATION.md#site-7), [INST-20](#inst-20), [FL-10](#fl-10), [TIER-18](#tier-18) |
@@ -51096,7 +51487,7 @@ itself (10.1).
 | Group | Screen | Tests |
 |---|---|---|
 | Bot | T3 | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19), [TEE-3](#tee-3), [TEE-6](#tee-6), [TIER-9](#tier-9) |
-| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19) |
+| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29) |
 | Burner | B10 | [HOME-3](INTEGRATION.md#home-3), [ENC-4](INTEGRATION.md#enc-4), [TIER-12](#tier-12) |
 | Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | Bot | T63 | [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-18](#tier-18), [TIER-20](#tier-20) |
@@ -51105,18 +51496,19 @@ itself (10.1).
 | Bot | T66 | [TIER-5](#tier-5), [TIER-13](#tier-13) |
 | Bot | T67 | [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
 | Bot | T68 | [TIER-15](#tier-15) |
+| Storage | ST3 | [HOME-1](INTEGRATION.md#home-1), [TIER-29](#tier-29) |
 
 #### Order, cadence and gates
 
 *Into 10.7: the priorities' counts, waves 4 to 6 with the TIER tests, the leg-runs and the gates.*
 
-**Priorities.** TIER adds 14 P0, 7 P1 and 1 P2 to the counts entry 22 leaves, 199, 260 and 18, so they read 213, 267
+**Priorities.** TIER adds 18 P0, 10 P1 and 1 P2 to the counts entry 22 leaves, 199, 260 and 18, so they read 217, 270
 and 19:
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 213 |
-| P1 | every other use case, at its milestone | 267 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 217 |
+| P1 | every other use case, at its milestone | 270 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 19 |
 
 **The order to build them in.** Entry 23 is built before the merge (CO-129), so its tests join the waves of the
@@ -51125,8 +51517,9 @@ milestones they build on, each last among its priority there:
 - Wave 4, M8 to M10: **P1** [TIER-22](#tier-22).
 - Wave 5, M11 to M13: **P0** [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5),
   [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19),
-  [TIER-21](#tier-21); **P1** [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15),
-  [TIER-17](#tier-17), [TIER-20](#tier-20); **P2** [TIER-18](#tier-18).
+  [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27); **P1**
+  [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17),
+  [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29); **P2** [TIER-18](#tier-18).
 - Wave 6, M14 to M16, whose row then reads:
 
 | Wave | What must be in | Tests |
@@ -51136,10 +51529,10 @@ milestones they build on, each last among its priority there:
 TIER adds its `stack` leg-runs and three live legs, TIER-5's and TIER-16's in Stripe's test mode and TIER-7's in the
 App Store's sandbox and Play's test track; the render counts them and the shards they need at 10.3's bounds.
 
-**Gates.** Version 0's count reads 184: "Version 0 ships when its 184 tests have passed three times in a row on
+**Gates.** Version 0's count reads 191: "Version 0 ships when its 191 tests have passed three times in a row on
 `stack`". After the point on HIMP-12, a point:
 
-- TIER-1 to TIER-22 gate version 0 with the rest: entry 23 is built before the merge, with M9, M12a, M13a and M14, as
+- TIER-1 to TIER-29 gate version 0 with the rest: entry 23 is built before the merge, with M9, M12a, M13a and M14, as
   the owner decided (CO-129, Q-TIER-19). TIER-5's, TIER-7's and TIER-16's live legs hold only the stores' and
   Stripe's products.
 
@@ -51151,18 +51544,21 @@ App Store's sandbox and Play's test track; the render counts them and the shards
 twenty-three (CO-129), nineteen with the recommended option, Q-TIER-12, Q-TIER-22 and Q-TIER-24 otherwise, and
 Q-TIER-23 with one rule more, storage's transfer on the transfer balance. Later that day it answered the products
 page's three copy questions (CO-129), Q-TIER-25 in the owner's own words, Q-TIER-26 as recommended and Q-TIER-27
-otherwise, keeping "Local islands". The tests follow those answers; with Q-TIER-19's, "Before the merge
-(Recommended)", TIER-1 to TIER-22 gate version 0.*
+otherwise, keeping "Local islands". On 2026-12-16 the owner asked for storage's retention reserve (CO-138) and
+answered its nine questions the same day, each with the recommended option (CO-139); TIER-23 to TIER-29 follow those
+answers. The tests follow those answers; with Q-TIER-19's, "Before the merge (Recommended)", TIER-1 to TIER-29 gate
+version 0.*
 
 Decision 1's row names entry 23's tests with those that gate it: in its "What it sets", after "HIMP-12, added the same
 day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117).", add "TIER-1 to
-TIER-22, added on 2026-12-15, gate it too: entry 23 is built before the merge, as the owner decided (CO-129)."
+TIER-22, added on 2026-12-15, and TIER-23 to TIER-29, added on 2026-12-16, gate it too: entry 23 is built before the
+merge, as the owner decided (CO-129)."
 
 #### Section 10's opening
 
 *Into section 10's opening: the counts and the dated paragraph.*
 
-This section plans **499 tests** in 43 areas: 213 P0, 267 P1 and 19 P2.
+This section plans **506 tests** in 43 areas: 217 P0, 270 P1 and 19 P2.
 
 The dated paragraph gains, last, after entry 22's sentences on the HIMP tests:
 
@@ -51172,8 +51568,9 @@ upsell, the month reserve, the smallest enclave, hosted storage on the balance a
 local islands, the price list in credits, and custom domains and the network's features on every plan: TIER-1 to
 TIER-22, which gate version 0, since entry 23 of the second pass's addendum is built before the merge (CO-129). They
 follow the owner's answers to the entry's questions (CO-124, CO-129). PAY-1 changed a step, a hold, its uses and its
-sources with them, for the plans and credits, and PAY-3 its people, step, holds, uses and sources, for pay as you go and
-the month reserve.
+sources with them, for the plans and credits, and PAY-3 its people, step, holds, uses and sources, for pay as you go
+and the month reserve. Seven more joined on 2026-12-16 for CO-138, storage's retention reserve: TIER-23 to TIER-29,
+which gate version 0 at M12a with the rest.
 
 ## 24. An independent reviewer at delivery, apart from the mentor (CO-133)
 
@@ -51462,13 +51859,13 @@ Each item names the place, quotes enough of its words to find them, and gives th
 1. **Owner statements, the lead-in** (entry 23's text). Replace:
 
 ```text
-and for CO-118 to CO-131 2026-12-15, in the order given.
+and for CO-118 to CO-131 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
 ```
 
 with:
 
 ```text
-and for CO-118 to CO-134 2026-12-15, in the order given.
+and for CO-118 to CO-134 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
 ```
 
 2. **Owner statements, the table** (entry 23's text). After the row that starts `| CO-131 | "TLS edge, mail, ip routing`, add:
@@ -51643,9 +52040,9 @@ Where an independent reviewer is set (§49), it is this check instead, and the r
 
 #### Appendices A to C, F, H and I
 
-19. **Appendix A, the count** (entry 23's text). Replace `Every D- item, 636 in all,` with `Every D- item, 649 in all,`.
+19. **Appendix A, the count** (entry 23's text). Replace `Every D- item, 646 in all,` with `Every D- item, 659 in all,`.
 
-20. **Appendix A, D-IREV-1 to D-IREV-13** (entry 23's text). After the row that starts `| D-TIER-27 | §48 |`, add:
+20. **Appendix A, D-IREV-1 to D-IREV-13** (entry 23's text). After the row that starts `| D-TIER-37 | §48 |`, add:
 
 ```text
 | D-IREV-1 | §49 | §31.10's paired reviewer is the mentor everywhere: `mentor_ask`, `HarnessAgentSpec.Mentor`, the manifest's `mentor`, `harness.default_mentor`, `ur harness mentor`, `+mentor:` combinations; "reviewer", `Reviewer`, `reviewer` and `ur harness reviewer` mean the independent reviewer alone (49.4). *(decided; CO-134)* |
@@ -51663,9 +52060,9 @@ Where an independent reviewer is set (§49), it is this check instead, and the r
 | D-IREV-13 | §49 | Built in the second pass (49.20). *(decided; CO-134)* |
 ```
 
-21. **Appendix B, the count** (entry 23's text). Replace `Every Q- item, 603 in all,` with `Every Q- item, 617 in all,`.
+21. **Appendix B, the count** (entry 23's text). Replace `Every Q- item, 613 in all,` with `Every Q- item, 627 in all,`.
 
-22. **Appendix B, Q-IREV-1 to Q-IREV-14** (entry 23's text). After the row that starts `| Q-TIER-24 | §48 |`, add:
+22. **Appendix B, Q-IREV-1 to Q-IREV-14** (entry 23's text). After the row that starts `| Q-TIER-37 | §48 |`, add:
 
 ```text
 | Q-IREV-1 | §49 | What does the reviewer see? | (a), decided by the owner (CO-134, "Task, result, evidence (Recommended)"): independence is what it adds; (b) and (c) anchor it on the run's own reasoning. | owner, decided (CO-134) |
@@ -51704,7 +52101,7 @@ and after the row that starts `| Management link |`, add:
 | CO-134 | the owner's answers on entry 24: each question decided, thirteen as recommended, the second pass among them; the reviewer on by default for every program and every unattended run; e.g. Sam schedules a weekly digest program, sees "Independent review: on · Kimi K2, another family" in its approval, and keeps it; later he turns it off for a program that only opens pull requests | §49.9, §49.10 → kind 29 (§16.3) → T14, T18, T51, T69; IREV-10 | supported |
 ```
 
-25. **Appendix H, after its last row** (entry 23's text). After the row that starts `| Custom domains, Team only:`, add the two rows of "Changes to the owner's earlier positions", below.
+25. **Appendix H, after its last row** (entry 23's text). After the row that starts `| Hosted copies after a fall:`, add the two rows of "Changes to the owner's earlier positions", below.
 
 26. **Appendix I, after its last row** (entry 23's text). After the row that starts `| A Community custom domain is used for spam |`, add:
 
@@ -51767,7 +52164,7 @@ The independent reviewer joins programs, schedules, agents and Settings, on by d
 | T71 | Review didn't pass | In Needs you and a notification, for an unattended run's held action (kind 31): "release-notes wants to send · review didn't pass"; the action's preview, its recipients or target; the verdict and its reasons; Send anyway, Don't send and Open run; "Dropped in 7 days if no one answers" | UI-61; COMPUTE §49.8, §16.3; CO-133 |
 ```
 
-8. **The follow-on changes, the words** (entry 23's text, its item 11). After entry 23's row that starts "| The apps and localizations | The compute plans' words:", add the row: "| The apps and localizations | The reviewer's and the mentor's words: Add a mentor, Independent review before delivery, Independent review for unattended runs, Auto, \"… · another family than …\", \"Same family as the worker: no other is allowed here\", \"Only the task, the result and the evidence. Never the conversation.\", \"About … a check, held when the run starts\", \"… sees what it reviews\", \"Reviewed before delivery · passed\", \"Didn't pass review\", \"The reviewer's reading of the result\", Send anyway, Retry, Stop, \"… wants to send · review didn't pass\", Don't send, Open run, \"Dropped in 7 days if no one answers\", \"reviewer … check\", \"mentor … consults\", in all 30 locales | COMPUTE §49; CO-132, CO-133, UI-61 |".
+8. **The follow-on changes, the words** (entry 23's text, its item 13). After entry 23's row that starts "| The apps and localizations | The compute plans' words:", add the row: "| The apps and localizations | The reviewer's and the mentor's words: Add a mentor, Independent review before delivery, Independent review for unattended runs, Auto, \"… · another family than …\", \"Same family as the worker: no other is allowed here\", \"Only the task, the result and the evidence. Never the conversation.\", \"About … a check, held when the run starts\", \"… sees what it reviews\", \"Reviewed before delivery · passed\", \"Didn't pass review\", \"The reviewer's reading of the result\", Send anyway, Retry, Stop, \"… wants to send · review didn't pass\", Don't send, Open run, \"Dropped in 7 days if no one answers\", \"reviewer … check\", \"mentor … consults\", in all 30 locales | COMPUTE §49; CO-132, CO-133, UI-61 |".
 9. **The rename.** Elsewhere in DESIGN-UI.md, a word naming §31.10's paired model reads as the mentor, as item 18 of DESIGN-COMPUTE.md's changes says: the Amplifiers section's "The reviewer, set up in one tap", the console's Reviewer line, the CLI page's rows and the follow-on rows; the owner's statements stay verbatim.
 
 **To mock in the second pass:** T69 with Auto and with a picked model, with its disclosure line; T70 passed and failed, on an attended run; T71 on a phone; T14, T18 and T51 with the switch on.
@@ -51799,7 +52196,7 @@ Each block goes into section 10 when entry 24 is folded in, after entries 1 to 2
 | The owner's decisions | 10.9: decision 1 |
 | Section 10's opening | the opening's counts and its dated paragraph |
 
-**To fold.** After the folds of entries 1 to 23, in the section-10 generator (e2e-plan), run `python3 patch34_irev.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 511, 184 of them gating version 0. patch34_irev.py is written from these tests at the fold, runs after entry 23's patch33_tier.py and refuses to run before it; it adds IREV's area last, the map's new rows, the IREV rows of the coverage tables, wave 8 and the gates, renames §31.10's paired model in the tests that name it, and writes its tests to specs25.txt.
+**To fold.** After the folds of entries 1 to 23, in the section-10 generator (e2e-plan), run `python3 patch34_irev.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 518, 191 of them gating version 0. patch34_irev.py is written from these tests at the fold, runs after entry 23's patch33_tier.py and refuses to run before it; it adds IREV's area last, the map's new rows, the IREV rows of the coverage tables, wave 8 and the gates, renames §31.10's paired model in the tests that name it, and writes its tests to specs25.txt.
 
 #### The tests at a glance
 
@@ -52184,7 +52581,7 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | `GetApprovals` | 102 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13), [IREV-4](#irev-4) |
 | `Models` | 88 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12) |
 | `Programs` | 64 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10) |
-| `Compute` | 53 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [IREV-9](#irev-9) |
+| `Compute` | 60 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [IREV-9](#irev-9) |
 | `AddEventListener` | 19 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5) |
 | `Disclosures` | 19 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [IREV-7](#irev-7) |
 
@@ -52196,15 +52593,15 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | `ur models` | 55 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6) |
 | `ur program` | 36 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10) |
 | `ur approve` | 11 | [TEAM-6](INTEGRATION.md#team-6), [MAIL-4](INTEGRATION.md#mail-4), [NET-2](INTEGRATION.md#net-2), [REC-2](INTEGRATION.md#rec-2), [PAY-4](INTEGRATION.md#pay-4), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [OVR-1](#ovr-1), [IREV-4](#irev-4) |
-| `ur compute` | 29 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [IREV-9](#irev-9) |
+| `ur compute` | 34 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [IREV-9](#irev-9) |
 
 **The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
 
 | Service or component | Tests |
 |---|---|
-| api | 433 |
-| evs | 330 |
-| compute | 222 |
+| api | 440 |
+| evs | 337 |
+| compute | 229 |
 | push | 59 |
 
 **The outside parties and fixtures.**
@@ -52214,7 +52611,7 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-8](#irev-8), [IREV-10](#irev-10), [IREV-11](#irev-11) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9) |
 | FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [IREV-7](#irev-7) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [IREV-4](#irev-4) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [IREV-4](#irev-4) |
 | a static check over the release's texts | [IREV-12](#irev-12) |
 
 **The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
@@ -52234,13 +52631,13 @@ itself (10.1).
 
 *Into 10.7: the priorities' counts, wave 8 with the IREV tests last, and the gates.*
 
-**Priorities.** IREV adds 7 P0, 4 P1 and 1 P2 to the counts entry 23 leaves, 213, 267 and 19, so they read 220, 271
+**Priorities.** IREV adds 7 P0, 4 P1 and 1 P2 to the counts entry 23 leaves, 217, 270 and 19, so they read 224, 274
 and 20:
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 220 |
-| P1 | every other use case, at its milestone | 271 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 224 |
+| P1 | every other use case, at its milestone | 274 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 20 |
 
 **The order to build them in.** Wave 8's row gains the section "§49", reading "(DESIGN-COMPUTE §4.3.1, §6.6.1,
@@ -52253,7 +52650,7 @@ IREV adds its `stack` leg-runs and no live or device leg; the render counts them
 bounds.
 
 **Gates.** The point that lists the tests gating the second pass alone ends "…, HIMP-1 to HIMP-11, HIMP-13 and
-HIMP-14, and IREV-1 to IREV-12 gate the second pass alone". Version 0's count stays 184.
+HIMP-14, and IREV-1 to IREV-12 gate the second pass alone". Version 0's count stays 191.
 
 #### The owner's decisions
 
@@ -52273,7 +52670,7 @@ HIMP-13 and HIMP-14, added on 2026-12-11, and IREV-1 to IREV-12, added on 2026-1
 
 *Into section 10's opening: the counts and the dated paragraph.*
 
-This section plans **511 tests** in 44 areas: 220 P0, 271 P1 and 20 P2.
+This section plans **518 tests** in 44 areas: 224 P0, 274 P1 and 20 P2.
 
 The dated paragraph gains, last, after entry 23's sentences on the TIER tests:
 
@@ -52312,7 +52709,7 @@ The research is the entry's report, design/reports/Harness prompt cache utilizat
 
 **Affinity everywhere** (item 3; Q-CACHE-5, Q-CACHE-6). Each call goes where its prefix is warm: retries, children and a mentor's consults to their instance; a gateway call by run handle, session, else the hash of its head; an opaque routing key to every provider that takes one. Children take their root run's salt and key. In the second pass, with program heads, a program's next run keeps its salt and key within the provider's cache lifetime, and its TEE instance within the window the device measures, both under the owner's cap. A mid-run model change for price waits until it pays for its cache.
 
-**Markers** (item 7). Where a provider needs them, the Harness marks the end of the head, the latest summary and the tail, and leaves out a mark that can't pay for its write. On OpenAI the head is a leading developer message, never `instructions`. The gateway passes a harness's markers and Claude Code's `defer_loading` through, maps or drops them by the upstream, and never adds or moves text in the head. The catalog carries each model's cache, its write prices included; charges count writes; and each TEE model's cached price is checked against the seller's bill before the price list promises a tenth.
+**Markers** (item 7). Where a provider needs them, the Harness marks the end of the head, the latest summary and the tail, and leaves out a mark that can't pay for its write. On OpenAI the head is a leading developer message, never `instructions`. The gateway passes a harness's markers and Claude Code's `defer_loading` through, maps or drops them by the upstream, and never adds or moves text in the head. The catalog carries each model's cache, its write prices included; charges count writes; and each TEE model's cached price is checked against the seller's bill, the price list's cached prices and blended input following the billed price.
 
 **In the second pass** (items 4 to 6). Warm once, then fan out (Q-CACHE-7); stable program heads and a program's burst of runs (item 5); and pauses: longer lifetimes only when the math pays, measured from each request's start (Q-CACHE-8), keep-alive pings when they pay, by an expected-saving gate with a prior in the signed policy (Q-CACHE-9), and Settings' "Longer cache where it pays", whose Off enforces in-memory retention (Q-CACHE-15). Until then the router buys no longer lifetime, sends no ping and asks every provider for its shortest retention.
 
@@ -52356,7 +52753,7 @@ It covers the Harness's own calls and every call through the gateway, to local, 
 - **The price with h** (§6.6.1). An offer's price for a run is E = p_in × (1 − h) × I + p_cached × h × I + p_out × O, h being the run's expected cached share, from its own history, else its program's last run, else the model's defaults. A run never moves for price mid-run, since the cache it would lose, C × (p_in − p_cached), rarely pays.
 - **Retries** (§42.24's Q-HSTR-9). After a second failed check, per model: a fresh attempt from the run's start, or the same context with the evidence, the weak harness defaulting to the second. A fresh attempt throws away a strong model's prompt cache.
 - **Messages' hints** (§8.3, §24.8). The gateway accepts Claude Code's `cache_control` and `defer_loading` and ignores them for the models it routes to; the record keeps requests without the hints, whose place moves from call to call.
-- **What's counted.** The meter counts cached input, "in 1.21M (cached 0.94M)". Usage events carry cached tokens (§6.4's `InferUsage`). Charge rows carry cached tokens and price them at the catalog's cached-input price (§9.6). Goodput weighs tokens by class, cache writes and reads apart (§40.5). The price list says cached input costs a tenth of input (§48.12), which no seller's bill has yet confirmed.
+- **What's counted.** The meter counts cached input, "in 1.21M (cached 0.94M)". Usage events carry cached tokens (§6.4's `InferUsage`). Charge rows carry cached tokens and price them at the catalog's cached-input price (§9.6). Goodput weighs tokens by class, cache writes and reads apart (§40.5). The price list said cached input costs a tenth of input; since entry 23's amendment of 2026-12-16 it lists each model's cached price from Chutes' catalog, 3% to 59% of input, and shows input blended at the expected cache use (§48.12), prices no seller's bill has yet confirmed.
 
 What's missing: the TEE path loses its cache on every call; no one measures, targets or explains the hit rate; nothing stops a release from adding a byte that varies to the head, or a setting from breaking a prefix mid-run; children on Messages and Responses read nothing of their parent's cache; compaction's summary call writes the context cold; parallel calls each write the same prefix; nothing decides what a pause costs; and providers that price writes, or need markers, or bill `instructions` uncached, are treated as if they did none of it.
 
@@ -52515,7 +52912,7 @@ Lifetimes fall from earlier markers to later ones, as Messages requires. A marke
 
 §6.3's catalog gives a remote model three prices today: input, output and cached input. It gains, per model, not per provider, its cache: `automatic` or `marked`; its minimum prefix and reporting step; its lifetimes and whether a read renews them; a write price for each lifetime where the provider charges one; its read price; its routing key; and, for a TEE seller, whether it honors a salt, how it keeps affinity, by the client pinning, the server keying or neither, and whether it reports cached tokens and bills them. §9.6's kind 1 charge gains cache-write tokens by lifetime, priced from the catalog, and `compute_charge_day` and `compute_charge_total` gain a `cache_write_tokens` column, so a statement adds up to what the provider billed; the statement and `ur compute spend` show cache writes on a line of their own. Where a seller has no write price, as Chutes, a write is charged as plain input, as now.
 
-**Each TEE model's cached price is checked** (D-CACHE-25). Chutes' own post says cached prefixes bill at half of input; a measurement through its encrypted path implied about 11%; its documentation names no cached price. Each month the broker compares, per model, the cached tokens its usage records served with the seller's bill for them, which URnetwork receives anyway, and the catalog takes the billed cached price. Until a model's price is confirmed, the price list shows that model's cached price as billed, and §48.12's line "Cached input costs a tenth of input" stays an example, shown on the page only for models whose bill confirms it. This asks nothing of Chutes, so it keeps the owner's "After launch" on Q-TEE-5. At a half price, 5 credits buy about 127M tokens at 1% output and h = 95%, not 230M.
+**Each TEE model's cached price is checked** (D-CACHE-25). Chutes' own post says cached prefixes bill at half of input; a measurement through its encrypted path implied about 11%; its documentation names no cached price. Each month the broker compares, per model, the cached tokens its usage records served with the seller's bill for them, which URnetwork receives anyway, and the catalog takes the billed cached price. The price list shows each model's cached price, and its blended input with it, from the catalog (§48.12, amended 2026-12-16); once the check confirms a model's billed price, both follow it. This asks nothing of Chutes, so it keeps the owner's "After launch" on Q-TEE-5. At a half price, 5 credits buy about 127M tokens at 1% output and h = 95%, not 230M.
 
 #### 50.12 The mentor, the reviewer and other calls
 
@@ -52612,7 +53009,7 @@ Lifetimes fall from earlier markers to later ones, as Messages requires. A marke
 
 **D-CACHE-24 (decided by the owner).** One h everywhere: cache reads over all input, the provider's input fields summed, token-weighted; per model and task type in the bench over runs of 10 calls or more, with its computed ceiling (50.5). *Why:* R-CACHE-2; Q-CACHE-2.
 
-**D-CACHE-25 (decided by the owner).** Each month the broker compares each TEE model's served cached tokens with the seller's bill and the catalog takes the billed cached price; the price list promises a tenth only for models whose bill confirms it, §48.12's line staying an example until then (50.11). *Why:* R-CACHE-6; Q-CACHE-12.
+**D-CACHE-25 (decided by the owner).** Each month the broker compares each TEE model's served cached tokens with the seller's bill and the catalog takes the billed cached price; the price list's cached prices and blended input follow the billed price once confirmed (50.11). *Why:* R-CACHE-6; Q-CACHE-12.
 
 **D-CACHE-26 (decided by the owner).** On Responses, the Harness's head, and a harness's system text through the gateway, is a leading developer message, never `instructions` (50.10). *Why:* R-CACHE-1; Q-CACHE-11.
 
@@ -52702,13 +53099,13 @@ Each item names the place, quotes enough of its words to find them, and gives th
 1. **Owner statements, the lead-in** (entry 24's text). Replace:
 
 ```text
-and for CO-118 to CO-134 2026-12-15, in the order given.
+and for CO-118 to CO-134 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
 ```
 
 with:
 
 ```text
-and for CO-118 to CO-137 2026-12-15, in the order given.
+and for CO-118 to CO-137 2026-12-15, and for CO-138 and CO-139 2026-12-16, in the order given.
 ```
 
 2. **Owner statements, the table** (entry 24's text). After the row that starts `| CO-134 | Answered entry 24's questions`, add:
@@ -52989,21 +53386,16 @@ with:
 
 ```
 
-26. **§48.12, cached input** (entry 23's text). Replace:
+26. **§48.12, cached prices** (entry 23's text). After the line that starts `The page's footnote, in draft as given:`, add:
 
 ```text
-Cached input costs a tenth of input. Local models are free. Partner P's models join when priced.
-```
 
-with:
-
-```text
-Cached input costs a tenth of input where the seller's bill confirms it; until then a model's cached price shows as billed (§50.11). Local models are free. Partner P's models join when priced.
+**Checked against the bill** (§50.11; CO-137). Each model's cached price, and its blended input with it, follows the seller's bill once the broker's monthly check confirms it; until then the list shows Chutes' catalog price.
 ```
 
 #### Appendices A to C, F, H and I
 
-27. **Appendix A, the count** (entry 24's text). Replace `Every D- item, 649 in all,` with `Every D- item, 681 in all,`.
+27. **Appendix A, the count** (entry 24's text). Replace `Every D- item, 659 in all,` with `Every D- item, 691 in all,`.
 
 28. **Appendix A, D-CACHE-1 to D-CACHE-32** (entry 24's text). After the row that starts `| D-IREV-13 | §49 |`, add:
 
@@ -53032,7 +53424,7 @@ Cached input costs a tenth of input where the seller's bill confirms it; until t
 | D-CACHE-22 | §50 | A compaction's summary call is a fork of the agent's own request, the same head, body and tail on the same instance with the compaction instruction as one new message (50.4). *(decided; CO-137)* |
 | D-CACHE-23 | §50 | The device labels each miss, a planned break by type, an unplanned change or a provider miss, from the bytes the request shares with the last and the cached tokens served; the labels stay in the record on the device (50.5). *(decided; CO-137)* |
 | D-CACHE-24 | §50 | One h everywhere: cache reads over all input, the provider's input fields summed, token-weighted; per model and task type in the bench over runs of 10 calls or more, with its computed ceiling (50.5). *(decided; CO-137)* |
-| D-CACHE-25 | §50 | Each month the broker compares each TEE model's served cached tokens with the seller's bill and the catalog takes the billed cached price; the price list promises a tenth only for models whose bill confirms it, §48.12's line staying an example until then (50.11). *(decided; CO-137)* |
+| D-CACHE-25 | §50 | Each month the broker compares each TEE model's served cached tokens with the seller's bill and the catalog takes the billed cached price; the price list's cached prices and blended input follow the billed price once confirmed (50.11). *(decided; CO-137)* |
 | D-CACHE-26 | §50 | On Responses, the Harness's head, and a harness's system text through the gateway, is a leading developer message, never `instructions` (50.10). *(decided; CO-137)* |
 | D-CACHE-27 | §50 | Every setting a provider counts in the prefix is fixed for the run, or changed in-band where the provider allows, Messages' mid-conversation system message, Responses' `configuration_update` and `allowed_tools`; elsewhere a change is a planned break (50.4). *(decided; CO-137)* |
 | D-CACHE-28 | §50 | A tool result over the model's result cap goes to a file with a pointer the model reads back, and clearing follows the working budget and the cache's expiry, never cost alone (50.4). *(decided; CO-137)* |
@@ -53042,7 +53434,7 @@ Cached input costs a tenth of input where the seller's bill confirms it; until t
 | D-CACHE-32 | §50 | The salt stays first in every remote request; the bench measures what a shared public head before the salt would save, for a later owner decision (50.10). *(decided; CO-137)* |
 ```
 
-29. **Appendix B, the count** (entry 24's text). Replace `Every Q- item, 617 in all,` with `Every Q- item, 635 in all,`.
+29. **Appendix B, the count** (entry 24's text). Replace `Every Q- item, 627 in all,` with `Every Q- item, 645 in all,`.
 
 30. **Appendix B, Q-CACHE-1 to Q-CACHE-18** (entry 24's text). After the row that starts `| Q-IREV-14 | §49 |`, add:
 
@@ -53154,7 +53546,7 @@ The cache's hit rate joins the compute screen and Settings, and the products pag
 
 1. **T7, Compute balance** (entry 21's text, its item 4). Replace "with \"Saved by waiting\" once a schedule has waited for a cheaper offer (COMPUTE §6.6.1; CO-113)" with "with \"Saved by waiting\" once a schedule has waited for a cheaper offer (COMPUTE §6.6.1; CO-113), and each model's cached share of input, \"Cached 78%\", and its cache writes on a line of their own (COMPUTE §50.5, §50.11; CO-136, CO-137)".
 2. **T49, Settings › Models** (entry 24's text, its item 5). Replace "Independent review for unattended runs, on by default, Auto or a model, or off, opening T69 (COMPUTE §49.10; CO-133, CO-134);" with "Independent review for unattended runs, on by default, Auto or a model, or off, opening T69 (COMPUTE §49.10; CO-133, CO-134); Longer cache where it pays, Auto or Off, with its line, \"Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to 24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own; Off asks them for the shortest.\", and each model's cached share on this device over 30 days (COMPUTE §50.9, §50.13; CO-136, CO-137);".
-3. **The products page, cached input** (entry 23's text, its item 6). Replace "ending \"Cached input costs a tenth of input. Local models are free.\" (CO-125, CO-127)" with "ending \"Cached input costs a tenth of input. Local models are free.\" (CO-125, CO-127), its first sentence shown only once each listed model's seller bill confirms it, the list otherwise giving each model's cached price as billed (COMPUTE §50.11; CO-137)".
+3. **The products page, cached prices** (entry 23's text, its item 7). Replace "\"Local models are free.\" (drafts; CO-125, CO-127);" with "\"Local models are free.\" (drafts; CO-125, CO-127), each model's cached price and blended input following the seller's bill once the monthly check confirms it (COMPUTE §50.11; CO-137);".
 4. **The follow-on changes, the words** (entry 24's text, its item 8). After entry 24's row that starts "| The apps and localizations | The reviewer's and the mentor's words:", add the row: "| The apps and localizations | The cache's words: Cached …%, Longer cache where it pays, Auto, Off, \"Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to 24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own; Off asks them for the shortest.\", the cache writes' line, in all 30 locales | COMPUTE §50.13; CO-136, CO-137 |".
 
 **To mock:** T7's cached share and writes line, and T49's two lines.
@@ -53186,7 +53578,7 @@ Each block goes into section 10 when entry 25 is folded in, after entries 1 to 2
 | The owner's decisions | 10.9: decision 1 |
 | Section 10's opening | the opening's counts and its dated paragraph |
 
-**To fold.** After the folds of entries 1 to 24, in the section-10 generator (e2e-plan), run `python3 patch35_cache.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 536, 204 of them gating version 0. patch35_cache.py is written from these tests at the fold, runs after entry 24's patch34_irev.py and refuses to run before it; it adds CACHE's area last, the map's new rows, the CACHE rows of the coverage tables, waves 5 and 8 and the gates, changes TEE-1's idle step, and writes its tests to specs26.txt. The core's tests are built now, ahead of the fold, from this entry.
+**To fold.** After the folds of entries 1 to 24, in the section-10 generator (e2e-plan), run `python3 patch35_cache.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 543, 211 of them gating version 0. patch35_cache.py is written from these tests at the fold, runs after entry 24's patch34_irev.py and refuses to run before it; it adds CACHE's area last, the map's new rows, the CACHE rows of the coverage tables, waves 5 and 8 and the gates, changes TEE-1's idle step, and writes its tests to specs26.txt. The core's tests are built now, ahead of the fold, from this entry.
 
 **TEE-1 changes** (entry 21's test). Its step "The test clock moves 11 minutes with no call: the next call draws a fresh pair." reads "The test clock moves 25 minutes with no call: the next call keeps the run's instance, and the provider's cache serves its prefix.", and its holds read the kept instance through idle gaps, a fresh pair drawn only on a failed check, a changed key, a refusal or a delisting (D-CACHE-20). Its **Also:** "one with no handle or session draws per call" reads "one with no handle or session keeps its instance by the hash of its head, and only a head under the provider's minimum draws per call" (D-CACHE-8).
 
@@ -53793,7 +54185,7 @@ clock.
 *P1 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-136, CO-35*
 
 The broker compares each TEE model's served cached tokens with the seller's bill, the catalog takes the billed price,
-and the price list promises a tenth only where the bill confirms it.
+and the price list's cached price and blended input follow it.
 
 **Who:** a month of charge rows on two TEE models; a fake seller bill that prices one model's cached input at a tenth
 of input and the other's at half.
@@ -53804,8 +54196,8 @@ of input and the other's at half.
 **Holds**
 
 - The catalog's cached price for the second model becomes half of input; the first keeps a tenth, now confirmed.
-- The list shows "Cached input costs a tenth of input" only for the confirmed model, and the second model's cached
-  price as billed.
+- The list's cached price and blended input for the second model follow the bill at the next read, and no line
+  claims cached input costs a tenth of input.
 - The check reads sums per model and the bill; it asks the seller nothing.
 
 *Uses* sdk: `Compute` (Tiers); CLI: `ur compute`; services: compute, api; outside: FakeInferenceProvider.
@@ -53967,7 +54359,7 @@ model that caches by itself.
 | `NewHarness` | 185 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [TIER-1](#tier-1), [TIER-4](#tier-4), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-10](#cache-10), [CACHE-13](#cache-13), [CACHE-15](#cache-15), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24) |
 | `Models` | 91 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12), [CACHE-5](#cache-5), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `Programs` | 66 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
-| `Compute` | 56 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
+| `Compute` | 63 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `AddEventListener` | 20 | [START-5](INTEGRATION.md#start-5), [START-6](INTEGRATION.md#start-6), [PAY-3](INTEGRATION.md#pay-3), [BOT-3](INTEGRATION.md#bot-3), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [LIFE-7](INTEGRATION.md#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5), [CACHE-19](#cache-19) |
 
 **The CLI commands.**
@@ -53977,16 +54369,16 @@ model that caches by itself.
 | `ur harness` | 114 | [MODEL-2](INTEGRATION.md#model-2), [BOT-1](INTEGRATION.md#bot-1), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12), [CACHE-1](#cache-1), [CACHE-7](#cache-7), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `ur models` | 56 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6), [CACHE-5](#cache-5) |
 | `ur program` | 38 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
-| `ur compute` | 32 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
+| `ur compute` | 37 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-7](INTEGRATION.md#pay-7), [TOOL-1](INTEGRATION.md#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `ur gateway` | 13 | [MODEL-6](INTEGRATION.md#model-6), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 
 **The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
 
 | Service or component | Tests |
 |---|---|
-| api | 457 |
-| evs | 337 |
-| compute | 247 |
+| api | 464 |
+| evs | 344 |
+| compute | 254 |
 
 **The outside parties and fixtures.**
 
@@ -53995,7 +54387,7 @@ model that caches by itself.
 | ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-8](#irev-8), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-7](#cache-7), [CACHE-13](#cache-13) |
 | FakeInferenceProvider | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [BOT-2](INTEGRATION.md#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-11](#cache-11), [CACHE-12](#cache-12), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24), [CACHE-25](#cache-25) |
 | FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [IREV-7](#irev-7), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-17](#cache-17) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [IREV-4](#irev-4), [CACHE-1](#cache-1), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-19](#cache-19) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [IREV-4](#irev-4), [CACHE-1](#cache-1), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-19](#cache-19) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | a golden render of every head | [CACHE-2](#cache-2) |
 
@@ -54004,20 +54396,20 @@ itself (10.1).
 
 | Group | Screen | Tests |
 |---|---|---|
-| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [CACHE-4](#cache-4) |
+| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [CACHE-4](#cache-4) |
 | Bot | T49 | [PICK-7](#pick-7), [FL-1](#fl-1), [IREV-10](#irev-10), [CACHE-4](#cache-4), [CACHE-16](#cache-16) |
 
 #### Order, cadence and gates
 
 *Into 10.7: the priorities' counts, waves 5 and 8 with the CACHE tests, and the gates.*
 
-**Priorities.** CACHE adds 11 P0, 13 P1 and 1 P2 to the counts entry 24 leaves, 220, 271 and 20, so they read 231, 284
+**Priorities.** CACHE adds 11 P0, 13 P1 and 1 P2 to the counts entry 24 leaves, 224, 274 and 20, so they read 235, 287
 and 21:
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 231 |
-| P1 | every other use case, at its milestone | 284 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 235 |
+| P1 | every other use case, at its milestone | 287 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** The core is built before the merge (Q-CACHE-16, Q-CACHE-18), so its tests join wave 5
@@ -54034,7 +54426,7 @@ CACHE adds its `stack` leg-runs and no live or device leg; the render counts the
 bounds.
 
 **Gates.** The point that lists the tests gating version 0 gains CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17
-to CACHE-25, added on 2026-12-15, so version 0's count becomes 204. The point that lists the tests gating the second
+to CACHE-25, added on 2026-12-15, so version 0's count becomes 211. The point that lists the tests gating the second
 pass alone ends "…, HIMP-13 and HIMP-14, IREV-1 to IREV-12, and CACHE-9 and CACHE-13 to CACHE-16 gate the second pass
 alone".
 
@@ -54048,18 +54440,18 @@ Q-CACHE-16's, "Core before the merge (Recommended)", and Q-CACHE-18's, "Pin befo
 core's twenty tests gate version 0, and the other five the second pass.*
 
 Decision 1's row names entry 25's tests with those that gate version 0 and the second pass: in its "What it sets",
-after entry 23's "TIER-1 to TIER-22, added on 2026-12-15, gate it too: entry 23 is built before the merge, as the
-owner decided (CO-129).", add "CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15,
-gate it too: entry 25's core is built before the merge, as the owner decided (CO-137).", and replace "added on
-2026-12-11, and IREV-1 to IREV-12, added on 2026-12-15, gate the second pass instead (10.7)." with "added on
-2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, and CACHE-9 and CACHE-13 to CACHE-16, added the same day, gate the
-second pass instead (10.7)."
+after entry 23's "TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-29, added on 2026-12-16, gate it too:
+entry 23 is built before the merge, as the owner decided (CO-129).", add "CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and
+CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner
+decided (CO-137).", and replace "added on 2026-12-11, and IREV-1 to IREV-12, added on 2026-12-15, gate the second pass
+instead (10.7)." with "added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, and CACHE-9 and CACHE-13 to
+CACHE-16, added the same day, gate the second pass instead (10.7)."
 
 #### Section 10's opening
 
 *Into section 10's opening: the counts and the dated paragraph.*
 
-This section plans **536 tests** in 45 areas: 231 P0, 284 P1 and 21 P2.
+This section plans **543 tests** in 45 areas: 235 P0, 287 P1 and 21 P2.
 
 The dated paragraph gains, last, after entry 24's sentences on the IREV tests:
 

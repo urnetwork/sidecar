@@ -437,44 +437,43 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
    transform and opacity only, so the rise costs no layout and no repaint. */
 .beam {
   position: absolute; left: 0; bottom: 0; width: 0; height: 0; z-index: 0; pointer-events: none; visibility: hidden;
-  opacity: var(--bo, 0); clip-path: inset(calc((1 - var(--g, 0)) * 100%) -80px -80px -80px);
+  opacity: var(--bo, 0); overflow: clip; clip-path: inset(calc((1 - var(--g, 0)) * 100%) 0 0 0);
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 var(--fade, 0px));
+  mask-image: linear-gradient(to top, transparent, #000 var(--fade, 0px));
 }
 .beam.beamOn { visibility: visible; }
-/* The stack hides most of a column that stands behind it, so the same rings are drawn once more over
-   the stack at a seventh of their strength: enough to follow the column through the stack, too faint
-   to get in the way of a word. It is as narrow as the room between the callouts, so it crosses none. */
-.beamEcho { z-index: 2; opacity: calc(var(--bo, 0) * 0.32); }
 /* the light the rings ride in: a soft column, widest and brightest at the base */
 .beamGlow {
-  position: absolute; left: -6%; right: -6%; top: 0; bottom: -70px; display: block;
+  position: absolute; left: 22%; right: 22%; top: 0; bottom: -70px; display: block;
   background:
-    radial-gradient(ellipse 46% 190px at 50% calc(100% - 170px), rgba(135, 251, 103, 0.16), rgba(135, 251, 103, 0) 100%),
-    linear-gradient(to top, rgba(135, 251, 103, 0), rgba(135, 251, 103, 0.1) 150px, rgba(135, 251, 103, 0.045) 52%, rgba(135, 251, 103, 0) 97%);
+    linear-gradient(to top, rgba(135, 251, 103, 0), rgba(135, 251, 103, 0.07) 220px, rgba(135, 251, 103, 0.03) 50%, rgba(135, 251, 103, 0) 90%);
   -webkit-mask-image: linear-gradient(to right, transparent, #000 34%, #000 66%, transparent);
   mask-image: linear-gradient(to right, transparent, #000 34%, #000 66%, transparent);
 }
 .beamFoot { position: absolute; left: 50%; width: 0; height: 0; }
 .ringBase { position: absolute; overflow: visible; }
-.ringBase path { fill: none; stroke: rgba(135, 251, 103, 0.9); stroke-width: 1.5; stroke-dasharray: 7 6; vector-effect: non-scaling-stroke; }
+.ringBase path { fill: none; stroke: rgba(135, 251, 103, 0.9); stroke-width: 2; stroke-dasharray: 12 8; vector-effect: non-scaling-stroke; }
 .ring { position: absolute; overflow: visible; opacity: 0; will-change: transform, opacity; animation: beamRise var(--dur, 18s) linear infinite paused; }
 .beamOn .ring { animation-play-state: running; }
 .teardown[data-asleep] .ring { animation-play-state: paused; }
-.ring path { fill: none; stroke: rgba(135, 251, 103, 0.95); stroke-width: 1.7; stroke-dasharray: 9 6; vector-effect: non-scaling-stroke; }
+.ring path { fill: none; stroke: rgba(135, 251, 103, 0.95); stroke-width: 2; stroke-dasharray: 12 8; vector-effect: non-scaling-stroke; }
 @keyframes beamRise {
   0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0; }
   6% { opacity: 0.95; }
-  38% { opacity: 0.45; }
-  70% { opacity: 0.13; }
+  30% { opacity: 0.42; }
+  55% { opacity: 0.14; }
+  80% { opacity: 0.05; }
   100% { transform: translate3d(0, calc(-1 * var(--rise, 1000px)), 0) scale(var(--taper, 0.66)); opacity: 0; }
 }
 /* the phone layout's: rings inside the flat network's drawing */
-.mring { transform-box: fill-box; transform-origin: 50% 50%; opacity: 0; animation: miniRise 9s linear infinite; animation-delay: calc(-9s * (var(--i) + 0.5) / 7); }
+.mring { transform-box: fill-box; transform-origin: 50% 50%; opacity: 0; animation: miniRise 9s linear infinite; animation-delay: calc(-9s * (var(--i) + 0.5) / 5); }
 @keyframes miniRise {
   0% { transform: translateY(0) scale(1); opacity: 0; }
   6% { opacity: 0.95; }
-  38% { opacity: 0.45; }
-  70% { opacity: 0.13; }
-  100% { transform: translateY(-212px) scale(0.62); opacity: 0; }
+  30% { opacity: 0.42; }
+  55% { opacity: 0.14; }
+  80% { opacity: 0.05; }
+  100% { transform: translateY(-150px) scale(0.55); opacity: 0; }
 }
 .teardown.rm .ring, .teardown.rm .mring { animation: none; }
 @media (prefers-reduced-motion: reduce) { .ring, .mring { animation: none; } }
@@ -503,6 +502,9 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
 
 /* the privacy line's own callout, at the head of the left side */
 .pline { padding: 0 14px 6px; opacity: 0.22; transition: opacity 0.4s ease; }
+/* While the beam is up, a callout is a solid box: the rings pass behind it and never under a word. */
+.teardown.beamLive .capcard { background: linear-gradient(rgba(255, 255, 255, calc(0.03 * var(--o))), rgba(255, 255, 255, calc(0.03 * var(--o)))), var(--ink); }
+.teardown.beamLive .pline { background: var(--ink); }
 .pline.capOn { opacity: 1; }
 .plineRule { height: 0; border-top: 1.5px dashed rgba(135, 251, 103, 0.85); margin: 0 -14px 8px 0; }
 .plineLabel { font-family: var(--font-bit); font-size: 15px; letter-spacing: 0.12em; color: var(--lime); text-transform: uppercase; }
@@ -610,11 +612,11 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
 </header>
 
 <section class="teardown" id="stack">
-  <!-- The beam: rings in the connect button's shape, rising from the base once the stack has opened to
-       the bottom. One layer behind the diagram, and a faint echo of it over the stack; the engine builds
-       the rings. They are the section's own children: the section lets them out of its top. -->
+  <!-- The beam: rings in the connect button's shape, round the whole network and the phone, rising
+       from the base once the stack has opened to the bottom. Behind the diagram; the engine builds the
+       rings. It is the section's own child: the section lets it out of its top. -->
   <div class="beam" data-beam aria-hidden="true"><i class="beamGlow"></i><div class="beamFoot" data-beam-foot></div></div>
-  <div class="beam beamEcho" data-beam-echo aria-hidden="true"><div class="beamFoot" data-beam-foot></div></div>
+
   <div class="container">
     <!-- the diagram is directional artwork: keep it LTR in RTL locales -->
     <div class="stageRow" dir="ltr">
@@ -1264,24 +1266,25 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
 
       <!-- phones: the same network, drawn flat, as the list's last row -->
       <div class="netMini" role="img" aria-label="Privacy with no bounds. Your own private network: this phone, a laptop, a desktop, a home server and an enclave, each with its own private address, joined by encrypted links">
-        <svg viewBox="0 -150 340 400" aria-hidden="true">
-          <!-- the beam, simpler: seven rings rising from this phone, behind the network -->
-          <g class="mbeam" fill="none" stroke="#87fb67" stroke-width="1.5" stroke-dasharray="5 4" data-mbeam><g class="mring" style="--i:0"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:1"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:2"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:3"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:4"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:5"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:6"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g></g>
-          <text x="170" y="-128" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" data-owner>Privacy with no bounds</text>
+        <svg viewBox="-8 -166 356 508" aria-hidden="true">
+          <!-- the beam, simpler: five flat rings round the whole network (a quarter larger than the nodes'
+               own spread, with room all round), rising behind it -->
+          <g class="mbeam" fill="none" stroke="#87fb67" stroke-width="1.5" stroke-dasharray="6 5" data-mbeam><g class="mring" style="--i:0"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:1"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:2"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:3"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:4"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g></g>
+          <text x="170" y="-142" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" data-owner>Privacy with no bounds</text>
           <g fill="none" stroke="#87fb67" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.9">
-            <path d="M170 124 L66 56 M170 124 L274 56 M170 124 L66 196 M170 124 L274 196 M66 56 L274 56 M66 196 L274 196 M66 56 L66 196 M274 56 L274 196"/>
+            <path d="M170 124 L86 56 M170 124 L254 56 M170 124 L86 196 M170 124 L254 196 M86 56 L254 56 M86 196 L254 196 M86 56 L86 196 M254 56 L254 196"/>
           </g>
           <g fill="rgba(99,139,252,0.85)">
-            <circle cx="118" cy="90" r="3.2"/><circle cx="222" cy="90" r="3.2"/><circle cx="118" cy="160" r="3.2"/><circle cx="222" cy="160" r="3.2"/><circle cx="170" cy="56" r="3.2"/><circle cx="170" cy="196" r="3.2"/><circle cx="66" cy="126" r="3.2"/><circle cx="274" cy="126" r="3.2"/>
+            <circle cx="128" cy="90" r="3.2"/><circle cx="212" cy="90" r="3.2"/><circle cx="128" cy="160" r="3.2"/><circle cx="212" cy="160" r="3.2"/><circle cx="170" cy="56" r="3.2"/><circle cx="170" cy="196" r="3.2"/><circle cx="86" cy="126" r="3.2"/><circle cx="254" cy="126" r="3.2"/>
           </g>
           <g font-family="PP NeueBit Bold, monospace" font-size="12.5" letter-spacing="1" text-anchor="middle">
-            <g><rect x="18" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="66" y="54" fill="#f8f8f8">LAPTOP</text><text x="66" y="70" fill="#87fb67">100.72.0.3</text></g>
-            <g><rect x="226" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="274" y="54" fill="#f8f8f8">DESKTOP</text><text x="274" y="70" fill="#87fb67">100.72.0.4</text></g>
+            <g><rect x="38" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="86" y="54" fill="#f8f8f8">LAPTOP</text><text x="86" y="70" fill="#87fb67">100.72.0.3</text></g>
+            <g><rect x="206" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="254" y="54" fill="#f8f8f8">DESKTOP</text><text x="254" y="70" fill="#87fb67">100.72.0.4</text></g>
             <g><rect x="116" y="100" width="108" height="48" rx="9" fill="#141414" stroke="#87fb67" stroke-dasharray="4 3"/><text x="170" y="121" fill="#f8f8f8">THIS PHONE</text><text x="170" y="138" fill="#87fb67">100.72.0.2</text></g>
-            <g><rect x="10" y="174" width="112" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="66" y="194" fill="#f8f8f8">HOME SERVER</text><text x="66" y="210" fill="#87fb67">100.72.0.5</text></g>
-            <g><rect x="226" y="174" width="96" height="44" rx="9" fill="#101010" stroke="rgba(239,247,187,0.55)"/><text x="274" y="194" fill="#eff7bb">ENCLAVE</text><text x="274" y="210" fill="#87fb67">100.72.0.6</text></g>
+            <g><rect x="30" y="174" width="112" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="86" y="194" fill="#f8f8f8">HOME SERVER</text><text x="86" y="210" fill="#87fb67">100.72.0.5</text></g>
+            <g><rect x="206" y="174" width="96" height="44" rx="9" fill="#101010" stroke="rgba(239,247,187,0.55)"/><text x="254" y="194" fill="#eff7bb">ENCLAVE</text><text x="254" y="210" fill="#87fb67">100.72.0.6</text></g>
           </g>
-          <text x="170" y="242" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="1.2" fill="#989898" data-draft>ALL YOURS · ENCRYPTED LINKS · ONE NETWORK</text>
+          <text x="170" y="328" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="1.2" fill="#989898" data-draft>ALL YOURS · ENCRYPTED LINKS · ONE NETWORK</text>
         </svg>
       </div>
     </div>
@@ -1302,6 +1305,8 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
     <li><em>"the products exploded layers need to give more space to the currently selected layer, like an accordian"</em></li>
     <li><em>"for the product stack, can we have a cylinder of connector shape rings that exends out of the base like a spotlight shooting up when the expand reached the bottom? it's showing an infinite reach of privacy"</em></li>
     <li>The beam's caption, the owner's: <em>"Privacy with no bounds"</em></li>
+    <li><em>"On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"</em></li>
+    <li><em>"the products stack needs to give more space above the current selected layer, like the layers on top need to move up but also back out of the way so they don't block the selected screen. the connector shape spotlight needs to encircle the network and phone not be inside it, make it 2x-3x the size"</em></li>
   </ul>
   <p>The heading and its sentence are drawn the way <code>PageHero</code> draws them; on the page they stay <code>PageHero</code>'s, above the diagram.</p>
 
@@ -1338,24 +1343,25 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
 
   <h2>The accordion</h2>
   <ul>
-    <li><b>The rule.</b> The exploded stack gives its room to the selected layer. The selected deck opens a gap over itself wide enough to show the whole picture on its plate (330 px in the stack's own units; 400 for the SDK's board); every other deck closes to 46 to 58 px, which still shows its front edge with its number and name. The phone's three layers keep their own form of it: the selected one lifts, and the one over it rises clear of its face.</li>
+    <li><b>The rule.</b> The exploded stack gives its room to the selected layer. The selected deck opens a gap of 430 px over itself (in the stack's own units; 300 for L1, whose room is the network round it), and <b>everything over it gets out of its way as one piece</b>: besides rising by that gap, it moves back up the plates, away from the viewer, by 220 px, and draws in to four fifths of its size, a little dimmer. Together those clear the selected plate: its whole face shows, with nothing standing over it. Every deck under the selected one stays closed to 46 to 58 px, which still shows its front edge with its number and name. The phone's three layers follow the same rule: the layers over the selected one rise, go back and draw in.</li>
     <li><b>What "selected" is.</b> The layer the scroll or the scrub is passing: after the first eighth of the timeline, which explodes the stack, the rest passes the eleven layers top to bottom, one at a time, with a small hold at each boundary, so wherever the scroll rests exactly one layer is fully open. Or a layer chosen by hand: a click on the layer, on its callout, or a tapped row; the same again, or Esc, lets go. Or a tab's set: <b>the whole group opens</b> (Burner: Mail and Private enclaves; Bot: Connected harnesses, Private enclaves and TEE models), each with the room for its front row (122 to 132 px), so a group is no taller than a single and its three callouts open together.</li>
     <li><b>The default.</b> The end of the timeline: <b>L1, IP routing, selected, with the network open and the beam standing</b>. It is where the scroll ends, and it is the static state under reduced motion, which the parity test rasterizes: no timer, no frame loop, the same DOM on every render.</li>
     <li><b>Anchored at its top.</b> The top of the open stack stays where it is, and a gap that opens moves only what is under it, as an accordion does. Moving from one deck to the next, one plate goes up to join the closed ones above and uncovers the next.</li>
     <li><b>A picture on each plate.</b> The room is worth having only if the plate says something, so the six decks that had only a front row now carry a picture behind it, shown when the deck is the one selected: who is at each end, and what the part in the middle sees. One code throughout: dashed blue is run by the network and sees ciphertext only; lime is yours; pale is sealed hardware. The SDK's board and the routing deck's network already fill their room. Mail's sealed line, which crosses the storage and enclave plates, steps aside while either shows its picture.</li>
     <li><b>Callouts.</b> The selected layer's callout opens to the live card (34 px title, sentence, source marks) and its leader turns lime; the others stay at three quarters strength with a 24 px title. Under the stage (below 1200 px) a row opens only when chosen by hand, so scrolling never moves the list under the reader.</li>
-    <li><b>It is shorter.</b> The stage is as tall as the tallest state needs, measured: at 1280 px the section is 1154 px, where the evenly spread stack took 1633. Assemble, pressed from far down, still scrolls back up to the assembled phone.</li>
+    <li><b>It is shorter than the even spread.</b> The stage is as tall as the tallest state needs, measured, the base ring of the beam included: at 1280 px the section is about 1290 px, where the evenly spread stack took 1633. The top stays anchored through all of it. Assemble, pressed from far down, still scrolls back up to the assembled phone.</li>
   </ul>
 
   <h2>The beam</h2>
   <ul>
-    <li><b>What it is.</b> When the stack has opened to the bottom, a column of rings rises from the base, past the stack, to the top of the page, thinning and fading as it goes. "Connector shape" is read as the connect button's squircle (<code>ur.symbols.globe</code>, the component's <code>SQUIRCLE</code> path), unstretched, lying in the base's plane: the plane is read from three corners of the routing deck, so the rings lie as the decks do. They are drawn like the privacy line round each device, lime and dashed, a step of 86 px apart, and the ring they rise from stays on the base.</li>
-    <li><b>Behind the diagram, with an echo.</b> The column stands behind the stack and the callouts. A column behind the stack is mostly hidden by it, so the same rings are drawn once more over the stack at a third of their strength: enough to follow the column through the stack, faint enough that every word on a deck still reads. Neither layer reaches a callout: the column is as wide as the room between the two callout columns, and a callout's words start 14 px inside its box. A soft column of light, brightest at the base, stands behind both.</li>
+    <li><b>What it is.</b> When the stack has opened to the bottom, a column of rings rises from the base to the top of the page, thinning and fading as it goes. "Connector shape" is read as the connect button's squircle (<code>ur.symbols.globe</code>, the component's <code>SQUIRCLE</code> path), unstretched, lying in the base's plane: the plane is read from three corners of the routing deck, so the rings lie as the decks do. They are drawn like the privacy line round each device, lime and dashed, and the ring they rise from stays on the base.</li>
+    <li><b>It surrounds every node.</b> A ring is sized from the footprint of all that stands on the base (the stack, which is this phone, and the four other devices, each read where the camera really draws it) plus a margin, and then made a quarter larger, as the owner asked by eye, so that the base ring stands clear of every node and of the labels under them. It is centred on the network. At 1280 px the base ring is about 1760 px across, three times the first ring that went round the stack alone, so its side corners run well off the page there and all of it shows only on very wide windows. The stage holds its foot as far as 130 px under the lowest label; past that the ring leaves by the section's foot, fading over its last 120 px, as it leaves by the page's sides. (Holding the whole foot would make the section 1483 px at 1280 px, and leave some 430 px empty under the stack in every other state.)</li>
+    <li><b>Behind the diagram, and no echo.</b> The column stands behind the stack, the devices and the callouts. Now that the rings pass well outside the stack they read without help, so the faint copy that was drawn over the stack is gone. While the beam is up each callout is a solid box, and each device's label stands on a solid plate of the page's colour, so a ring passes behind them and never under a word.</li>
     <li><b>How it moves.</b> It grows out of the base as the network opens (its clip climbs from the base), and the rings rise for as long as the bottom is selected and the section is on screen, at 58 px a second. Each ring is its own small layer moved by transform and opacity only: no layout, no repaint, no canvas. Under reduced motion the rings stand still at the same places, with no animation at all.</li>
     <li><b>The caption.</b> <em>Privacy with no bounds</em>, the owner's words, under "this phone", where the column starts; on a phone, above the rings. It is an image of reach, not a measured claim; the privacy line's own sentence, beside it, still says what crosses.</li>
-    <li><b>Phones.</b> Seven rings inside the flat network's drawing, rising from "this phone", behind its links.</li>
+    <li><b>Phones.</b> Five flat rings round the whole flat network, rising behind it toward the caption. The ring is a quarter larger than the nodes' spread; so that it still fits a 390 px screen, the flat network's two columns are drawn 20 px nearer the middle.</li>
     <li><b>Past the hero.</b> The column goes on behind the heading and its sentence and fades out at the top of the page; the hero's text is drawn over it. If that is too much, the column can stop at the top of the section with a fade: it then clears the stack by about 30 px and reads as a glow, not a reach.</li>
-    <li><b>What it cannot do at this width.</b> At 1280 px the callouts leave about 50 px either side of the stack, so at full strength the rings show beside the phone, round the base and above the stack; the echo carries the rest. Drawn over the stack at full strength the column would read at once as a spotlight, and it would cross every deck's name; that trade is the owner's to make.</li>
+    <li><b>What to look at.</b> The rings are as wide as the page at 1280 px, so the higher ones cross behind the heading and both callout columns, faintly (a twentieth to a seventh of full strength above the stack). Each ring is one composited layer the size of the ring; there are five or six of them.</li>
   </ul>
 
   <h2>Strings</h2>  </ul>
@@ -1426,10 +1432,10 @@ button { cursor: pointer; border: none; background: none; font-family: inherit; 
   <h2>To ship it in ExplodedConnect.jsx</h2>
   <ul>
     <li><b>Layers.</b> The phone keeps three layers; <code>sdk</code> stays in <code>LAYERS</code> but with negative travel, as a deck, keeping its sideways slide. Seven more entries join it, each with a rail. The phone's <code>z0</code> and <code>z1</code> are unchanged; its <code>sub</code> ranges shrink to the first 0.4 of <code>P</code>. Under the chassis a deck never rises through the one above it: the first to drop takes the rest down with it. New elements in the object: eight decks, the ring, three sealed-session lines, and inside the routing deck the floor, the links and four device tiles.</li>
-    <li><b>Engine: gaps, not places.</b> A layer's open <code>z1</code> goes away. Each layer has an openness from 0 to 1, eased every frame toward 1 for the selected layers and 0 for the rest (at once under reduced motion), and a deck's place is the sum of the gaps above it: each gap is its closed size, plus the selected room times the openness of the deck under it, plus a little air under a selected deck. One selected deck gets the full room; when several are selected each gets the room for its front row (<code>openZ</code>). The timeline is one number: its first eighth explodes, the rest is eleven slots, and the selected slot changes with a small hysteresis.</li>
+    <li><b>Engine: gaps, not places.</b> A layer's open <code>z1</code> goes away. Each layer has an openness from 0 to 1, eased every frame toward 1 for the selected layers and 0 for the rest (at once under reduced motion), and a deck's place is the sum of the gaps above it: each gap is its closed size, plus the selected room times the openness of the deck under it, plus a little air under a selected deck. One selected deck gets the full room; when several are selected each gets the room for its front row (<code>openZ</code>). Every layer also has a "clear" amount, the share of the selection that lies under it: by that amount it is moved back along the plates and drawn in about the stack's axis (the phone's body, shell and ring included), and the closed gaps inside what is drawn in shrink with it. The timeline is one number: its first eighth explodes, the rest is eleven slots, and the selected slot changes with a small hysteresis.</li>
     <li><b>Engine: anchored and measured.</b> After the transforms are set, the stack's top is read from the layout and the object is shifted, with the vanishing point, so the top is where it belongs; the stage's height is the tallest of the thirteen states (each layer, each tab's group), measured the same way, because the camera has perspective. A reveal progress, which is the routing deck's openness, moves the devices out and fades the floor, links, labels and beam in.</li>
     <li><b>Engine: how the leaders follow.</b> Every frame, after the stack is placed, each layer's anchor is read from the layout; each callout is absolutely positioned and moved by transform to its anchor's height, neighbours that would overlap are pooled and share the difference, and the leaders are redrawn from the anchors to the cards. The span's label goes where no callout crosses it. The mock reads about forty boxes a frame after one write pass; the component should compute the anchors from the projection it already knows, and keep the layout read to the stack's top.</li>
-    <li><b>The beam.</b> Two layers outside the stage (behind the diagram, and the echo over the stack), each a set of small svgs built once per layout; a keyframe animation on transform and opacity; paused off screen. The live section is <code>overflow: hidden</code>: for the column to rise past the hero the section clips its sides only, the diagram's container clips top and bottom, and <code>PageHero</code>'s text is stacked above the column.</li>
+    <li><b>The beam.</b> One layer outside the stage, behind the diagram: a handful of svgs, one a ring, built once per layout; a keyframe animation on transform and opacity; paused off screen. The live section is <code>overflow: hidden</code>: for the column to rise past the hero the section clips its sides only, the diagram's container clips top and bottom, and <code>PageHero</code>'s text is stacked above the column.</li>
     <li><b>Layout.</b> Callouts beside the stack from 1200 px; below that the stage, then the callouts in two columns; below 720 px a list and the flat network. The diagram's container is 1280 px. The script mounts one stack per section and takes the width from a container when given one, as the combined products mock does.</li>
     <li><b>Strings.</b> About forty new keys under <code>products.teardown*</code>, in six languages; <code>teardownL1Body</code> (the SDK's) changes by a clause, <code>teardownToast</code> changes, and the heading and its sentence replace <code>teardownHeading</code> and <code>teardownSub</code>. The network's labels are SVG text here and need to be real, translated text.</li>
     <li><b>Tests.</b> The reduced-motion path stays synchronous and seeded, so the SPA and the Astro island still rasterize alike; the parity baselines for /products change and must be re-taken at each size. Worth adding: every callout's leader ends on its layer in each of the eleven selections; no sideways scroll at 360 px; the network's labels do not collide at 1200, 1280 and 1440 px; the beam's rings are still under reduced motion.</li>
@@ -1586,16 +1592,20 @@ function mountStack(root, box) {
     // when selected. `full` is the room that shows the whole picture on its plate: what the one
     // selected deck gets. `row` is the room that shows its front row: what each gets when several are
     // selected at once (a tab's group), so that a group is no taller than a single.
-    tls: { closed: 58, row: 122, full: 330 },
-    mail: { closed: 46, row: 126, full: 330 },
-    evs: { closed: 46, row: 126, full: 330 },
-    encl: { closed: 54, row: 132, full: 330 },
-    tee: { closed: 58, row: 132, full: 330 },
-    harn: { closed: 58, row: 126, full: 330 },
-    sdk: { closed: 46, row: 126, full: 400 },
-    route: { closed: 46, row: 112, full: 112 }, // its room is around the stack: the network
+    tls: { closed: 58, row: 122, full: 430 },
+    mail: { closed: 46, row: 126, full: 430 },
+    evs: { closed: 46, row: 126, full: 430 },
+    encl: { closed: 54, row: 132, full: 430 },
+    tee: { closed: 58, row: 132, full: 430 },
+    harn: { closed: 58, row: 126, full: 430 },
+    sdk: { closed: 46, row: 126, full: 430 },
+    route: { closed: 46, row: 112, full: 300 }, // the rest of its room is around the stack: the network
     below: 30, // a little air under a selected deck
   };
+  // Everything over the selected layer gets out of its way as one piece: besides rising by the selected
+  // layer's room, it moves back (up the plates, away from the viewer) and draws in a little, so that
+  // none of it stands over the selected face.
+  const CLEAR = { back: 220, shrink: 0.8 };
   // The timeline. The first stretch of the scroll (or the scrub) explodes the assembled stack; the rest
   // passes the layers one by one, top to bottom, and ends on IP routing with the network open.
   const T_EXPLODE = 0.12;
@@ -1631,10 +1641,11 @@ function mountStack(root, box) {
   const scrub = $("[data-scrub]");
   const explodeBtn = $("[data-explode]");
   const toast = $("[data-toast]");
-  const beams = [$("[data-beam]"), $("[data-beam-echo]")]; // behind the stack, and its echo over it
+  const beams = [$("[data-beam]")];
   const beamFeet = beams.map((b) => b.querySelector("[data-beam-foot]"));
   const membrane = $(".membrane");
   const chassis = $(".chassis");
+  const shell = $(".shell");
   const pline = $("[data-pline]");
   const planDlg = $(".dlgPlan");
   const mesh = $(".mesh");
@@ -1679,6 +1690,7 @@ function mountStack(root, box) {
   let interacted = false;
   let pinned = new Set(); // layers selected by hand (a click, a row, a tab); empty: the timeline selects
   let selIdx = 0; // the layer the timeline is passing
+  const clearOf = {}; // how far each layer is out of the selected one's way, 0 to 1 (set by openZ)
   const open = {}; // each layer's openness, 0..1: how much of the accordion's room it has
   const cardOpen = {}; // each callout's openness
   for (const k of KEYS) { open[k] = 0; cardOpen[k] = 0; }
@@ -1723,17 +1735,26 @@ function mountStack(root, box) {
   // every layer's z with the stack fully exploded, for the openness o
   function openZ(o) {
     const z = {};
-    z.canvas = GAP.canvas.closed + GAP.canvas.lift * o.canvas;
-    z.drawer = z.canvas + GAP.drawer.closed + GAP.drawer.above * o.canvas + GAP.drawer.lift * o.drawer;
-    z.dialogs = z.drawer + GAP.dialogs.closed + GAP.dialogs.above * o.drawer + GAP.dialogs.lift * o.dialogs;
     // one deck selected: it has the full room; several: each has the room for its front row
     let sum = 0;
     for (const k of DECKS) sum += o[k];
     const single = clamp(2 - sum, 0, 1);
+    // how much of the selection lies under each layer, 0 to 1 (the phone's body counts as a layer here)
+    let under = 0;
+    for (let i = KEYS.length - 1; i >= 0; i--) {
+      clearOf[KEYS[i]] = clamp(under, 0, 1) * single;
+      under += o[KEYS[i]];
+    }
+    clearOf.chassis = clamp(sum, 0, 1) * single;
+    const drawn = (c) => lerp(1, CLEAR.shrink, c); // a piece that is drawn in keeps its proportions
+    const f = drawn(clearOf.chassis);
+    z.canvas = (GAP.canvas.closed + GAP.canvas.lift * o.canvas) * f;
+    z.drawer = z.canvas + (GAP.drawer.closed + GAP.drawer.above * o.canvas + GAP.drawer.lift * o.drawer) * f;
+    z.dialogs = z.drawer + (GAP.dialogs.closed + GAP.dialogs.above * o.drawer + GAP.dialogs.lift * o.dialogs) * f;
     let d = 0;
     let over = 0; // the openness of the deck above
     for (const k of DECKS) {
-      d += GAP[k].closed + lerp(GAP[k].row, GAP[k].full, single) * o[k] + GAP.below * over;
+      d += GAP[k].closed * drawn(clearOf[k]) + lerp(GAP[k].row, GAP[k].full, single) * o[k] + GAP.below * over;
       z[k] = -d;
       over = o[k];
     }
@@ -1761,6 +1782,12 @@ function mountStack(root, box) {
     const zo = openZ(open);
     const zs = {};
     const es = {};
+    // a piece that is out of the selected layer's way: back along the plates, and drawn in about the axis
+    const away = (k) => {
+      const c = clearOf[k] * easeInOutCubic(clamp(E, 0, 1));
+      const sc3 = lerp(1, CLEAR.shrink, c);
+      return { c, k: sc3, y: -CLEAR.back * c, scale: `scale3d(${sc3.toFixed(4)}, ${sc3.toFixed(4)}, ${sc3.toFixed(4)})` };
+    };
     const pic = {}; // how far each deck's picture shows
     let above = Infinity;
     for (const L of LAYERS) {
@@ -1777,12 +1804,12 @@ function mountStack(root, box) {
         // the board still slides out sideways, like pulling the motherboard clear: a little when it is
         // just one of the decks, all the way when it is the selected one
         const s = es.sdk * (0.25 + 0.75 * o);
-        el.style.transform = `translate3d(${(-54 * s).toFixed(1)}px, ${(34 * s).toFixed(1)}px, ${z.toFixed(1)}px)`;
+        el.style.transform = `translate3d(${(-54 * s).toFixed(1)}px, ${(34 * s + away(k).y).toFixed(1)}px, ${z.toFixed(1)}px) ${away(k).scale}`;
       } else {
-        el.style.transform = `translateZ(${z.toFixed(1)}px)`;
+        el.style.transform = `translate3d(0, ${away(k).y.toFixed(1)}px, ${z.toFixed(1)}px) ${away(k).scale}`;
       }
-      // a layer that is not selected steps back a little
-      el.style.setProperty("--b", lerp(1, 0.72 + 0.28 * o, E).toFixed(3));
+      // a layer that is not selected steps back a little, and one that is out of the way a little more
+      el.style.setProperty("--b", lerp(1, 0.72 + 0.28 * o - 0.1 * clearOf[k], E).toFixed(3));
       // the picture on a deck's plate shows once the gap over it has all but opened to its full room
       if (L.z0 < 0) {
         const gap = (k === "tls" ? 0 : zs[KEYS[KEYS.indexOf(k) - 1]]) - z;
@@ -1801,7 +1828,11 @@ function mountStack(root, box) {
     }
 
     // the privacy line starts as a dashed ring around this device, just under the phone
-    membrane.style.transform = `translateZ(${lerp(-17, Math.max(zs.tls * 0.38, -30), es.tls).toFixed(1)}px)`;
+    // the phone's body, its shell and the ring under it go with the phone
+    const body = away("chassis");
+    chassis.style.transform = body.c > 0.001 ? `translate3d(0, ${body.y.toFixed(1)}px, 0) ${body.scale}` : "";
+    shell.style.transform = `translate3d(0, ${body.y.toFixed(1)}px, ${(-16 * body.k).toFixed(1)}px) ${body.scale}`;
+    membrane.style.transform = `translate3d(0, ${body.y.toFixed(1)}px, ${(lerp(-17, Math.max(zs.tls * 0.38, -30), es.tls) * body.k).toFixed(1)}px) ${body.scale}`;
     membrane.style.opacity = es.tls.toFixed(3);
 
     // sealed boxes stand taller on a selected deck; sealed sessions stretch between the decks they join
@@ -1810,9 +1841,10 @@ function mountStack(root, box) {
     layerEl.encl.style.setProperty("--bh", bhE.toFixed(1));
     layerEl.tee.style.setProperty("--bh", bhT.toFixed(1));
     // (mail's session crosses the storage and enclave plates: it steps aside for either one's picture)
-    setConduit(conduits.model, zs.tee, zs.harn, 1);
-    setConduit(conduits.agents, zs.encl, zs.harn, 1);
-    setConduit(conduits.mail, zs.mail, zs.encl + bhE, 1 - Math.max(pic.evs, pic.encl));
+    // (a session whose two ends have parted, one out of the way and one not, is not drawn)
+    setConduit(conduits.model, zs.tee, zs.harn, 1 - Math.abs(clearOf.tee - clearOf.harn), away("tee"));
+    setConduit(conduits.agents, zs.encl, zs.harn, 1 - Math.abs(clearOf.encl - clearOf.harn), away("encl"));
+    setConduit(conduits.mail, zs.mail, zs.encl + bhE * away("encl").k, (1 - Math.max(pic.evs, pic.encl)) * (1 - Math.abs(clearOf.mail - clearOf.encl)), away("mail"));
 
     // IP routing selected: the routing deck opens into the person's own network
     reveal = easeOutCubic(open.route) * es.route;
@@ -1829,10 +1861,13 @@ function mountStack(root, box) {
     ground.style.opacity = String(0.75 + 0.25 * E);
     ground.style.transform = `translate(-50%, -50%) translateZ(${(Math.min(-60, zs.route - 30)).toFixed(1)}px) scale(${1 + E * 0.2})`;
   }
-  function setConduit(el, zTop, zBot, show) {
+  function setConduit(el, zTop, zBot, show, aw) {
     const len = Math.max(0, zTop - zBot);
     el.style.height = `${len.toFixed(1)}px`;
-    el.style.transform = `translateZ(${zTop.toFixed(1)}px) rotateX(-90deg)`;
+    // it keeps its place on its decks when they are drawn in about the axis (162, 342) and moved back
+    const dx = (el.offsetLeft - 162) * (aw.k - 1);
+    const dy = (el.offsetTop - 342) * (aw.k - 1) + aw.y;
+    el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, ${zTop.toFixed(1)}px) rotateX(-90deg)`;
     el.style.opacity = (clamp((len - 40) / 60, 0, 1) * show).toFixed(3);
   }
 
@@ -1885,8 +1920,8 @@ function mountStack(root, box) {
   // Rings in the connect button's shape, a step apart, rising from the base to the top of the page (or
   // of the frame the page is in). One ring is a small svg holding the squircle, drawn in the base's
   // plane: the plane is read from three corners of the routing deck, so the rings lie as the decks do.
-  const BEAM = { side: 640, step: 86, speed: 58, taper: 0.84 }; // object px; px between rings; px a second
-  const BEAM_FADE = [[0, 0], [0.06, 0.95], [0.38, 0.45], [0.7, 0.13], [1, 0]]; // as the keyframes
+  const BEAM = { margin: 50, grow: 1.25, foot: 130, step: 300, speed: 62, taper: 0.84 }; // object px round the network; px between rings; px a second
+  const BEAM_FADE = [[0, 0], [0.06, 0.95], [0.3, 0.42], [0.55, 0.14], [0.8, 0.05], [1, 0]]; // as the keyframes
   const beamFade = (f) => {
     for (let i = 1; i < BEAM_FADE.length; i++) {
       const [f0, o0] = BEAM_FADE[i - 1], [f1, o1] = BEAM_FADE[i];
@@ -1896,34 +1931,52 @@ function mountStack(root, box) {
   };
   let beamBox = null; // the built beam's size, or null where there is none (a phone)
   // build it for the layout as it stands with L1 selected and the stack placed (resize does that)
-  function buildBeam() {
-    beamBox = null;
-    for (const foot of beamFeet) foot.innerHTML = "";
-    if (isPhone()) return; // the phone layout shows it over the flat network
+  // the ring's shape and place for the layout as it stands (L1 selected, the devices out), from the stage's top left
+  function beamGeometry() {
+    if (isPhone()) return null; // the phone layout shows it over the flat network
     const st = stage.getBoundingClientRect();
     const at = (sel) => { const r = layerEl.route.querySelector(sel).getBoundingClientRect(); return { x: r.left - st.left, y: r.top - st.top }; };
     const o = at("[data-anch-o]"), px = at("[data-anch-x]"), py = at("[data-anch-y]"), c = at("[data-anch-c]");
     const W = layerEl.route.offsetWidth, H = layerEl.route.offsetHeight;
     const ex = { x: (px.x - o.x) / W, y: (px.y - o.y) / W };
     const ey = { x: (py.x - o.x) / H, y: (py.y - o.y) / H };
-    // as wide as BEAM.side, or as the room beside the stack allows: it never reaches the callouts
-    const span = Math.abs(ex.x) + Math.abs(ey.x);
-    let half = (BEAM.side / 2) * span;
-    if (isWide()) {
-      const rr = stageRow.getBoundingClientRect();
-      const cx = c.x + st.left - rr.left;
-      // (a callout's words start 14px inside its box: the rings stop at the box's edge)
-      half = Math.min(half, cx - 272 - 6, rr.width - 318 - 6 - cx);
-    } else {
-      half = Math.min(half, c.x - 8, st.width - c.x - 8);
+    // A ring goes round everything that stands on the base: the stack and the four other devices. Its
+    // side is the larger of their footprint's two sides, plus a margin, and it is centred on the
+    // footprint, not on the stack. (About twice the ring that went round the stack alone.)
+    // (The devices are read where the camera really draws them and carried back into the base's plane,
+    // because perspective puts the near ones further out than the plane's own measure would.)
+    let x0 = -W / 2, x1 = W / 2, y0 = -H / 2, y1 = H / 2;
+    const det = ex.x * ey.y - ey.x * ex.y;
+    for (const S of SATS) {
+      // (a device's plate is 180 by 134 with its ring 9 outside: its centre, carried back, then its half sizes)
+      const r = satEl[S.key].querySelector(".satPlate").getBoundingClientRect();
+      const X = (r.left + r.right) / 2 - st.left - c.x, Y = (r.top + r.bottom) / 2 - st.top - c.y;
+      const u = (X * ey.y - ey.x * Y) / det, v = (ex.x * Y - ex.y * X) / det;
+      x0 = Math.min(x0, u - 104); x1 = Math.max(x1, u + 104);
+      y0 = Math.min(y0, v - 80); y1 = Math.max(y1, v + 80);
     }
-    const k = (2 * half) / span / 32;
+    // A quarter larger than the snug fit (the owner's eye: "~1.25x bigger"), so that the base ring stands
+    // clear of every node and of the labels under them, and centred on the network.
+    const side = (Math.max(x1 - x0, y1 - y0) + 2 * BEAM.margin) * BEAM.grow;
+    const gx = (x0 + x1) / 2, gy = (y0 + y1) / 2;
+    const off = { x: gx * ex.x + gy * ey.x, y: gx * ex.y + gy * ey.y };
+    const k = side / 32;
     const m = [k * ex.x, k * ex.y, k * ey.x, k * ey.y];
     const hw = 16 * (Math.abs(m[0]) + Math.abs(m[2])) + 4;
     const hh = 16 * (Math.abs(m[1]) + Math.abs(m[3])) + 4;
+    // how far under its centre the ring's outline reaches (its stepped corner stops short of the box's)
+    const low = Math.max(...[[10, 0], [22, 0], [32, 10], [32, 22], [22, 32], [10, 32], [0, 22], [0, 10]].map(([x, y]) => (x - 16) * m[1] + (y - 16) * m[3]));
+    return { m, hw, hh, off, c, low, stTop: st.top };
+  }
+  function buildBeam() {
+    beamBox = null;
+    for (const foot of beamFeet) foot.innerHTML = "";
+    const geo = beamGeometry();
+    if (!geo) return;
+    const { m, hw, hh, off, c } = geo;
     const ceiling = (box || document.documentElement).getBoundingClientRect().top;
-    const rise = Math.max(240, c.y + st.top - ceiling + hh);
-    const n = Math.max(5, Math.round(rise / BEAM.step));
+    const rise = Math.max(240, c.y + off.y + geo.stTop - ceiling + hh);
+    const n = Math.max(4, Math.round(rise / BEAM.step));
     const dur = rise / BEAM.speed;
     const d = $("clipPath path").getAttribute("d");
     const matrix = `matrix(${m.map((v) => v.toFixed(4)).join(" ")} ${(-16 * (m[0] + m[2])).toFixed(2)} ${(-16 * (m[1] + m[3])).toFixed(2)})`;
@@ -1947,20 +2000,25 @@ function mountStack(root, box) {
       beam.style.setProperty("--dur", `${dur.toFixed(2)}s`);
       beam.style.setProperty("--taper", String(BEAM.taper));
     });
-    beamBox = { hw, hh, rise };
+    beamBox = { hw, hh, rise, ox: off.x, oy: off.y };
   }
   // each frame: on while the network is open, standing on the base wherever the base is, and grown
   // out of it as far as the network has opened (the clip's foot is the base, its head climbs)
   function placeBeam() {
     const on = !!beamBox && reveal > 0.02;
     for (const beam of beams) beam.classList.toggle("beamOn", on);
+    root.classList.toggle("beamLive", on);
     if (!on) return;
     const st = root.getBoundingClientRect();
     const r = layerEl.route.querySelector("[data-anch-c]").getBoundingClientRect();
     // (the box hangs from the section's foot, so it overflows upward only: its own foot goes to just
     // under the base)
-    const x = r.left - st.left - beamBox.hw;
-    const y = r.top - st.top + beamBox.hh - st.height;
+    const x = r.left - st.left + beamBox.ox - beamBox.hw;
+    const want = r.top - st.top + beamBox.oy + beamBox.hh - st.height;
+    const y = Math.min(0, want);
+    for (const foot of beamFeet) foot.style.bottom = `${(beamBox.hh - (want - y)).toFixed(1)}px`;
+    // where the ring leaves by the section's foot it fades out over the last stretch, not cut
+    for (const beam of beams) beam.style.setProperty("--fade", want > 0 ? "120px" : "0px");
     for (const beam of beams) {
       beam.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
       beam.style.setProperty("--bo", clamp((reveal - 0.08) / 0.4, 0, 1).toFixed(3));
@@ -1970,8 +2028,8 @@ function mountStack(root, box) {
   // the phone layout's rings: the same journey, standing still under reduced motion
   if (prefersReduced) {
     for (const g of $$(".mring")) {
-      const f = (Number(g.style.getPropertyValue("--i")) + 0.5) / 7;
-      g.style.transform = `translateY(${(-212 * f).toFixed(1)}px) scale(${lerp(1, 0.62, f).toFixed(3)})`;
+      const f = (Number(g.style.getPropertyValue("--i")) + 0.5) / 5;
+      g.style.transform = `translateY(${(-150 * f).toFixed(1)}px) scale(${lerp(1, 0.55, f).toFixed(3)})`;
       g.style.opacity = beamFade(f).toFixed(3);
     }
   }
@@ -2160,7 +2218,15 @@ function mountStack(root, box) {
     let out = "";
     if (reveal > 0.5 && spread > 0) {
       const o = clamp((reveal - 0.5) / 0.4, 0, 1).toFixed(2);
-      const label = (x, y, name, addr, role) =>
+      // (each label stands on a solid plate where there is a beam, so a rising ring passes behind the
+      // words, never through them; the plate is the page's own colour)
+      const plate = (x, y, name, addr, under) => {
+        if (!beamBox) return "";
+        const w = Math.max((name.length + addr.length + 1) * 8.8, under.length * 6.6) + 20;
+        return `<rect x="${(x - w / 2).toFixed(1)}" y="${(y - 15).toFixed(1)}" width="${w.toFixed(1)}" height="${under ? 42 : 22}" rx="6" fill="#101010"/>`;
+      };
+      const label = (x, y, name, addr, role, under = role) =>
+        plate(x, y, name, addr, under) +
         `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="15" letter-spacing="1.4" fill="#f8f8f8" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(name)} <tspan fill="#87fb67">${xmlText(addr)}</tspan></text>` +
         (role ? `<text x="${x.toFixed(1)}" y="${(y + 18).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="12.5" fill="#989898" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(role)}</text>` : "");
       out += `<g opacity="${o}">`;
@@ -2169,7 +2235,7 @@ function mountStack(root, box) {
         out += label((r.left + r.right) / 2 - rr.left, r.bottom - rr.top + 20, S.name, S.addr, S.role);
       }
       const b = anchorPoint(layerEl.route.querySelector("[data-anch-bl]"));
-      out += label(b.x, b.y + 30, BASE.name, BASE.addr, "");
+      out += label(b.x, b.y + 30, BASE.name, BASE.addr, "", beamBox ? labels.beam : "");
       if (beamBox) out += `<text x="${b.x.toFixed(1)}" y="${(b.y + 50).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(labels.beam)}</text>`;
       out += "</g>";
     }
@@ -2361,6 +2427,13 @@ function mountStack(root, box) {
       for (const k of KEYS) open[k] = sel.includes(k) ? 1 : 0;
       place(1);
       const r = reach();
+      if (sel.length === 1 && sel[0] === "route") {
+        // The bottom state: the base ring goes round the devices and their labels. The stage holds its
+        // foot as far as BEAM.foot under the lowest label; a ring that reaches further (it is a quarter
+        // larger than a snug fit) leaves by the section's foot, as it leaves by the page's sides.
+        const geo = beamGeometry();
+        if (geo) r.bottom = Math.max(r.bottom, Math.min(geo.c.y + geo.off.y + geo.low + 8, r.bottom + BEAM.foot));
+      }
       tallest = Math.max(tallest, r.bottom - r.top);
     }
     Object.assign(open, keepOpen);
