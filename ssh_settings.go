@@ -16,7 +16,7 @@ type SshSettings struct {
 	SessionIdleTimeout time.Duration
 	// The bytes retained per stream and the default deadline for ssh_exec.
 	ExecStreamMaxByteCount int
-	ExecTimeout           time.Duration
+	ExecTimeout            time.Duration
 	// The default time for which an SSH login's approval satisfies a check rule.
 	CheckPeriod time.Duration
 	// The limit on waiting for a session's evidence answer.
@@ -30,11 +30,11 @@ func DefaultSshSettings() *SshSettings {
 	return &SshSettings{
 		ClientSessionMaxCount:  16,
 		EnclaveSessionMaxCount: 64,
-		SessionIdleTimeout:    12 * time.Hour,
+		SessionIdleTimeout:     12 * time.Hour,
 		ExecStreamMaxByteCount: 256 * 1024,
-		ExecTimeout:           30 * time.Second,
-		CheckPeriod:           12 * time.Hour,
-		EvidenceTimeout:       30 * time.Second,
-		AgentSocketPath:       ".local/state/ur/ssh-agent.sock",
+		ExecTimeout:            30 * time.Second,
+		CheckPeriod:            12 * time.Hour,
+		EvidenceTimeout:        30 * time.Second,
+		AgentSocketPath:        ".local/state/ur/ssh-agent.sock",
 	}
 }
