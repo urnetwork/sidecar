@@ -20,11 +20,11 @@
 //     Restore as a run is reopened, continued or forked; the vault's record names a run's inputs only as its newest
 //     verdict did, so such a run asks, inputs_unknown, until a source naming every input is set (SetRestoreRecord).
 //   - AutoOk decides a taint-driven request over the component's sources (safety_auto_ok.go): its inputs, its limits
-//     over the network's run files and sealed state, its classifier, the network's compute block and evidence lists
-//     through the verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
-//     Sidecar.AutoCapable and Sidecar.EvidenceAdmitsAuto), and the member's known destinations over its record's vault;
-//     the sources not built yet stay unset and ask, the person's key and acknowledgment (SAFE-M13-10) and the
-//     calendar's facts (MAILCAL).
+//     over the network's run files and sealed state, its classifier, the network's approvals switch through the
+//     verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
+//     Sidecar.AutoCapable), the member's known destinations over its record's vault, and the person's approvals key
+//     and acknowledgment (SafetyModes, SAFE-M13-10) over the member's vault as this Sidecar reads it, its native
+//     replica or the daemon's follower; the calendar's facts (MAILCAL), not built yet, stay unset and ask.
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 
@@ -57,6 +57,8 @@ type SafetyComponent struct {
 	inputs   *SafetyInputs
 	limits   *SafetyLimits
 	known    *SafetyKnownDestinations
+	// the person's approvals key and acknowledgment, nil where this leg reads none (js), which asks
+	modes SafetyModeSource
 	// the restart rule, over the member's vault unless SetRestoreRecord sets another record
 	restoreLock sync.Mutex
 	restore     *SafetyRestore
@@ -127,6 +129,7 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 		return nil, err
 	}
 	component.known = known
+	component.modes = component.newModes()
 	record, err := NewSafetyVaultRecord(&SafetyVaultRecordArgs{Record: sidecar.Record, Settings: settings})
 	if err != nil {
 		inputs.Close()
@@ -205,6 +208,7 @@ func (self *SafetyComponent) Limits() *SafetyLimits {
 func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
 	return &SafetyAutoSources{
 		AutoCapable: self.sidecar.AutoCapable,
+		Mode:        self.modes,
 		Policy:      &sidecarSafetyPolicy{sidecar: self.sidecar},
 		Inputs:      self.inputs,
 		Known:       self.known,
@@ -226,19 +230,18 @@ func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *
 	return SafetyAutoOk(ctx, args, self.AutoSources())
 }
 
-// The network's say over a Sidecar's verified config head: its compute block's approvals and its evidence lists.
+// The network's approvals switch at the Sidecar's verified config head.
 type sidecarSafetyPolicy struct {
 	sidecar *Sidecar
 }
 
-// See SafetyPolicySource: the block's kinds, none while the head does not read.
+// The network may require ask for every kind. An unread head or an ineligible kind always asks.
 func (self *sidecarSafetyPolicy) ApprovalAutoAllowed(kind SidecarActionKind) bool {
-	view, err := self.sidecar.ComputePolicy()
-	return err == nil && view.ApprovalAutoAllowed(kind)
+	view, local, err := self.sidecar.computePolicy()
+	return err == nil && ApprovalAutoAllowed(view, local, kind, nil)
 }
 
-// See SafetyPolicySource: the governing list as this device compiled the document (CACL-M13-01's
-// Sidecar.EvidenceAdmitsAuto), an error while no policy compiled.
+// Recheck the installed head's switch and refuse actions governed by a requests rule.
 func (self *sidecarSafetyPolicy) EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool, error) {
 	return self.sidecar.EvidenceAdmitsAuto(action)
 }

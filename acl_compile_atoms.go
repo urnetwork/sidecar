@@ -46,6 +46,9 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 		if !found {
 			return Id{}, aclCompileRefusal("a tag the tags file does not hold")
 		}
+		if self.tagProjection != nil {
+			self.tagProjection.observe(atomId, false)
+		}
 		if _, built := self.atoms[atomId]; !built {
 			row := &protocol.AclAtom{Atom: atomId.Bytes(), TagOwnerMemberIds: self.tagOwners(selector)}
 			for _, sidecar := range self.input.Sidecars {
@@ -63,6 +66,9 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 		atomId, found := self.groupIds[selector.Name]
 		if !found {
 			return Id{}, aclCompileRefusal("a group the groups file does not hold")
+		}
+		if self.tagProjection != nil {
+			self.tagProjection.observe(atomId, false)
 		}
 		if _, built := self.atoms[atomId]; !built {
 			row := &protocol.AclAtom{Atom: atomId.Bytes()}
@@ -86,11 +92,11 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 		if self.members[memberId] != nil {
 			row.MemberIds = [][]byte{memberId.Bytes()}
 		}
-		self.mergeAtom(row)
+		self.mergeDerivedAtom(row)
 		return atomId, nil
 	case AclSelectorSidecar:
 		atomId := AclDerivedAtom(AclDerivedAtomSidecar, selector.Id.Bytes())
-		self.mergeAtom(&protocol.AclAtom{Atom: atomId.Bytes(), SidecarIds: [][]byte{selector.Id.Bytes()}})
+		self.mergeDerivedAtom(&protocol.AclAtom{Atom: atomId.Bytes(), SidecarIds: [][]byte{selector.Id.Bytes()}})
 		return atomId, nil
 	case AclSelectorClient:
 		sidecarId, found := self.clientIds[selector.Id]
@@ -104,7 +110,7 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 		} else {
 			row.ClientIds = [][]byte{selector.Id.Bytes()}
 		}
-		self.mergeAtom(row)
+		self.mergeDerivedAtom(row)
 		return atomId, nil
 	case AclSelectorNetwork:
 		if selector.Name == "*" {
@@ -115,15 +121,15 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 			return Id{}, aclCompileRefusal("a network resolve does not hold")
 		}
 		atomId := AclDerivedAtom(AclDerivedAtomNetwork, networkId.Bytes())
-		self.mergeAtom(&protocol.AclAtom{Atom: atomId.Bytes(), NetworkIds: [][]byte{networkId.Bytes()}})
+		self.mergeDerivedAtom(&protocol.AclAtom{Atom: atomId.Bytes(), NetworkIds: [][]byte{networkId.Bytes()}})
 		return atomId, nil
 	case AclSelectorRole:
 		atomId := AclDerivedAtom(AclDerivedAtomRole, []byte(selector.Name))
-		self.mergeAtom(&protocol.AclAtom{Atom: atomId.Bytes(), Role: selector.Name})
+		self.mergeDerivedAtom(&protocol.AclAtom{Atom: atomId.Bytes(), Role: selector.Name})
 		return atomId, nil
 	case AclSelectorPrincipal:
 		atomId := AclDerivedAtom(AclDerivedAtomPrincipal, []byte(selector.Name))
-		self.mergeAtom(&protocol.AclAtom{Atom: atomId.Bytes(), Principal: selector.Name})
+		self.mergeDerivedAtom(&protocol.AclAtom{Atom: atomId.Bytes(), Principal: selector.Name})
 		return atomId, nil
 	}
 	return Id{}, aclCompileRefusal("a selector of no kind")
@@ -170,6 +176,17 @@ func (self *aclCompiler) subjectTarget(selector AclSelector) (*protocol.AclTarge
 		return nil, err
 	}
 	return &protocol.AclTarget{Atom: atomId.Bytes()}, nil
+}
+
+// Observes a materialized derived atom while retaining the ordinary merge.
+func (self *aclCompiler) mergeDerivedAtom(row *protocol.AclAtom) {
+	if self.observedDerivedAtoms != nil {
+		self.observedDerivedAtoms[Id(row.GetAtom())] = struct{}{}
+	}
+	if self.tagProjection != nil {
+		self.tagProjection.observe(Id(row.GetAtom()), true)
+	}
+	self.mergeAtom(row)
 }
 
 // Adds an atom row, merging its lists into a row of the same atom already there.

@@ -38,6 +38,15 @@ import (
 
 // A directory's children, verified.
 func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
+	return self.list(ctx, args)
+}
+
+// List's reading, past the listeners kind's refusal of a generic view, for a caller that takes no listed entry as a
+// verified slot (listeners_merge.go).
+func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err

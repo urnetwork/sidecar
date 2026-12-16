@@ -77,9 +77,11 @@ func Fs86DirectoryScale(net *Net) *Schedule {
 	state.settings = sidecartest.DefaultDirectoryLoadSettings()
 	state.settings.MemberCount = 16
 	state.settings.SampledReaderCount = 2
-	// a cap a small team's day passes
+	// a cap a small team's day passes, and that the newest stream's whole history, read alone before any version's
+	// cost is measured (RECORD-M6-27), stays within under owner decision 821's 4,110-byte statements, as sidecartest's
+	// cold phone has it (question split1-receive-directory-cost-821)
 	state.directory = sidecar.DefaultSidecarSettings().Directory
-	state.directory.PhoneMeteredByteCount = 128 * 1024
+	state.directory.PhoneMeteredByteCount = 256 * 1024
 	state.settings.Directory = state.directory
 
 	mutant := func(mutant sidecartest.DirectoryLoadMutant) *Step {

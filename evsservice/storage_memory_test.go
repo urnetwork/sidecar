@@ -30,6 +30,7 @@ func evsScripts() []*sidecar.RedisScript {
 		ClientRepoRemoveScript,
 		budgetLeaseTakeScript,
 		budgetLeaseReleaseScript,
+		writeBudgetPublishEpochScript,
 		nightlySumsWriteScript,
 		nightlySumsMissingScript,
 	}

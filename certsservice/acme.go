@@ -265,6 +265,28 @@ func certsReplacedCertificate(certificateId string) (*x509.Certificate, error) {
 	return &x509.Certificate{AuthorityKeyId: aki, SerialNumber: new(big.Int).SetBytes(serialBytes)}, nil
 }
 
+// The first of chains that is P-384 or RSA throughout, else the first, as DER leaf first.
+func certsPreferredChain(chains []acme.Certificate) ([][]byte, error) {
+	for _, offered := range chains {
+		chain, err := certsChainDer(offered.ChainPEM)
+		if err != nil {
+			continue
+		}
+		certificates := []*x509.Certificate{}
+		for _, der := range chain {
+			certificate, err := x509.ParseCertificate(der)
+			if err != nil {
+				break
+			}
+			certificates = append(certificates, certificate)
+		}
+		if len(certificates) == len(chain) && sidecar.TlsChainKeysAccepted(certificates) {
+			return chain, nil
+		}
+	}
+	return certsChainDer(chains[0].ChainPEM)
+}
+
 // The DER blocks of a PEM chain, leaf first.
 func certsChainDer(chainPem []byte) ([][]byte, error) {
 	chain := [][]byte{}
@@ -305,8 +327,9 @@ func (self *CertsAcmeClient) policyError(ca CertsCa, err error, retryAfter *cert
 	return err
 }
 
-// See CertsAcme. Orders order.Csr's names at order.Ca by DNS-01 and returns the first chain the CA
-// offers, leaf first.
+// See CertsAcme. Orders order.Csr's names at order.Ca by DNS-01 and returns, leaf first, the first chain the
+// CA offers that is P-384 or RSA throughout (sidecar.TlsChainKeysAccepted; D-TLS-17), else the first it offers,
+// which a device's own chain check then refuses when a key on a 256-bit curve is in it.
 func (self *CertsAcmeClient) Order(ctx context.Context, order *CertsAcmeOrder) (*CertsAcmeIssued, error) {
 	csr, err := x509.ParseCertificateRequest(order.Csr)
 	if err != nil {
@@ -349,7 +372,7 @@ func (self *CertsAcmeClient) Order(ctx context.Context, order *CertsAcmeOrder) (
 	if len(chains) == 0 {
 		return nil, errors.New("the CA offered no chain")
 	}
-	chain, err := certsChainDer(chains[0].ChainPEM)
+	chain, err := certsPreferredChain(chains)
 	if err != nil {
 		return nil, err
 	}

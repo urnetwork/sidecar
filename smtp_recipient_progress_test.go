@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -33,7 +32,7 @@ func TestSmtpRecipientProgressKeepsTheExactSignedEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := &SmtpOutboxFile{EffectKey: message.EffectKey, Message: bytes.NewReader(message.Message), Signed: signed}
-	entry, err := VerifySmtpOutboxEntry(file, func(id Id) ed25519.PublicKey {
+	entry, err := VerifySmtpOutboxEntry(file, func(id Id) []byte {
 		if id != signerId {
 			return nil
 		}

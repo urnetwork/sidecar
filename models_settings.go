@@ -27,6 +27,10 @@ type ModelsKeySettings struct {
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
+	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
+	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
+	InstructionsMaxByteCount int
 	// The most globs `allow` holds: 64. A key with more is refused.
 	AllowMaxCount int
 	// The most `*` one glob holds: 4, which bounds what one match costs. A glob is also no longer than a canonical
@@ -37,6 +41,16 @@ type ModelsKeySettings struct {
 	// What an agent's label under `agents` may be: the agent label format's own, which every `.ur` and hello share
 	// (SidecarAgentLabelSettings).
 	AgentLabel *SidecarAgentLabelSettings
+	// The most entries `egress` holds, `default` and the providers' own choices together (DESIGN-COMPUTE §30.8): 64,
+	// far past the providers a catalog names. A key with more is refused. Must be positive.
+	EgressMaxCount int
+	// The longest provider slug an `egress` entry names: the compute block's provider slug bound, a format limit the
+	// key shares with the network's `providers` list, so its default is DefaultAclComputeBlockSettings's. Must be
+	// positive.
+	EgressProviderMaxByteCount int
+	// The longest name `exit:<name>` or `enclave:<name>` carries after its colon: 63, one DNS label's (RFC 1035
+	// 2.3.4), as an exit's name is a device's private label. A longer one is refused. Must be positive.
+	EgressTargetMaxByteCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -45,9 +59,14 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
+		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,
 		AgentMaxCount:             256,
 		AgentLabel:                DefaultSidecarAgentLabelSettings(),
+		EgressMaxCount:            64,
+		// the compute block's, where the provider slug's format is defined
+		EgressProviderMaxByteCount: DefaultAclComputeBlockSettings().ProviderMaxByteCount,
+		EgressTargetMaxByteCount:   63,
 	}
 }

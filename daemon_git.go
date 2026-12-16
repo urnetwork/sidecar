@@ -7,8 +7,8 @@
 // of the <net>/<repo> form (daemon_hello.go).
 //
 // This file resolves <net> and hands the session to the git service, EVS1-M2-38's EvsClient.ServeGit, which ur daemon
-// registers (C-16: the seam is declared here and the service registers on it). <net> is a label or alias by §12's
-// rule among the networks the daemon hosts, never a legacy network_name, which another network may later hold
+// registers (C-16: the seam is declared here and the service registers on it). <net> names a hosted network by its
+// label or alias (§12) or its canonical id (§11.11, QD-1758). Legacy network_name is reserved for interactive input
 // (D-DNS-2). The mode selects a protocol, never a privilege (D-CORE-9): a git session reaches no control method, since
 // its bytes go to the git service and never to the JSON-RPC dispatcher, and it signs nothing a person must confirm.
 //
@@ -52,9 +52,16 @@ func NewDaemonGitMode(daemon *Daemon, service DaemonGitService) DaemonModeHandle
 		if !found || hello.Mode != DaemonModeGit {
 			return refuseDaemonGit(stream, "ur: not a git session")
 		}
-		networkId, err := daemon.resolveNetworkName(network, false, false)
+		parsedNetworkId, parseErr := ParseId(network)
+		idAllowed := parseErr == nil && parsedNetworkId.String() == network
+		networkId, err := daemon.resolveNetworkName(network, false, idAllowed)
 		if err != nil {
 			return refuseDaemonGit(stream, "ur: "+err.Error())
+		}
+		if idAllowed {
+			if err := daemon.checkGitNetworkName(network, networkId); err != nil {
+				return refuseDaemonGit(stream, "ur: "+err.Error())
+			}
 		}
 		sidecar, ok := daemon.SidecarForNetwork(networkId)
 		if !ok {
@@ -72,6 +79,34 @@ func NewDaemonGitMode(daemon *Daemon, service DaemonGitService) DaemonModeHandle
 			Stream:    stream,
 		})
 	}
+}
+
+// An id can also be an alias. Only a complete name lookup can establish that it has no competing hosted claim.
+func (self *Daemon) checkGitNetworkName(name string, networkId Id) error {
+	labels := self.labels()
+	root := self.settings.LabelRoot
+	var namedNetworkId Id
+	var err error
+	if hosted, ok := labels.(*daemonHostedLabels); ok {
+		namedNetworkId, _, err = hosted.resolveNetworkLabel(root, name, false, true)
+	} else {
+		namedNetworkId, _, err = labels.ResolveNetworkLabel(root, name, false)
+	}
+	// Only the resolver's explicit negative result proves absence.
+	if err == ErrNetworkLabelUnknown {
+		return nil
+	}
+	if err != nil {
+		var ambiguous *NetworkLabelAmbiguousError
+		if errors.As(err, &ambiguous) {
+			return &DaemonNetworkError{Reason: "ambiguous", Networks: self.hostedNetworkNames()}
+		}
+		return errDaemonNetworkLabelsUnavailable
+	}
+	if _, hosted := self.SidecarForNetwork(namedNetworkId); hosted && namedNetworkId != networkId {
+		return errors.New("that network name is ambiguous")
+	}
+	return nil
 }
 
 // Writes git's ERR pkt-line with message and answers ErrDaemonGitRefused.

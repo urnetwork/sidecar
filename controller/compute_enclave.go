@@ -191,7 +191,10 @@ func computeIntervalClaimAnswer(env operator.Env, ctx context.Context, settings 
 		}
 	case model.ComputeOpStateApplied:
 		clock, err := env.Clock()
-		if err != nil || computeBookDrop(env, ctx, settings, claim.NetworkId, []*model.ComputeOp{claim}, clock.Now()) != nil {
+		if err != nil {
+			return refused
+		}
+		if _, err := computeBookDropOps(env, ctx, settings, claim.NetworkId, []*model.ComputeOp{claim}, clock.Now(), false); err != nil {
 			return refused
 		}
 	}

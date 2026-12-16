@@ -88,7 +88,7 @@ func TestBrowserApprovalsMakeTheExpectedReposReadableOnTheVerifiedLog(t *testing
 			t.Fatalf("%s identity: %v", mode, err)
 		}
 		running.sidecarApi.setTransport(&testBrowserLookup{mode: mode, fallback: world.api, reply: &sidecarIdentityReply{SidecarId: &target, Status: "active",
-			IdentityAlg: configIdentityAlgEd25519, IdentityPublicKey: identity.IdentityPublicKey, Binding: signed, BrowserAdmission: mode}})
+			IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: identity.IdentityPublicKey, Binding: signed, BrowserAdmission: mode}})
 		terms := BrowserAdmissionTerms{Mode: mode}
 		now := running.clock.Now()
 		if mode == BrowserAdmissionBurner {
@@ -191,12 +191,12 @@ func testBrowserApproval(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	number, err := SafetyNumber(anchor[:], verified.IdentityPublicKey)
+	number, err := SafetyNumber(anchor[:], verified.IdentityKeySha256())
 	if err != nil {
 		t.Fatal(err)
 	}
 	api := &testBrowserLookup{mode: mode, delta: &testDeltaApi{}, reply: &sidecarIdentityReply{SidecarId: &target,
-		Status: "active", IdentityAlg: configIdentityAlgEd25519, IdentityPublicKey: verified.IdentityPublicKey, Binding: keys}}
+		Status: "active", IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: verified.IdentityPublicKey, Binding: keys}}
 	api.landAdmission = func(signed *bridge.Signed) {
 		var admit protocol.SidecarAdmit
 		if err := proto.Unmarshal(signed.GetBody(), &admit); err != nil {
@@ -205,8 +205,8 @@ func testBrowserApproval(t *testing.T, mode string) {
 		digest := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
 		authority.stateLock.Lock()
 		defer authority.stateLock.Unlock()
-		authority.sidecars[target] = &AclSidecar{MemberId: world.memberId, Ephemeral: admit.GetEphemeral(), Row: &bridge.SidecarRow{
-			SidecarId: target.Bytes(), MemberId: world.memberId.Bytes(), IdentityPublicKey: verified.IdentityPublicKey,
+		authority.sidecars[target] = &AclSidecar{MemberId: world.memberId, Ephemeral: admit.GetEphemeral(), IdentityKey: bytes.Clone(verified.IdentityPublicKey), Row: &bridge.SidecarRow{
+			SidecarId: target.Bytes(), MemberId: world.memberId.Bytes(), IdentityKeySha256: testSigningKeyHash(verified.IdentityPublicKey),
 			Ephemeral: admit.GetEphemeral(), Capabilities: admit.GetCapabilities(), NotAfter: admit.GetNotAfter(),
 			AdmissionSigners: [][]byte{identity.SidecarId.Bytes()}, AdmissionSha256: digest[:]}}
 	}

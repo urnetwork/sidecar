@@ -14,11 +14,18 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-25, IC-24 coming with the support skill (CO-45, CO-46) and IC-25 with models in attached
-// harnesses (CO-52), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// §2.4 lists IC-1 to IC-28, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
+// DESIGN-SECOND-PASS.md's entry 6), and IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
+// its entry 8), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
+// IC-26's and IC-27's rows are §37's, built in the second pass after M16 (§19.1, §37.28) by §19.4's track H, the
+// Harness, since the plan has no tasks for §37; their tests come with them (INTEGRATION.md's SCRUB and HUMAN).
+// IC-28's rows are §38's, built in the second pass after entry 6's (§38.25), on the CLI beside track H (§19.4's
+// effort), the one track §19.4 names for that work, so H owns them; the plan has no tasks for §38, and their tests
+// come with them (INTEGRATION.md's INST).
 
 package sidecar
 
@@ -56,19 +63,22 @@ const (
 	computeMilestoneM14
 	computeMilestoneM15
 	computeMilestoneM16
+	// the second pass, after M11 to M16 have landed (§19.1): the sections folded in from DESIGN-SECOND-PASS.md
+	computeMilestoneSecondPass
 )
 
 // Each milestone's name, as §19.1 writes it.
 var computeMilestoneNames = map[computeMilestone]string{
-	computeMilestoneM10:  "M10",
-	computeMilestoneM11:  "M11",
-	computeMilestoneM12a: "M12a",
-	computeMilestoneM13a: "M13a",
-	computeMilestoneM13b: "M13b",
-	computeMilestoneM12b: "M12b",
-	computeMilestoneM14:  "M14",
-	computeMilestoneM15:  "M15",
-	computeMilestoneM16:  "M16",
+	computeMilestoneM10:        "M10",
+	computeMilestoneM11:        "M11",
+	computeMilestoneM12a:       "M12a",
+	computeMilestoneM13a:       "M13a",
+	computeMilestoneM13b:       "M13b",
+	computeMilestoneM12b:       "M12b",
+	computeMilestoneM14:        "M14",
+	computeMilestoneM15:        "M15",
+	computeMilestoneM16:        "M16",
+	computeMilestoneSecondPass: "the second pass",
 }
 
 // §19.1's name.
@@ -79,7 +89,8 @@ func (self computeMilestone) String() string {
 	return fmt.Sprintf("computeMilestone(%d)", int(self))
 }
 
-// The milestone's number, which a plan task's id carries: 12 for M12a and M12b.
+// The milestone's number, which a plan task's id carries: 12 for M12a and M12b, and 0 for the second pass, which no plan
+// task's id carries.
 func (self computeMilestone) number() int {
 	number, _ := strconv.Atoi(strings.TrimRight(strings.TrimPrefix(self.String(), "M"), "ab"))
 	return number
@@ -95,17 +106,20 @@ const (
 	computeInvariantRepoSdk    = "sdk"
 )
 
-// DESIGN-COMPUTE's section codes ("How to read"), which name the areas.
+// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
+// IC-26 and IC-27 name, and §38's INST, which IC-28 names; no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP",
+	"SUP", "SCRUB", "HUMAN", "INST",
 }
 
-// The tracks that own rows of an area with no plan tasks, with that area: §28's support skill was built from the design
-// by its own track (support_skill_notes.md).
-var computeInvariantTrackAreas = map[string]string{
-	"support-skill": "SUP",
+// The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
+// design by its own track (support_skill_notes.md), §37's redaction and human-only input are §19.4's track H's, the
+// Harness's, in the second pass (§19.4's effort), and so is §38's getting started, built on the CLI beside it.
+var computeInvariantTrackAreas = map[string][]string{
+	"support-skill": {"SUP"},
+	"H":             {"SCRUB", "HUMAN", "INST"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1327,6 +1341,90 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 		},
 	},
+	{
+		id:      "IC-26",
+		summary: "a value on the person's redaction list as redact, and every match of URnetwork's credential formats or a PEM private key, reaches no model call's context, record entry, event or screen once the redactor has seen it, in any form it decodes; the Harness puts it back only into ur's own call to its own service, never a command; a value sealed before it was listed is rewritten on every holder",
+		areas:   []string{"SCRUB"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "SCRUB",
+				point:     "before each model call a listed value and ur's own formats become markers, in every form the redactor decodes, a streamed tail held back until it has seen it",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "SCRUB",
+				point:     "a marker put back from the run's fills only into ur's own call to its value's own service, never into a command, any other destination refused",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "SCRUB",
+				point:     "a redaction rewrites every entry that holds the value, on every holder of the person's history, done when each confirms",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-27",
+		summary: "a human-only value is typed only into ur's own dialog, behind the person's presence, and reaches only the command its call runs in the person's attested enclave, on an fd or stdin to a process the agents can't trace or read, or the host the dialog names in a service_call over TLS; never a model, an environment variable, a record entry, a log, a transcript, a screen or a process on the person's phones and computers",
+		areas:   []string{"HUMAN"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "HUMAN",
+				point:     "a stand-in's value typed only into ur's own dialog on the device the person is at, its Submit needing the device's presence check",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "HUMAN",
+				point:     "the value sealed to the person's attested enclave and passed on an fd or stdin to a sandbox user the agents can't trace or read, or filled in a service_call to the host the dialog names; ur bash refused anywhere but the person's enclaves",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "HUMAN",
+				point:     "the record, logs, transcripts, events and Coverage keep the stand-in and that the person answered, never the value",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-28",
+		summary: "ur install, ur uninstall, ur setup, ur doctor and the uninstall scripts run no harness's own program; change only what their one preview showed and the person approved, or what --yes approved from a caller with no harness process among its ancestors; and delete no data without the person's yes, a store held only on the device not without owner decision 816's confirmation",
+		areas:   []string{"INST"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "INST",
+				point:     "detection finds a harness by its program's file status, a link's target read from the link, its app and its configuration, from the release's table of places, and runs none of them",
+				pkg:       "mcp",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "INST",
+				point:     "ur install, ur uninstall and ur doctor write nothing before their one preview and the person's approval on /dev/tty, or --yes without a terminal; --yes refused to a caller with a harness process among its ancestors",
+				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "INST",
+				point:     "data kept unless the person says otherwise: --purge signs the device out first, <state> never deleted by path, a store held only on the device deleted only after owner decision 816's confirmation, which no flag skips; ur doctor deletes none",
+				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
 }
 
 // Whether name is one go test runs: Test, then nothing or a character no lowercase letter (go help testfunc).
@@ -1498,7 +1596,7 @@ func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []s
 			if row.pkg == "" || path.IsAbs(row.pkg) || path.Clean(row.pkg) != row.pkg || strings.HasPrefix(row.pkg, "..") {
 				findings = append(findings, fmt.Sprintf("%s: %q is no package directory of its module", label, row.pkg))
 			}
-			if row.milestone < computeMilestoneM11 || computeMilestoneM16 < row.milestone {
+			if row.milestone < computeMilestoneM11 || computeMilestoneSecondPass < row.milestone {
 				findings = append(findings, fmt.Sprintf("%s: %s is no compute milestone", label, row.milestone))
 			}
 			if match := computeInvariantTaskPattern.FindStringSubmatch(row.task); match != nil {
@@ -1506,7 +1604,7 @@ func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []s
 				if match[1] != row.area || number != row.milestone.number() {
 					findings = append(findings, fmt.Sprintf("%s: a task of %s at M%s owns no row of %s at %s", label, match[1], match[2], row.area, row.milestone))
 				}
-			} else if computeInvariantTrackAreas[row.task] != row.area {
+			} else if !slices.Contains(computeInvariantTrackAreas[row.task], row.area) {
 				findings = append(findings, fmt.Sprintf("%s: %q is no plan task of %s, nor a track that owns its rows", label, row.task, row.area))
 			}
 			for index, test := range row.tests {
@@ -1720,9 +1818,15 @@ func TestComputeInvariantStructureRefusals(t *testing.T) {
 				areas:   []string{"SUP"},
 				rows:    []*computeInvariantRow{{area: "SUP", point: "b", pkg: "mcp", milestone: computeMilestoneM13b, task: "support-skill"}},
 			},
+			{
+				id:      "IC-3",
+				summary: "three",
+				areas:   []string{"HUMAN"},
+				rows:    []*computeInvariantRow{{area: "HUMAN", point: "c", pkg: ".", milestone: computeMilestoneSecondPass, task: "H"}},
+			},
 		}
 	}
-	designIds := []string{"IC-1", "IC-2"}
+	designIds := []string{"IC-1", "IC-2", "IC-3"}
 	if findings := computeInvariantStructureFindings(valid(), designIds, computeMilestoneM11); len(findings) != 0 {
 		t.Fatalf("a valid matrix: %q", findings)
 	}
@@ -1763,7 +1867,15 @@ func TestComputeInvariantStructureRefusals(t *testing.T) {
 			return matrix
 		}, find: "no package directory"},
 		{plant: func(matrix []*computeInvariant) []*computeInvariant {
+			matrix[0].rows[0].task = "H"
+			return matrix
+		}, find: "nor a track that owns its rows"},
+		{plant: func(matrix []*computeInvariant) []*computeInvariant {
 			matrix[1].rows[0].milestone = computeMilestoneM10
+			return matrix
+		}, find: "no compute milestone"},
+		{plant: func(matrix []*computeInvariant) []*computeInvariant {
+			matrix[1].rows[0].milestone = computeMilestoneSecondPass + 1
 			return matrix
 		}, find: "no compute milestone"},
 		{plant: func(matrix []*computeInvariant) []*computeInvariant {

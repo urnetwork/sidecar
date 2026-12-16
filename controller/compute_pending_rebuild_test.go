@@ -328,13 +328,13 @@ func TestComputeLateRebuildCannotUndoIntervalVoidOrBooking(t *testing.T) {
 				t.Fatalf("void recovery: %v, row %v", err, env.sql.rows[interval.OpKey])
 			}
 		case "booked-drop":
-			row := env.sql.rows[interval.OpKey]
-			row[3] = int16(model.ComputeOpStateApplied)
+			// The drop rereads the applied row under the fence, so the row carries the outcome its booking applied.
+			testTransferOutcome(t, env.sql.rows[interval.OpKey], model.ComputeOpStateApplied, 600)
 			env.sql.account = []any{int64(2), int64(5400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
 			op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: request.Source.NetworkId, State: model.ComputeOpStateApplied,
 				Kind: model.ComputeChargeKindEnclaveRun, SubjectRef: request.Source.EnclaveId, EnclaveId: &request.Source.EnclaveId,
 				StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
-			if err := computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
+			if _, err := computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -377,18 +377,18 @@ func TestComputeAdmissionRebuildsAfterConfirmedIntervalBooking(t *testing.T) {
 
 		// The booking transaction has committed. Its drop uses the committed account and deletes the applied row.
 		settled := int64(6000) - test.amount
-		env.sql.rows[interval.OpKey][3] = int16(model.ComputeOpStateApplied)
+		testTransferOutcome(t, env.sql.rows[interval.OpKey], model.ComputeOpStateApplied, test.amount)
 		env.sql.account = []any{int64(2), settled, int64(0), int16(model.ComputeAccountStateActive), int64(0)}
 		op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: source.NetworkId, State: model.ComputeOpStateApplied,
 			Kind: model.ComputeChargeKindEnclaveRun, SubjectRef: source.EnclaveId, EnclaveId: &source.EnclaveId,
 			StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: test.amount}}
 		env.projection.loseDropReply = test.lostReply
-		err = computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
+		_, err = computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
 		if test.lostReply {
 			if !errors.Is(err, context.DeadlineExceeded) || env.sql.rows[interval.OpKey] == nil || env.projection.holds[key] != "" {
 				t.Fatalf("unacknowledged drop did not preserve its retry row: %v, row %v", err, env.sql.rows[interval.OpKey])
 			}
-			err = computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
+			_, err = computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
 		}
 		if err != nil || env.sql.rows[interval.OpKey] != nil || env.projection.holds[key] != "" {
 			t.Fatalf("committed booking was not dropped: %v, row %v", err, env.sql.rows[interval.OpKey])
@@ -457,7 +457,7 @@ func TestComputeBookedEnclaveRefundUpdatesProjectionAtWallClockTime(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
+	if _, err := computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
 		t.Fatalf("committed refund failed to reach the projection: %v", err)
 	}
 	if env.sql.rows[key] == nil || env.projection.version != "2" || env.projection.available() != 6500 || env.projection.mark != "" {

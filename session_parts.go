@@ -31,6 +31,22 @@ import (
 // A part's media type: its bytes are the UTF-8 text the string held.
 const sessionPartMediaType = "text/plain; charset=utf-8"
 
+// An item that still exceeds its format cap after replacing its largest strings with part references.
+type sessionItemCapError struct {
+	byteCount int
+	partCount int
+}
+
+// Reports the remaining item size and the number of parts after cutting.
+func (self *sessionItemCapError) Error() string {
+	return fmt.Sprintf("%s: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, self.byteCount, self.partCount)
+}
+
+// Keeps the item-cap failure in the refused-node error family.
+func (self *sessionItemCapError) Unwrap() error {
+	return ErrSessionNodeRefused
+}
+
 // One part cut from an item: the node's SessionPart, and its bytes where they are kept whole, nil where omitted: a
 // view of the item's string or a bounded encoding of a work argument object.
 type sessionPartCut struct {
@@ -177,16 +193,20 @@ func sessionCutParts(value any, settings *RecordBodySettings, keepWhole func(siz
 		if err := SessionPointerSet(value, candidate.pointer, SessionPartRefOf(cut.part)); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
-		if settings.SessionPartWholeByteCount < cut.part.GetSize() || !keepWhole(cut.part.GetSize()) {
-			cut.part.Omitted, cut.content = true, nil
-		}
+		// Charge the run only once the item can be written.
 		cuts = append(cuts, cut)
 		if item, err = sessionCanonical(value); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
 	}
 	if settings.SessionItemByteCount < len(item) {
-		return nil, nil, fmt.Errorf("%w: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, len(item), len(cuts))
+		return nil, nil, &sessionItemCapError{byteCount: len(item), partCount: len(cuts)}
+	}
+	for _, cut := range cuts {
+		if cut.part.GetSize() > settings.SessionPartWholeByteCount || !keepWhole(cut.part.GetSize()) {
+			cut.part.Omitted = true
+			cut.content = nil
+		}
 	}
 	return item, cuts, nil
 }
@@ -260,3 +280,242 @@ func sessionPartPointers(cuts []*sessionPartCut) string {
 	}
 	return strings.Join(pointers, ", ")
 }
+
+// A candidate string or canonical work argument with its path and estimated packing savings.
+type sessionItemString struct {
+	pointer string
+	value   string
+	// For an opted-in work argument object, value is its canonical JSON text.
+	workBlock map[string]any
+	savings   int
+}
+
+// Every string of value with its pointer, objects' members in key order, so a cut is the same every time.
+func sessionLegacyItemStrings(value any, pointer string, strings *[]*sessionItemString, wholeArgumentPointers map[string]bool) {
+	if wholeArgumentPointers[pointer] {
+		return
+	}
+	switch typed := value.(type) {
+	case string:
+		*strings = append(*strings, &sessionItemString{pointer: pointer, value: typed})
+	case map[string]any:
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			sessionLegacyItemStrings(typed[key], pointer+"/"+SessionPointerEscape(key), strings, wholeArgumentPointers)
+		}
+	case []any:
+		for index, element := range typed {
+			sessionLegacyItemStrings(element, fmt.Sprintf("%s/%d", pointer, index), strings, wholeArgumentPointers)
+		}
+	}
+}
+
+// The block marker adds one member. The envelope replaces "type":"message"
+// once, regardless of the number of packed calls.
+const (
+	sessionPackedBlockCost    = len(`,"` + sessionWorkArgumentEncodingMember + `":"` + sessionWorkArgumentPartsVersion + `"`)
+	sessionPackedEnvelopeCost = len(`"`+sessionWorkArgumentEnvelopeMember+`":"`+sessionWorkArgumentPartsVersion+`"`) - len(`"type":"message"`)
+)
+
+// Whether the legacy cut would take this string: valid UTF-8 longer than its pointer and digest.
+func (self *sessionItemString) legacyEligible() bool {
+	return len(self.value) > len(self.pointer)+sha256.Size*2+32 && utf8.ValidString(self.value)
+}
+
+// A work object is already canonical JSON. Text still needs its quotes and escapes.
+func (self *sessionItemString) packedSavings() (int, error) {
+	size := len(self.value)
+	encoded := size
+	if self.workBlock == nil {
+		encoded = sessionCanonicalStringByteCount(self.value)
+	}
+	// A legacy candidate can have negative savings after adding the marker.
+	// Measure those candidates exactly, even if they make the item larger.
+	if encoded <= len(self.pointer)+sha256.Size*2 {
+		return 0, nil
+	}
+	saved, err := sessionPartSavings(self.pointer, size, encoded)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+	}
+	if self.workBlock != nil {
+		saved -= sessionPackedBlockCost
+	}
+	return saved, nil
+}
+
+// A successful order determines the recorded item's hash. Plan a replacement only
+// when the established order exceeds the cap. Neither plan mutates the entry or
+// charges the run. Each object is disjoint from all the text candidates.
+func sessionPackedFallback(candidates []*sessionItemString, size int, settings *RecordBodySettings) ([]*sessionItemString, error) {
+	remaining, count := size, 0
+	packed := false
+	for _, candidate := range candidates {
+		if count >= settings.SessionPartCount {
+			break
+		}
+		if !candidate.legacyEligible() {
+			continue
+		}
+		saved, err := candidate.packedSavings()
+		if err != nil {
+			return nil, err
+		}
+		if candidate.workBlock != nil && !packed {
+			remaining += sessionPackedEnvelopeCost
+			packed = true
+		}
+		remaining -= saved
+		count++
+		if remaining <= settings.SessionItemByteCount {
+			return nil, nil
+		}
+	}
+
+	// At each part count the best fit is either the highest savings overall
+	// less the one-time envelope cost, or the best text-only selection.
+	var ranked []*sessionItemString
+	for _, candidate := range candidates {
+		if !utf8.ValidString(candidate.value) {
+			continue
+		}
+		saved, err := candidate.packedSavings()
+		if err != nil {
+			return nil, err
+		}
+		if saved > 0 {
+			candidate.savings = saved
+			ranked = append(ranked, candidate)
+		}
+	}
+	slices.SortStableFunc(ranked, func(a, b *sessionItemString) int { return b.savings - a.savings })
+	var text []*sessionItemString
+	for _, candidate := range ranked {
+		if len(text) >= settings.SessionPartCount {
+			break
+		}
+		if candidate.workBlock == nil {
+			text = append(text, candidate)
+		}
+	}
+	mixedSize, textSize := size, size
+	packed = false
+	for i, candidate := range ranked {
+		if i >= settings.SessionPartCount {
+			break
+		}
+		if candidate.workBlock != nil && !packed {
+			mixedSize += sessionPackedEnvelopeCost
+			packed = true
+		}
+		mixedSize -= candidate.savings
+		if i < len(text) {
+			textSize -= text[i].savings
+			if textSize <= settings.SessionItemByteCount && textSize < mixedSize {
+				return text[:i+1], nil
+			}
+		}
+		if mixedSize <= settings.SessionItemByteCount {
+			return ranked[:i+1], nil
+		}
+	}
+	return nil, &sessionItemCapError{byteCount: remaining, partCount: count}
+}
+
+// Cuts parts until the canonical item fits its limit, including eligible work objects when enabled.
+func sessionCutPartsWithWorkArguments(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool, allowWorkArguments bool) ([]byte, []*sessionPartCut, error) {
+	item, err := sessionCanonical(value)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: an item that is no JSON: %v", ErrSessionNodeRefused, err)
+	}
+	if len(item) <= settings.SessionItemByteCount {
+		return item, nil, nil
+	}
+	candidates := []*sessionItemString{}
+	entry, isEntry := value.(map[string]any)
+	_, hasEnvelope := entry[sessionWorkArgumentEnvelopeMember]
+	var wholeArgumentPointers map[string]bool
+	if allowWorkArguments && isEntry && !hasEnvelope && entry["type"] == "message" {
+		blocks := sessionWorkArgumentBlocks(entry)
+		if slices.ContainsFunc(blocks, func(candidate sessionWorkArgumentBlock) bool {
+			_, hasEncoding := candidate.block[sessionWorkArgumentEncodingMember]
+			return hasEncoding
+		}) {
+			// The entire legacy message stays on its old path. A neighboring
+			// large call must not turn an existing unknown member into a marker.
+			blocks = nil
+		}
+		wholeArgumentPointers = map[string]bool{}
+		for _, candidate := range blocks {
+			arguments, ok := candidate.block["arguments"].(map[string]any)
+			if !ok {
+				continue
+			}
+			argumentJson, err := sessionCanonical(arguments)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: a work argument does not encode", ErrSessionNodeRefused)
+			}
+			candidates = append(candidates, &sessionItemString{pointer: candidate.pointer, value: string(argumentJson), workBlock: candidate.block})
+			wholeArgumentPointers[candidate.pointer] = true
+		}
+	}
+	sessionLegacyItemStrings(value, "", &candidates, wholeArgumentPointers)
+	// Preserve the recorded order whenever it fits.
+	slices.SortStableFunc(candidates, func(a *sessionItemString, b *sessionItemString) int { return len(b.value) - len(a.value) })
+	planned := false
+	if len(wholeArgumentPointers) > 0 {
+		fallback, err := sessionPackedFallback(candidates, len(item), settings)
+		if err != nil {
+			return nil, nil, err
+		}
+		if fallback != nil {
+			candidates = fallback
+			planned = true
+		}
+	}
+	cuts := []*sessionPartCut{}
+	for _, candidate := range candidates {
+		if len(item) <= settings.SessionItemByteCount {
+			break
+		}
+		if settings.SessionPartCount <= len(cuts) {
+			break
+		}
+		if !planned && !candidate.legacyEligible() {
+			continue
+		}
+		digest := sessionStringSha256(candidate.value)
+		part := &protocol.SessionPart{Pointer: candidate.pointer, Sha256: digest[:], Size: uint64(len(candidate.value)), MediaType: sessionPartMediaType}
+		ref := SessionPartRefOf(part)
+		if err := SessionPointerSet(value, candidate.pointer, ref); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+		if candidate.workBlock != nil {
+			candidate.workBlock[sessionWorkArgumentEncodingMember] = sessionWorkArgumentPartsVersion
+			entry[sessionWorkArgumentEnvelopeMember] = sessionWorkArgumentPartsVersion
+			delete(entry, "type")
+		}
+		// A view of the item string, which the caller holds. Charge the run only once the item can be written.
+		cuts = append(cuts, &sessionPartCut{part: part, content: strings.NewReader(candidate.value)})
+		if item, err = sessionCanonical(value); err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+		}
+	}
+	if settings.SessionItemByteCount < len(item) {
+		return nil, nil, &sessionItemCapError{byteCount: len(item), partCount: len(cuts)}
+	}
+	for _, cut := range cuts {
+		if cut.part.GetSize() > settings.SessionPartWholeByteCount || !keepWhole(cut.part.GetSize()) {
+			cut.part.Omitted = true
+			cut.content = nil
+		}
+	}
+	return item, cuts, nil
+}
+
+// A part's bytes in pieces of at most pieceByteCount, in order, each a view of content, so nothing is copied (owner
+// decision 815).

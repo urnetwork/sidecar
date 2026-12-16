@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What a forwarding client is built over.
@@ -105,6 +106,13 @@ func NewForwardingClient(args *ForwardingClientArgs) (*ForwardingClient, error) 
 // The Forwarder's ConfigProjectionReader: GET /network/config/projection?after= on F.
 func (self *ForwardingClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	return self.api.ReadConfigProjection(ctx, after)
+}
+
+// GET /sidecar/signing-key/<hex hash> on F, which F's allowlist takes (§7.4's mark row): the Forwarder's look-up of a key
+// its rows name by hash and neither the keys it kept nor the config head's keys/ files hold (SigningKeyFetcher; §6.9's
+// keys row; D-TEAM-44). The store that asks refuses bytes whose hash differs, so api is not trusted for them.
+func (self *ForwardingClient) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.api.GetSigningKey(ctx, keyHash)
 }
 
 // The Forwarder's ForwarderGkm, on F's exchange, which takes the scope each state the Forwarder judges gives F

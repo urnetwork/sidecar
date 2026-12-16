@@ -7,7 +7,7 @@
 //	ur keys rm <key_id>    the KeyRevoke of one of the member's keys, after the same yes, only from a device that
 //	                       registered a live presence key of its own, under its countersignature
 //	ur keys ls             the member's live presence keys, each with its registering device, its position in the log
-//	                       and whether this host holds it
+//	                       and whether this host holds it, then its SSH keys (cmd_keys_ssh.go)
 //
 // The deciding methods are Confirm methods, so only a confirmed control call reaches them. The authenticator asks the
 // person itself, for biometry, a passcode or a touch: a refusal or a failure signs nothing.
@@ -93,6 +93,8 @@ type urPresenceKeyItem struct {
 // keys.list's reply.
 type urPresenceKeysReply struct {
 	Keys []*urPresenceKeyItem `json:"keys"`
+	// the member's live SSH keys, where the target hosts them (cmd_keys_ssh.go)
+	SshKeys []*urSshKeyItem `json:"ssh_keys,omitempty"`
 	// whether this host has an authenticator a new key can be made on
 	Authenticator bool `json:"authenticator,omitempty"`
 }
@@ -135,6 +137,15 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				reply := &urPresenceKeysReply{Keys: []*urPresenceKeyItem{}, Authenticator: authenticator}
 				for _, key := range presenceKeys {
 					reply.Keys = append(reply.Keys, urPresenceKeyItemOf(key))
+				}
+				if sshTarget, ok := target.(urKeysSshTarget); ok {
+					sshKeys, err := sshTarget.sshKeys()
+					if err != nil {
+						return nil, err
+					}
+					for _, key := range sshKeys {
+						reply.SshKeys = append(reply.SshKeys, urSshKeyItemOf(key))
+					}
 				}
 				return reply, nil
 			},
@@ -217,7 +228,7 @@ func runUrKeysRemove(ctx context.Context, cli *urCli, options docopt.Opts) error
 	return nil
 }
 
-// ur keys ls: the member's live presence keys, one a line.
+// ur keys ls: the member's live presence keys, one a line, then its SSH keys.
 func runUrKeysList(ctx context.Context, cli *urCli) error {
 	reply := &urPresenceKeysReply{}
 	if err := cli.callDaemon(ctx, urMethodKeysList, nil, false, reply); err != nil {
@@ -234,6 +245,7 @@ func runUrKeysList(ctx context.Context, cli *urCli) error {
 		cli.printf("%s  %s  registered by %s at %d, until %s%s\n", key.KeyId, key.Alg, key.RegisteringSidecarId, key.Position,
 			time.UnixMilli(key.NotAfterMillis).UTC().Format(time.RFC3339), held)
 	}
+	printUrSshKeys(cli, reply.SshKeys)
 	return nil
 }
 

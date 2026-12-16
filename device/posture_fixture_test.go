@@ -6,7 +6,6 @@ package device
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -31,7 +30,7 @@ type postureFixtureMember struct {
 // A sidecar of the fixture network, with its identity key.
 type postureFixtureSidecar struct {
 	id       []byte
-	key      ed25519.PrivateKey
+	key      *bridge.SigningSeamKey
 	member   *postureFixtureMember
 	sponsor  *postureFixtureMember
 	readOnly bool
@@ -40,7 +39,7 @@ type postureFixtureSidecar struct {
 
 // The public half of the sidecar's identity key.
 func (self *postureFixtureSidecar) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return self.key.PublicKey()
 }
 
 // The network and its log, positions 1 on.
@@ -72,6 +71,10 @@ type postureFixture struct {
 	nonce   byte
 	// filler bytes in each AclRows, so rows can be made large
 	aclFillerByteCount int
+	// what a signer's Signed carries in public_key in place of its own key, nil for none; unset, its own key
+	carried func(sidecar *postureFixtureSidecar) []byte
+	// set, the sidecar whose key signs in place of the named signer's, under the named signer's id
+	forger *postureFixtureSidecar
 }
 
 // A synthetic id of 16 bytes.
@@ -80,8 +83,8 @@ func postureFixtureId(seed byte) []byte {
 }
 
 // A synthetic identity key.
-func postureFixtureKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
+func postureFixtureKey(seed byte) *bridge.SigningSeamKey {
+	return postureSeamKey(bytes.Repeat([]byte{seed}, bridge.SigningSeedByteCount))
 }
 
 // The fixture network: an owner and a member, alice, with their devices, and no log yet.
@@ -115,11 +118,20 @@ func newPostureFixture(t testing.TB) *postureFixture {
 
 // A Signed's bytes over body, by sidecar's identity key.
 func (self *postureFixture) sign(sidecar *postureFixtureSidecar, purpose string, signedType bridge.SignedType, body []byte) []byte {
+	key := sidecar.key
+	if self.forger != nil {
+		key = self.forger.key
+	}
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  sidecar.id,
-		Signature: ed25519.Sign(sidecar.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
+		// rows hold the key's hash, so the signer carries its key (question sig-plan-device-key-source)
+		PublicKey: sidecar.publicKey(),
+	}
+	if self.carried != nil {
+		signed.PublicKey = self.carried(sidecar)
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -150,7 +162,7 @@ func (self *postureFixture) rows(hasDocument bool) []byte {
 	}
 	for _, sidecar := range self.sidecars {
 		row := &bridge.SidecarRow{
-			SidecarId: sidecar.id, IdentityPublicKey: sidecar.publicKey(), IdentityAlg: "ed25519", AdmittedAt: 1,
+			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), IdentityAlg: "mldsa65-ed25519", AdmittedAt: 1,
 		}
 		if sidecar.member != nil {
 			row.MemberId = sidecar.member.id
@@ -278,7 +290,7 @@ func (self *postureFixture) tick() uint64 {
 // The Pending this device's sidecar role sends.
 func (self *postureFixture) pending() *bridge.Pending {
 	return &bridge.Pending{
-		NetworkId: self.networkId, GenesisSha256: self.anchor[:], SidecarId: self.self.id, IdentityPublicKey: self.self.publicKey(),
+		NetworkId: self.networkId, GenesisSha256: self.anchor[:], SidecarId: self.self.id, IdentityKeySha256: postureFixtureKeyHash(self.self.publicKey()),
 	}
 }
 
@@ -486,4 +498,20 @@ func postureAlarmed(decision PostureDecision, kind PostureAlarmKind) bool {
 	return slices.ContainsFunc(decision.Alarms, func(alarm PostureAlarm) bool {
 		return alarm.Kind == kind
 	})
+}
+
+// The seam key of a test seed (protocol/bridge's signing seam): the double key of the seed, its signatures
+// deterministic.
+func postureSeamKey(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.TestSigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// The hash a row holds of a key (identity_key_sha256; D-TEAM-44).
+func postureFixtureKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

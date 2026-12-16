@@ -324,6 +324,7 @@ type recordEntryPlaces struct {
 	sealedBody *recordWireField
 	keySlotId  *recordWireField
 	keyIndex   uint32
+	version    uint32
 	bodyApart  bool
 }
 
@@ -359,12 +360,17 @@ func recordEntryPlacesOf(wire *recordWireReader, start int64, end int64) (*recor
 			}
 			if field.number == recordEntryKeyIndexField {
 				places.keyIndex = uint32(field.varint)
+			} else {
+				places.version = uint32(field.varint)
 			}
 		case recordEntryBodyApartField:
 			if field.wireType != protowire.VarintType || seen[field.number] {
 				return fmt.Errorf("%w: a record entry's body_apart twice or not a varint", ErrRecordDepositInvalid)
 			}
 			places.bodyApart = field.varint != 0
+		default:
+			// Only the six recognized fields reject duplicates. Unknown fields need no space in seen.
+			return nil
 		}
 		seen[field.number] = true
 		return nil

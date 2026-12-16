@@ -12,9 +12,9 @@
 // released at no charge whatever its source says: its cost, where the provider bills it, is URnetwork's, and the run
 // answers those by provider for §10.7's reconciliation.
 //
-// A void row's hold is dropped again once it started past the memo's window and on a run after the one that
-// released it. A reconciled interval's void row claims its slot through charge retention. The search purge
-// handles search voids (§14.5).
+// Recovery clears void rows' holds on a pass after the release. For searches it acknowledges the drop and keeps
+// their rows for the purge (§14.5). Other void rows are deleted after the memo window, but a reconciled interval's
+// void row, which claims its slot through charge retention and is deleted after it.
 
 package controller
 
@@ -151,7 +151,7 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 			result.WaitingCount += 1
 		}
 	}
-	// Reconcile missed releases before retiring their rows.
+	// Retry interrupted search releases, and reconcile other missed releases before retiring their rows.
 	intervalBefore := now.Add(-settings.ChargeRetention)
 	voids, err := model.ComputeOpListVoid(env, ctx, now.Add(-settings.ProjectionMemoTtl), intervalBefore, settings.RecoverBatchRowCount)
 	if err != nil {
@@ -160,6 +160,10 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 	reconciled := []operator.Id{}
 	for _, op := range voids {
 		if released[op.OpKey] {
+			continue
+		}
+		if op.Kind == model.ComputeChargeKindWebSearch {
+			computeDropSearchVoid(env, ctx, settings, op)
 			continue
 		}
 		outcome, err := computeProjectOpVoid(env, ctx, settings, op)

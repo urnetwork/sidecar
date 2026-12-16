@@ -3,13 +3,15 @@
 // The state watch (support_state_watch.go): what may change State's view or the settings marks the watch; a change
 // moves with the view and the settings and with nothing else, a read that only reached the service again moving none;
 // an unreadable policy leaves the view out; the watch's last change marks the client closed, after which nothing
-// changes; and a client's own watch reads at each mark with no test to drive it. A manual client's test reads with
-// publishState, as the watch's goroutine does at a mark.
+// changes, and a read the close overtook publishes nothing before it; and a client's own watch reads at each mark with
+// no test to drive it. A manual client's test reads with publishState, as the watch's goroutine does at a mark.
 
 package sidecar
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -223,5 +225,69 @@ func TestSupportStateWatchRunsWithTheClient(t *testing.T) {
 	}
 	if last, _ := client.StateChange(); !last.Closed || last.Revision != switched.Revision+1 {
 		t.Fatalf("the last change: %+v", last)
+	}
+}
+
+// A read the close overtakes publishes nothing, so the close's change comes one past the change before it: settings
+// read once the client's context has ended find the network's permissions closed, which no source changed.
+func TestSupportStateWatchPublishesNoReadTheCloseOvertook(t *testing.T) {
+	settings := DefaultSupportSettings()
+	// each pass answers ErrSupportUnavailable at once, with no I/O, so the store is read by the watch alone
+	settings.ServiceEnabled = false
+	sources := &testSupportSources{host: testSupportServiceHost, current: 2, acknowledged: 2}
+	store := newTestMemoryStore()
+	// once armed, the next read of the store, the watch's of the person's key, waits there until the test lets it go
+	var holdNextRead atomic.Bool
+	reading := make(chan struct{})
+	proceed := make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	client, err := NewSupportClient(&SupportClientArgs{
+		Host: &testSupportHost{}, Settings: settings, Sources: sources.all(),
+		Store: func() (SidecarStore, error) {
+			if holdNextRead.CompareAndSwap(true, false) {
+				close(reading)
+				<-proceed
+			}
+			return store, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	defer release()
+	first := testSupportStateChangeAwait(t, client, "the first read", func(change *SupportStateChange) bool {
+		return change.State != nil && change.Settings != nil
+	})
+	if !first.Settings.NetworkAgents || !first.Settings.NetworkLogs {
+		t.Fatalf("the first change: %+v", first.Settings)
+	}
+	holdNextRead.Store(true)
+	client.markState()
+	select {
+	case <-reading:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the watch read nothing at the mark")
+	}
+	// the watch holds its lock mid-read, so nothing publishes until it lets go
+	before, _ := client.StateChange()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		client.Close()
+	}()
+	select {
+	case <-client.ctx.Done():
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the close never ended the client's context")
+	}
+	release()
+	select {
+	case <-closed:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the close outlived the watch's read")
+	}
+	if last, _ := client.StateChange(); !last.Closed || last.Revision != before.Revision+1 {
+		t.Fatalf("the last change: %+v, after %+v", last, before)
 	}
 }

@@ -254,7 +254,7 @@ func newTestToolEnvWith(t *testing.T, register func(catalog *McpCatalog)) *testT
 	if err := env.claude.SessionStart("tool session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	env.runId = env.runOf("claude-code", "tool session")
+	env.runId = env.runOf("claude", "tool session")
 	if env.network.runs.Tainted(env.runId) {
 		t.Fatal("the fresh run is tainted")
 	}
@@ -450,4 +450,43 @@ func TestAddToolRefusesBadSpecs(t *testing.T) {
 				return nil, nil
 			})
 	})
+}
+
+// The daemon and embedding views select the same local name without an attached EVS client or a known main.
+func TestMcpHostedRepoRemotesUseLocalLabel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), mcpTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, sidecartest.DefaultNetSettings())
+	defer net.Close()
+	settings := sidecar.DefaultSidecarSettings()
+	settings.UserRoot = "repos.example"
+	device, err := net.AddSidecar("listing", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosted := device.Sidecar()
+	table, err := hosted.NetworkLabels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := sidecar.NetworkLabelRow{Root: settings.UserRoot, NetworkId: device.NetworkId(), Label: "named-network"}
+	if err := table.SetNetwork(row); err != nil {
+		t.Fatal(err)
+	}
+	repoId := sidecar.NewId()
+	kinds := map[sidecar.Id]protocol.RepoKind{
+		repoId:          protocol.RepoKind_REPO_KIND_GENERAL,
+		sidecar.NewId(): protocol.RepoKind_REPO_KIND_CONFIG,
+		sidecar.NewId(): protocol.RepoKind_REPO_KIND_SECRET,
+	}
+	for _, network := range []*mcpSidecarNetwork{
+		{Sidecar: hosted, follow: true},
+		McpEvsNetworkOf(hosted, nil, nil).(*mcpSidecarNetwork),
+	} {
+		got := network.EvsRepoRemotes(kinds)
+		want := sidecar.EvsRepoRemote{Url: "ur://" + row.Label + "/id:" + repoId.String()}
+		if len(got) != 1 || got[repoId] != want {
+			t.Fatalf("MCP host view: %v, want %v", got, want)
+		}
+	}
 }

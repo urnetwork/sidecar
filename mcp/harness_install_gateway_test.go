@@ -2,7 +2,7 @@
 
 // GW-M12-07: the gateway's settings in Codex's files (DESIGN-COMPUTE §8.8): the profile and the model catalog as
 // golden files, the person's own config untouched without --default, --default's exact edits restored byte for byte by
-// ur uninstall-harness, an edit that widens the settings read as a changed config, the files kept in step with the
+// ur uninstall --gateway, an edit that widens the settings read as a changed config, the files kept in step with the
 // models key, and the harnesses and installs this build refuses.
 
 package mcp
@@ -136,7 +136,7 @@ func TestOwnConfigUntouched(t *testing.T) {
 }
 
 // --default makes the gateway Codex's own provider in config.toml, its model line replaced where it stood and the other
-// keys put at the file's start, the provider tables after the rest; ur uninstall-harness codex then restores the
+// keys put at the file's start, the provider tables after the rest; ur uninstall codex --gateway then restores the
 // config byte for byte as an install without the gateway leaves it, removes the gateway's own files and the values it
 // kept, and seals the install without the gateway, which reads unchanged.
 func TestDefaultThenUninstallRestoresExactly(t *testing.T) {
@@ -303,6 +303,51 @@ func TestPlainReinstallKeepsGatewaySealed(t *testing.T) {
 	}
 }
 
+// A plain reinstall carries whole saved gateway settings and leaves an incomplete seal and its files intact.
+func TestPlainReinstallRefusesInvalidSavedGateway(t *testing.T) {
+	home := testHarnessHome(t, codexHookHarness)
+	state := t.TempDir()
+	installed := testInstallHarness(t, testGatewayInstallArgs(home, state, testHarnessGateway()))
+	args := testHarnessArgs(codexHookHarness, home, state)
+	valid, err := PlanHarnessInstall(args)
+	if err != nil || valid == nil || !harnessGatewayEqual(valid.Gateway(), installed.Seal.Gateway) {
+		t.Fatalf("a plain install could not carry the valid saved gateway: %v", err)
+	}
+
+	sealedPath := installed.Seal.path(state)
+	filesBefore := make([]string, len(installed.Files))
+	for i, file := range installed.Files {
+		filesBefore[i] = testGatewayRead(t, file.Path)
+	}
+	for _, fixture := range []struct {
+		name   string
+		change func(*HarnessGateway)
+	}{
+		{name: "missing network", change: func(gateway *HarnessGateway) { gateway.NetworkId = sidecar.Id{} }},
+		{name: "missing model context window", change: func(gateway *HarnessGateway) { gateway.Models[0].ContextWindow = 0 }},
+	} {
+		seal := *installed.Seal
+		seal.Gateway = installed.Seal.Gateway.clone()
+		fixture.change(seal.Gateway)
+		if err := writeHarnessSeal(state, &seal); err != nil {
+			t.Fatalf("%s: storing the fixture seal: %v", fixture.name, err)
+		}
+		sealBefore := testGatewayRead(t, sealedPath)
+		plan, err := PlanHarnessInstall(args)
+		if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "invalid gateway settings") {
+			t.Errorf("%s: wanted an invalid gateway refusal with no plan, got %v", fixture.name, err)
+		}
+		if testGatewayRead(t, sealedPath) != sealBefore {
+			t.Errorf("%s: the saved seal changed", fixture.name)
+		}
+		for i, file := range installed.Files {
+			if testGatewayRead(t, file.Path) != filesBefore[i] {
+				t.Errorf("%s: %s changed", fixture.name, filepath.Base(file.Path))
+			}
+		}
+	}
+}
+
 // A render answering next for every harness, counting its calls.
 type testGatewayRender struct {
 	next  *HarnessGateway
@@ -332,7 +377,8 @@ func testGatewayRefresh(state string, render *testGatewayRender) (bool, error) {
 // renders the profile, the model catalog and, under --default, config.toml's model line again, sealed so the check
 // reads unchanged, the port, network and default kept as the install chose; a render that changes nothing writes
 // nothing; a render naming a model with no entry, or failing, writes nothing; files edited since the install are
-// never written over; and ur uninstall-harness still restores the person's own config as the first --default found it.
+// never written over; and ur uninstall --gateway still restores the person's own config as the first --default found
+// it.
 func TestModelsKeyChangeRendersAgain(t *testing.T) {
 	home := testHarnessHome(t, codexHookHarness)
 	plain := testHarnessHome(t, codexHookHarness)
