@@ -28,72 +28,69 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 	const outputStop = "[sidecar] grep stopped at the output byte limit. Narrow the workspace paths.\n"
 	const readStop = "[sidecar] grep stopped at the workspace read limit. Narrow the workspace paths.\n"
 
-	t.Run("opt-in", func(t *testing.T) {
-		testHarnessGnuGrepFrontend(t, HarnessGnuGrepToolSpec(), []harnessGnuGrepFrontendTestCall{
-			{id: "pi", input: piInput, text: piText},
-			{
-				id:    "nested-args",
-				input: `{"pattern":"a+b","path":"notes.txt","literal":true,"ignoreCase":true,"previous":{"args":["absent"]}}`,
-				text:  piText,
-			},
-			{
-				id: "argv", input: `{"\u0061rgs":["-Fn","a+b","notes.txt"]}`,
-				text: "3:a+b\n", details: `{"exit_code":0}`,
-			},
-			{
-				id: "quiet", input: `{"args":["-qF","a+b","notes.txt"]}`,
-				text: "exit 0 (a match)\n", details: `{"exit_code":0}`,
-			},
-			{
-				id: "no-match", input: `{"args":["-F","absent","notes.txt"]}`,
-				text: "exit 1 (no match)\n", details: `{"exit_code":1}`,
-			},
-			{
-				id: "directory-option", input: `{"args":["-dopen","a+b","notes.txt"]}`,
-				text:    "grep: invalid argument \"open\" for --directories, expected read, recurse or skip\nexit 1\n",
-				details: `{"exit_code":1}`,
-			},
-			{
-				id: "file-limit", input: `{"args":["-F","a+b","wide.txt"]}`,
-				text: "grep: wide.txt: file byte limit reached\nexit 2\n", details: `{"exit_code":2}`,
-			},
-			{
-				id: "read-limit", input: `{"args":["--ur-max-read=2","-F","a+b","notes.txt"]}`,
-				text: readStop + "exit 1 (no match)\n", details: `{"exit_code":1,"stop":"workspace read limit"}`,
-			},
-			{
-				id:    "output-limit",
-				input: `{"args":["-HnF","a+b","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt"]}`,
-				text:  strings.Repeat("notes.txt:3:a+b\n", 6) + outputStop, details: `{"exit_code":0,"stop":"output byte limit"}`,
-			},
-			{
-				id: "malformed", input: `{"args":["-F",null,"notes.txt"]}`,
-				text: harnessGnuGrepInvalidEnvelope, isError: true,
-			},
-			{id: "mixed", input: mixedInput, text: harnessGnuGrepInvalidEnvelope, isError: true},
-			{
-				id: "extra-member", input: `{"args":["-F","a+b","notes.txt"],"unused":true}`,
-				text: harnessGnuGrepInvalidEnvelope, isError: true,
-			},
-			{
-				id: "evs", input: `{"args":["-f","missing-pattern","notes.txt","ur://fixture/opaque"]}`,
-				text: "grep: EVS paths require an authorized EVS search\nexit 2\n", details: `{"exit_code":2}`,
-			},
-			{
-				id: "outside", input: `{"args":["-F","a+b","../outside.txt"]}`,
-				text: "grep: the path is outside the workspace or names .git: a .. component\nexit 2\n", details: `{"exit_code":2}`,
-			},
-		})
+	// The opt-in declaration, then the default registry's Pi grep, each in its own Harness.
+	testHarnessGnuGrepFrontend(t, HarnessGnuGrepToolSpec(), []harnessGnuGrepFrontendTestCall{
+		{id: "pi", input: piInput, text: piText},
+		{
+			id:    "nested-args",
+			input: `{"pattern":"a+b","path":"notes.txt","literal":true,"ignoreCase":true,"previous":{"args":["absent"]}}`,
+			text:  piText,
+		},
+		{
+			id: "argv", input: `{"\u0061rgs":["-Fn","a+b","notes.txt"]}`,
+			text: "3:a+b\n", details: `{"exit_code":0}`,
+		},
+		{
+			id: "quiet", input: `{"args":["-qF","a+b","notes.txt"]}`,
+			text: "exit 0 (a match)\n", details: `{"exit_code":0}`,
+		},
+		{
+			id: "no-match", input: `{"args":["-F","absent","notes.txt"]}`,
+			text: "exit 1 (no match)\n", details: `{"exit_code":1}`,
+		},
+		{
+			id: "directory-option", input: `{"args":["-dopen","a+b","notes.txt"]}`,
+			text:    "grep: invalid argument \"open\" for --directories, expected read, recurse or skip\nexit 1\n",
+			details: `{"exit_code":1}`,
+		},
+		{
+			id: "file-limit", input: `{"args":["-F","a+b","wide.txt"]}`,
+			text: "grep: wide.txt: file byte limit reached\nexit 2\n", details: `{"exit_code":2}`,
+		},
+		{
+			id: "read-limit", input: `{"args":["--ur-max-read=2","-F","a+b","notes.txt"]}`,
+			text: readStop + "exit 1 (no match)\n", details: `{"exit_code":1,"stop":"workspace read limit"}`,
+		},
+		{
+			id:    "output-limit",
+			input: `{"args":["-HnF","a+b","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt"]}`,
+			text:  strings.Repeat("notes.txt:3:a+b\n", 6) + outputStop, details: `{"exit_code":0,"stop":"output byte limit"}`,
+		},
+		{
+			id: "malformed", input: `{"args":["-F",null,"notes.txt"]}`,
+			text: harnessGnuGrepInvalidEnvelope, isError: true,
+		},
+		{id: "mixed", input: mixedInput, text: harnessGnuGrepInvalidEnvelope, isError: true},
+		{
+			id: "extra-member", input: `{"args":["-F","a+b","notes.txt"],"unused":true}`,
+			text: harnessGnuGrepInvalidEnvelope, isError: true,
+		},
+		{
+			id: "evs", input: `{"args":["-f","missing-pattern","notes.txt","ur://fixture/opaque"]}`,
+			text: "grep: EVS paths require an authorized EVS search\nexit 2\n", details: `{"exit_code":2}`,
+		},
+		{
+			id: "outside", input: `{"args":["-F","a+b","../outside.txt"]}`,
+			text: "grep: the path is outside the workspace or names .git: a .. component\nexit 2\n", details: `{"exit_code":2}`,
+		},
 	})
-	t.Run("default", func(t *testing.T) {
-		testHarnessGnuGrepFrontend(t, nil, []harnessGnuGrepFrontendTestCall{
-			{id: "pi", input: piInput, text: piText},
-			{id: "pi-extra", input: mixedInput, text: piText},
-			{
-				id: "legacy-unknown-field", input: `{"args":["-F","absent","notes.txt"]}`,
-				text: "notes.txt:1: plain\nnotes.txt:2: A+B\nnotes.txt:3: a+b\nnotes.txt:4: ",
-			},
-		})
+	testHarnessGnuGrepFrontend(t, nil, []harnessGnuGrepFrontendTestCall{
+		{id: "pi", input: piInput, text: piText},
+		{id: "pi-extra", input: mixedInput, text: piText},
+		{
+			id: "legacy-unknown-field", input: `{"args":["-F","absent","notes.txt"]}`,
+			text: "notes.txt:1: plain\nnotes.txt:2: A+B\nnotes.txt:3: a+b\nnotes.txt:4: ",
+		},
 	})
 }
 
