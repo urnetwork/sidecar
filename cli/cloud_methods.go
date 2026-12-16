@@ -1,14 +1,18 @@
 // ur daemon's cloud methods (owner decision 817, DESIGN-COMPUTE.md §11.3, STORAGE-814 T65): the root's
 // DaemonCloudMethods over each hosted Sidecar's wizard, registered with every other control method. The wizard keeps
 // its stack records in the member's vault and this device's per-stack key and credential in the instance's keychain
-// namespace. The adapters of GCP and AWS are cloud-gcp's and cloud-aws's (T66, T67): until one registers here, the
-// wizard offers no cloud and every plan and create is CLOUD_NOT_OFFERED. ur's daemon mints no invite of its own (the
-// admin command runner is the app's), so a create here stops at the invite until one is wired. ur native-host relays
-// none of these: its allow-list holds no cloud method.
+// namespace. Each hosted Sidecar has one wizard, made at its first cloud call and kept, so a setup sign-in begun in one
+// call (cloud.sign_in_begin, or an AWS create's console page) is still open at cloud.sign_in_end, and the adapters
+// keep their sessions in memory between calls. The adapters of GCP and AWS are cloud-gcp's and cloud-aws's (T66, T67;
+// cloud_aws.go registers AWS's): a cloud none registers is not offered, and its plan and create are
+// CLOUD_NOT_OFFERED. ur's daemon mints no invite of its own (the admin command runner is the app's), so a create here
+// stops at the invite until one is wired. ur native-host relays none of these: its allow-list holds no cloud method.
 
 package main
 
 import (
+	"sync"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -24,7 +28,33 @@ func urCloudMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	return sidecar.DaemonCloudMethods(&sidecar.DaemonCloudBackends{Wizard: urCloudWizard})
+	return sidecar.DaemonCloudMethods(&sidecar.DaemonCloudBackends{Wizard: urCloudWizards.wizard})
+}
+
+// Each hosted Sidecar's wizard, made once by make and kept.
+type urCloudWizardCache struct {
+	make func(running *sidecar.Sidecar) (*sidecar.CloudWizard, error)
+
+	stateLock sync.Mutex
+	wizards   map[*sidecar.Sidecar]*sidecar.CloudWizard
+}
+
+// The daemon's wizards.
+var urCloudWizards = &urCloudWizardCache{make: urCloudWizard, wizards: map[*sidecar.Sidecar]*sidecar.CloudWizard{}}
+
+// running's wizard: the one kept, else a new one, kept once it is made.
+func (self *urCloudWizardCache) wizard(running *sidecar.Sidecar) (*sidecar.CloudWizard, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if wizard, ok := self.wizards[running]; ok {
+		return wizard, nil
+	}
+	wizard, err := self.make(running)
+	if err != nil {
+		return nil, err
+	}
+	self.wizards[running] = wizard
+	return wizard, nil
 }
 
 // The wizard on running, over the adapters registered.

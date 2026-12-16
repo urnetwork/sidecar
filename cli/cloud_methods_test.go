@@ -35,3 +35,42 @@ func TestCloudMethodsServedByTheDaemonAlone(t *testing.T) {
 		t.Fatal("cloud.create is no Confirm method")
 	}
 }
+
+// Each Sidecar's wizard is made once and kept, so a sign-in begun in one call is still open in the next; a make that
+// fails keeps nothing, and another Sidecar gets its own.
+func TestCloudWizardKeptPerSidecar(t *testing.T) {
+	made := 0
+	fail := false
+	cache := &urCloudWizardCache{wizards: map[*sidecar.Sidecar]*sidecar.CloudWizard{}, make: func(running *sidecar.Sidecar) (*sidecar.CloudWizard, error) {
+		if fail {
+			return nil, sidecar.ErrSidecarNoIdentity
+		}
+		made += 1
+		return &sidecar.CloudWizard{}, nil
+	}}
+	first, second := &sidecar.Sidecar{}, &sidecar.Sidecar{}
+	fail = true
+	if _, err := cache.wizard(first); err == nil {
+		t.Fatal("a failed make answered a wizard")
+	}
+	fail = false
+	wizard, err := cache.wizard(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := cache.wizard(first)
+	if err != nil || again != wizard || made != 1 {
+		t.Fatalf("the second call made another wizard: %d made", made)
+	}
+	other, err := cache.wizard(second)
+	if err != nil || other == wizard || made != 2 {
+		t.Fatalf("another Sidecar shares a wizard: %d made", made)
+	}
+}
+
+// ur's daemon offers AWS through the root's adapter.
+func TestCloudAwsRegisteredForTheDaemon(t *testing.T) {
+	if urCloudAdapters[sidecar.CloudAws] == nil {
+		t.Fatal("the daemon registers no AWS adapter")
+	}
+}

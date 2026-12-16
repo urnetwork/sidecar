@@ -87,6 +87,10 @@ type CloudSettings struct {
 	Ca *CloudCaSettings
 	// The enclave kinds' evidence on the console and its wait (cloud_enclave.go), which the wizard's provider reads.
 	Enclave *CloudEnclaveSettings
+	// The AWS adapter's own settings (cloud_aws.go): its console's quick-create page, the release's template url and
+	// price table, the Return to the app link and the role's conditions; it reads AWS's regions, shapes, disk bounds
+	// and endpoints from Clouds[CloudAws] and its session's lifetime from TokenLifetime.
+	Aws *CloudAwsSettings
 }
 
 // The defaults: §11.3's offers on both clouds, AWS's enclaves in its two regions alone.
@@ -156,5 +160,6 @@ func DefaultCloudSettings() *CloudSettings {
 		SignInMaxCount:           4,
 		Ca:                       DefaultCloudCaSettings(),
 		Enclave:                  DefaultCloudEnclaveSettings(),
+		Aws:                      DefaultCloudAwsSettings(),
 	}
 }
