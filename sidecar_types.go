@@ -128,6 +128,8 @@ type Sidecar struct {
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
+	// Installed with the private RECORD guard. Close touches only stateLock.
+	recordShutdown *sidecarRecordShutdown
 	// Optional admission for an app's item-boundary pause. A forwarding host installs none.
 	workBoundary sidecarWorkBoundary
 	// raised and not yet delivered, oldest first

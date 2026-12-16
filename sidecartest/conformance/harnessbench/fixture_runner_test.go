@@ -115,7 +115,7 @@ func TestFixtureRunnerUsesWholePrefixAfterExtraPair(t *testing.T) {
 		{provenance: expected, firstRound: 4, roundCount: 1},
 	}
 	if err != nil || !slices.Equal(requests, wantRequests) || !got.leanEligible || got.nextRound != 0 ||
-		got.interval != (pairedInterval{difference: -1, lower: -3, upper: 0, denominator: 128}) ||
+		got.interval != (PairedInterval{Difference: -1, Lower: -3, Upper: 0, Denominator: 128}) ||
 		got.guided != (Score{RunCount: 128, PassedRunCount: 128, TotalChargeNanoUsd: 38400, ChargeMeasured: true}) ||
 		got.lean != (Score{RunCount: 128, PassedRunCount: 127, TotalChargeNanoUsd: 22400, ChargeMeasured: true}) {
 		t.Fatalf("extra-pair comparison %+v, requests %+v, error %v", got, requests, err)
@@ -138,7 +138,7 @@ func TestFixtureRunnerStopsAtSixInconclusivePairs(t *testing.T) {
 		{provenance: expected, firstRound: 6, roundCount: 1},
 	}
 	if err != nil || !slices.Equal(requests, wantRequests) || got.roundCount != 6 || got.leanEligible ||
-		got.interval != (pairedInterval{difference: -3, lower: -9, upper: 0, denominator: 192}) || got.nextRound != 0 {
+		got.interval != (PairedInterval{Difference: -3, Lower: -9, Upper: 0, Denominator: 192}) || got.nextRound != 0 {
 		t.Fatalf("six-pair comparison %+v, requests %+v, error %v", got, requests, err)
 	}
 }
@@ -277,7 +277,7 @@ func TestFixtureRunnerOwnsEarlierRoundStorage(t *testing.T) {
 			t.Errorf("%s: comparison %+v, calls %d, error %v, want %+v", test.name, got, calls, err, want)
 		}
 		poisoned := append(slices.Clone(earlier), extension...)
-		unretained, err := comparePaired(expected, poisoned)
+		unretained, err := ComparePaired(expected, poisoned)
 		if err == nil && unretained == want {
 			t.Errorf("%s failed to distinguish reused storage", test.name)
 		}
@@ -314,7 +314,7 @@ func TestFixtureRunnerCancelsBlockedExtension(t *testing.T) {
 	entered := make(chan struct{})
 	observedCancellation := make(chan struct{})
 	type invocation struct {
-		comparison pairedComparison
+		comparison PairedComparison
 		err        error
 	}
 	done := make(chan invocation, 1)
@@ -343,7 +343,7 @@ func TestFixtureRunnerCancelsBlockedExtension(t *testing.T) {
 		t.Fatalf("runner exited before the blocked extension: %+v", result)
 	}
 	got := <-done
-	if got.comparison != (pairedComparison{}) || !errors.Is(got.err, context.Canceled) || len(requests) != 2 {
+	if got.comparison != (PairedComparison{}) || !errors.Is(got.err, context.Canceled) || len(requests) != 2 {
 		t.Fatalf("canceled runner returned %+v with requests %+v", got, requests)
 	}
 	select {
@@ -363,7 +363,7 @@ func TestFixtureRunnerSkipsSourceWhenAlreadyCanceled(t *testing.T) {
 		called = true
 		return nil, nil
 	})
-	if called || got != (pairedComparison{}) || !errors.Is(err, context.Canceled) {
+	if called || got != (PairedComparison{}) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("already canceled runner returned %+v, %v with source called %t", got, err, called)
 	}
 }
@@ -381,7 +381,7 @@ func TestFixtureRunnerDiscardsEarlierLookOnSourceError(t *testing.T) {
 		}
 		return testFixtureBatch(rounds, request)
 	})
-	if got != (pairedComparison{}) || !errors.Is(err, callErr) || calls != 2 {
+	if got != (PairedComparison{}) || !errors.Is(err, callErr) || calls != 2 {
 		t.Fatalf("source error returned %+v, %v after %d calls", got, err, calls)
 	}
 }
@@ -561,19 +561,19 @@ func TestFixtureRunnerCancelsResumedPair(t *testing.T) {
 	}
 	got, err := resumeFixturePairs(ctx, expected, controls, rounds[:6], source)
 	want := []fixtureBatchRequest{{provenance: expected, firstRound: 4, roundCount: 1}}
-	if got != (pairedComparison{}) || !errors.Is(err, context.Canceled) || !slices.Equal(requests, want) {
+	if got != (PairedComparison{}) || !errors.Is(err, context.Canceled) || !slices.Equal(requests, want) {
 		t.Fatalf("canceled resume returned %+v, %v with requests %+v", got, err, requests)
 	}
 	got, err = resumeFixturePairs(ctx, expected, controls, rounds[:6], source)
-	if got != (pairedComparison{}) || !errors.Is(err, context.Canceled) || !slices.Equal(requests, want) {
+	if got != (PairedComparison{}) || !errors.Is(err, context.Canceled) || !slices.Equal(requests, want) {
 		t.Fatalf("pre-canceled resume returned %+v, %v with requests %+v", got, err, requests)
 	}
 }
 
 // A rejected fixture invocation cannot expose a comparison from any earlier look.
-func assertFixtureRejection(t *testing.T, name string, got pairedComparison, err error, detail string) {
+func assertFixtureRejection(t *testing.T, name string, got PairedComparison, err error, detail string) {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), detail) || got != (pairedComparison{}) {
+	if err == nil || !strings.Contains(err.Error(), detail) || got != (PairedComparison{}) {
 		t.Errorf("%s returned %+v, %v, want zero comparison and %q", name, got, err, detail)
 	}
 }

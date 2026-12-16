@@ -83,7 +83,7 @@ func TestAclComputeDescriptor(t *testing.T) {
 	testComputeMessageFields(t, testAclProtoPath, "AclComputeRows", 1, protowire.MaxValidNumber, []string{
 		"1 assurance_floor ComputeAssurance", "2 enclave_assurance_floor ComputeAssurance", "3 providers repeated string",
 		"4 enclave_shapes repeated string", "5 search_enabled bool", "6 search_day_max uint32",
-		"7 budgets repeated AclComputeBudgetRow",
+		"7 budgets repeated AclComputeBudgetRow", "8 programs_share ProgramsShareMode",
 	})
 	testComputeMessageFields(t, testAclProtoPath, "AclComputeBudgetRow", 1, protowire.MaxValidNumber, []string{
 		"1 subject bytes", "2 per uint32", "3 day_nano_usd uint64", "4 month_nano_usd uint64",
@@ -93,6 +93,14 @@ func TestAclComputeDescriptor(t *testing.T) {
 		"04.COMPUTE_ASSURANCE_A2",
 	}; !slices.Equal(got, want) {
 		t.Errorf("ComputeAssurance:\n got %q\nwant %q", got, want)
+	}
+	// programs.share (DESIGN-COMPUTE §29.12; QD-1521, PROG-M13-14), which joins compute_policy before its first release
+	// (prog-m13-14-field8-rollout): a field AclComputeRows gains after that release takes a feature of its own (§16.6)
+	if got, want := testComputeEnumValues(t, "ProgramsShareMode"), []string{
+		"00.PROGRAMS_SHARE_MODE_UNSPECIFIED", "01.PROGRAMS_SHARE_MODE_ANYONE", "02.PROGRAMS_SHARE_MODE_TEAM",
+		"03.PROGRAMS_SHARE_MODE_OFF",
+	}; !slices.Equal(got, want) {
+		t.Errorf("ProgramsShareMode:\n got %q\nwant %q", got, want)
 	}
 	if got, want := testComputeEnumValues(t, "AclComputeResource"), []string{
 		"00.ACL_COMPUTE_RESOURCE_UNSPECIFIED", "01.ACL_COMPUTE_RESOURCE_ENCLAVE", "02.ACL_COMPUTE_RESOURCE_BUY",
