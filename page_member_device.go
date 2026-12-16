@@ -8,8 +8,9 @@ import (
 	"crypto/sha256"
 )
 
-// PageDeviceAdmission checks the enrolled identity against this network's verified
-// rows. A durable browser needs consent. A burner proves its separate share elsewhere.
+// The enrolled browser's own admission row on this network's verified rows: active, untagged, unparked, of the
+// browser's kind and under its identity key, or nil. A durable browser needs consent. A burner proves its separate
+// share elsewhere.
 func PageDeviceAdmission(state *ConfigState, identity *SidecarIdentity, ephemeral bool) *AclSidecar {
 	if state == nil || identity == nil || state.NetworkId() != identity.NetworkId {
 		return nil
@@ -35,6 +36,8 @@ func (self *Sidecar) OpenFullPageMemberReplica(ctx context.Context) (*MemberRepl
 	return self.openMemberReplicaWithPageWriter(ctx, true, true)
 }
 
+// The config head a full member page signs ACL config through, nil unless the replica was opened for the page's
+// config writes.
 func (self *MemberReplica) ConfirmedAclConfigRef() ConfigHeadRef {
 	if self.pageConfigWrites {
 		return &pageMemberConfigRef{replica: self}
@@ -78,10 +81,12 @@ func (self *MemberReplica) pageMemberStanding() error {
 	return nil
 }
 
+// A config head reference that rechecks the page's standing as a full member device before every read and write.
 type pageMemberConfigRef struct {
 	replica *MemberReplica
 }
 
+// The replica's head reader, once the page's current admission still makes it a config signer.
 func (self *pageMemberConfigRef) reader() (*EvsConfigHeadReader, error) {
 	if err := self.replica.pageMemberStanding(); err != nil {
 		return nil, err
@@ -89,6 +94,7 @@ func (self *pageMemberConfigRef) reader() (*EvsConfigHeadReader, error) {
 	return self.replica.headReader(nil)
 }
 
+// Reads the verified tip after the standing check.
 func (self *pageMemberConfigRef) CurrentConfigHeadTip(ctx context.Context) (*ConfigHeadTip, error) {
 	reader, err := self.reader()
 	if err != nil {
@@ -97,6 +103,7 @@ func (self *pageMemberConfigRef) CurrentConfigHeadTip(ctx context.Context) (*Con
 	return reader.CurrentConfigHeadTip(ctx)
 }
 
+// The current head with its version and chain hash, after the standing check.
 func (self *pageMemberConfigRef) CurrentConfigHead(ctx context.Context) (*ConfigHead, uint64, [sha256.Size]byte, error) {
 	tip, err := self.CurrentConfigHeadTip(ctx)
 	if err != nil {
@@ -105,6 +112,7 @@ func (self *pageMemberConfigRef) CurrentConfigHead(ctx context.Context) (*Config
 	return tip.Head, tip.Version, tip.Chain, nil
 }
 
+// Prepares the signed push of head at version, after the standing check.
 func (self *pageMemberConfigRef) PrepareConfigHead(ctx context.Context, head *ConfigHead, version uint64) (*ConfigHeadPush, error) {
 	reader, err := self.reader()
 	if err != nil {
@@ -113,6 +121,7 @@ func (self *pageMemberConfigRef) PrepareConfigHead(ctx context.Context, head *Co
 	return reader.ConfirmedAclConfigRef().PrepareConfigHead(ctx, head, version)
 }
 
+// Commits a prepared push, after the standing check.
 func (self *pageMemberConfigRef) CommitConfigHead(ctx context.Context, push *ConfigHeadPush) error {
 	reader, err := self.reader()
 	if err != nil {
@@ -121,6 +130,7 @@ func (self *pageMemberConfigRef) CommitConfigHead(ctx context.Context, push *Con
 	return reader.ConfirmedAclConfigRef().CommitConfigHead(ctx, push)
 }
 
+// The signed pushes past version after up to version through, after the standing check.
 func (self *pageMemberConfigRef) ConfigHeadPushes(ctx context.Context, after uint64, through uint64) ([][]byte, error) {
 	reader, err := self.reader()
 	if err != nil {

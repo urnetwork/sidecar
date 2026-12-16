@@ -147,6 +147,7 @@ type SidecarRequestDecision struct {
 	pageEntry *pageApprovalEntryRef
 }
 
+// The approval log and entry of the request card an open page showed.
 type pageApprovalEntryRef struct {
 	LogId   Id
 	EntryId Id

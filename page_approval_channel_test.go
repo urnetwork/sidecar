@@ -67,7 +67,7 @@ func drivePageApprovalSupportLog(t *testing.T, log *SupportLog) {
 	}
 	approvalLog.err = nil
 	if err := channel.Decide(t.Context(), decision); err != nil {
-		t.Fatal(err)
+		t.Fatalf("decision after the file failures: %v", err)
 	}
 	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalUnknown) || world.decisionCount() != 1 {
 		t.Fatalf("repeated decision: %v, filed %d", err, world.decisionCount())
@@ -76,10 +76,11 @@ func drivePageApprovalSupportLog(t *testing.T, log *SupportLog) {
 	if err := running.TrustFirstUse(bytes.Repeat([]byte{1}, 32)); err != nil {
 		t.Fatal(err)
 	}
-	targetKey := bytes.Repeat(testSupportLogCanaryIds[1], 2)
+	// a double identity key's length, of canary bytes, so the ring and bundle scans would find it
+	targetKey := bytes.Repeat(testSupportLogCanaryIds[1], bridge.SigningPublicKeySize/len(testSupportLogCanaryIds[1]))
 	admission, err := running.OpenAdmission(&SidecarAdmissionRequest{SidecarId: Id(testSupportLogCanaryIds[2]), MemberId: world.memberId, IdentityPublicKey: targetKey})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open the admission: %v", err)
 	}
 	view, err = channel.Pending(t.Context(), "")
 	if err != nil || len(view.Items) != 1 || view.Items[0].Id != admission.String() {
@@ -154,7 +155,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 		t.Fatalf("repeat decision: %v, filed %d", err, world.decisionCount())
 	}
 	signed := world.lastDecision()
-	if err := signed.Verify(bridge.SignedKeyAlgEd25519, world.sidecar.currentIdentity().IdentityPublicKey); err != nil ||
+	if err := signed.Verify(bridge.SignedKeyAlgSigning, world.sidecar.currentIdentity().IdentityPublicKey); err != nil ||
 		!signed.Binds(request) || signed.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE) {
 		t.Fatalf("decision did not verify at the approver: %v", err)
 	}
@@ -189,7 +190,7 @@ func TestPageApprovalReachesAnOpenPageOnly(t *testing.T) {
 	finished := make(chan answer, 1)
 	go func() {
 		value, err := channel.Pending(t.Context(), empty)
-		finished <- answer{value, err}
+		finished <- answer{view: value, err: err}
 	}()
 	<-reading
 	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")

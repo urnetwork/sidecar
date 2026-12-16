@@ -254,7 +254,7 @@ func TestPageWorkerCountsTowardKOfN(t *testing.T) {
 	for _, row := range []struct {
 		device testConfigDevice
 		caps   uint32
-	}{{page, 0}, {legacy, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)}} {
+	}{{device: page, caps: 0}, {device: legacy, caps: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)}} {
 		verdict, proposal := team.propose(team.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.admission(row.device, nil, false, 0, row.caps))
 		if !verdict.Accepted() || !team.cosign(team.adminB, proposal).Accepted() {
 			t.Fatalf("browser admission: %v", verdict.Refusal)

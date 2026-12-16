@@ -17,7 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// PageApprovalSettings bounds each wait on the key origin's Worker.
+// Bounds on each wait the key origin's Worker makes for the page's approvals.
 type PageApprovalSettings struct {
 	// The API's usual long-poll hold. A completed wait always rereads the signed logs.
 	WatchTimeout time.Duration
@@ -25,6 +25,7 @@ type PageApprovalSettings struct {
 	DecidedCount int
 }
 
+// A 25 s wait, the API's long-poll hold, and the last 1,024 decisions remembered.
 func DefaultPageApprovalSettings() *PageApprovalSettings {
 	return &PageApprovalSettings{WatchTimeout: 25 * time.Second, DecidedCount: 1024}
 }
@@ -63,9 +64,9 @@ type PageApprovalDecision struct {
 	Selected     []uint32
 }
 
-// PageApprovalChannel is owned by the open browser worker and never wakes a
-// closed page. It uses the native approver and checked config acts to sign.
-// Safe for concurrent use.
+// The approvals and admissions an open page shows and decides (DESIGN §16.6's channels while a page is open), owned
+// by the open browser Worker, so it never wakes a closed page. It signs through the native approver and checked config
+// acts. Safe for concurrent use.
 type PageApprovalChannel struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -86,6 +87,7 @@ type PageApprovalChannel struct {
 	leases       map[Id]*EvsSubscription
 }
 
+// Opens the page's approval channel once the replica's admission makes the page a full member device.
 func (self *MemberReplica) OpenPageApprovals(ctx context.Context, settings *PageApprovalSettings) (*PageApprovalChannel, error) {
 	if err := self.pageMemberStanding(); err != nil {
 		return nil, err
@@ -99,6 +101,7 @@ func (self *MemberReplica) OpenPageApprovals(ctx context.Context, settings *Page
 	return channel, nil
 }
 
+// A channel over running's approvals that checks standing before each read and decision.
 func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func() error, settings *PageApprovalSettings) (*PageApprovalChannel, error) {
 	if settings == nil {
 		settings = DefaultPageApprovalSettings()
@@ -119,6 +122,7 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 	return channel, nil
 }
 
+// Wakes every waiting Pending to read the cards again.
 func (self *PageApprovalChannel) notify() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -126,6 +130,7 @@ func (self *PageApprovalChannel) notify() {
 	self.changed = make(chan struct{})
 }
 
+// Ends the channel's waits and its log leases.
 func (self *PageApprovalChannel) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
@@ -139,6 +144,7 @@ func (self *PageApprovalChannel) Close() {
 	})
 }
 
+// Nil while the caller's context, the channel and the page's standing all hold.
 func (self *PageApprovalChannel) ready(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -149,6 +155,7 @@ func (self *PageApprovalChannel) ready(ctx context.Context) error {
 	return self.standing()
 }
 
+// The verified cards this page may decide, each with its confirmation digest, and the approver that read them.
 func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView, *ApprovalApprover, error) {
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
@@ -213,26 +220,28 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		items[i].Confirmation = self.confirmation(struct {
 			Card  PageApprovalItem
 			Entry *pageApprovalEntryRef
-		}{items[i], items[i].entry})
+		}{Card: items[i], Entry: items[i].entry})
 	}
 	return &PageApprovalView{Items: items, Revision: pageApprovalDigest(items)}, approver, nil
 }
 
+// The hex SHA-256 of value's JSON.
 func pageApprovalDigest(value any) string {
 	wire, _ := json.Marshal(value)
 	digest := sha256.Sum256(wire)
 	return hex.EncodeToString(digest[:])
 }
 
+// A card's confirmation digest, bound to this channel's session so no other page's digest is taken.
 func (self *PageApprovalChannel) confirmation(value any) string {
 	return pageApprovalDigest(struct {
 		Session Id
 		Card    any
-	}{self.sessionId, value})
+	}{Session: self.sessionId, Card: value})
 }
 
-// Pending returns cards immediately, or waits up to the configured interval for
-// a new revision. API poll results are hints to refresh, never authority.
+// The cards at once when their revision differs from after, else once it changes or WatchTimeout passes. API poll
+// results are hints to refresh, never authority.
 func (self *PageApprovalChannel) Pending(ctx context.Context, after string) (*PageApprovalView, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -300,8 +309,8 @@ func (self *PageApprovalChannel) refreshLeases(ctx context.Context, approver *Ap
 	}
 }
 
-// poll uses the established HTTPS hint route while a page is waiting. The
-// cursor stays in the key origin and each result is checked against the logs.
+// Waits on the established HTTPS hint route while a page is waiting. The cursor stays in the key origin and each
+// result is checked against the logs.
 func (self *PageApprovalChannel) poll(ctx context.Context, changed <-chan struct{}) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -430,8 +439,7 @@ func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprov
 	return ErrSidecarApprovalUnknown
 }
 
-// PageBrowserAdmission is the browser admission that the verified device would
-// sign on confirmation, including the number the person must compare.
+// The browser admission the verified device would sign on confirmation, with the number the person must compare.
 type PageBrowserAdmission struct {
 	SidecarId    string `json:"sidecar_id"`
 	MemberId     string `json:"member_id"`
@@ -440,6 +448,7 @@ type PageBrowserAdmission struct {
 	Confirmation string `json:"confirmation"`
 }
 
+// Previews target's admission as a full member device or read-only, with this channel's confirmation digest.
 func (self *PageApprovalChannel) browserAdmission(ctx context.Context, target Id, full bool) (*PageBrowserAdmission, *BrowserAdmissionPreview, error) {
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
@@ -461,6 +470,7 @@ func (self *PageApprovalChannel) browserAdmission(ctx context.Context, target Id
 	return view, preview, nil
 }
 
+// The admission of target the person would confirm on this page.
 func (self *PageApprovalChannel) PreviewBrowserAdmission(ctx context.Context, target Id, full bool) (*PageBrowserAdmission, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 )
 
+// Records a member page admission's outcome in the support log; nothing for the caller's own cancellation.
 func (self *Sidecar) logMemberPageAdmission(err error, canceled bool) {
 	supportLog := SupportLogOrNone(self.settings.SupportLog)
 	var apiErr *SidecarApiError
@@ -30,6 +31,7 @@ func (self *Sidecar) logMemberPageAdmission(err error, canceled bool) {
 	}
 }
 
+// Records a page decision's outcome in the support log; nothing for the caller's own cancellation.
 func (self *Sidecar) logPageApprovalDecision(err error, canceled bool) {
 	supportLog := SupportLogOrNone(self.settings.SupportLog)
 	switch {
