@@ -20,17 +20,20 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// The overlay's file name in ~/.claude, which ur claude passes to claude --settings.
 const claudeGatewayOverlayName = "ur-settings.json"
 
-// ClaudeGatewaySettingsPath is the overlay passed to claude --settings.
+// The overlay's path under home, which ur claude passes to claude --settings.
 func ClaudeGatewaySettingsPath(home string) string {
 	return filepath.Join(home, ".claude", claudeGatewayOverlayName)
 }
 
+// Claude Code's three model slots, each a tier of models.harness.claude.
 func (*claudeInstallAdapter) gatewayTiers() []string {
 	return []string{sidecar.HarnessModelsTierOpus, sidecar.HarnessModelsTierSonnet, sidecar.HarnessModelsTierHaiku}
 }
 
+// The overlay alone: Claude Code's own settings take no gateway entry unless --default, which this build refuses.
 func (*claudeInstallAdapter) gatewayFiles(home string) []*harnessFile {
 	return []*harnessFile{{
 		path: ClaudeGatewaySettingsPath(home),
@@ -189,7 +192,7 @@ func readClaudeGatewayFile(directory, relative string, limit int64) ([]byte, err
 	return data, nil
 }
 
-// InspectClaudeGatewayOverlay checks the exact installed overlay against the
+// Checks the exact installed overlay against the
 // current instance's user seal. No path from the seal is opened. This checks
 // the overlay only. It cannot establish the precedence of other settings.
 func InspectClaudeGatewayOverlay(home, executable, state, instance string, ingest *sidecar.SidecarIngestSettings) error {

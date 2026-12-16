@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// Opens directory as a root, so no later open under it leaves it.
 func openClaudeGatewayRoot(directory string) (*os.Root, error) {
 	if !os.IsPathSeparator(directory[len(directory)-1]) {
 		directory += string(filepath.Separator)

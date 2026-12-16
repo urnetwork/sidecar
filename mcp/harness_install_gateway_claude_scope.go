@@ -22,6 +22,7 @@ type claudeOverlayPlan struct {
 	before                []byte
 }
 
+// The refusal every overlay check gives, naming no path the person did not choose.
 func claudeOverlayChanged() error {
 	return harnessConfigError("the Claude gateway file or its directory changed. Review the installation again")
 }
@@ -94,6 +95,7 @@ func (self *claudeOverlayPlan) snapshot(parent *os.Root) (os.FileInfo, []byte, e
 	return info, data, nil
 }
 
+// The overlay as it stands under home: home's and .claude's identities and the file's bytes, for every later check.
 func previewClaudeOverlay(home string, ingest *sidecar.SidecarIngestSettings) (*claudeOverlayPlan, error) {
 	if !filepath.IsAbs(home) || ingest == nil {
 		return nil, claudeOverlayChanged()
@@ -132,6 +134,7 @@ func (self *claudeOverlayPlan) read(path string, ingest *sidecar.SidecarIngestSe
 	return bytes.Clone(self.before), self.file.Mode().Perm(), true, nil
 }
 
+// Refuses unless home, .claude and the overlay are still the ones previewed, the file's bytes, mode and time unchanged.
 func (self *claudeOverlayPlan) check() error {
 	parent, err := self.parent(false)
 	if err != nil {
@@ -166,6 +169,7 @@ func (self *claudeOverlayPlan) begin() error {
 	return self.check()
 }
 
+// Writes the rendering over the previewed overlay, or creates it exclusively where none stood, checked at the rename.
 func (self *claudeOverlayPlan) write(file *HarnessFilePlan, template *harnessTemplate) error {
 	expected, err := claudeGatewaySettings(template)
 	if err != nil {
@@ -197,6 +201,7 @@ func (self *claudeOverlayPlan) write(file *HarnessFilePlan, template *harnessTem
 	return self.check()
 }
 
+// Removes the previewed overlay, refused where it changed since the plan.
 func (self *claudeOverlayPlan) remove(file *HarnessGatewayFilePlan) error {
 	if !file.Remove || !file.Existed || file.Path != ClaudeGatewaySettingsPath(self.home) || self.file == nil || !bytes.Equal(self.before, file.Before) {
 		return claudeOverlayChanged()
