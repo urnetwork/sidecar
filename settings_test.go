@@ -350,6 +350,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HelloResultPeerWaitCount:         1,                // QD-1464's bound, not yet a row of §6.6's
 		HelloMaxBodyByteCount:            10240,            // §6.5's Hello row (owner decision 821)
 		HelloPartialTimeout:              10 * time.Second, // §6.5's Hello row
+		HelloSessionMovedRetryCount:      1,                // D-PROTO-28's retry of a Hello whose own session moved
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,
@@ -386,6 +387,10 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamOpenMaxByteCount:     3800,
 		// D-PROTO-10: relay-only until the owner's call on FS-126
 		EnablePeerP2p: false,
+
+		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet, not yet rows of §6.6's
+		StreamSessionHoldTimeout:           30 * time.Second,
+		StreamSessionHoldControlFrameCount: 64,
 	}
 	// SEARCH's wire values, §6.5's and DESIGN-DETAILS 11.2.9's
 	want.Search = SearchWireSettings{
