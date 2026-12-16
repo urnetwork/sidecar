@@ -112,6 +112,8 @@ func (self *MailClient) memberOutbox(standing MailOutboxStanding) (*MailOutbox, 
 		sign = binding.Sign
 	}
 	outbox, err := NewMailOutbox(&MailOutboxArgs{
+		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
+		Waits:    self.mailWaits,
 		Store:    parts.store(mailboxId),
 		Sign:     sign,
 		Standing: standing,
@@ -202,6 +204,8 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 		return nil, "", err
 	case errors.Is(err, ErrMailOutboxStanding):
 		return nil, MailSendInternetRefused, nil
+	case errors.Is(err, ErrMailOutboxWaits):
+		return nil, MailSendInternetWaits, nil
 	}
 	return nil, MailSendFailed, nil
 }
