@@ -110,6 +110,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 
 		{signedType: SignedType_SIGNED_SIDECAR_BINDING, number: 0x1A01},
 		{signedType: SignedType_SIGNED_AGENT_CERT, number: 0x1A02},
+		{signedType: SignedType_SIGNED_SESSION_PROOF, number: 0x1A03},
 	}
 	for _, c := range cases {
 		if int32(c.signedType) != c.number {
