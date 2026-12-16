@@ -195,7 +195,7 @@ func (self *SshKeys) lockSigningEnrollment() (func(), error) {
 	}, nil
 }
 
-// Signer returns a handle to the device's Ed25519 key, creating it on first use. A client renewal keeps the same
+// A handle to the device's Ed25519 key, created on first use. A client renewal keeps the same
 // key for this sidecar. A handle from the old enrollment refuses to sign after the renewal.
 func (self *SshKeys) Signer() (ssh.Signer, error) {
 	signer, err := self.signer()
@@ -260,14 +260,14 @@ type sshDeviceSigner struct {
 	public ed25519.PublicKey
 }
 
-// PublicKey returns a copy of the handle's public key, including after the handle can no longer sign.
+// A copy of the handle's public key, also after the handle can no longer sign.
 func (self *sshDeviceSigner) PublicKey() ssh.PublicKey {
 	// Signer checks the seed's size before deriving this Ed25519 public key.
 	publicKey, _ := ssh.NewPublicKey(ed25519.PublicKey(bytes.Clone(self.public)))
 	return publicKey
 }
 
-// Sign temporarily unwraps the bound key for one Ed25519 signature.
+// Unwraps the bound key for one Ed25519 signature only.
 func (self *sshDeviceSigner) Sign(_ io.Reader, message []byte) (*ssh.Signature, error) {
 	unlock, err := self.keys.lockSigningEnrollment()
 	if err != nil {
@@ -565,7 +565,7 @@ func NewSshKeyRegistry(client *ConfigClient) *SshKeyRegistry {
 	return &SshKeyRegistry{client: client}
 }
 
-// Sidecar returns the unique standing sidecar that registered the offered Ed25519 public key.
+// The unique standing sidecar that registered the offered Ed25519 public key.
 func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
 	cryptoKey, ok := key.(ssh.CryptoPublicKey)
 	if !ok || key.Type() != ssh.KeyAlgoED25519 {
@@ -586,7 +586,7 @@ func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
 	return owner, true
 }
 
-// HostKey returns the key only when the exact standing agents' incarnation registered the attested Ed25519 key
+// The attested key, only when the exact standing agents' incarnation registered that Ed25519 key
 // and its signed admission names enclaveId.
 func (self *SshKeyRegistry) HostKey(enclaveId Id, incarnationSidecarId Id, attestedKey ed25519.PublicKey) (ssh.PublicKey, error) {
 	if enclaveId == (Id{}) || incarnationSidecarId == (Id{}) || len(attestedKey) != ed25519.PublicKeySize {

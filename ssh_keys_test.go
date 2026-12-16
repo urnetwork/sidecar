@@ -538,9 +538,9 @@ func TestSshKeyRegistryHostKey(t *testing.T) {
 		sidecarId Id
 		public    ed25519.PublicKey
 	}{
-		{testConfigId("a different enclave"), incarnation.sidecarId, attested},
-		{enclaveId, net.sponsorDevice.sidecarId, foreign},
-		{enclaveId, incarnation.sidecarId, foreign},
+		{enclaveId: testConfigId("a different enclave"), sidecarId: incarnation.sidecarId, public: attested},
+		{enclaveId: enclaveId, sidecarId: net.sponsorDevice.sidecarId, public: foreign},
+		{enclaveId: enclaveId, sidecarId: incarnation.sidecarId, public: foreign},
 	} {
 		if got, err := registry.HostKey(c.enclaveId, c.sidecarId, c.public); got != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 			t.Fatalf("a mismatched host binding gave %v", err)
