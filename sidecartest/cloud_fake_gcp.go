@@ -151,6 +151,8 @@ type FakeGcp struct {
 	billing        bool
 	catalogPages   []string
 	iam            *fakeGcpIam
+	// what each VM inserted writes to its serial port as it boots, "" for nothing
+	bootSerial string
 }
 
 // A project per args, on its clock.
@@ -179,7 +181,7 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 	}
 }
 
-// Each service's endpoint, as CloudGcpSettings.EndpointUrls takes them.
+// Each service's endpoint, as the offer's EndpointUrls takes them (CloudSettings.Clouds[CloudGcp]).
 func (self *FakeGcp) EndpointUrls() map[string]string {
 	urls := map[string]string{}
 	for host, service := range fakeGcpHosts {
@@ -282,6 +284,14 @@ func (self *FakeGcp) SetBilling(enabled bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.billing = enabled
+}
+
+// Each VM inserted from now on writes text to its serial port 1 as it boots, as a VM that read its invite and enrolled
+// writes its boot line; "" writes nothing.
+func (self *FakeGcp) SetBootSerial(text string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.bootSerial = text
 }
 
 // The VM writes text to its serial port 1, which keeps its latest SerialKeepByteCount bytes.
@@ -766,9 +776,13 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 			metadata = append(metadata, map[string]string{"key": fmt.Sprint(entry["key"]), "value": fmt.Sprint(entry["value"])})
 		}
 	}
-	self.instances[name] = &fakeGcpInstance{
+	vm := &fakeGcpInstance{
 		body: body, zone: zone, status: "RUNNING", machineType: fakeGcpLast(fmt.Sprint(body["machineType"])),
 		labels: labels, metadata: metadata, fingerprint: fakeGcpFingerprint(metadata),
+	}
+	self.instances[name] = vm
+	if self.bootSerial != "" {
+		vm.serial = []byte(self.bootSerial)
 	}
 	return nil
 }

@@ -19,9 +19,9 @@ type CloudGcpForTest struct {
 	api *cloudGcpApi
 }
 
-// An api on settings and clock whose calls go through transport.
-func NewCloudGcpForTest(settings *CloudGcpSettings, clock Clock, transport http.RoundTripper) (*CloudGcpForTest, error) {
-	api, err := newCloudGcpApi(settings, clock, &http.Client{Transport: transport})
+// An api on settings and clock whose calls go through transport to endpoints.
+func NewCloudGcpForTest(settings *CloudGcpSettings, endpoints map[string]string, clock Clock, transport http.RoundTripper) (*CloudGcpForTest, error) {
+	api, err := newCloudGcpApi(settings, endpoints, clock, &http.Client{Transport: transport})
 	if err != nil {
 		return nil, err
 	}
@@ -304,4 +304,11 @@ func CloudGcpErrorForTest(err error) string {
 		}
 	}
 	return ""
+}
+
+// Sets what the wizard sets on a sign-in it holds (CloudWizard.SignInBegin): the stack it is for, the zero Id for a new
+// stack, and when it lapses.
+func HoldCloudSignInForTest(start *CloudSignInStart, stackId Id, expiresAt time.Time) {
+	start.stackId = stackId
+	start.ExpiresMs = expiresAt.UnixMilli()
 }
