@@ -15,6 +15,9 @@
 //	           holds, MCP's ResourceByteCount capped at ResultByteCount (256 KiB), never the whole file: one past it is
 //	           refused by its sealed size before any of it is read, answering the result's own "narrow the call"
 //	           (owner decision 815)
+//	offline    on Community, where another device holds the network's store and is away, a read of what this
+//	           device's cache lacks answers at once EVS_HOLDER_OFFLINE naming the holder, the record tools' as well
+//	           (D-HARN-17; MCP's NoWait, D-MCP-36)
 //	trust      by the version's push's sealed provenance (EvsFileInfo.Provenance): untrusted where a tainted run wrote
 //	           it, an import brought it in, its agent's signature was refused, or the read gives none, and reading it
 //	           taints the run, write-ahead, before its bytes are in the result, fenced (DESIGN §16.6); else own for this
@@ -39,6 +42,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -252,8 +256,49 @@ func harnessEvsRepoOf(network harnessDesignNetwork, repoId Id) (harnessEvsRepo, 
 	return repo, nil
 }
 
-// An evs error as a tool answers it, by constant text, never a path (I-13).
+// EVS_HOLDER_OFFLINE as the evs and record tools answer it (D-HARN-17; MCP's meaning, D-MCP-36): on Community another
+// device holds the network's store and cannot be reached, and the call needs what this device's cache lacks, so it
+// answers at once rather than wait out the holder, naming the holder by its config device name, quoted, and its
+// sidecar_id, and never a path (I-13). The same call answers once the holder is back. Unwrap gives the store's own
+// *EvsHolderOfflineError.
+type harnessHolderOfflineError struct {
+	offline *EvsHolderOfflineError
+}
+
+// The code, the holder and what to do.
+func (self *harnessHolderOfflineError) Error() string {
+	holder := "sidecar " + self.offline.HolderId.String()
+	if self.offline.Holder != "" {
+		holder = strconv.Quote(self.offline.Holder) + " (" + holder + ")"
+	}
+	return EvsHolderOfflineCode + ": the device that holds this network's store, " + holder +
+		", is offline, and this device's cache does not hold what the call needs: send the same call again once it is back"
+}
+
+// The store's own error, for errors.Is(err, ErrEvsHolderOffline) and EvsHolderOfflineOf.
+func (self *harnessHolderOfflineError) Unwrap() error {
+	return self.offline
+}
+
+// err's holder-offline answer naming the holder, and false for any other error.
+func harnessHolderOfflineOf(err error) (error, bool) {
+	var answered *harnessHolderOfflineError
+	if errors.As(err, &answered) {
+		return answered, true
+	}
+	offline, ok := EvsHolderOfflineOf(err)
+	if !ok {
+		return nil, false
+	}
+	return &harnessHolderOfflineError{offline: offline}, true
+}
+
+// An evs error as a tool answers it, by constant text, never a path (I-13); the store's holder away answers its
+// offline error naming the holder (D-HARN-17).
 func harnessEvsError(err error) error {
+	if answer, ok := harnessHolderOfflineOf(err); ok {
+		return answer
+	}
 	var conflict *EvsPathConflictError
 	switch {
 	case errors.As(err, &conflict), errors.Is(err, ErrEvsPathMoved):
@@ -686,7 +731,9 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	// its sealed size before any of it is read, and the buffer takes no byte past it besides
 	limit, tooLarge := harnessEvsReadLimit(network.Mcp())
 	content := &harnessLimitedBuffer{limit: limit}
-	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true, MaxByteCount: limit}
+	// a version this device's cache lacks while the store's holder is away answers its offline error at once, naming the
+	// holder, rather than hold the run until the holder is back (D-HARN-17; MCP's NoWait, D-MCP-36)
+	readArgs := &EvsReadArgs{Path: ref.Path, Version: ref.Version, Provenance: true, MaxByteCount: limit, NoWait: true}
 	if ref.RefName != "" {
 		readArgs.RefName = []byte(ref.RefName)
 	}

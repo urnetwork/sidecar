@@ -321,6 +321,10 @@ type EvsDepositArgs struct {
 	prepare func(*evsDepositRequest) error
 	// The effect key of the use the deposit is (§16.6), by which QueueLookup finds it once queued; "" for none.
 	EffectKey string
+	// The deposit commits in this device's own store or not at all (D-MAIL-18): never queued, and refused with
+	// ErrEvsNotHolder where the store's holder is another device, as a Community mail receiver's deposit is, whose 250
+	// must mean durable where the mailbox is.
+	RequireHolder bool
 	// the write queue's own delivery (evs_queue_deliver.go), which never queues again
 	queued bool
 }
