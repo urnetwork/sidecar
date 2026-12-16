@@ -26,7 +26,7 @@ func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harne
 	return &harnessInstructionsReadBinding{
 		ctx: readCtx, cancel: cancel, sidecarId: scope.identity.SidecarId, state: scope.state, evs: scope.evs,
 		check: func(checkRights func() error) error {
-			return self.withSafetyApprovalWriteBinding(readCtx, scope, self.checkSafetyApprovalScope, checkRights)
+			return self.withSafetyApprovalWriteBinding(readCtx, scope, self.checkSafetyApprovalScope, nil, checkRights)
 		},
 	}, nil
 }
@@ -68,7 +68,7 @@ func (self *Sidecar) SetHarnessInstructions(ctx context.Context, args *MemberHar
 	writeCtx, cancel := self.harnessInstructionsContext(ctx, scope.replica, scope.instanceChanged, scope.followerChanged)
 	defer cancel()
 	check := func() error {
-		return self.withSafetyApprovalWriteBinding(writeCtx, scope, self.checkSafetyApprovalScope, nil)
+		return self.withSafetyApprovalWriteBinding(writeCtx, scope, self.checkSafetyApprovalScope, nil, nil)
 	}
 	if err := check(); err != nil {
 		return err
@@ -95,7 +95,7 @@ func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel c
 				return nil, ErrHarnessConfigUnavailable
 			}
 			var signed *bridge.Signed
-			err := self.withSafetyApprovalWriteBinding(ctx, scope, self.checkSafetyApprovalScope, func() error {
+			err := self.withSafetyApprovalWriteBinding(ctx, scope, self.checkSafetyApprovalScope, nil, func() error {
 				var err error
 				signed, err = sign()
 				return err
@@ -110,7 +110,7 @@ func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel c
 				cancel()
 				return ErrHarnessConfigUnavailable
 			}
-			if err := self.withSafetyApprovalWriteBinding(ctx, scope, self.checkSafetyApprovalScope, nil); err != nil {
+			if err := self.withSafetyApprovalWriteBinding(ctx, scope, self.checkSafetyApprovalScope, nil, nil); err != nil {
 				cancel()
 				return err
 			}
