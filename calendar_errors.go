@@ -10,7 +10,9 @@
 // The transport (calendar_http.go) answers address_refused, unreachable, timeout, rate_limited and too_large, the
 // egress's refusals mapped by calendarErrorOf; the clients (calendar_caldav.go, calendar_ics.go) the provider's answers,
 // a 401 link_rejected, a 403 naming DAV:need-privileges read_only_link, a 404 not_found, a 410 deleted, a 412 conflict;
-// the tools (MAILCAL-M13-05) and the calendar component (MAILCAL-M13-07) the rest, on the same type.
+// the tools (MAILCAL-M13-05) and the calendar component (MAILCAL-M13-07) the rest, on the same type. A google or
+// microsoft link's connection (calendar_oauth_link.go) adds §25's connect_on_device and account_mismatch, as its own
+// tools answer them where it is not yet usable on this device (§25.13's On each device row).
 
 package sidecar
 
@@ -45,6 +47,10 @@ const (
 	CalendarCodeRateLimited        CalendarErrorCode = "rate_limited"
 	CalendarCodeTooLarge           CalendarErrorCode = "too_large"
 	CalendarCodeInvalidEvent       CalendarErrorCode = "invalid_event"
+	// A google or microsoft link's connection answers as its own tools do on a device where it is not yet usable
+	// (§25.13's On each device row, §25.7): §25's codes, beside §23.11's.
+	CalendarCodeConnectOnDevice CalendarErrorCode = "connect_on_device"
+	CalendarCodeAccountMismatch CalendarErrorCode = "account_mismatch"
 )
 
 // What the model is told for each code (§23.11's last column): constant texts, built into the release.
@@ -69,6 +75,9 @@ var calendarErrorTexts = map[CalendarErrorCode]string{
 	CalendarCodeRateLimited:        "too many calendar calls: wait and try again",
 	CalendarCodeTooLarge:           "the calendar's answer was past what a call reads: narrow the window",
 	CalendarCodeInvalidEvent:       "the provider refused the event, or a field is past what the approval card shows whole: shorten it",
+	// §25's text for both (25.7): the person makes the connection usable here, which no agent can do
+	CalendarCodeConnectOnDevice: "the calendar's connection is not usable on this device yet: the person must make it usable here once (Use on this device in the app, or ur connect <label> --here)",
+	CalendarCodeAccountMismatch: "the calendar's connection signed in on this device as another account: the person must make it usable here once with its own account (Use on this device in the app, or ur connect <label> --here)",
 }
 
 // A calendar call, or a step of one, that did not run: its code, and for rate_limited when to retry.
@@ -125,8 +134,8 @@ func CalendarErrorCodeOf(err error) CalendarErrorCode {
 	return ""
 }
 
-// The calendar's code for one of the egress's (§25.11's codes the egress answers, oauth_egress.go); empty for one it
-// does not answer.
+// The calendar's code for one of the egress's (§25.11's codes the egress answers, oauth_egress.go), or of a connection
+// not usable on this device (oauth_client.go, for a google or microsoft link); empty for one it does not answer.
 func calendarServiceCode(code ServiceErrorCode) CalendarErrorCode {
 	switch code {
 	case ServiceCodeAddressRefused, ServiceCodeHostRefused:
@@ -139,6 +148,10 @@ func calendarServiceCode(code ServiceErrorCode) CalendarErrorCode {
 		return CalendarCodeTooLarge
 	case ServiceCodeRateLimited:
 		return CalendarCodeRateLimited
+	case ServiceCodeConnectOnDevice:
+		return CalendarCodeConnectOnDevice
+	case ServiceCodeAccountMismatch:
+		return CalendarCodeAccountMismatch
 	}
 	return ""
 }

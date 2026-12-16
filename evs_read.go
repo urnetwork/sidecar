@@ -237,11 +237,52 @@ var (
 // read.
 type EvsPreDecryptFunction func(ctx context.Context, repoId Id, refId Id, objectIds [][]byte) error
 
+// A temporary receipt gate. All fields except the immutable client and
+// done channel are protected by client.stateLock.
+type evsReceiptOwner struct {
+	client   *EvsClient
+	previous EvsPreDecryptFunction
+	active   int
+	stopped  bool
+	replaced bool
+	done     chan struct{}
+}
+
+// Called under client.stateLock. A replacement supersedes this token
+// immediately. The last admitted call signals when its writer is idle.
+func (self *evsReceiptOwner) stopWithLock(replaced bool) {
+	if self.client.receiptOwner != self {
+		return
+	}
+	self.stopped = true
+	if replaced {
+		self.replaced = true
+		self.previous = nil
+	}
+	self.finishWithLock()
+}
+
+// Ends a stopped owner once no call is active: hands the pre-decrypt hook back to the predecessor unless it was
+// replaced, clears the client's receipt owner and closes done. The caller holds the client's state lock.
+func (self *evsReceiptOwner) finishWithLock() {
+	if self.stopped && self.active == 0 {
+		// Do not lend the predecessor a still-busy writer's store.
+		if !self.replaced {
+			self.client.preDecryptHook, self.previous = self.previous, nil
+		}
+		self.client.receiptOwner = nil
+		close(self.done)
+	}
+}
+
 // Installs the receipt gate. nil leaves the default, which refuses reads of owner-bound repos this sidecar does not
 // write.
 func (self *EvsClient) SetPreDecrypt(preDecrypt EvsPreDecryptFunction) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.receiptOwner != nil {
+		self.receiptOwner.stopWithLock(true)
+	}
 	self.preDecryptHook = preDecrypt
 }
 
@@ -964,6 +1005,7 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 // readFile from the store: a version verified and reconstructed, and kept in the cache where the store is another
 // device's (evsReadCache).
 func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	initialView, err := self.listenersRepoState()
 	if err != nil {
 		return nil, err
@@ -1069,6 +1111,9 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 		return nil, err
 	}
 	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
+		return nil, err
+	}
+	if _, err := self.client.http.endpointFor(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := io.Copy(out, content.Reader()); err != nil {

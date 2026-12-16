@@ -29,15 +29,18 @@
 //	          nothing, not_done, where the approval no longer covers the program
 //	changes   a changed manifest pauses the next run at its start (ProgramStandingChanged), and Rereview builds the
 //	          new kind 29 naming the new hash; widening a schedule is a new kind 29 whose lines say what widens
-//	          (ProgramStandingWidens), and narrowing it needs none
+//	          (ProgramStandingWidens), and narrowing it needs none: a version with narrower windows in kind 59's own
+//	          fields, or narrower tools, scope or budgets in its narrowed_scope_json (QD-1790,
+//	          program_standing_narrow.go), which the run's start refuses where it widens anything
 //	support   the support log (DESIGN-COMPUTE §28.7) takes the programs component's standing codes, each naming the
 //	          approval's request by token alone: a kind 29 waiting for a person, the schedule's version written or
 //	          found again, the effect held, a run's start that does not proceed, a failed vault read, and a Lookup
 //	          that cannot tell
 //
 // The schedule store, its triggers and the scheduler (PROG-M13-11) call Review, File and Check; the scheduled run's
-// start, channel 5's spend and the pause limit (PROG-M13-13) read the scope through its Covers methods. Until they
-// land nothing runs a schedule, and a channel-5 decision is refused at the spend.
+// start, channel 5's spend and the pause limit (PROG-M13-13) read the scope a version runs under, Check's Scope or
+// Scope's answer, through its Covers methods. Until they land nothing runs a schedule, and a channel-5 decision is
+// refused at the spend.
 //
 // Safe for concurrent use. On the compute legs, as the program store is.
 
@@ -200,7 +203,8 @@ const (
 	// The program's history since its approval cannot be proved: the run pauses at its start.
 	ProgramStandingUnproved ProgramStandingVerdict = 3
 	// The schedule's version is not what the approval covers: paused or off, another approval, another manifest
-	// hash, another trigger, zone or runner, a wider window, or the program no longer trusted. Nothing runs.
+	// hash, another trigger, zone or runner, a wider window, a narrowed scope that does not read or widens anything,
+	// or the program no longer trusted. Nothing runs.
 	ProgramStandingNotCovered ProgramStandingVerdict = 4
 )
 
@@ -212,6 +216,9 @@ type ProgramStandingStart struct {
 	Version *ProgramVersion
 	// Why it does not proceed, in the daemon's words; empty for Proceed.
 	Reason string
+	// For Proceed from Check, the scope the run holds to, as ProgramStandingEffective answers it: the approval's, with
+	// the version's windows and its narrowed tools, scope and budgets where it has them. Nil otherwise.
+	Scope *ProgramStandingApproval
 }
 
 // What a ProgramStanding runs on, which newSidecarProgramStanding fills from its Sidecar and a test from fakes.
@@ -745,6 +752,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			return nil, fmt.Errorf("%w: %s", ErrSidecarEffectNotDone, start.Reason)
 		}
 		schedule := &approval.Schedule
+		// no narrowing: a new approval starts from the scope the person approved
 		body := &protocol.ProgramScheduleBody{
 			ScheduleId:        schedule.ScheduleId.Bytes(),
 			ProgramId:         schedule.ProgramId.Bytes(),
@@ -990,10 +998,10 @@ func (self *ProgramStanding) lookup(ctx context.Context, canonical []byte, effec
 }
 
 // What a run's start decides for the schedule version schedule under the approval approvalId names, its action
-// canonical (§29.10): the version to run where the schedule is what the approval covers and the program's history
-// since the reviewed version lets it stand, else why the run pauses or does not run. The scheduler (PROG-M13-11) calls
-// this at each run's start, and PROG-M13-13's start before its first action. A start that does not proceed takes its
-// support-log code.
+// canonical (§29.10): the version to run and the scope the run holds to where the schedule is what the approval covers,
+// its narrowed scope (QD-1790) widening nothing, and the program's history since the reviewed version lets it stand,
+// else why the run pauses or does not run. The scheduler (PROG-M13-11) calls this at each run's start, and
+// PROG-M13-13's start before its first action. A start that does not proceed takes its support-log code.
 func (self *ProgramStanding) Check(ctx context.Context, approvalId Id, canonical []byte, schedule *protocol.ProgramScheduleBody) (*ProgramStandingStart, error) {
 	start, err := self.checkStart(ctx, approvalId, canonical, schedule)
 	if err != nil {
@@ -1019,11 +1027,23 @@ func (self *ProgramStanding) checkStart(ctx context.Context, approvalId Id, cano
 	if reason := programStandingCovers(approvalId, approval, schedule); reason != "" {
 		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: reason}, nil
 	}
+	// a narrowing the person's device wrote with no approval, never wider than the approval (QD-1790)
+	scope, err := programStandingEffective(approval, schedule, &self.actions)
+	if err != nil {
+		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: err.Error()}, nil
+	}
 	_, store, err := self.open()
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)
 	}
-	return self.check(ctx, store, approvalId, approval)
+	start, err := self.check(ctx, store, approvalId, approval)
+	if err != nil {
+		return nil, err
+	}
+	if start.Verdict == ProgramStandingProceed {
+		start.Scope = scope
+	}
+	return start, nil
 }
 
 // Why the schedule's version is not what the approval covers, empty where it is.

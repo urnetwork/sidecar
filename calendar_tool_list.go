@@ -262,7 +262,7 @@ func (self *CalendarTools) read(ctx context.Context, env *CalendarToolEnv, agent
 			Default: entry == chosen}
 		result.Calendars = append(result.Calendars, calendar)
 		listing, err := func() (*CalendarListing, error) {
-			call, err := calendarToolOpen(ctx, links, transport, entry)
+			call, err := calendarToolOpen(ctx, links, transport, entry, env.Ask)
 			if err != nil {
 				return nil, err
 			}

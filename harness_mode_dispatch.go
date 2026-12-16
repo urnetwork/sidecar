@@ -19,7 +19,9 @@
 // mode from the run's own record, and the next call records any change the current policy makes.
 //
 // Lean runs only on a router that admits a call under its selection (harnessSelectionRouter): elsewhere every model
-// runs guided. Lean keeps the turn cap guided has until run-budget admission lands (harness-run-budget-accounting).
+// runs guided. A lean run whose run budget the Harness's ledger enforces takes that budget as its turn limit, with
+// HarnessSettings.LeanMaxTurnCount as the backstop; one with no enforced run budget keeps guided's turn cap
+// (harness_run_budget.go's turnCap).
 
 package sidecar
 

@@ -355,6 +355,60 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	}
 }
 
+func TestUrComputeSpendShowsTheThirtyDayResult(t *testing.T) {
+	stand := newTestUrComputeStand()
+	start := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
+	days := make([]string, 30)
+	figures := make([]*sidecar.ComputeSpendFigures, len(days))
+	for i := range days {
+		days[i] = start.AddDate(0, 0, i).Format(time.DateOnly)
+		figures[i] = &sidecar.ComputeSpendFigures{}
+	}
+	figures[0].AmountNanoUsd = 5 * urComputeNanoUsdPerUsd
+	figures[29].AmountNanoUsd = 2 * urComputeNanoUsdPerUsd
+	total := &sidecar.ComputeSpendFigures{AmountNanoUsd: 40 * urComputeNanoUsdPerUsd}
+	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.ComputeSpendView{
+		By: sidecar.ComputeSpendByMember, Days: days, WindowStart: start, WindowEnd: start.AddDate(0, 0, len(days)),
+		FirstChargeDay: "2026-10-02", UpdateTime: start.AddDate(0, 0, 29), HeldNanoUsd: urComputeNanoUsdPerUsd,
+		AllTotal: total, AllDays: figures,
+	}}
+	cli, output := testUrComputeCli(t, stand)
+	network := sidecar.NewId().String()
+	args := []string{"ur", "compute", "spend", "--by=member", "--network=" + network}
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	text := output.stdout.String()
+	if !strings.Contains(text, "30 days    2026-10-26 to 2026-11-24 UTC") ||
+		!strings.Contains(text, "$40.00 in all, $7.00 in the 30 days, $1.00 held apart") {
+		t.Fatalf("the CLI lost the earlier day or lifetime total:\n%s", text)
+	}
+	if code := cli.main(t.Context(), append(args, "--json")); code != urExitOk {
+		t.Fatalf("JSON exit %d: %s", code, output.stderr.String())
+	}
+	var view sidecar.ComputeSpendView
+	if err := json.Unmarshal([]byte(output.stdout.String()[len(text):]), &view); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(view.Days, days) || view.By != sidecar.ComputeSpendByMember || !view.WindowEnd.Equal(start.AddDate(0, 0, 30)) ||
+		view.AllTotal == nil || view.AllTotal.AmountNanoUsd != total.AmountNanoUsd {
+		t.Fatal("the JSON command lost the returned window, grouping or lifetime total")
+	}
+	calls, confirmed, params := stand.recorded()
+	if len(calls) != 2 {
+		t.Fatalf("got %d daemon calls, want two", len(calls))
+	}
+	for i, method := range calls {
+		var wire map[string]string
+		if err := json.Unmarshal(params[i], &wire); err != nil {
+			t.Fatal(err)
+		}
+		if method != sidecar.DaemonMethodComputeSpend || confirmed[i] || len(wire) != 2 || wire["by"] != "member" || wire["network"] != network {
+			t.Fatal("the CLI changed the daemon contract")
+		}
+	}
+}
+
 // A direct call's charge prints whole, the part past its budget reservation beside it as charged past the budget's
 // room (QD-1678, QD-1713), and no charge says URnetwork covered any of it; a charge within its reservation says
 // nothing more.

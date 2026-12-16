@@ -27,7 +27,7 @@ These assumptions guide the HANDOFF11 implementation. They preserve the existing
 
 This document designs sixteen additions to the sidecar infrastructure, asked for by the owner from 2026-11-23 to 2026-12-07:
 
-1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35). Nothing a run leaves goes untracked: every open question and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each (CO-72, §36).
+1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35). Nothing a run leaves goes untracked: every open question and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each (CO-72, §36). Tokens are found in history on the person's own devices, each new one asked about once and redacted everywhere at their word, and a person types a secret into a dialog only they can answer, which puts it straight into the tool that needs it (CO-74, CO-76, §37).
 2. **The compute balance.** A prepaid USD balance per network, separate from the transfer balance, that pays for remote inference, enclaves and web searches, each with its own charges, and shows each service's spend, in all and over the last 7 days (CO-22). Users fund it with fiat credits and auto-renew. URnetwork pays the Bittensor providers in Gamma, and Parallel, which is not on Bittensor, per search in USDC.
 3. **The gateway.** A local OpenAI Responses API endpoint in the daemon, with Chat Completions and Anthropic Messages beside it, that puts every model in the catalog and the compute balance behind one config entry for Codex, Claude Code and other harnesses, and leaves their own web search off, so they search through §21's MCP tool (CO-26).
 4. **Secure enclaves.** TEE Debian VMs rented from Bittensor providers, or, from M8, made by the apps' cloud wizard as confidential VMs in the person's own Google Cloud project or AWS account and billed there ([owner decision 817](DESIGN.md#od-817), §11.3), each booting a measured image with `ur` inside, joining the user's network with an overlay IP address, and running its own Harness with full tools. Sidecar's networking runs the enclave's routes and default egress, a built-in minimal SSH reaches it, and a local Harness attaches to the enclave's Harness over that SSH and manages its agents (CO-23). A network may run its mail indexer in one (CO-20).
@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 and CO-73 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-76 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -129,6 +129,9 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-71 | Asked CO-69's and CO-70's questions one at a time: Q-DUE-1 "Agent proposes (Recommended)"; Q-DUE-3 "Grace for known work (Recommended)"; Q-DUE-5 "Only on purpose (Recommended)"; Q-DUE-7 "Notify by default (Recommended)"; Q-DUE-8 "Agent cuts, I adjust (Recommended)"; Q-DUE-10 "Near 100%, low priority (Recommended)"; then, asked whether CO-70's "use every host's CPU" should change CO-6, so that builds and tests could run on the person's own devices, "Keep CO-6 as is", over an opt-in sandboxed worker and a shell with no sandbox; then, asked about the five earlier positions that CO-69 and CO-70 change (Q-INTENT-2, Q-INTENT-4, Q-HARN-33, Q-PROG-2 as CO-68 decided it, and Q-UI-88), "Approve all five (Recommended)" (2026-12-06) | the questions named; §35.1, §35.16, §35.23 (CO-6 kept); §7.4, §29.10, §33.6, §33.11, and DESIGN-UI.md's Q-UI-88 and Q-UI-99 (the positions approved); Appendices B, D and F to I |
 | CO-72 | "One issue that happens a lot in claude code is there are open questions that get dropped and completed work that never gets merged. I frequently ask for all remaining open questions, and all remaining unmerged work, to review work that is just sitting there. Can we automate this idea of not leaving any open threads and unmerged work into our harness? I think it starts by tracking open questions and unmerged work, so the user can make an explicit decision to finish it or drop it." (2026-12-07) | §36; Appendix K; §2.8, §7.2, §7.4 to §7.6, §7.9, §7.11, §7.12, §7.17, §13.4, §15.1 to §15.4, §16.3, §16.4, §18, §19.1, §19.4, §24.4, §24.8, §29.10, §31.4, §31.7, §31.10, §33.5, §33.6, §34.6, §34.8, §35.7, §35.9; Appendices A to I |
 | CO-73 | Asked CO-72's questions one at a time: Q-THR-1 "Runs, attached, folders (Recommended)"; Q-THR-2 "Finish or Drop only (Recommended)"; Q-THR-3 "One preview, one approval (Recommended)"; Q-THR-4 "Archive 30 days, then delete (Recommended)"; Q-THR-7 "Two, keep Needs you (Recommended)"; Q-THR-8 "No, age shows in the indicator (Recommended)"; then, asked for UI-46's line on ur.io/cli, "Stay in view until you decide (Recommended)"; then, asked whether the person may mark a thread "keep open", so it stays counted and listed but stops turning amber, Q-THR-12 "No, Finish or Drop only (Recommended)"; then, asked whether the ur daemon, outside the Harness and starting no process (CO-6), may read git state in the person's own folders and remove what they drop, "Yes, the daemon reads and drops (Recommended)"; then, asked to approve the change to Q-HARN-19, "Approve (Recommended)" (2026-12-07) | the questions named; §36.8, §36.11 to §36.13, §36.15 and §7.12 (Q-HARN-19's change); DESIGN-UI.md's UI-46; Appendices B and F to H |
+| CO-74 | "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match). since the only history is in evs, scrubbing from history avoid having to rotate the tokens, etc. We should add this as a feature on the audit path, a local safety that avoid sensitive information ever leaking." Then, continuing: "also there should be a built in command "redact" that can take any string and redact it"; and: "redaction should remove it from the ui scrollback and the evs history"; and: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (2026-12-07) | §37.1 to §37.13, §37.21 to §37.28; Appendix K; §2.4, §2.5, §2.8, §7.2, §7.4 to §7.7, §7.11, §7.12, §15.1 to §15.4, §18, §19.1, §19.4, §21.6, §24.1, §24.2, §24.5, §24.6, §24.8, §24.9, §24.11, §24.13 to §24.15, §31.12, §32.4, §36.5, §36.6, §36.18; DESIGN §16.7, §16.8; Appendices A to I |
+| CO-75 | Asked CO-74's questions one at a time: Q-SCRUB-1 "Kept until you answer", not the recommended answer: a new token is stored and used as written until the person answers, and if they choose Redact, it's removed from history then; Q-SCRUB-2 "No, filled into tools locally (Recommended)"; then, asked whether ur's own credential formats (`urn_`, `ur-authkey-`, `ur_sk_`) and PEM private keys stay redacted automatically without asking, Q-SCRUB-11 "Yes, always redacted (Recommended)"; Q-SCRUB-4 "Offer it each time (Recommended)"; then, asked CO-76's questions, Q-HUMAN-1 "ur's own dialog where you are (Recommended)" and Q-HUMAN-2 "Ask each time, options to keep (Recommended)"; then, asked the question the research raised, Q-SCRUB-17 "No, Keep means kept (Recommended)"; and, asked to confirm Q-CTXH-10, "Yes, redact history (Recommended)" (2026-12-07) | the questions named, Q-CTXH-10 among them; §37.5, §37.7, §37.8, §37.13, §37.15, §37.18, §24.14; Appendices B, F and G |
+| CO-76 | "the harness should support a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs. this is similar to apple's "human only" input dialogs. the special human input should be integrated with bundled tools, so that a special standin can be added in the tool call that gets filled by user input, e.g. `ur tool <user password>` and the user password gets prompted and filled" Then, continuing: "also i propose we have `ur bash ...` to run bash commands, that also supports the direct to human replacements. `ur bash ...` would work only on enclaves" (2026-12-07) | §37.14 to §37.20; Appendix K; §2.4, §2.5, §7.4 to §7.6, §7.12, §15.1 to §15.4, §20.9; Appendices A to I |
 
 On 2026-11-30 the owner answered QD-1479, how v1 gets a TEE provider when CO-32 drops any provider without gamma at launch and Chutes does not take gamma yet, in the question dialog: "We can drop the gamma requirement and pay these in usdc or whatever they need." It drops CO-32's gamma requirement and narrows CO-10 (§4.10's Q-PROV-1 and §10.10 carry the answer); [owner decision 906](DESIGN.md#od-906) enters it in DESIGN.md, superseding owner decision 764 (CO-32) and narrowing 742 (CO-10). It has no CO number of its own: the planner's CO-50, then CO-56, went to the owner's programs and the Harness's modes, and the owner's numbering gives one at the next revision. CO-32's and CO-10's rows above keep their words.
 
@@ -136,14 +139,14 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36. Compute invariants are IC-1 to IC-25 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36, SCRUB and HUMAN §37. Compute invariants are IC-1 to IC-27 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
 - **For the owner.** Appendix G lists the decisions still yours, first those that cost money, bind URnetwork to another company or are hard to undo, then every open owner question by what it blocks; Appendix H lists where this document changes a position you took before; Appendix I lists the residual risks the design accepts; Appendix J lists what this document changes in FEEDBACK-SYSTEM.md; Appendix K lists every wait in the design, with what goes on meanwhile, its deadline and its default; §19.6 shows what a person can use with nothing new from another company, and what waits on whom. Every other answer and decision stands unless you say otherwise.
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
-- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, and entry 4 (CO-72) adds §36.
+- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, and entry 6 (CO-74, CO-76) adds §37.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -184,6 +187,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [34. Parallel by default: no bottlenecks, no blockers](#34-parallel-by-default-no-bottlenecks-no-blockers)
 - [35. Deadlines, the critical first pass, and every host's resources](#35-deadlines-the-critical-first-pass-and-every-hosts-resources)
 - [36. No work left behind: open questions and unmerged work](#36-no-work-left-behind-open-questions-and-unmerged-work)
+- [37. Redaction and human-only input](#37-redaction-and-human-only-input)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -418,6 +422,8 @@ Models in attached harnesses (§7.12) add the harness's company, which the perso
 - **IC-23.** An agents' enclave's incarnation is, for the initial version, one of its sponsor's devices (CO-43): an untagged consented device of the sponsor that verified its evidence admits it, the admission naming the sponsor beside the enclave's tags, so it reads and writes what the sponsor's devices reach in EVS, their owner-bound repos included, while its network reach stays its tags'; it signs no admission, consent, share, suspension, revocation or key registration but its own, `IndexerSet`, config or approval but its own runs' automatic decisions (IC-22), each right a predicate of its own read from its row (§16.6), its admission waiting for its network to turn on `enclaves`, and no device takes from it a version of the sponsor's harness config or enclave settings, so nothing it signs outlasts its revocation, which its stop, its loss and a compromise each are, every repo it read moving to a generation sealed without it (DESIGN §10.5); its agents' container holds none of the keys, tokens or link secrets its daemon uses for them (IC-14); in an enclave that reaches out, no run holds both the sponsor's private data and the container but by the person's kind 24 (§7.8); and the network's indexer enclave is no member's device (§11.4, Q-ENC-13).
 - **IC-24.** A support message, its log bundle and its files leave a device only for the feedback service's host the newest policy the device verified names, over TLS, from the support client of a member's device, their agents' enclaves among them, or of a tagged sidecar, never by an agent's own code, which reads no bundle and holds no token of it; an agent's message holds nothing the secret scan matches, and goes without a person only from a Harness run that has read nothing untrusted and carries no `private` mark, with no file, or, from a tainted run without either, by the device's safety classifier under IC-22; every other agent's message is outward action 27, a file always the person's; the log bundle holds only the support log's registry codes and enumerated fields; support's replies' text taints the run that reads it, a notice's enumerated fields tainting nothing; and the conversation, meant to be fully read by the platform (CO-46), is read in full by FB's feedback service and the triage workspace, by a subprocessor only for messages sent under a `support:urnetwork` version that names it, and by no other server (§28).
 - **IC-25.** A run for an attached session (§7.12) travels only between the session's member's own devices, as §20.7 thread messages, EVS ciphertext to every server, and the session's offers live only in that member's vault. The session's daemon delivers a run, a steer, a stop or an answer to a permission prompt only from a push whose provenance shows an untagged consented device of the session's member, or that member's agents' enclave; it refuses every other writer, other members, tagged sidecars and the network's indexer enclave included. A run asked by a tainted run leaves its device only by the person's kind 24, since the session's tools act on its device outside every gate of sidecar's. The session's permission prompts are answered only by the person, through their device's input path or at the session itself, never by a run, an agent or the classifier, and one answer settles one prompt. The harness's own plan pays, never the compute balance (CO-52).
+- **IC-26.** A value on the person's redaction list as redact, and every match of URnetwork's credential formats or a PEM private key, reaches no model call's context, record entry, event or screen once the redactor has seen it, in any form it decodes; the Harness puts it back only into ur's own call to the value's own service, never into a command, and a value sealed before it was listed is rewritten on every holder of the person's history (§37.8, §37.9).
+- **IC-27.** A human-only value is typed only into ur's own dialog, behind the person's presence, and reaches only the command its call runs in the person's attested enclave, sealed to that enclave and passed on an fd or stdin to a process the agents' processes can't trace or read, or the one host the dialog names, in a `service_call` ur's daemon sends over TLS: never a model, an environment variable, a record entry, a log, a transcript, a screen, a harness's own tool or a process on the person's phones and computers (§37.15, §37.16).
 
 ### 2.5 Key custody
 
@@ -441,6 +447,8 @@ Models in attached harnesses (§7.12) add the harness's company, which the perso
 | The treasury's USDC | Coinbase, its withdrawals whitelisted to the payer address alone (§21.5) | insiders with the exchange account, who can send it only to the payer address |
 | A calendar link's secret (an app password or a secret address; an OAuth form's tokens are its connection's, in the next row); an iCloud app password, or a Fastmail one not limited to calendars, also opens the account's mail and contacts | its member's `secret` repo (§23.6); a device's memory during one call; OAuth access tokens in memory, an hour at most | the member's consented devices, their agents' enclaves among them (CO-43), each opening the copy sealed to it (§25.6); the provider that issued it |
 | A connection's OAuth credentials: refresh tokens, per platform where the provider binds them to a client, and any client secret its client needs (§25.6) | its member's `secret` repo, one a connection; a device's memory during a refresh and its calls; access tokens in memory only, an hour at most | the member's consented devices that use them, their agents' enclaves among them (CO-43), each opening the copy sealed to it, a Google token only its platform's (§25.6); the provider that issued them; each within the scopes granted |
+| A member's redaction key, K_r (§37.6) | 32 random bytes in an owner-bound `secret` repo of the member's, sealed again inside it to the ReaderKey of each of their consented devices, their agents' enclaves among them, as `S_m` is, with epochs, each old epoch's key kept to match its entries | the member's devices and enclaves; with the list as well, a guess at a short value can be tested, never a value read |
+| A saved human-only value (§37.18) | its own owner-bound `secret` repo, sealed again inside to the ReaderKeys of the member's devices that use it, their enclaves among them; a device's memory or an enclave's daemon during the call it fills | as a connection's credentials: the member's devices and enclaves |
 
 **Amended by the owner 2026-11-27 (QD-1444, a question the build raised).** Should the daemon's secret matcher also hold the device's ReaderKey seeds? *Answer:* `Sidecar.SecretMatcher`, which MCP's tool framework, the Harness's tools and support's secret scan check every result and error against (I-7), also holds the device's ReaderKey seeds, every generation the keychain and GKM keep, beside the identity seeds, read the way the matcher already reads the keychain and failing closed as those reads do, at the cost of one more keychain read per matcher build. Why: a key that opens what IC-18 and IC-20 protect is a credential in I-7's sense, since §2.5 seals a calendar link's secret, each connection's tokens and the member's cache secret again to the consented devices' ReaderKeys and servers hold that ciphertext, and the matcher is the one place every tool result and error is checked; leaving it out would let a ReaderKey seed that reached a tool result or an error pass unchecked, exposing what is sealed to it. DESIGN.md's §16.6 names what the matcher holds since the seventeenth fold (track dr25-fold).
 
@@ -520,6 +528,8 @@ Context history (§24) adds three things its network's store learns, URnetwork's
 Deadlines and hosts' resources (§35) add nothing to these lists. A run's deadline, its passes, cuts and checkpoints are entries of its record. Each host's CPU, memory, storage, power and thermal state travel only between the person's own devices and enclaves, over the attach link, sealed end to end, and its latest sits in the person's vault as `hosts/<sidecar_id>.json`, whose writes show a store only their writer, padded size and times, as every vault write does, at times the record's own pushes already show (§35.14).
 
 Open threads (§36) add nothing to these lists. A thread is record kind 61 in the person's vault, sealed on the device, whose writes show a store only their writer, padded size and times, as every record entry's do; the scan reads git's own files on the person's own devices and enclaves, and sends none of them; and a repository's host is read through the person's connection to it, as §25's calls are (§36.18).
+
+Redaction and human-only input (§37) add nothing to these lists. The redaction list and its replacements are record kinds 62 and 63 in the person's vault, sealed on the device, and a redaction's erasures and new entries reach a store together, so a store learns that the person rewrote that many entries at that time, never what; a human-only value crosses URnetwork's network only sealed to the person's attested enclave, or inside a `service_call`'s TLS to its host (§37.23).
 
 Support (§28) adds the directive's one disclosed exception, by CO-46: the support conversation, which a person or their agents choose to write to URnetwork's support, is meant to be fully read by the platform, so FB's feedback service and the triage workspace read it in full, and the subprocessors `support:urnetwork` names read what triage gives them; the disclosure says so before the first message (§28.13, §28.15), and no other content reaches a URnetwork server in plaintext.
 
@@ -2044,6 +2054,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-18 | The Harness works in parallel by default: a wait holds only the work that depends on it, independent work runs at once, no agent, lock, queue or provider stands in front of every step, the person never waits on it, and every wait is visible and bounded | CO-67 |
 | R-HARN-19 | Every run has a deadline: the Harness puts a critical first pass first and delivers it as soon as its checks pass, fills the time left with later work kept only where the checks still pass, and stops later work at the deadline; it knows every host's CPU, memory and storage, plans with them, and keeps them working on the run, the person first on their own device | CO-69, CO-70 |
 | R-HARN-20 | No run ends with its loose ends untracked: every question it leaves open and all unmerged work it touched, in git or among its own leftovers, is kept as an open thread until the person finishes or drops it, or evidence shows it done, with an indicator of them always in view | CO-72; UI-45 |
+| R-HARN-21 | What looks like a credential is found in history on the person's own devices, each new value asked about once and remembered by a keyed hash, a value the person redacts removed from all their history and the screens and never read by a model again; and a person gives a tool a secret through a dialog only they can answer, the value going to that call alone, never to a model, a log or a screen | CO-74; CO-76 |
 
 ### 7.3 PiG, and what is taken from it
 
@@ -2105,6 +2116,7 @@ type HarnessAgent interface {
 | Checks | (ours) before a run ends, the Harness checks its result where it can, tests, a read-back, files that parse, and the run's `check` says how; also each step as it lands, the first pass before it is delivered, and each later step before it is kept (§35.7); the agent's own "done" never counts as success (§31.7) |
 | Deadline | (ours) every run has one, the person's, its program's, or one its agent proposes (§35.5); its plan puts a critical first pass first, delivered as soon as its checks pass, and later work after it (§35.6, §35.7); the clock on the meter, with BATS's tiers: a phase and a policy for each share of the time left (§35.8); no new step in the last tenth, and later work stopped at the deadline (§35.9) |
 | Left open | (ours) before a run ends, the Harness gathers what it leaves open: questions still waiting, questions in its last message, the person's asks left unanswered, unmerged work in every repository it touched and its own leftovers, read against the remotes' fresh state; it files each as an open thread, which stays in view until the person finishes or drops it; in guided mode one follow-up has the agent file what it found first; the check never asks for a git action and never loops (§36.10) |
+| Secrets | (ours) before each model call, the person's prompts and every tool result pass the redactor: ur's own credential formats and the values the person chose to redact become markers, and a new value is kept as written and asked about once (CO-75); streamed output holds back its tail until the redactor has seen it; at execution a marker is put back only into ur's own call to its value's own service, and a stand-in is filled from the person's human-only dialog (§37.7, §37.8, §37.16) |
 
 **Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
 
@@ -2177,7 +2189,7 @@ type HarnessToolResult struct {
 |---|---|---|---|---|
 | `read`, `write`, `edit`, `ls`, `find` | in the workspace only | in the agents' container's file system, which the Harness, outside it, opens beneath the container's root (`openat2` with `RESOLVE_IN_ROOT`), so a link an agent planted resolves inside it (§11.10) | R; W; in the enclave profile every result untrusted (7.8) | Pi's file tools, same names and arguments, since models are trained on them; local paths resolve inside the workspace root and refuse `..`, symlinks out, absolute host paths and any `.git` component, in every spelling git itself refuses (case, Unicode folding, NTFS's `git~1`), so only `git` writes a worktree's git directory (§13.7) |
 | `rg(args)`, and `grep(args)`, its alias with grep's syntax | yes | yes, over EVS as `evs_*` reads it, and the agents' container's file system as the file tools reach it | R; per file version, untrusted writers' paths and lines withheld unless `--ur-untrusted=include`, which taints first; a search of the vault, the mailbox or a marked node gives the `private` mark (7.8) | ripgrep 15.2.0's arguments and output over `ur://` paths and the workspace, the search index narrowing what it reads, each call reading the refs' heads first; `grep` takes GNU grep's command line, and Pi's arguments still (§32) |
-| `bash` | **no** | yes, as root in the agents' container (§11.10) | W | runs a command for up to `timeout_s` seconds, which the model sets from 1 to 86,400, 120 by default (Q-HARN-29); a command still running at its limit is stopped and its output so far returned, marked `timed_out`; past the foreground limit, 30 s unless the bench sets another, the call becomes a job and the command runs on to its `timeout_s` (§34.6); it reads its workspace when the command is on §34.6's read-only list, writes what it redirects to, pipes into or edits in place where the Harness can tell, and otherwise writes its workspace; the run's budget and the enclave's own limits still apply; output caps 256 KiB a stream |
+| `bash` | **no** | yes, as root in the agents' container (§11.10) | W | runs a command for up to `timeout_s` seconds, which the model sets from 1 to 86,400, 120 by default (Q-HARN-29); a command still running at its limit is stopped and its output so far returned, marked `timed_out`; past the foreground limit, 30 s unless the bench sets another, the call becomes a job and the command runs on to its `timeout_s` (§34.6); it reads its workspace when the command is on §34.6's read-only list, writes what it redirects to, pipes into or edits in place where the Harness can tell, and otherwise writes its workspace; the run's budget and the enclave's own limits still apply; output caps 256 KiB a stream; in an enclave, a stand-in in its command is filled from the person's human-only dialog on an fd or stdin, never an environment variable, the command run as a sandbox user of its own; a marker is never filled into a command; its output is redacted (§37.8, §37.16, §37.17) |
 | `context_edit(op, ids?, summary?)` | lean mode | lean mode | W | trims the agent's own context (Q-HARN-30): `drop` replaces earlier tool results with a one-line stub naming the tool and the size, `shorten` keeps a result's first and last lines, and `summarize` replaces finished turns with the agent's own summary; never the system prompt, the skill, the person's messages or an approval's outcome, and never a call without its result; each edit is a new branch of the session record, which keeps what it replaced (§24.4); the run's taint and `private` mark stay whatever it drops |
 | `tools_load(names)` | lean mode | lean mode | R | adds tools of the agent's profile that lean mode didn't describe up front, from the next turn, each with its own tier, approvals and taint (Q-HARN-31); the record keeps the tool list's change as a patch message (§24.4) |
 | `result_read(id, from?, lines?)` | yes | yes | R | reads a result of the agent's own run that the Harness capped or cleared (§31.5, §31.6), by its record id, from a line, up to the model's result cap; in the small set; its text keeps the trust of the result it reads |
@@ -2195,7 +2207,7 @@ type HarnessToolResult struct {
 | `harness_continue(run, at?, enclave)` | yes | no | W, after the person's confirmation in the app or on `/dev/tty`, never an RPC `ui_response`, the call parked until then (§34.6); O (kind 24) when the enclave reaches out (7.8) and the calling run is tainted or a node it continues is flagged or untrusted, which the enclave's daemon would otherwise hold from its container (7.8) | continues a run of the member's in their enclave, which reads it from the vault as any of their devices does (§24.7), sent as `ur_continue` (7.10) |
 | `harness_models(model?)`, `harness_run(model, task, effort?, on?, when_busy?, dir?, read_only?)`, `harness_run_wait(run, timeout?)`, `harness_run_steer(run, text, mode?)`, `harness_run_stop(run)` | yes | yes, to the sponsor's sessions (CO-43) | `harness_models` R, labels between untrusted-data markers as `models_list`'s are; `harness_run` and `harness_run_steer` W, O (kind 24) in a tainted run; `harness_run_wait` R, its result untrusted and tainting, since what the session read is unknown to sidecar; `harness_run_stop` W | runs on an attached harness's model (7.12): the person's offers, a run's request with its model as said and `on`, a device or project, its progress, prompts and result, a steer or follow-up, and a stop or withdrawal |
 | `enclave_list`, `enclave_create`, `enclave_stop`, `enclave_start`, `enclave_delete` | yes | no (an enclave makes no enclaves) | R; O for create, start and delete, a tool's start being a kind 19 whatever it changes, and a create's or start's admission and a delete's removal running on the approving device (§11.7); `enclave_stop` W, and in a tainted run only after the person's confirmation in the app or on `/dev/tty`, never an RPC `ui_response`, the call parked until then (§34.6); none of them stops, starts or removes the network's indexer enclave, which only the person's own act does (§11.11, Q-ENC-12), and create, start, stop and delete refuse an enclave in the person's own cloud, which only the person's act in the apps' cloud setup touches (DESIGN's D-MCP-39) | §11 |
-| `ssh_exec` | yes, to enclaves the policy lets it reach | yes | W; O (kind 24) in a tainted run when the target's egress is not `none` or it is another member's (7.8) | §12: one command, structured stdout, stderr and exit code |
+| `ssh_exec` | yes, to enclaves the policy lets it reach | yes | W; O (kind 24) in a tainted run when the target's egress is not `none` or it is another member's (7.8) | §12: one command, structured stdout, stderr and exit code; stand-ins as `bash`'s, to the person's own enclave alone (§37.16) |
 | `compute_balance` | yes | yes | R | this agent's budget left and whether the network can pay (§9.9's state), as MCP's (§15.2); never the network's balance, which only §9.10's roles see |
 | `compute_budget_raise(period, amount, reason)` | yes | yes | O (kind 21) | asks the person to raise this agent's budget for the day, month or run, the call parked until the person decides (§16.3, §34.6); the approved raise reaches the broker as `POST compute/v1/budget/raise` (§14.3) |
 | `models_list(filter?)` | yes | yes, the enclave's catalog under its sponsor's rules (§11.4) | R | the models this agent may use (§6.3): each canonical name with its label, provider, efforts, context window, tools, prices and whether its disclosure is acknowledged; a name the signed policy or the release's manifest carries as plain text, any other only within §6.3's grammar and 96 characters, between untrusted-data markers, as §9.13 shows labels, tainting nothing |
@@ -2207,10 +2219,12 @@ type HarnessToolResult struct {
 | `calendar_list`, `calendar_add`, `calendar_update`, `calendar_delete` | yes (§23.8) | yes, the sponsor's links, which the enclave's daemon reads outside the agents' container (§23.6), with the `private` mark (7.8) | `calendar_list` R, untrusted result; the writes W, or O (kind 25) in a tainted run or for events with attendees | the person's linked calendars through URnetwork's network, with a link the tool reads and the agent never sees |
 | `connections_list` | yes (§25.9) | yes, with the `private` mark (7.8) | R | the person's connections and the services that can be connected; never a token |
 | `connection_request` | yes | no | R; only the person answers, on their own device (§25.5) | asks the person to connect a service or add a feature, the call parked until they answer (§34.6) |
-| `service_call` | yes (§25.9) | yes, the daemon attaching the token outside the agents' container (§25.6), with the `private` mark (7.8) | reads R, untrusted result; writes and sends W in an untainted run (CO-40) and O (kind 26) in a tainted one, the safety classifier deciding a write first (§25.10, §27.4) | one HTTPS call to a connection's API hosts; the daemon attaches the token, which the agent never sees |
+| `service_call` | yes (§25.9) | yes, the daemon attaching the token outside the agents' container (§25.6), with the `private` mark (7.8) | reads R, untrusted result; writes and sends W in an untainted run (CO-40) and O (kind 26) in a tainted one, the safety classifier deciding a write first (§25.10, §27.4) | one HTTPS call to a connection's API hosts; the daemon attaches the token, which the agent never sees, fills a stand-in in the request for that call alone, to the host named in the person's dialog, and fills a marker only where the host is its value's own service (§37.8, §37.16) |
 | `support_send`, `support_list`, `support_read` | yes (§28.4) | yes, into the sponsor's conversation, the enclave's daemon posting outside the agents' container (§28.11) | `support_send` W in a run that has read nothing untrusted and carries no `private` mark, naming no file, else O (kind 27, §28.8); `support_list` R; `support_read` R, untrusted result | the support skill's tools: a message to URnetwork's support for the person, with sidecar's own content-free log, and support's replies (§28) |
 
 **Every tool** (CO-67) also takes `background: true`, which starts the call as a job, and a call still running at its foreground limit becomes one; a call that needs the person answers `{parked, waiting_on}` at once, and its result comes as a message (§34.6).
+
+**Stand-ins and markers** (CO-74, CO-76). A call's string arguments may hold a stand-in, `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, which `bash` and `ssh_exec` in the person's own enclave and `service_call` fill from the person's human-only dialog, in the fields each declares, every other tool refusing one before anything is asked (§37.14 to §37.18); and markers, `[REDACTED:<rule>:<8 hex>]`, which the Harness puts back from the run's fills only into ur's own call to the value's own service, `service_call` or `web_fetch`, never into a command, any other destination keeping the marker and the person seeing the refusal (§37.8). The record, the events and the screen keep both as written, never the values.
 
 **The workspace.** Each local agent gets a temp directory: the OS temp dir on desktops, the app's cache directory on phones, memory (with an OPFS spill, later) in the browser. Caps: 1 GiB desktop, 256 MiB phone, 64 MiB browser, counted across the agent's files and `git` worktrees. A writer child in a git repository works in a copy of its parent's worktree in its own workspace, and a child with no write tool reads its parent's (§34.8). It is removed when the run ends, once its repositories' uncommitted changes and unpushed commits are pushed to EVS on the run's own branch, `ur/<run>/open`, and filed as an open thread (§36.7); anything kept goes to EVS, through `git push` or `evs_write` (CO-6: "uses our EVS/git for file storage"). Nothing in the local profile opens a path outside it, starts a process, or opens a socket other than the sidecar's own transports.
 
@@ -2252,6 +2266,8 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `plan_cut` | sidecar | a step moved from the first pass to later, or back by the person, with why and how far behind: "Cut: OAuth login → later; 40 min behind" (§35.11) | a line in the plan and the run |
 | `hosts` | sidecar | each host the run has work on: its CPU, memory, storage, accelerators, power and thermal state, and the run's use of each, at most one update every 5 s; never to a server (§35.14) | each host's CPU, memory and storage in use by the run, on the program's page and in T2 |
 | `thread` | sidecar | an open thread filed, changed or closed: its id, kind, title, next step, where, source, what it waits on, its last activity and state, and at its close who closed it, when and the evidence; never a file's contents (§36.5, §36.9) | the indicator's counts and the review's rows (DESIGN-UI.md T35, CN9) |
+| `redaction` | sidecar | a value found, asked about, decided or redacted: its kind, the last 4 characters of a token of at least 20, where it was found, how many places hold it, the holders still to confirm, and where it already went (§37.10); never the value | the ask's card in its run, `redact`'s count and result, and Settings › Privacy (DESIGN-UI.md T38 to T40, CN10) |
+| `human_input` | sidecar | a stand-in waiting, answered or declined: its label and kind, the call it fills, where the value goes, the run, its agent and taint, and how it was filled; never the value (§37.15, §37.17) | ur's own human-only dialog on the device the person is at, which the sdk's `HumanInputs()` answers, never a `ui_response`; an item in Needs you (DESIGN-UI.md T42, CN11) |
 
 **Disclosure lines.** Every search card, every model's badge, in the picker and on each assistant message, every enclave card, kind 19's approval card, and each connection's row and kind-26 card carries its disclosure's summary line, which opens the full text; the renderer takes both from the signed policy by id (§2.8), so no model, tool, remote Harness or server can change what the person reads.
 
@@ -2266,7 +2282,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 - Each Pi session entry (`message`, `model_change`, `usage`, `compaction`, `branch_summary`, `custom`) is a record entry in the author's vault, sealed per DESIGN §16.8, its `id` and `parentId` kept, so the tree branches as Pi's file does. Coverage is complete by construction: no transcript to tail, no hook to miss. Since CO-25 nothing a model read or wrote is left out: each entry is a `session_entry`, its large parts `session_blob` entries, and each call's context rebuilds exactly (§24).
 - Model calls are `model_call` entries with attestation (§6.8); tool calls are `tool_call` entries naming the message that holds the result and its `details` whole (§24.4); approvals are I-8's entries.
 - **Resume** reads the run's entries back from the vault; **fork** and **clone** start a new run whose first entry names the old one's entry; a run continues on another of the member's devices from the vault, their agents' enclaves among them (§24.7). `ur harness export <run>` writes Pi's JSONL v3, which Pi and PiG can open.
-- Redaction before seal (DESIGN §16.7) applies to every entry, as to any run.
+- Redaction before seal (DESIGN §16.7) applies to every entry, as to any run, as §37 sets it: ur's own credential formats and the values the person chose to redact become markers, any other match is kept as written and asked about once (CO-75), and a value redacted later is rewritten wherever it was sealed (§37.9).
 - A web search's entry is a stub: the call, the number of results and a hash of the answer, not the results, which are not stored (CO-26; §21.6, Q-SRCH-9); CO-25 leaves it a stub (§24.9).
 - An enclave's runs are its sponsor's: an agents' enclave, one of their devices, writes them into the member's vault as any of their devices does, each call's entries as the call is made (§11.4, §24.5).
 - ur.io's Harness records its runs as the apps' do: its page Worker, a full member device (CO-48), seals and writes their entries in the browser under its own key, so a web chat continues on the person's other devices that read its store (§24.7): every one of them on Pro and Team, and on Community those that read the network store, the page Worker's own island being read by no other device (7.5).
@@ -2466,6 +2482,8 @@ Get more from your AI
 
 `/guide` shows it again. The harness config's `console.guide`, `full` by default, makes it one line when set to `short`.
 
+`/redact` redacts a string from the person's history and the screens (§37.12): alone, it opens a masked field (DESIGN-UI.md CN10); with a string after it, it redraws the prompt's line without it; neither is ever kept in the prompt history or the record. Once a redaction is done, the console redraws its alternate screen from the redacted history, never sending ESC[3J, and the result names what the terminal's main screen and other programs keep (§37.11). A run's human-only prompt opens as a takeover with a masked field (§37.15; DESIGN-UI.md CN11).
+
 **The screen.** Raw mode and the terminal's size come from `golang.org/x/term`, and a thin layout of the console's own draws the three regions on the alternate screen, redrawn on events and on resize, with bracketed paste. It uses no terminal-UI framework, so it still adds little to `ur`.
 
 **The line renderer** (`--plain`, and output that isn't a terminal). Markdown rendered with ANSI styles, thinking dimmed and folded, tool cards with one-line summaries and the last lines of output, diffs colored, the cost meter, the TEE badge and the indicator of what's left open (§36.11) in the status line with the provider's disclosure line, approval and disclosure prompts on the terminal (§2.8). It is a renderer over 7.6's events, and with `--enclave` it renders an attached remote session. In both, untrusted text (results, pages, inbox messages, tool output, and all text relayed from a remote Harness) is printed with ESC, C0 and C1 control characters removed, so none of it can write the clipboard (OSC 52) or plant a link (OSC 8); the renderer's own OSC 8 links carry only URLs it has checked.
@@ -2646,6 +2664,8 @@ The offer shows the session's permission mode where its hooks report one, so a p
 The two clauses that bear on runs, Anthropic's on access "through automated or non-human means" and xAI's on "unauthorized automated" access, are 7.16's risk row.
 
 **The record.** A run lands in the agent record as the session's other work does, through DESIGN §16.7's hooks and transcript (§24.8). As it starts, the daemon writes the session's run a stage-2 `context` entry naming the run's thread, the asking device, and the asker with its taint, in the vault alone (`ContextBody` fields 18 to 21, RECORD.md section 21). The thread, in EVS, keeps the request, the prompts and answers, and the result, for the asker's side.
+
+**Redaction and human-only input** (CO-74, CO-76). A session's transcript and hook payloads pass the redactor at ingest, before seal; its own model's calls count for a redaction's caveat, from what the transcript shows, and since the session's harness calls its own provider, a printed token has usually left before ingest sees it, so its redactions usually carry the caveat; and its many stores, the transcript JSONL among them, are named and offered for redaction each time (§37.13, Q-SCRUB-4). Its agent gets a secret through `ur bash` and ur's MCP tools, which run the command in the person's enclave, not on the device that holds the session, the person typing the value into ur's own dialog where they are, never the session's terminal, and the output coming back redacted (§37.19).
 
 ### 7.13 Alternatives considered
 
@@ -2845,6 +2865,8 @@ Parallel by default (CO-67) comes in the second pass, after M11 to M16, in §34.
 Deadlines, the first pass and every host's resources (CO-69, CO-70) come in the second pass after it, in §35.27's three steps.
 
 No work left behind (CO-72) comes in the second pass after them, in §36.23's three steps.
+
+Redaction and human-only input (CO-74, CO-76) come in the second pass after it, in §37.28's three steps.
 
 ## 8. The local gateway
 
@@ -4673,6 +4695,10 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur harness deadline [<time>\|+<duration>\|none]`, `ur harness --deadline <time\|duration> "<prompt>"` | §35.5: shows the current run's deadline, or sets, extends or removes it, "No deadline"; the person's own act, read from /dev/tty with no harness process among its ancestors (DESIGN §5.8), never a run's |
 | `ur threads [--json]`, `ur threads finish <id>\|--all [--repo <dir>]`, `ur threads drop <id>`, `ur threads restore <id>` | §36.11 to §36.13: the person's open threads, grouped as the review groups them, what waits now first; Finish and Drop print their preview and read the person's approval from /dev/tty, with no harness process among its ancestors (DESIGN §5.8), never a run's |
 | `ur threads folders`, `ur threads add <dir>`, `ur threads remove <dir>` | §36.8: the folders whose repositories the scanner reads, each added or removed only by the person's own act on /dev/tty; never a disk's root or the home folder itself |
+| `ur redact [<string>]` | §37.12: redacts a string from all of the person's history and the screens: with no argument it reads the string from /dev/tty without echo, and with one it warns that the shell may keep it; shows how many places hold it, and asks once; refused to a caller with a harness process among its ancestors (DESIGN §5.8) |
+| `ur redactions [--json]`, `ur redactions redact <id>`, `ur redactions keep <id>` | §37.7: the redaction list's asks and decisions, each with where its value already went; `redact` and `keep` answer an ask, or change a decision, each read from /dev/tty and refused to a caller with a harness process among its ancestors |
+| `ur secrets [ls]`, `ur secrets add <name>`, `ur secrets rm <name>` | §37.18: the person's saved human-only values by name; `add` reads the value from /dev/tty without echo; each refused to a caller with a harness process among its ancestors |
+| `ur bash [--enclave <name>] [--] <command>` | §37.16: one command, run with bash in the person's enclave, their agents' enclave by default, as `enclave_exec` runs it, stand-ins filled from the person's human-only dialog on an fd or stdin, as a sandbox user of its own, and its output redacted; refused anywhere but on the person's enclaves, naming why (CO-76) |
 | `ur agents [ls]`, `ur agents send <name> "<text>"`, `ur agents broadcast "<text>"`, `ur agents inbox [--thread <id>]`, `ur agents reply <thread> "<text>"` | §20 |
 | `ur web-search "<query>"… [--objective <text>] [--mode <m>] [--json]` | one web search on Parallel, from the device through `auto` egress, charged as any; at a terminal no run binds, a first search shows the `search:parallel` disclosure on /dev/tty, and elsewhere it answers `disclosure_required` (§21.6); `ur search` is DESIGN §16.10's search of the network's own content, free and on the device |
 | `ur fetch <url> [--json]` | one web fetch, as an agent's (§22) |
@@ -4707,14 +4733,14 @@ Added to DESIGN §16.5's catalog, with its tiers:
 | `enclave_create` | O | `enclave_create` action (§16.3); refused for the person's own cloud, whose enclaves only the person's act in the apps' cloud setup creates ([owner decision 817](DESIGN.md#od-817); DESIGN's D-MCP-39) |
 | `enclave_stop`, `enclave_start` | `enclave_stop` W in an untainted session and refused in a tainted one, the error naming the app and `ur enclave stop`; `enclave_start` O, a kind 19 (§16.3) | a stop revokes only the running incarnation, by its own `SidecarRevoke` (§11.4); a start's admission runs on the approving device; neither reaches the network's indexer enclave (§11.11), nor an enclave in the person's own cloud, which they refuse, its start billing the person's account and its stop able to take a store's holder off (DESIGN's D-MCP-39) |
 | `enclave_delete` | O | `enclave_delete` action (§16.3), its removal run on the approving device; refused for an enclave in the person's own cloud, which the person deletes in the apps' cloud setup (DESIGN's D-MCP-39) |
-| `enclave_exec` | W; O (kind 24) in a tainted run when the enclave's egress is not `none` or it is another member's (§7.8) | `ssh_exec` to an enclave the session's sidecar may reach |
+| `enclave_exec` | W; O (kind 24) in a tainted run when the enclave's egress is not `none` or it is another member's (§7.8) | `ssh_exec` to an enclave the session's sidecar may reach; a stand-in in its command filled from the person's human-only dialog, in their own enclave alone, on an fd or stdin as a sandbox user of its own, and its output redacted (§37.16, §37.17) |
 | `agent_register`, `agent_summary`, `agent_list`, `agent_find`, `agent_send`, `agent_broadcast`, `agent_inbox`, `agent_close` | per §20.10 | in an enclave, through the container socket, every call a tainted run's (§11.10) |
 | `web_search` | R; untrusted result | §21.6's tool, charged to the MCP session's agent under its budget; the only web search for external harnesses, since the gateway serves none (§21.7, Q-SRCH-7); `disclosure_required` until the person acknowledges `search:parallel` |
 | `listeners_list` | R; other devices' words as capped tokens between untrusted-data markers, free text only with `untrusted: include`, which taints first | §26.9's tool; in an enclave, through its container socket, only what the enclave may reach; never DESIGN §17.7.1's discovery names, which no MCP tool reads |
 | `calendar_list` | R; untrusted result | §23.8's tool over the member's links; no link in any result (IC-18) |
 | `calendar_add`, `calendar_update`, `calendar_delete` | O, `calendar_write` (§16.3): an MCP session's run counts as tainted for calendar writes, its taint missing what its harness reads by itself (§23.9, Q-CONN-14) | up to 20 events a call, one approval for the batch (§23.9) |
 | `connections_list` | R | §25.9's tool; no token in any result (IC-20) |
-| `service_call` | R for reads, untrusted result; O, `service_write` (§16.3), for every write and send, an MCP session's run counting as tainted for them (§25.10, Q-CONN-14), decided as a tainted run's under §27 | §25.9's tool under §25.10's classes; no `connection_request`, which only a person in the apps or at the terminal can answer (Q-CONN-12) |
+| `service_call` | R for reads, untrusted result; O, `service_write` (§16.3), for every write and send, an MCP session's run counting as tainted for them (§25.10, Q-CONN-14), decided as a tainted run's under §27 | §25.9's tool under §25.10's classes; no `connection_request`, which only a person in the apps or at the terminal can answer (Q-CONN-12); a stand-in in its request filled from the person's human-only dialog, the host named there (§37.16) |
 | `support_send` | O, `support_send` (§16.3): an MCP session's run counts as tainted for it, so the classifier, which never saw what its harness read, asks the person (Q-SUP-8) | §28.4's tool: a message to URnetwork's support in the person's conversation, the support log with `logs: true`; it answers at once, `approval_pending` while the person decides |
 | `support_list` | R; no taint | §28.4's stubs of the session agent's items, never text |
 | `support_read` | R; untrusted result, tainting the run first | the messages and replies of one of the session agent's items, each reply's signature checked (§28.10); with `ur://support/urnetwork`, whose `resources/updated` names the items that changed (§28.9) |
@@ -4894,6 +4920,20 @@ func (self *Sidecar) Threads() *SidecarThreads          // §36: List(json) json
                                                         // person's own acts in the app's UI; Restore(id)
                                                         // json; Folders() json and SetFolders(json) error;
                                                         // AddListener(...): thread events (§7.6)
+func (self *Sidecar) Redactions() *SidecarRedactions    // §37: List(json) json, the list's asks and
+                                                        // decisions with where each value went;
+                                                        // Decide(id, "redact"|"keep") error; Preview(text)
+                                                        // json, the count and a sample of the places
+                                                        // that hold it; Redact(previewId) json; each
+                                                        // the person's own act in the app's UI; Secrets()
+                                                        // json and EraseSecret(name) error;
+                                                        // AddListener(...): redaction events (§7.6)
+func (self *Sidecar) HumanInputs() *SidecarHumanInputs  // §37.15: AddListener(...): human_input requests,
+                                                        // which the app shows in its own dialog;
+                                                        // Submit(id, valueBytes, keep) error, keep "call",
+                                                        // "run" or "save", and Cancel(id) error, the
+                                                        // person's own acts in the app's UI, never an
+                                                        // RPC answer; the value sealed at once
 func (self *Sidecar) SetSafetyClassifierHost(host SidecarSafetyClassifierHost)  // §27.5: Load(modelPath) (int64,
                                                         // error); Classify(handle, idsJson) (string, error), two
                                                         // logits a window; Unload(handle)
@@ -4932,6 +4972,8 @@ The apps render §7.6's events as components and own their screens (owner rule 6
 **Support** (CO-45). The apps' support conversation is the member's (§28.5), from `Support()`: every item in time order, the person's own messages, each agent's under its name with its tier as a badge (sent by the agent, approved by you, approved automatically), and support's replies as URnetwork support; each item's status chip; a composer that shows `support:urnetwork`'s line, and its whole text before the first message (§28.13), with screenshots, the support log's bundle, previewed, and the device's logs, each by the person's choice (FB section 9), and a follow-up on any item; notifications the app composes from the `support` hint, with no reply text (§28.9); Delete on any item; and in settings, Let my agents write to support and Let my agents attach logs, and for an Owner or Admin the network's switches (§28.6). The bot tab shows a card when an agent writes to support or support answers an agent's item, which opens the item, and kind 27's card shows the whole message (§28.8). The app's survey form, `FeedbackSend`'s, is not support and stays as it is (§28.3).
 
 **No work left behind** (CO-72, UI-45). The bot tab's top row, ur.io's Bot and the desktop menu show the indicator of what's left open, from `Threads()`, always: "2 questions · 3 unmerged", "Nothing left behind" at zero, amber once a thread has waited on the person more than 7 days. It opens the review, where each thread has Finish and Drop, each group Finish all, and dropped work Restore; Finish's and Drop's previews come from `Threads().Preview`, and both are the person's own acts. A run's result shows what it left open after it, and Settings › Agents holds the folders the scanner reads, the weekly digest and each repository's practice and standing approval (§36.11 to §36.15; DESIGN-UI.md T35 to T37).
+
+**Redaction and human-only input** (CO-74, CO-76). The redactor's ask shows as one card a run, and under Waiting on you in the review: each new value with its surroundings, masked, where it already went, and Redact and Keep, Redact recommended for vendor formats alone; Redact on selected text, in any run, shows the count and redacts, the result naming where the text went and what no program reaches; Settings › Privacy lists the redaction list and the saved secrets, from `Redactions()`. A human-only prompt opens as the app's own dialog, from `HumanInputs()`, with the label as the agent's words, the run's task, the call, where the value goes, scheme, host and port flagged or the enclave with its egress, a masked field in the platform's secure field, and Use for this run and Save to my vault; Submit is the person's approval, and always needs the device's own presence check. Every surface re-renders an open run once a redaction is done (§37.7 to §37.18; DESIGN-UI.md T38 to T42).
 
 **Amended by the owner 2026-11-24 (QD-1253, the plan's reading).** Does `ur native-host`, the browser extension's relay to `ur daemon`, carry §15.3's compute methods at launch? *Answer:* No: `ur native-host` refuses compute methods at launch, with the same refusal the page Worker gives, and the extension has no compute until its Worker returns from Later. Why: consistent with §15.4, which gives the page Worker no compute surface, and with §1.2, which gives the browser the Harness with remote inference only once the extension's Worker returns; relaying the Harness and models through `ur native-host` (DESIGN §18.8's meanwhile path) would be an early browser surface the design does not plan.
 
@@ -5403,6 +5445,7 @@ DESIGN §22's tiers and gates apply; compute adds:
 | Parallel by default (CO-67) | INTEGRATION.md's PAR-1 to PAR-17: a parked call that runs once, checked again, only after its approval, its result or denial arriving as a message while the batch's other calls and the next turn run, and one whose target a later call changed going back to the person as a new approval; `ask_person` answering at once and its answer arriving as a steer, a withdrawn question's card closing, and waiting where the bench set the model to; keys ordering only calls whose keys conflict, nested ones included, a read-only `bash` command running beside reads and a redirecting one writing; an R call starting before `message_end`, a W call after it, and a cut response failing every call; a call past the foreground limit becoming a job whose end arrives as a message, and a ninth job queued; children's answers arriving without `agent_wait`, `agent_wait(any)` returning the first, a child's question reaching the person; two writer children on their own branches, merged by the parent and the merged tree checked; a plan's independent steps at once, a failed step stopping only those that need it; a 429 moving to another instance or a named alternate, never another model, and a slow first token hedged once in an attended run and never in an unattended one; compaction ahead; turns going on with the store unreachable; the person never blocked, in the console and the apps; `wait` start and end for each of Appendix K's rows, the code's waits agreeing with the register and a wait outside the helper failing the check; search down failing only `web_search`; the bench's wall time, waits and parallelism, its paired runs with the results the model sees on and off, and its settings in the catalog; the reviewer beside each step, a finding arriving as a steer while the next step runs, the run's end waiting for the review, and the checks at once |
 | Deadlines and hosts (CO-69, CO-70) | INTEGRATION.md's DUE-1 to DUE-23: a deadline from the person's words, a proposed one shown before the first write, and the person's changes reaching the next meter line; a later step refused while the first pass is open, and one beside it on spare capacity; the first pass checked, checkpointed and delivered before any later step's first call; later steps kept only where the checks pass; the clock on every meter line, in both modes, and the bench's three framings of it; the drift and scope reminders; the wrap-up window, its notice and the stop at the deadline; Overdue's grace only for known work; children's and programs' deadlines; the first pass ahead of later work in every queue; a plan to a deadline triaged, fitted with the Harness's buffer, cut in the fixed order and re-checked, never the deadline moved; each host's reports reaching no server; admission by capacity with cause `host`, measured peaks, the memory-pressure brake and the backstops raised by the hosts' cores; placement near the data; a shorter schedule over more hosts; idle cores on helping work; the person's device kept responsive at full load; the bench's deadline reports and settings |
 | No work left behind (CO-72) | INTEGRATION.md's THR-1 to THR-17: an `ask_person` question still waiting at a run's end kept as an open thread, answerable, the answer continuing the run; a question in a last message filed in each mode; the person's own asks answered or filed, the reviewer checking the marks; every kind of unmerged work found by reading git, against the remote's fresh state; the Harness's own leftovers, and a workspace's unsaved work pushed before its removal; attached sessions' folders and transcripts; closes on each kind of evidence, squash and rebase merges included, each close its own, and gone unmerged; the indicator on every surface, at zero too, aging only while a thread waits on the person; the review and its keys; Finish for a question and for work, and Finish all after one preview with its conflict check and one approval; Drop's archive and Restore; the guided end check that files and never asks for a git action; a session's start where threads are open; programs within a standing approval; nothing leaving the person's devices in the clear; and the bench's measures |
+| Redaction and human-only input (CO-74, CO-76) | INTEGRATION.md's SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10: each kind found, in prompts, results and transcripts, decoded forms included; ur's formats always redacted; a run's new values kept and asked about on one card, with no expiry; Redact rewriting all history, on every holder, encrypted reasoning dropped, and Keep remembered on another device as kept by you; models reading markers, values filled only into calls to their own services; the caveat for a model without a TEE and for a push; an attached harness's transcript and the offer for its files; `ur redact`, `/redact` and Redact on selected text, encoded forms, the console's alternate screen redrawn and the other screens; a rule update's rescan; teams; exports; memory, threads and the index; Coverage and the bench; a stand-in filled from the dialog and never logged, its echo redacted, Cancel, reuse and saved secrets; `ur bash` in enclaves alone, on an fd as a sandbox user, out of argv and the environment; an attached session through `ur bash`; the dialog on the right device, presence required; a tainted run's warning and a flagged host; a run no one attends; and the log audit at zero, with paired lures |
 
 ### 18.1 The harness bench
 
@@ -5550,6 +5593,8 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 **No work left behind** (CO-72). In the second pass, after entry 3's deadlines, in three steps (§36.23): first tracking, the thread record, the end check, the Harness's own leftovers, the questions and asks, and the indicator and the review with Drop, on M11's loop; then the scanner, attached sessions, added folders, closing on evidence and Finish, on M11's and M13a's parts; then Finish all with kind 30, standing approvals, hosts read through connections once a host's definition is in the policy (M13b), programs (M13a), the digest and the bench's tasks.
 
+**Redaction and human-only input** (CO-74, CO-76). In the second pass, after entry 4's open threads, in three steps (§37.28): first redaction, the redactor, the list, the ask, the live check, `redact`, the rewrite of the vault and the caveat, on M11's loop and M3's record; then human-only input, stand-ins, the dialog, `ur bash` in enclaves (M14) and saved secrets; then the apps' Redact on selection, attached harnesses' files, teams, rule updates and the bench.
+
 **Community's storage** ([owner decision 816](DESIGN.md#od-816)). DESIGN builds Community's local stores before M10's exit, by the owner's answer 17 ("Islands at M2, store at M5"): M2 the local backend, islands, caps, export and import and the migration engine, island to hosted and back; M5, when sockets land, the network store over `evs/store` with `IndexerSet.store`, the cache and the write queue, with pairing between islands and sockets' list of who listens, by which devices find the store's holder (answers 19 and 23); M8 the apps' migration bar, wizard, storage settings and pairing screen. So this document's milestones add no milestone for it: each builds its own part on them, and §18's Community row is part of each one's exit. M11: the Harness's runs and records in the current store, worked from the cache with writes queued while the holder is away (§7.7), and history's caps against the holder's cap or disk (§24.10). M13a: listeners on islands and on the network store (§26.6), a paired island's entries reached under its policy (§26.8), programs, schedules and shares in the current store with each island's share host (§29.13), and ur.io's browser island or network store over C4 (§7.5); an attach between paired islands comes with remote harnesses at M14 (§7.10). M8, with the cloud wizard ([owner decision 817](DESIGN.md#od-817)): enclaves in the person's own cloud reaching the network store over `evs/store`, and the network's indexer enclave there, or a cloud indexer, as Community's store indexer on its persistent disk (§11.3). M14: the same for the Bittensor providers' enclaves, the indexer enclave as store indexer once a provider offers a persistent volume (§11.9, §11.10), by inference half to one engineer-month on the enclave track: the volume's attach, reattach and copy, its charge and the lapse's countdown. The broker's defaults for a network with no projection ship with M12a (D-CACL-9).
 
 **The cloud wizard at M8** ([owner decision 817](DESIGN.md#od-817)). The enclave platform moves into DESIGN's v0, landing with the apps at M8 for the person's own Google Cloud project or AWS account: the image and its measurement pipeline, §5's CPU verifier, devices' verification and admission (§11.7's cloud steps), the agents' container, the SSH client and the server in enclaves (§12), both cloud adapters with the wizard and its kept credentials (§11.3), and both kinds of enclave, the network's indexer enclave and agents' enclaves, beside DESIGN's cloud indexer. Agents' enclaves there run external harnesses, which a person starts over `ur enclave ssh`, through `ur mcp` at M8; the Harness's own use of them, its enclave profile, attach and management mode (§7.10), follows at M11; the broker's orchestrator and the Bittensor providers stay at M14, on the same platform. Google's verification of the app is an external lead time (19.2) that only the Google Cloud path's reaching people waits on, M8's tests signing in through the OAuth app's test users (DESIGN §23.7, D-PHASE-14), and M8's exit waits on G-CLOUD (§4.7).
@@ -5619,6 +5664,8 @@ Parallel by default (CO-67) adds about 7.75 to 11.25 engineer-months by inferenc
 Deadlines, the critical first pass and every host's resources (CO-69, CO-70) add about 8.25 to 13 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, the bench's deadline tasks, their three framings, reports and settings, and the duration log 0.25-0.5. Then the loop's changes: the deadline, its sources and changes, children's deadlines, `ur harness deadline` and the sdk's 0.5-0.75; the two passes, the refusal of later work and the guided gate 0.5-0.75; the first pass's gate, checkpoints and delivery, and later items kept or reverted and sent as follow-ups, 0.75-1.25; the clock and its tiers on the meter, the phase steers, the guided paragraph, the reminders, the estimate correction and the events 0.5-0.75; the wrap-up window and its notice, the stop at the deadline, Overdue and withdrawn parked calls 0.5-0.75; plans to a deadline with their fit, cuts and review, and programs' deadlines, 0.75-1.25; the scheduler's first-pass order 0.25-0.5; budgets beside deadlines 0.25; and the cards and screens in the apps and the console 0.75-1. Last, the host scheduler: the hosts' reports over the management link and the vault, on each platform, 0.75-1.25; admission by capacity, measured peaks, the jobserver, the memory-pressure brakes and the backstops 0.75-1; placement 0.5-0.75; the simulated schedule over the hosts, with shards and helping work, 0.75-1.25; the priorities on the person's device, with battery and thermal state, 0.25-0.5; and a scripted host-metrics source for the tests 0.25-0.5. So the whole, with the second pass's CO-67 and CO-69, is about 135.5 to 191.
 
 No work left behind (CO-72) adds about 5.75 to 9.25 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company, but hosts read through connections, which wait for a host's definition in the policy. First, tracking: the thread record, `thread` events, the sdk's `Threads()` and `ur threads` 0.5-0.75; the end check, `thread_file` and `threads_list`, the guided follow-up and paragraph, the Harness's own leftovers and workspaces pushed before their removal 0.5-0.75; `ask_person`'s leftovers, the prose check, the intent note's `asks` and the reviewer's check 0.5-0.75; and the indicator and the review in the apps, ur.io, the desktop menu and the console 0.75-1.25. Then the scanner: the bundled git's read-only scan with patch ids, the whole diff's and the in-memory conflict check, on each desktop platform and in enclaves, 1-1.5; attached sessions' hooks and transcripts, added folders and hosts read through connections 0.5-1; closing on evidence, Recently closed and gone unmerged 0.25-0.5; and Finish, for questions and for work, in the Harness and in attached sessions, with the learned practice, the update first, and Finish all's kind 30, preview and hook, 1-1.5. Last, Drop with its archive refs, bundle and Restore 0.5-0.75; and programs, the digest and the bench's tasks and measures 0.25-0.5. So the whole, with the second pass's CO-67, CO-69 and CO-72, is about 141.25 to 200.25.
+
+Redaction and human-only input (CO-74, CO-76) add about 9 to 14.75 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, redaction: the redactor and its rules with their decoding, the list with its key and epochs, record kinds 62 and 63, and the live check before model calls with its held-back tail and fills to each value's own service 1.75-2.75; the ask as an open question, its card and the caveat read from the record 0.75-1.25; the rewrite of history, the erasures, the index's closures, every holder's purge and confirmation 1.5-2.5; `redact` on every surface with its encoded forms and scan 0.75-1.25; and the screens 0.25-0.5. Then human-only input: stand-ins and their filling in enclaves and `service_call`, `ur bash` with its sandbox user and process namespace 1.25-1.75; the dialog on every surface with the presence prompt 0.75-1.25; and reuse with saved secrets 0.5-0.75. Last, attached harnesses' files and skills, teams' flags, exports and rule updates 0.75-1.25; and the bench's corpus, the log audit and Coverage 0.75-1.5. So the whole, with the second pass's CO-67, CO-69, CO-72, CO-74 and CO-76, is about 150.25 to 215.
 
 Owner decision 817 moves the enclave platform into DESIGN's v0 at M8. By inference about 10 to 13 engineer-months leave M14's row for M8: the image and its measurement pipeline, provisioning and admission by the device, egress, the agents' container and scratch (about 5 to 6.5 of its 6 to 8), the CPU verifier (1 to 1.5) and the SSH client and server (2 to 2.5), with about 2 to 3 more for the two cloud adapters, the wizard's flows and the kept credentials; the enclave Harness, attach and its management mode (2.5 to 3) move to M11, track E building them beside track H. M14 keeps the broker's orchestrator, its charges, the Bittensor adapters and their gates.
 
@@ -6007,6 +6054,11 @@ The skill is `sidecar`: a SKILL.md in the Agent Skills format (front matter `nam
   end; nothing on the link approves anything for you; a file or summary marked held waits for your
   member's release: ask for it only if the task needs it, and say so in your report
 - the record: your run is recorded; nothing you need to do
+- secrets: never ask the person to type a password, token or code in the chat; write a stand-in where
+  the value goes, in ur bash or a tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧;
+  the person types it into sidecar's own dialog, and only the command gets it; ur bash runs in the
+  person's enclave; you see the stand-in, never the value, and a value in a result shows as
+  [REDACTED:…], which sidecar fills only into a call to the value's own service
 - runs on your person's other harnesses: harness_models lists the models their open sessions offer, by
   device and project; harness_run sends a task with the model as the person said it, and the device or
   project if they named one; with several matches, ask the person which; a run's permission prompts go to
@@ -6361,7 +6413,7 @@ message ComputeSearchAuthorization {   // sealed back under sealed_payee's HPKE 
 | Where | the local and app legs from M13, with MCP (§15.2) and `ur web-search` (§15.1), which the owner named so on 2026-12-02, folding QD-1382: a web search is charged and leaves the device, while `ur search` (DESIGN §16.10) is free and stays in the network, so they share neither a verb nor a file; enclaves with M14 (§11.10); ur.io's Harness from M13a, over C4 (§7.5, Q-HARN-13); the extension's when it returns (§15.4) |
 | Tier | R; its result is `Trust: untrusted` (§7.8) |
 | The disclosure | refused with `disclosure_required`, naming `search:parallel`, until the person has acknowledged its current version (below) |
-| Before sending | the objective and each query are checked against the record's redaction patterns (DESIGN §16.7), its secret rules and its personal-data rules (email addresses, phone numbers) both; in a run the person is attached to, a personal-data match first becomes a `confirm` request showing the query and what matched, the call parked meanwhile (§34.6), and the search leaves if the person confirms, since a person may mean to look up an address of their own; otherwise a match refuses the search and tells the model why, since a query leaves in plaintext (D-SRCH-4); in a tainted run, until G-SRCH-parallel settles whether the gateway fetches a URL it is given (21.5), so does an objective or query that names a URL or host the run may not fetch (§22.5) |
+| Before sending | the objective and each query are checked against the record's redaction patterns (DESIGN §16.7), its secret rules and its personal-data rules (email addresses, phone numbers) both, a value the person kept as not secret passing (§37.7); in a run the person is attached to, a personal-data match first becomes a `confirm` request showing the query and what matched, the call parked meanwhile (§34.6), and the search leaves if the person confirms, since a person may mean to look up an address of their own; otherwise a match refuses the search and tells the model why, since a query leaves in plaintext (D-SRCH-4); in a tainted run, until G-SRCH-parallel settles whether the gateway fetches a URL it is given (21.5), so does an objective or query that names a URL or host the run may not fetch (§22.5) |
 | Shaping | the body holds `objective` (left out when empty), `search_queries` and `mode`, and nothing else (21.5); sources and recency go into the objective's words, as Parallel advises, since the gateway documents no filter |
 | Locale | none sent: the gateway takes none, and nothing ties a query to a place beyond its own words and the exit's address |
 | Limits | 50 searches a run and 30 a minute per agent by default, set per agent; the budgets and the network's daily cap bound the rest (21.9) |
@@ -7143,7 +7195,7 @@ M13a, beside web fetch, whose egress and address checks it shares: the mail tool
 
 ### 24.1 Purpose and scope
 
-This section designs what CO-25 asks: every Harness run keeps its whole context history in EVS, so that the context each model call saw can be rebuilt exactly, and a run can be resumed, continued or forked on another of the person's devices or in an enclave from EVS alone. It extends §7.7, which already records Harness runs natively, and §8.9, which records the gateway's model calls, to everything a model read and wrote: prompts, outputs with their reasoning, tool calls with their full results, system prompts and tools, compactions and what they replaced, model and effort changes, and links to sub-agents. Codex, Claude Code and other harnesses behind the gateway get the same for every call the gateway serves. The history is record entries in the author's vault, sealed on the device (DESIGN §16.8), so URnetwork's servers see ciphertext and the metadata they see for any record. Four things stay out, each for a stated reason: the text of mail, kept as a reference to the mailbox that holds it; web search results; matches of DESIGN §16.7's secret rules; and details a built-in tool marks `keep: false` (24.9). Email addresses and phone numbers stay in, unhashed, since the history leaves the member's devices only sealed; they are hashed where it leaves otherwise, in an export (24.9). ur.io's Harness keeps its whole history there too, its page Worker writing its runs as an app does (§7.5, CO-48). On Community, EVS is the network's current store, on the network's own devices ([owner decision 816](DESIGN.md#od-816)): the history lives where the run's store is, the network store or the device's island, URnetwork's servers holding none of it, and its caps take the holder's cap, or its disk, where they take a plan's storage (24.10).
+This section designs what CO-25 asks: every Harness run keeps its whole context history in EVS, so that the context each model call saw can be rebuilt exactly, and a run can be resumed, continued or forked on another of the person's devices or in an enclave from EVS alone. It extends §7.7, which already records Harness runs natively, and §8.9, which records the gateway's model calls, to everything a model read and wrote: prompts, outputs with their reasoning, tool calls with their full results, system prompts and tools, compactions and what they replaced, model and effort changes, and links to sub-agents. Codex, Claude Code and other harnesses behind the gateway get the same for every call the gateway serves. The history is record entries in the author's vault, sealed on the device (DESIGN §16.8), so URnetwork's servers see ciphertext and the metadata they see for any record. Four things stay out, each for a stated reason: the text of mail, kept as a reference to the mailbox that holds it; web search results; URnetwork's credential formats and the values the person chose to redact, which DESIGN §16.7's redaction marks (§37); and details a built-in tool marks `keep: false` (24.9). Email addresses and phone numbers stay in, unhashed, since the history leaves the member's devices only sealed; they are hashed where it leaves otherwise, in an export (24.9). ur.io's Harness keeps its whole history there too, its page Worker writing its runs as an app does (§7.5, CO-48). On Community, EVS is the network's current store, on the network's own devices ([owner decision 816](DESIGN.md#od-816)): the history lives where the run's store is, the network store or the device's island, URnetwork's servers holding none of it, and its caps take the holder's cap, or its disk, where they take a plan's storage (24.10).
 
 The owner's words, 2026-11-23:
 
@@ -7159,7 +7211,7 @@ The owner's words, 2026-11-23:
 | R-CTXH-4 | A run can be resumed, continued or forked from EVS on any of the member's devices, and in an enclave; on Community, any that reads the run's store | CO-25; CO-5; CO-19; owner decision 816 |
 | R-CTXH-5 | Each call Codex, Claude Code or another harness makes through the gateway is kept whole, request and response | CO-25; CO-4 |
 | R-CTXH-6 | Storage grows with what is new in each call, not with each call's whole context | derived: DESIGN §20.4's quotas |
-| R-CTXH-7 | CO-26's footing for search results, DESIGN §16.7's secret rules and `keep: false` still bind what is kept, and email addresses and phone numbers are hashed where history leaves the member's devices, not before (24.9) | CO-26 and Parallel's §2(c)(xi) (§21.11); DESIGN §16.7 |
+| R-CTXH-7 | CO-26's footing for search results, DESIGN §16.7's redaction as §37 sets it, and `keep: false` still bind what is kept, and email addresses and phone numbers are hashed where history leaves the member's devices, not before (24.9) | CO-26 and Parallel's §2(c)(xi) (§21.11); DESIGN §16.7 |
 | R-CTXH-8 | The person sees what the history costs in storage and can prune it | DESIGN §20.4; RECORD.md section 8 |
 | R-CTXH-9 | On Community the history lives in the network's current store, on its own devices or its indexer enclave's persistent volume, and its caps take the holder's cap, or with none its disk or volume, in place of a plan's storage, so history never fills the holder's disk unchecked | [owner decision 816](DESIGN.md#od-816) |
 
@@ -7253,7 +7305,7 @@ message CallContext {                       // ModelCallBody field 15 (§6.8)
 - **The tree is the deduplication.** A message is written once, as one node, and every later call whose context includes it names it through its `input_node_id` and the path to the root, so a session of n calls stores each message once rather than n times. The Harness writes each message before any call carries it; the gateway matches each request against the nodes its run holds (24.8). `same_as` goes one step further inside a run: an item the run already holds, such as a file read twice or a result a harness sends again after rewriting its context, costs a node's header, not its bytes. Bytes never cross runs; only a parent link does (24.7), so erasing one run breaks another's path, which a rebuild names, never another's bytes.
 - **Large parts.** An item whose recorded form passes 16 KiB, too large to ride in its push's payload (DESIGN §11.7), keeps its large parts (a result's text, an image, `details`, a fetched page) as `session_blob` entries of at most 8 MiB, the record's largest body (RECORD.md section 5.2), referenced by SHA-256 and entry id. A part of up to 64 MiB is kept whole, in at most eight pieces; a larger one by its hash and size, with the run's coverage gap `oversize`. A run stays under DESIGN §16.7's 256 MiB a run-hour, a setting, past which parts go by hash and size with the same gap.
 - **No server-side deduplication.** Bytes are never shared across runs, members or networks: that would take convergent encryption, which shows the server which items are equal, or content-defined chunking, whose chunk sizes leak (DESIGN §11.7). Deduplication happens on the device, within one run, over plaintext the device already holds.
-- **Versioning.** Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them.
+- **Versioning.** Nodes and blobs are record stream files, created once and never replaced, so a versioning setting does not apply to them; a redaction replaces one only as an erasure does, a `redacted` entry standing in its place (§37.9).
 - **Headers in the chain, bodies apart.** A session entry (kinds 54 and 55) is one record entry filed as two files of its writer's stream: at `e/<n>`, where every entry sits (RECORD.md section 5.2), its `RecordEntry` with the signed header, `sealed_body` empty and `body_apart` (field 6) set; and at `s/<n>`, the same n, its sealed body alone, opened with the key row its `e/` file names. Every reader reads every `e/` file, so it verifies each writer's chain seq by seq with nothing taken on trust: an approval filed after any number of session entries, and the session entries up to the writer's head, verify on a device that has fetched no session body. A reader fetches a body when it opens, continues, forks or exports the run (24.7), the vault's mirror every body, and holds it to its header's `body_commitment`: a match completes the entry, and a mismatch alarms and shows the body invalid, as for any body (RECORD.md section 5.5's step 5). Until then the body reads `deferred` while its file is in the stream; `withheld` while its writer still holds it (24.10); and `dropped` once a `coverage` entry the writer files for its run at the drop names its seq in `bodies_dropped`, or once the writer is revoked or removed, its spool gone with it. None of the three alarms or moves a chain; a missing header is still a gap and a second header at one seq a fork, alarmed as RECORD.md section 5.5 has them, and a file at `s/<n>` with no header at `e/<n>` in its push or an earlier one is ignored and alarmed. An ingester files a deposited session entry the same way in its own stream (RECORD.md section 5.4). Every reader learns `s/` and `body_apart` at format 1, before `record.proto` freezes at M3 (RECORD.md section 5.7; Appendix D), so a reader released before M11 still verifies a vault's chains whole and shows session entries generically, their bodies deferred, and the layout needs no activation point (Q-CTXH-17).
 - **The vault, not the agent repo.** The history is the record, so it lives where §7.7 put it: the author's vault, owner-bound, under the record's chains, erasure, retention and disclosure (Q-CTXH-1). The agent repo (§20.4) is readable by the member's other agents and holds an agent's inbox and notes, never history.
 - **Journal first.** The Harness and the gateway journal each node, sealed and signed, before the call that reads it is sent, and each node of the response before the event that completes it goes out (`response.output_item.done`, `content_block_stop`, the chunk carrying `finish_reason`), so before any tool it asks for can start, since a harness may start a tool as its item completes (Codex takes function calls from `response.output_item.done`, §8.3), and before the stream's terminal event (IC-19); the record's journal (RECORD.md section 5.3), local and fsynced, is all IC-19 waits for. A call whose context cannot be journaled is not made.
@@ -7278,7 +7330,8 @@ render     the renderer the call names: a pure function of those nodes, each nod
            keeps every renderer it has shipped, by id, as the record keeps its extractors (RECORD.md section 7.1)
 check      SHA-256 of the rebuilt request, each part by its {pointer, sha256, size} as request_sha256 has it,
            against request_sha256, and each part the device holds against its own sha256: equal is verified; an
-           erased node, a pruned part, or a node whose body is withheld or dropped (24.5), reads as unverifiable
+           erased node, a redacted one (§37.9), a pruned part, or a node whose body is withheld or dropped
+           (24.5), reads as unverifiable
            at that node, shown and not alarmed, since a person, a retention policy or a storage cap kept it out;
            a part that fails its hash, or a difference with every node present, alarms as an integrity or
            renderer fault
@@ -7340,6 +7393,9 @@ order      new request items are journaled before the call goes upstream, and ea
            joining a call or answered from a kept response records nothing new, and a cut call's retry is a
            second call on the same context node (§8.5)
 search     the hosted search's results are stubs wherever they appear (24.9)
+redact     its items pass the redactor before they are sealed, as a transcript's do (§37.5); the gateway
+           forwards a request as the harness wrote it, since the harness's model reads its own context
+           (§37.13)
 coverage   a run whose model calls the gateway recorded has source gateway; a hook's or telemetry's model_call whose
            request id the gateway never saw marks the gap context_partial, since that call's context is only what
            the transcript shows; a harness not set to the gateway is recorded as DESIGN §16.7 says, with that gap, and `ur status` names it with the command that sets it to the gateway (Q-CTXH-14)
@@ -7365,7 +7421,7 @@ D-GW-2 is amended to say so (§8.11). For these harnesses CO-25 gives every call
 | Exception | What is kept instead | Why |
 |---|---|---|
 | Web search results | §21.6's stub: the call, the number of results, a hash of the answer, the payment and the charge. It holds in every form the daemon writes: the Harness's result and the MCP tool's (§15.2); and, since the gateway serves no search (§21.7), a harness's own copies of an MCP result: in its later requests through the gateway, which §24.8's session entries record, and in its transcript and hook payloads, which DESIGN §16.7's ingest takes; the gateway and the ingest replace each with the stub, matched first by the call that carried it, any result whose tool call names the MCP `web_search` tool in the harness's own form, which holds when a harness cuts a result short or saves it to a file, and then by hashes of what the MCP tool served, which the daemon keeps in its sealed state for the run's life | CO-26: results are not stored, so none answers a later query (Parallel's §2(c)(xi), §21.11). The model's own prose, citing what it used, is output and is kept (§21.6); a continued or forked run that needs the results searches again, a new charge (§21.8) |
-| The person's redaction rules | DESIGN §16.7's secret rules (its gitleaks subset, PEM blocks, JWTs, URnetwork's key formats and high-entropy assignments) apply to every node, blob and transcript line before it is sealed, a marker standing where a match was. `record.redact.pii`'s hashing of email addresses and phone numbers does not apply to kinds 54 and 55, which stay in the author's vault, owner-bound and never indexed (24.5), so a resumed or continued run has the addresses the person typed and the attendees a calendar read returned (Q-CTXH-15); it applies where history leaves the member's devices otherwise: `ur harness export` and `ur record export --bodies` hash them in what they write, while a disclosure packet, whose bodies are checked against their commitments (RECORD.md section 11), carries them as sealed, its confirmation counting them | a secret in the record is on every device that opens the run and in every export (Q-CTXH-10); a rebuild marks it, and a continued agent reads it again where it lives; an address is the run's working data, which a marker would take from it |
+| The person's redaction rules | DESIGN §16.7's redaction, as §37 sets it, applies to every node, blob and transcript line before it is sealed: URnetwork's key formats and PEM private keys, and the values the person chose to redact, become markers, any other match of the secret rules is kept as written and asked about once (§37.7), and a value redacted later is rewritten wherever it was sealed (§37.9). `record.redact.pii`'s hashing of email addresses and phone numbers does not apply to kinds 54 and 55, which stay in the author's vault, owner-bound and never indexed (24.5), so a resumed or continued run has the addresses the person typed and the attendees a calendar read returned (Q-CTXH-15); it applies where history leaves the member's devices otherwise: `ur harness export` and `ur record export --bodies` hash them in what they write, while a disclosure packet, whose bodies are checked against their commitments (RECORD.md section 11), carries them as sealed, its confirmation counting them | a secret in the record is on every device that opens the run and in every export (Q-CTXH-10); a rebuild marks it, and a continued agent reads it again where it lives; an address is the run's working data, which a marker would take from it |
 | `keep: false` | details a built-in tool marks `keep: false` are not recorded, only its stub: today web search alone, whose text and details are both its provider's output; the recorder ignores `keep: false` from any other tool | a third party's terms; no tool can hide its output from the record |
 | Mail (§23.11) | `mail_list` and `mail_read` results as references: the mailbox or group repo, each message's id, the call's `start` and `max_chars`, and the SHA-256 of the text the model read; a rebuild re-renders the text from the mailbox and checks that hash, so the call stays exact while the message stands, and after DESIGN §15.7's erasure the node reads as erased and the call inexact; the recorder takes this form from the mail tools alone, and a calendar tool's result is no exception and is kept whole | the mail stays in its mailbox, in EVS already, so erasing a message there leaves no copy in any run (D-MAILCAL-8) |
 | A fetched page | no longer an exception: kept whole, every part the extractor made and not only the window the model read, up to the part cap (Q-CTXH-2) | CO-25; the page is the person's own visit |
@@ -7443,7 +7499,7 @@ Compaction saves context, not storage: the messages it replaced stay in the tree
 
 ### 24.11 Privacy
 
-Every node, blob and call context is sealed on the device before it leaves (DESIGN §16.8; IC-2), so URnetwork's servers see what DESIGN §2.8's evs rows show for any record: per entry a token path, a padded size, a key slot and a push time. On Community they see none of it: the store's holder, a device of the network's own, sees what those rows name, and relays only the `evs/store` socket's sizes and times where they carry it, so each inference below is the holder's to draw, not URnetwork's (§2.3; [owner decision 816](DESIGN.md#od-816)). CO-25 makes the vault's pushes larger and adds writes where a call's context was not kept before, but it adds no field, so §14.6 gains no row. The timing those pushes show was visible before: a Harness run already pushed a `model_call` per call (§7.7), and compute-1 already shows a remote call's sizes and times, so an operator joining the two learns that a sidecar records its calls, which this section states. No server sees a context, an item, a chain hash or a request hash, and the gateway's index stays on the device. Session entries leave in their calls' pushes or at a turn's end (24.5), and the record's Padmé padding applies to them as to any. Two inferences are new, and the disclosures name them: a device fetches a run's entries only when the person opens, continues, forks or exports it (24.7), so its reads show evs which entries it opened and when, and by their push times which run; parts are kept whole and the fetch cap is lifted (24.9), so each large part's padded size shows at its push time, a fetched page's full extracted size among them, which an operator could match against pages whose size it knows (Q-CTXH-12). Keeping a session entry's body apart from its header (24.5) adds a file a session entry, not a field: evs sees each header's padded size, nearly the same for every entry, beside its body's, and, past a cap, headers pushed without their bodies, which shows that a device has reached a history cap, a member's share among them. IC-19 states the rule.
+Every node, blob and call context is sealed on the device before it leaves (DESIGN §16.8; IC-2), so URnetwork's servers see what DESIGN §2.8's evs rows show for any record: per entry a token path, a padded size, a key slot and a push time. On Community they see none of it: the store's holder, a device of the network's own, sees what those rows name, and relays only the `evs/store` socket's sizes and times where they carry it, so each inference below is the holder's to draw, not URnetwork's (§2.3; [owner decision 816](DESIGN.md#od-816)). CO-25 makes the vault's pushes larger and adds writes where a call's context was not kept before, but it adds no field, so §14.6 gains no row. The timing those pushes show was visible before: a Harness run already pushed a `model_call` per call (§7.7), and compute-1 already shows a remote call's sizes and times, so an operator joining the two learns that a sidecar records its calls, which this section states. No server sees a context, an item, a chain hash or a request hash, and the gateway's index stays on the device. Session entries leave in their calls' pushes or at a turn's end (24.5), and the record's Padmé padding applies to them as to any. Two inferences are new, and the disclosures name them: a device fetches a run's entries only when the person opens, continues, forks or exports it (24.7), so its reads show evs which entries it opened and when, and by their push times which run; parts are kept whole and the fetch cap is lifted (24.9), so each large part's padded size shows at its push time, a fetched page's full extracted size among them, which an operator could match against pages whose size it knows (Q-CTXH-12). Keeping a session entry's body apart from its header (24.5) adds a file a session entry, not a field: evs sees each header's padded size, nearly the same for every entry, beside its body's, and, past a cap, headers pushed without their bodies, which shows that a device has reached a history cap, a member's share among them. IC-19 states the rule. A redaction (§37.9) adds no field either: its erasures and new entries arrive together, so evs can tell that the person rewrote that many entries at that time, never what.
 
 ### 24.12 Alternatives considered
 
@@ -7475,7 +7531,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 
 **D-CTXH-6 (proposed).** The gateway records every call's request and response whole, deduplicated against the run's earlier calls, and stays stateless to its callers (D-GW-2 as amended). *Why:* CO-25; R-GW-6.
 
-**D-CTXH-7 (proposed).** Web search results, matches of DESIGN §16.7's secret rules and `keep: false` details stay out in every form the daemon writes, the gateway's entries and ingested transcripts included. *Why:* CO-26; DESIGN §16.7.
+**D-CTXH-7 (proposed).** Web search results, the values DESIGN §16.7's redaction marks (§37) and `keep: false` details stay out in every form the daemon writes, the gateway's entries and ingested transcripts included. *Why:* CO-26; DESIGN §16.7.
 
 **D-CTXH-8 (proposed).** History is kept until the person erases it; at 90% of the store's size, the network's storage on Pro and Team and on Community the holder's cap or disk (D-CTXH-13), or at a member's share of it, by default all of it for one member and 2/n for n, it stops leaving the device, its nodes waiting in the spool and its blobs kept by hash and size, while every call is still journaled first, so mail and repos keep writing; blobs take a retention class of their own, `bulk`, and the person sees and prunes runs by size, the warning offering one tap that expires the oldest blobs. *Why:* CO-25; IC-19; DESIGN §20.4's quotas and §20.7's limit; Q-CTXH-13; Q-CTXH-16; owner decision 816.
 
@@ -7483,7 +7539,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 
 **D-CTXH-10 (proposed).** A session entry's header sits in its writer's one chain at `e/<n>` and its sealed body apart at `s/<n>`, so every reader verifies every chain from headers alone and fetches bodies only for the runs it opens; a body reads deferred, withheld or dropped, never as a gap, while a missing or second header alarms as any gap or fork does, every reader learning the layout at format 1; and from M11 phones lease per-request approval notices and the inbox prefixes rather than the whole vault. *Why:* RECORD.md sections 5.3 and 5.5; I-16; DESIGN §16.8 and owner decision 573; I-8; Q-CTXH-17.
 
-**D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's secret rules but not `record.redact.pii`'s hashing, which applies where history leaves the member's devices otherwise: exports hash, and disclosure packets, which prove bodies by commitment, carry addresses and numbers as sealed, their confirmations counting them; a continued run searches again for results it needs. *Why:* CO-25; a resumed run needs the addresses the person typed; the vault is owner-bound and never indexed; Q-CTXH-15.
+**D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's redaction, as §37 sets it, but not `record.redact.pii`'s hashing, which applies where history leaves the member's devices otherwise: exports hash, and disclosure packets, which prove bodies by commitment, carry addresses and numbers as sealed, their confirmations counting them; a continued run searches again for results it needs. *Why:* CO-25; a resumed run needs the addresses the person typed; the vault is owner-bound and never indexed; Q-CTXH-15.
 
 **D-CTXH-12 (proposed).** Session entries ride in the pushes their calls' `model_call` entries make, or leave at a turn's end or after 60 s, never in a push of their own at each call; an agents' enclave writes them as any of the member's devices does (CO-43). *Why:* IC-19 needs only the local journal; owner decision 140's drive writes per push.
 
@@ -7509,7 +7565,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 
 **Q-CTXH-9.** Should the gateway now serve `previous_response_id` from the record? *Options:* (a) no, it stays stateless to its callers; (b) yes. *Answer:* (a). Codex and Claude Code send full history and need no stored state; serving from the record would make the vault's sync a dependency of every call and the record a cache. It stays Later (§19.5), its data now kept. *Decider:* owner, confirmed (CO-44, QD-1288).
 
-**Q-CTXH-10.** Is redaction applied though it makes rebuilds inexact? *Options:* (a) yes, as for every entry; (b) keep context unredacted so that rebuilds are exact. *Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, confirmed (CO-44, QD-1279).
+**Q-CTXH-10.** Is redaction applied though it makes rebuilds inexact? *Options:* (a) yes, as for every entry; (b) keep context unredacted so that rebuilds are exact. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Yes, redact history (Recommended)", confirming CO-74's "we should automatically scrub things that look like api tokens from the history". Since CO-75, URnetwork's key formats and PEM private keys are redacted before every seal, and any other match once the person chooses to, a new one kept as written until they answer (§37.7); a secret in the record is a secret on every device that opens the run and in every export, a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives (§37.8). Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, decided (CO-75).
 
 **Q-CTXH-11.** Who may move a run into an enclave? *Options:* (a) any of the member's sidecars, agents included, with no gate; (b) only the person's act, on an untagged consented device: `ur harness continue --enclave` or the app, each confirmed on /dev/tty or in the app's UI, or an agent's `harness_continue`, which sends only after that confirmation, or after kind 24's approval when the run is tainted or a continued node is flagged or untrusted and the enclave reaches out; and, after a loss, the next incarnation for the runs the last one held open; (c) the person alone, with no agent path. *Answer:* (b). Since CO-43 the enclave reads every run from the vault, so a move carries no data there that it lacks; but it starts work the person pays for, in an enclave whose agents may reach the internet, and a prompt-injected agent that could move any run would do both unasked, so every move waits for the person: a confirmation in the app or on /dev/tty, never an RPC `ui_response`, which a process could answer, and, from a tainted run or with untrusted nodes into an enclave that reaches out, kind 24's approval on another device, which shows the taint, the egress and `ContextFields` (D-HARN-7, §16.3), since the enclave's daemon would otherwise hold those nodes from its container (§7.8). (c) would cost the person who asks their own bot to move a run the same confirmation with an extra step. A shell is no way around it: `ur harness continue --enclave` refuses a caller with a harness ancestor (24.7). *Decider:* owner, confirmed (CO-44, QD-1280).
 
@@ -7536,7 +7592,7 @@ Every node, blob and call context is sealed on the device before it leaves (DESI
 | A renderer change breaks the rebuild of older calls | medium | old calls read as differing | renderers kept by id; §18's goldens on every release |
 | A harness changes its request shape between releases, breaking prefix matches | high | more storage, never less history | `same_as` bounds the cost to node headers; §18's conformance per harness release |
 | Search result text slips into an entry by a form the matcher misses | medium | a result stored, against CO-26's footing | stubs matched by hashes of what the MCP tool and the Harness served; §18's corpus of synthetic results with marker strings |
-| Secrets in context that the redaction rules miss | medium | a secret on every device that opens the run | DESIGN §16.7's rules and the person's `pii` setting; erasure; the person's own enclaves hold what their devices hold (CO-43) |
+| Secrets in context that the redaction rules miss | medium | a secret on every device that opens the run | DESIGN §16.7's rules and the person's `pii` setting; `redact`, which rewrites every copy (§37.9, §37.12); erasure; the person's own enclaves hold what their devices hold (CO-43) |
 | Addresses and phone numbers kept as typed (Q-CTXH-15) | high | on every device of the member that opens the run, their enclaves among them, and in a disclosure | the vault, owner-bound, sealed and never indexed; hashed at export; counted on a disclosure's confirmation (24.9) |
 | A phone opening a large run | medium | transfer and storage | fetched on demand; blobs only when a node is shown or rebuilt |
 | Journal first adds latency to each call | low | an fsync before each call | batched with the call's other entries |
@@ -10097,7 +10153,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 Each person's vault keeps a Harness memory (Q-AMP-7) of three kinds of entry: a checked success, which holds the task, the approach in a few lines and what checked it; an error-and-repair note, which holds a failure the record shows and what fixed it; and, since CO-65, a preference: a correction the person made or an approach they confirmed, from their own words, which §33.7 writes and uses.
 
-- **What gets in.** An entry is written only from a run whose check passed, or whose result the person approved, and never from a tainted run, so no planted instruction becomes a standing rule. The paired reviewer writes it where the run had one; otherwise the Harness fills a template from the record. A cheap model's own free summary never becomes an entry.
+- **What gets in.** An entry is written only from a run whose check passed, or whose result the person approved, and never from a tainted run, so no planted instruction becomes a standing rule. No entry keeps a credential: an entry passes the redactor as any record entry does, and a value asked about and not yet kept is written as its marker, so no token is ever remembered (§37.7). The paired reviewer writes it where the run had one; otherwise the Harness fills a template from the record. A cheap model's own free summary never becomes an entry.
 - **How it is used.** A guided run gets the 3 entries most like its task, between markers naming them as memory, within its working budget. Lean models get none unless the bench shows they gain from it.
 - **Where it lives.** Entries are versioned in the person's vault, sealed like session entries (D-CTXH-10), each naming the run it came from, and only the member's devices read them (§24.11). The person sees them in Settings › Memory, each with its run, and can erase any or all of them, or turn memory off.
 
@@ -10331,6 +10387,8 @@ The index decides only what is skipped, never what is printed: every line comes 
 **Freshness.** Each call first reads the head of each ref it names (DESIGN §11.9), so it searches everything pushed up to that moment, the agent's own writes included, from this device or any other. A changed file is newer than the index's coverage until the index catches up, so it is read whole (the read row above): a change shows in the very next `rg`, and a removed or renamed file is gone from it, since the listing is the head's. Where the head can't be read, offline, or on Community while the store's holder is away, `rg` searches the device's last pin and says how old it is: `[sidecar] searched ur://acme/core as of 14:02, 12 minutes ago: this device can't reach its store.` An erased version is never searched: no later listing holds it, and a cached copy goes as DESIGN §11.12 erases it. In a worktree, `rg` over the workspace reads the files as they are, uncommitted edits included, and `rg` over `ur://` reads what was pushed.
 
 **Mail and the record.** The index holds a message's extracted text, not its stored bytes, so it can't narrow a search of a mailbox, and a record entry is not a file. `rg` refuses mailbox refs and record streams, naming `mail_list`, `mail_read`, `record_query` and `search`, which takes rg's patterns (below).
+
+**Redacted values** (CO-74). `rg`'s results pass the redactor as every tool result does, so a value the person chose to redact prints as its marker, though a file they keep may still hold it (§37.8, §37.12); `redact` finds a string in EVS files with this engine and the index, which narrows as it does here (§37.12).
 
 **Worktrees.** In a worktree the bundled git cloned sparse or lazily (§13.4), `rg` reads the files present and, for paths not yet fetched, asks the ref's index at the worktree's base commit, fetching only candidates, as git's lazy fetch would.
 
@@ -12044,7 +12102,8 @@ An open thread is one thing left open: a question, or a piece of unmerged work (
 
 ```text
 kinds     question: a question the agent put to the person, through `ask_person` or in its last message, or
-          one the person asked that the result left unanswered (36.6); work: unmerged work in a repository,
+          one the person asked that the result left unanswered (36.6), or the redactor's question about a
+          value it found (§37.7); work: unmerged work in a repository,
           uncommitted changes, unpushed commits, a branch not in the default branch, a worktree or a stash
           holding any of these, or an open pull request; and the Harness's own leftovers, a later list, a
           parked call past its run, a job's unread result, a checkpoint never delivered (36.7)
@@ -12102,6 +12161,8 @@ closed    by the person's answer, in the card, the console or `ur threads`; by t
           its run goes on; for a question in a last message, by the person's next message in that session,
           which had it in view; or by Drop; never by silence or age, and no answer is ever taken from a card
           left unanswered
+redacted  the redactor's question about a value it found (§37.7): its card answers it, Redact or Keep, and
+          Drop keeps the value as written, remembered as kept; it never expires and has no default
 ```
 
 ### 36.7 Where unmerged work comes from
@@ -12425,7 +12486,7 @@ It sets per model whether lean mode requires `asks`, and keeps the prose check's
 ### 36.18 Who sees what
 
 - Thread records are kind 61 entries in the person's vault, sealed on the device, read only by their own devices and enclaves, as every record (§24.11). Servers see ciphertext, the writer, padded sizes and times, and nothing joins §2.8's list (D-THR-14).
-- The scan reads git's files on the person's own devices and enclaves only. A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents.
+- The scan reads git's files on the person's own devices and enclaves only. A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents, and its words pass the redactor as any record entry's do (§37.5).
 - A Drop's bundle sits in the person's vault, sealed and counted against their storage, and is deleted after 30 days.
 - A host's branches and pull requests are read from the device through the person's connection, as any connected service's calls are (§25.8).
 - A Team's admins see nothing of a member's threads, which are the member's owner-bound records (owner decision 126).
@@ -12542,9 +12603,730 @@ This section lands in the second pass, after entries 1 and 3, in three steps, th
 
 §19.4 counts the effort.
 
+## 37. Redaction and human-only input
+
+### 37.1 Purpose and scope
+
+On 2026-12-07 the owner asked for two things that meet in one place, the record's ingest path, which the owner calls "the audit path". First, CO-74: "in our harness, i think we should automatically scrub things that look like api tokens from the history. the first time a new token is detected, it should ask the user if they want to scrub it from history, and remember the pattern (using a salted hash match)." The reason: "since the only history is in evs, scrubbing from history avoid having to rotate the tokens", as "a local safety that avoid sensitive information ever leaking". Then "a built in command "redact" that can take any string and redact it", which "should remove it from the ui scrollback and the evs history", and "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs". Second, CO-76: "a direct to tool so that any sensitive information can be entered into a special prompt, which is fed directly into tool calls and the actual value is scrubben from audit logs and session logs", "similar to apple's "human only" input dialogs", through "a special standin" in a tool call "that gets filled by user input"; and "`ur bash ...` to run bash commands, that also supports the direct to human replacements", which "would work only on enclaves".
+
+In short: the redactor finds what looks like a credential wherever history is kept, in its encoded forms too (37.5), and the person's redaction list remembers each value by a keyed hash, never the value (37.6). A run's new values are kept as written and asked about together, an open question until the person answers; ur's own credential formats are always redacted (37.7). A redacted value never reaches a model, and the Harness puts it back only into a call to the value's own service (37.8). Redact rewrites all of the person's history, on every device and in storage (37.9), says where the text already went (37.10) and redraws the screens (37.11). `redact` takes any string, on every surface (37.12), and attached harnesses' many stores are named and offered (37.13). Human-only input goes the other way: an agent writes a stand-in (37.14), the person types the value into ur's own dialog where they are, present (37.15), and ur puts it into that call alone, `ur bash` running only in the person's enclaves (37.16); the logs keep the stand-in (37.17), a value is kept for the run or saved only when the person says (37.18), attached harnesses' agents are taught it (37.19), and the dialog resists phishing (37.20). Teams (37.21), the bench (37.22) and who sees what (37.23) follow.
+
+It changes DESIGN §16.7's "Redact before seal". Today every match of the secret rules becomes a marker at seal, with no ask. Since CO-75, ur's own formats and PEM private keys still are, always; any other match becomes one once the person chooses to redact it, and until they answer it is sealed and used as written. Shared writes keep §16.7's rule, refusing a match the person hasn't kept, and `record.redact.pii`'s hashing of addresses and numbers stays as owner decisions 452 and 757 set it. Approvals, taint, budgets, profiles and the record keep their rules. CO-6 holds: `ur bash` runs only in the person's enclaves (CO-76), so no command on their phones and computers ever holds a human-only value. Only the person redacts, and no model is in the redactor's path (Q-SCRUB-16). What it can't do is stated plainly: it keeps a value out of what models read and out of history, not out of reach of a hijacked shell, which can read and send a token no model ever read (37.8).
+
+**What the model sees.** As §34.1 divides them: markers where values the person chose to redact were (37.8); a stand-in as the agent wrote it, never its value (37.14); a call's result saying a value was filled, kept back or declined; and the skill's paragraph on stand-ins (37.19). The list, the ask, the dialog, the caveat and the redaction itself do not.
+
+### 37.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-SCRUB-1 | Everything that looks like an API token is found everywhere history is kept or rebuilt: the record, Harness context history, transcripts ingested from attached harnesses, memory, thread records and exports | CO-74: "scrub things that look like api tokens from the history" |
+| R-SCRUB-2 | The first time a new token is found, the person is asked whether to scrub it from history | CO-74: "the first time a new token is detected, it should ask the user" |
+| R-SCRUB-3 | The decision is remembered by a salted (keyed) hash of the value, never the value itself, on all the person's devices, so the same token is handled the same way without asking again | CO-74: "remember the pattern (using a salted hash match)" |
+| R-SCRUB-4 | Redacting removes the value from all history, past and future, on every device and in storage, old versions purged, leaving a marker that names the kind and can't be reversed | CO-74: "scrubbing from history avoid having to rotate the tokens" |
+| R-SCRUB-5 | It runs locally, on the person's devices, before anything is sealed or sent, as part of the record's ingest path | CO-74: "a feature on the audit path, a local safety" |
+| R-SCRUB-6 | Where a value already left the person's devices in the clear, sent to a model provider without a TEE, pushed to a remote, or carried by an outward action, the person is told where, because redacting can't recall it | CO-74: "avoid sensitive information ever leaking" |
+| R-SCRUB-7 | Measured: values found per kind, asks answered, false positives kept, redactions done and verified, and leaks reported | the bench and Coverage (§31.4) |
+| R-SCRUB-8 | A built-in command, `redact`, takes any string, not only a token, and redacts it everywhere: every occurrence in history, and every later one on sight | CO-74: "a built in command "redact" that can take any string and redact it" |
+| R-SCRUB-9 | Redaction removes the value from the UI scrollback on every surface and device, as well as from EVS history | CO-74: "redaction should remove it from the ui scrollback and the evs history" |
+| R-SCRUB-10 | A redaction of text that was ever sent to a model neither in a TEE nor local carries a caveat: it can't remove the text from that model provider's logs | CO-74: "we have to put caveats on the redaction that it cannot remove it from any model logs" |
+| R-HUMAN-1 | An agent can put a stand-in for a sensitive value in a tool call; the person enters the value in a special prompt, and the value goes only into that tool call | CO-76: "a special standin can be added in the tool call that gets filled by user input" |
+| R-HUMAN-2 | The prompt is human-only: the model never sees it or the value, and no agent can read, fill or fake it | CO-76: "similar to apple's "human only" input dialogs" |
+| R-HUMAN-3 | The value never reaches the audit log, the session logs, EVS history, transcripts or the screen; only the stand-in does | CO-76: "the actual value is scrubben from audit logs and session logs" |
+| R-HUMAN-4 | Bundled tools take stand-ins natively, and `ur bash` runs any command with them | CO-76: "integrated with bundled tools", "e.g. `ur tool <user password>`"; "`ur bash ...` to run bash commands, that also supports the direct to human replacements" |
+| R-HUMAN-5 | `ur bash` runs only in the person's enclaves, so a human-only value reaches a command only there, and never a model | CO-76: "`ur bash ...` would work only on enclaves" |
+
+### 37.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| Redact before seal: a vendored gitleaks rule subset (MIT), PEM blocks, JWTs, the `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats and high-entropy assignments become `[REDACTED:<rule>:<8 hex of HMAC(local key, value)>]` at seal, with no ask; each counts in the run's Coverage; shared writes refuse on a match | DESIGN §16.7 |
+| Its source: R-CTX-16, "secrets redacted", from the pitch's "secrets redacted before saving", and D-MCP-5's "sealed, pre-redacted spool"; no numbered owner decision. The owner decisions §16.7 cites set PII hashing: under `record.redact.pii`, email addresses and phone numbers become `pii-email` and `pii-phone` markers, but not in session entries (kinds 54, 55) | DESIGN §1, §16.7, §16.13; owner decisions 452, 757 |
+| A change's file hashes, `before_sha256`, `after_sha256` and `BlobBody.sha256`, are plain SHA-256 of the bytes as captured, before redaction, and the team record keeps them | RECORD.md sections 5, 6 |
+| Capture spools locally, encrypted (1 GiB), and is sealed into the author vault per run | DESIGN §16.7 |
+| Each entry's body is sealed under its own key, which an erasure destroys; the eraser reaches every copy and rewrites the index's postings; only a log's admin erases, the vault's owner in their vault, and an author asks a team record's admin | DESIGN §16.8; RECORD.md section 8 |
+| Every item a model read or wrote is kept, reasoning a provider returns sealed among it; a rebuild marks redactions and stubs, and an erased node reads as unverifiable, not a fault | §24.4 to §24.6, §24.9, §8.5 |
+| Web search checks its objective and queries against the redaction patterns before sending; support's secret scan refuses a match | §21.6, §28.6 |
+| Models carry a label: local, A1 and A2 (in a TEE, the provider outside it), AP (in a TEE whose platform the label trusts), `none` (in plaintext to the provider); plans and attached harnesses' own models are the companies' | §4.3, §23.5, §30, §7.12 |
+| An agents' enclave is one of its sponsor's devices, A1 where a provider offers it and AP otherwise; its daemon runs outside the agents' container; `enclave_exec`, `ssh_exec` and `ur enclave ssh` run a command there | §11.4, §11.10, §7.5, §12; CO-35 (Q-PROV-2) |
+| The console draws its three regions on the terminal's alternate screen | §7.11 |
+| Owner-bound `secret` repos hold one secret each, sealed again inside to the devices that use it, refused to MCP's evs tools | DESIGN §8.5 |
+| A presence prompt guards an O tool's approval on a host that holds a presence key, a remote-mode app's act running the host's own | DESIGN §16.7; owner decision 290 |
+| Open questions are threads, behind an indicator always in view, until the person answers or drops them | §36 (CO-72) |
+| The record keeps attached harnesses' transcripts; their own files stay on disk where the harness wrote them | DESIGN §16.7; §24.8 |
+
+What is missing: nothing asks about a new token or remembers the answer; nothing removes a value from records sealed before it was recognized, or from the screens that showed it; nothing keeps a token from a model in the live turn, since redaction comes at seal, after the call; and a person has no way to give a tool a secret that the model, the logs and the screen never see.
+
+### 37.4 What the research shows (2026-12-07)
+
+Each paper's figure below was checked against its PDF on 2026-12-07. The notes are in factury's research/papers, one per paper, each with a row in its index. The papers' findings, and what was read of secret scanners, agent harnesses, model providers' terms, terminals and keyed hashing, with what wasn't verified, are summed up in [research_notes/Redaction and human-only input/findings.md](research_notes/Redaction%20and%20human-only%20input/findings.md), cited here as the findings, by section.
+
+- **Tokens reach models through printed output, and a model told to redact has already read them.** Printed output was 73.5% of the credential issues in 17,022 sampled agent skills, "because agent frameworks capture stdout into the LLM context window" (Skill credential leakage, 2604.03070, p. 2), and its authors ask to "extract recognized credential patterns from the stdout stream before it enters the LLM's conversational memory" (p. 10). Of 6,708 shared agent sessions, 4.9% leaked a real secret, and asking the agent to clean up made it restate the secrets in its hidden reasoning (Stealing reasoning traces, 2608.09867, pp. 8 to 9). Supports R-SCRUB-5 and D-SCRUB-5: the redactor is code, before every model call, with no model in its path.
+- **Markers are common practice; the fill must be bound to the value's own destination.** browser-use, Stagehand, OpenHands, 1Password's `op run`, Grok Build and Codex cloud show the model a name and fill the value at execution (findings, §4.1). Stealing the agent's secrets was the aim of 19 of 43 real prompt injections found on GitHub (Prompt-injecting coding agents, 2611.28763, p. 9); a credential added only for a connector's declared origin passed 16 of 16 probes (Vault-mediated credentials, 2609.33371, pp. 3 to 4), and CaMeL checks each tool call against each value's allowed readers (CaMeL, 2503.18813, pp. 8 to 9). Supports D-SCRUB-5 and Q-HUMAN-3: a value goes only to its own service, or to the destination its dialog shows.
+- **Detection decodes.** Real injections base64-encode a token to get past masking (Prompt-injecting coding agents, p. 2), as 116 of 337 malicious skill issues did (Skill credential leakage, p. 8); gitleaks and TruffleHog decode base64, percent encoding and escapes before matching, and GitHub push-protects base64 forms by default (findings, §3). Supports D-SCRUB-1 and Q-SCRUB-8.
+- **Vendor formats are near-certain; generic kinds are mostly wrong.** Regexes for distinct formats were 99.29% precise (Meli 2019, p. 10) and vendor prefixes 0.992 (Credential memorization, 2309.07639, p. 16); but 162 of 9,970 database and server URLs flagged were real, and 524 of 66,690 "Other" candidates (SecretBench, 2303.06729, p. 4); the broadest ruleset was 46% precise, and entropy flagged commit IDs (Comparative study, 2307.00714, pp. 6, 8); placeholders and AWS's documented example key were taken for secrets (Saha 2020, p. 174). Supports D-SCRUB-3's one card a run, recommending by kind, and Q-SCRUB-7.
+- **Too many asks are ignored, and Keep is no proof.** A push-blocking scanner's warnings were bypassed 51.4% of the time, about half of those surveyed called its warning a false positive, and 14% kept a credential they knew was real (Rahman 2022, pp. 11, 14 to 15); "a high percentage of false positives may lead to 100 percent false negatives" (Comparative study, p. 1). Supports one card a run, each value decided once, and D-SCRUB-9's Keep recorded as "kept by you".
+- **Leaks are found in seconds, and providers keep inputs.** A secret pushed to GitHub was found by a median 20 s, and 81% were never removed (Meli 2019, pp. 8 to 9). OpenAI, Anthropic and xAI keep API inputs 30 days by default and Google's abuse logs 55, each longer under law or legal holds, and a court order held OpenAI's API content until 26 September 2025 (findings, §4.5). A model that memorized a secret keeps it until retrained (Credential memorization, p. 18), and keys sent to ChatGPT turned up in a public dataset, some still live (WildCode, 2512.04259, p. 19). Supports the owner's caveat (R-SCRUB-10) and "Rotate it."
+- **Encrypted reasoning hides what plaintext matching misses.** Providers return hidden reasoning as encrypted blocks a client stores and sends back, and sanitizers "will miss reasoning hidden in encrypted blocks" (Stealing reasoning traces, p. 8). Supports D-SCRUB-6's dropping of those blocks.
+- **A harness keeps many copies, some uploaded.** Claude Code writes plaintext transcripts and more copies besides; Codex's shell snapshots keep secret variables; Copilot CLI syncs sessions to GitHub by default; one user's token sat in five kinds of store, and a call a classifier blocked "was still persisted verbatim" (findings, §4.3, §4.4). Supports D-SCRUB-8 and D-SCRUB-6's walk of denied calls.
+- **Clearing the scrollback is unwanted and unreliable.** Claude Code's users asked: "None of these should clear the user's terminal scrollback ... it should operate in the alternate screen"; iTerm2 asks before it honors ESC[3J, and GNU screen ignores it (findings, §4.4, §5). Supports D-SCRUB-13: the console's alternate screen, redrawn, and no ESC[3J.
+- **Ask in a trusted surface, with the person present, and show where the value goes.** Apple has nothing called "human only"; the nearest is the macOS Security Agent, "a separate process" through which "an application can obtain authorization without ever having access to the user's credentials", and which "requires that the user be physically present" (findings, §9.1). Injected "log in first" text led agents to enter credentials 93% of the time (LoginTrap, 2608.04741, p. 7); agents matched a hostname and ignored the transport, plain HTTP on the right host leaking most (CredLeakBench, 2610.08871, p. 9); an injected assistant becomes "an automated social engineer" (Indirect prompt injection, 2302.12173, p. 4). Supports D-HUMAN-2 and D-HUMAN-7: ur's own dialog, presence required, the scheme, host and port shown with the run's task.
+- **An environment variable isn't private.** systemd: "environment variables are not suitable for passing secrets"; a same-user process read another's environment with `ps -E` (findings, §9.1). Supports D-HUMAN-3: an fd or stdin, into a process run as a user of its own.
+- **Placeholders in free text collide.** `{{…}}` is the syntax of Jinja, Go templates, Handlebars, 1Password and GitHub Actions, and template placeholders were taken for secrets (Saha 2020, p. 174); browser-use dropped placeholders inside arguments in 1.0 (findings, §9.1). Supports D-HUMAN-1: stand-ins only in declared fields, in brackets none of those read.
+- **A keyed hash, with full tags.** NIST asks for a keyed hash under "a secret key known only to the verifier", so that guessing is "impractical as long as the secret key value remains secret"; HMAC is fast, so for a short value the key is the only protection; the 8-hex marker is 32 bits, under RFC 2104's 80-bit floor, and by our arithmetic collides with even odds near 77,000 markers (findings, §6). Supports D-SCRUB-2: full HMACs in the list, the marker only a pointer, key epochs, and RECORD.md's file hashes taken after redaction.
+
+**Cautions.**
+
+- **Not our setting.** Most figures come from public repositories and shared sessions, not one person's own history, and the scanner studies measure detection, not an ask at first detection. GitGuardian's figures are a vendor's, unreviewed. Provider retention is as each provider's terms read on 2026-12-07, and changes.
+- **The limits, stated.** A redaction can't reach a hijacked shell: a command can read and send a token no model ever read (Prompt-injecting coding agents, pp. 2, 9; Vault-mediated credentials, p. 4), and origin binding is "necessary rather than sufficient" (Vault-mediated credentials, p. 1). Exact matching misses transformed echoes, so a human-only value's echo can still reach a model, and the caveat then applies (findings, §9.2).
+- **For attached harnesses the caveat is usual.** One that calls its own provider has, in almost every case, sent a printed token before ingest sees it, so the owner's "scrubbing from history avoid having to rotate the tokens" holds only where a value never left the person's devices in the clear (findings, §8.2).
+- **Not relied on.** What findings §10 lists: GitHub push protection's aggregate rates, GitGuardian's gated reports, Terminal.app's handling of ESC[3J, a current Apple statement on synthetic input to security prompts, and papers seen only as abstracts.
+
+### 37.5 What is found
+
+The redactor runs on the person's own devices and enclaves, in the record's ingest path, before anything is sealed or sent, and it is code: no model is in its path (R-SCRUB-5; D-SCRUB-1):
+
+```text
+vendor    formats with a prefix, and a checksum where the format has one, checked offline, such as GitHub's
+          CRC32: DESIGN §16.7's vendored gitleaks rule subset (MIT), JWTs, PEM private keys and ur's own
+          formats; near-certain, so their card recommends Redact
+generic   high-entropy assignments, credentials in URLs (`scheme://user:pass@host`), connection strings,
+          signed URLs, secrets in query strings, cookies, `Authorization: Bearer` and `Basic` headers, error
+          text among them, and secret names matched on token boundaries; mostly false positives, so their card
+          recommends neither answer (37.7)
+exact     the values of the person's secret-named environment variables (`*_TOKEN`, `*_KEY`, `*_SECRET`,
+          `*_PASSWORD`), hashed at a session's start on their own device and matched exactly; and both halves
+          of a key pair, the other half sought within a few lines of either
+decodes   base64, at any offset inside a longer base64 string by its three alignments, percent encoding, hex,
+          JSON, unicode and HTML escapes and UTF-16, to a depth of 5, before matching, as gitleaks and
+          TruffleHog do; the same forms count for a value already on the list
+always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
+          does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
+asked     every other match is kept as written until the person answers (37.7)
+never     hex IDs, commit IDs, UUIDs and GUIDs on entropy alone; placeholders and templates (`{{…}}`, `${…}`,
+          "your-api-key-here"); vendors' documented example keys such as AKIAIOSFODNN7EXAMPLE; sidecar's own
+          markers and stand-ins (37.14); and PEM blocks that hold no private key, certificates, public keys
+          and requests, which are public by design (Q-SCRUB-14)
+pii       email addresses and phone numbers stay `record.redact.pii`'s, as §16.7 has them
+versions  the rules are versioned, each run's Coverage naming its version; a rule update rescans the person's
+          history in the background, on the device that holds the most, and treats each new match as when
+          first met: asked about, or for ur's formats redacted (37.9)
+where     every place history is kept or rebuilt: prompts, steers, tool results and their details, model
+          outputs, an attached harness's transcript and hook payloads, the gateway's entries, context entries
+          and run cards, approval requests and the classifier's verdicts, memory (§31.12), thread records
+          (§36.5), and every export; a file an agent writes to EVS or its workspace is the person's work, not
+          history, and is kept as written, `redact` naming it (37.12)
+tagged    a tagged sidecar, which never holds the person's key (DESIGN §8.5), redacts every match at seal, as
+          §16.7 does today, and its sponsor's devices ask about nothing it sealed
+```
+
+### 37.6 The redaction list
+
+The owner asked to "remember the pattern (using a salted hash match)" (R-SCRUB-3; D-SCRUB-2, D-SCRUB-4):
+
+```text
+entry     one a value: its kind, the rule that found it, `redact` for a string the person gave (37.12) or
+          `input` for a human-only value (37.17); HMAC-SHA256(K_r, value), whole; for a value no rule finds
+          again, its length and a keyed 64-bit rolling fingerprint, so a window of that length slides over
+          text to find it, each hit confirmed by the HMAC; when and where it was first seen; its service
+          (37.8); its state, asked, redact or kept by you; who decided, how (the card, `redact`, by rule,
+          dropped) and when; and, for a vendor-format token of at least 20 characters, its last 4 characters,
+          shown only in the person's Settings, never in a marker or the record, and never for a string the
+          person gave or a human-only value (Q-SCRUB-6)
+key       K_r, the person's redaction key: 32 random bytes in an owner-bound `secret` repo of theirs (DESIGN
+          §8.5), sealed again inside to the ReaderKey of each of their consented devices, their agents'
+          enclaves among them, as the compute cache secret is (§2.5); the same on every device, so a value
+          decided on one is decided on all
+epochs    K_r carries an epoch: rotating it, after a suspected leak, starts a new epoch for new entries and
+          keeps each old epoch's key, sealed, to match the entries made under it, since without the values
+          they can't be hashed again; dropping an old epoch forgets its entries, and their values are asked
+          about again when met
+marker    `[REDACTED:<rule>:<8 hex>]`, the 8 hex the first of HMAC(K_r, value): only a pointer, since 32 bits
+          collide among tens of thousands of markers; the list and its index match by the whole HMAC; §16.7's
+          `HMAC(local key, value)` becomes this person's key, and a shared write's marker stays as §16.7 has
+          it
+postings  for each value a rule found, the places it was found, by entry id and field, up to 1,000, so a
+          redaction finds them without a scan (37.9)
+hashes    RECORD.md's file hashes, `before_sha256`, `after_sha256` and `BlobBody.sha256`, which the team
+          record keeps, are taken over the bytes as sealed, after redaction, so no reader can test a guess at
+          a redacted value against them; a later redaction takes them again in the entries it rewrites (37.9),
+          and the device's restore point keeps the bytes' own hashes (DESIGN §16.7)
+kept      record kind 62, `redaction`, in the person's vault (Appendix D): each change appends a version
+          naming the one before, the newest holding, as kind 61's threads do; written only by the daemon or
+          the sdk of their own devices and enclaves, never by `record_append` or an agent; sealed on the
+          device; outside every `audit` block (DESIGN §8.5), so a Team's audit reader never reads it
+never     the value itself: no entry, file, log, index or server holds it (37.23)
+run       a human-only value's entry lives in the run's sealed memory, on the devices and enclaves that redact
+          its output, never in kind 62, and goes at the run's end, so no hash of a short value stays for a
+          stolen key to test guesses against, unless the person saved the value (37.17, 37.18)
+```
+
+### 37.7 The first time: kept until the person answers
+
+The owner chose to keep a new value as it is until the person answers (Q-SCRUB-1, CO-75: "Kept until you answer"; D-SCRUB-3, D-SCRUB-9):
+
+```text
+found     a match that isn't on the list, and isn't one of ur's formats, is sealed and used as written; the
+          list gains its entry, asked, and the ask opens
+ask       one open question thread (§36.5) a run or session, its source the redactor, listing every new value
+          found there, later ones joining it; counted by the indicator and shown in the review under Waiting
+          on you (§36.11), and as one card in its run (DESIGN-UI.md T38); never in Needs you, since nothing
+          waits on it (Q-THR-7)
+card      "2 new secrets in run fix-login: redact them from history?", each value with its kind, its
+          surroundings with the value masked, and for a vendor token its last 4 characters; where it was found
+          and where it went already (37.10); a link to Settings › Privacy › Redacted
+choices   Redact and Keep for each value, and Redact all: a vendor format's Redact is marked Recommended; a
+          generic kind's recommends neither, Redact first (37.5); one tap decides the run's values
+who       only the person answers: in the card, in the review, or with `ur redactions`, on /dev/tty with no
+          harness process among its ancestors (DESIGN §5.8); never an agent, MCP or the classifier
+redact    the entry turns to redact, and 37.9 runs
+keep      the entry turns to "kept by you", the person's choice, never proof that the value isn't secret:
+          later occurrences are kept without asking, everywhere, models included, and shared writes take it;
+          should it go to a model without a TEE, or leave in the clear another way, 37.10 still names where
+          (Q-SCRUB-17, CO-75: "No, Keep means kept (Recommended)")
+drop      the review's Drop closes the question and keeps the values as written, "kept by you", so they aren't
+          asked about again; its close says "dropped" (§36.13; Q-SCRUB-15)
+again     a value already asked about joins its open question when it is seen again, "seen again in run
+          tests-2", never a second question
+never     no expiry and no default: the question stays open, counted and in view, until the person answers or
+          drops it (CO-75), and no answer is ever taken from silence; Settings › Privacy › Redacted lists
+          every decision, a kept one with Redact instead (37.9)
+```
+
+### 37.8 What the model sees
+
+The owner decided that a value the person chose to redact never reaches a model: "No, filled into tools locally (Recommended)" (Q-SCRUB-2, CO-75; D-SCRUB-4, D-SCRUB-5):
+
+```text
+before    in the live turn, before every model call, local or remote, each prompt, steer and tool result
+          passes the redactor as it does at seal: a value on the list as redact, and every match of ur's
+          formats, becomes its marker; a value asked about or kept goes as written (CO-75)
+stream    streamed output, a job's lines, a command's output or a model's text on the way to the screen, holds
+          back its last characters, as many as the longest listed value less one, until the redactor has seen
+          what follows, so a value split across chunks never shows
+side      every side path takes the marker too: a provider's prompt cache, sidecar's own caches, the
+          classifier's inputs (§27), the support log and any telemetry
+fills     each marker the redactor writes in a run is kept with its value in the run's fills, in the sealed
+          memory of the device or enclave that runs it, never journaled or sealed; the record, the events and
+          the screen keep the marker
+service   a fill goes only to the value's own service: the hosts its kind names, such as `api.github.com` and
+          `github.com` for a GitHub token or AWS's endpoints for an AWS key, or the host the person first used
+          it with, in their own prompt or a call they approved, which the list keeps; over TLS, in a call ur
+          makes itself, `service_call` or `web_fetch`, the value put into the request for that call alone
+refused   any other destination gets the marker as written, and the person sees the refusal in the run,
+          "[REDACTED:github-pat:1a2b3c4d] kept back from example.com: not its service"; a command, whose
+          destinations ur can't read, is never filled, and the agent reads the value where it lives, as a file
+          or a variable the command names, or asks the person with a stand-in (37.14)
+tainted   in a tainted run, a call that sends a filled value goes to the person, its card naming the value by
+          kind and where it goes, whatever the classifier says (§27.7's `secret`)
+never     a value is never filled into a model call, `web_search`, `support_send`, `ask_person`, a message to
+          another member or their agent, or a calendar write
+echo      a result that echoes a filled value, as written or in any form 37.5 decodes, gets the marker back
+          before the model, the record or the screen sees it
+limit     this keeps a value out of what models read and out of history; it can't stop a hijacked shell, which
+          can read and send a token no model ever read, so the outward rules, approvals and an enclave's
+          egress (§7.8) still bound what a run does
+later     a continued or forked run has the markers but not the fills, which end with their run: an agent that
+          needs the value reads it again where it lives, and the redactor replaces it again
+```
+
+### 37.9 Redact: removed from all history
+
+Redacting removes a value from all of the person's history, past and future, on every device and in storage, so that a token that never left needn't be rotated: "scrubbing from history avoid having to rotate the tokens" (R-SCRUB-4; D-SCRUB-6):
+
+```text
+when      a value turns to redact: the person's answer, `redact` (37.12), a kept value changed in Settings, or
+          a rule update's new match of ur's formats; and again when a device or store that was away returns
+code      the rewrite is code alone: no model reads the value or the places that hold it, since an agent asked
+          to clean up restates what it cleans
+finds     the value's postings first (37.6); then the index over EVS files and run cards (DESIGN §11.14),
+          which narrows, the text confirming; then a scan of the record's bodies, which no index holds, on the
+          device that holds the most, the vault's mirror or on Community the store's holder, in the
+          background, with a keyed prefilter before each HMAC
+places    every entry of the person's vault: transcripts, tool calls, model calls, context entries with their
+          prompts, session entries and blobs (§24.5), run cards and the index's postings; approval requests,
+          denied, blocked and parked calls, and the classifier's verdicts; memory (§31.12); thread records
+          (§36.5); the list itself never holds a value; team record entries go to its admins (37.21)
+rewrite   an entry is rewritten as DESIGN §16.8 erases: a new entry, kind 63 `redacted`, holds its body with
+          each occurrence, in every form 37.5 decodes, replaced by the marker, and its file hashes taken again
+          (37.6), and names the entry it replaces by `ContentRef`; then an ERASE of the old body's key, and an
+          `erasure` entry, reason 5 `redaction`; the old header stays in its writer's chain, so every chain
+          still verifies; a session entry's body at `s/<n>` goes the same way; CLOSUREs rewrite the index
+          files that held the old body's postings, and the replacement is indexed as any entry
+reasoning a provider's encrypted reasoning, which a call's response returned and the next request carried back
+          (§8.5), can't be matched, so the rewrite drops it from every call whose input held the value,
+          leaving a stub, and the result says so; exports always drop it
+versions  a versioned record, a thread or a memory entry, takes a new version with the marker, and each older
+          version that holds the value is erased the same way
+reads     a replaced entry reads "redacted", with its markers, who redacted it and when, never as a gap; a
+          rebuild shows the markers and counts the node unverifiable, not a fault (§24.6)
+purges    every copy: the vault's mirror, each device's and enclave's cache of bodies, the spool and the write
+          queue (DESIGN §16.7, §11.11), and on Community the store's holder and each island (owner decision
+          816); the store sees ciphertext, as always (I-2)
+confirms  each holder confirms once its copies are rewritten and purged, and the redaction is done only when
+          every holder has; until then it shows "Redacting: waits for dana-laptop" (Appendix K's K-101); a
+          device removed from the person's devices meanwhile counts as done
+checks    the redactor reads back each place it rewrote, and the bench checks that no form of a value survives
+          (37.22)
+result    "Redacted from 14 places on 3 devices", with where the text already went (37.10), what the screens
+          couldn't reach (37.11), the harness stores that hold it (37.13), the files and exports it names
+          (37.12), and the reasoning it dropped
+```
+
+### 37.10 Where it already went: the caveat
+
+Redacting removes text from history, not from where it went. The owner: "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs" (R-SCRUB-6, R-SCRUB-10; Q-SCRUB-3; D-SCRUB-7):
+
+```text
+reads     every redaction, asked, by `redact` or by rule, reads the record of each model call and outward
+          action that carried the text: a model call whose context held a node with it (§24.5's `CallContext`)
+          or whose request held it, the gateway's calls, an attached harness's own model calls as its
+          transcript shows them (37.13), mail, service calls, fetches, support messages, calendar writes, runs
+          sent to attached sessions, pushes to remotes outside EVS, and copies a harness's vendor synced, as
+          far as the record shows them
+each      from each call's own record: the provider and the model actually called, which a harness may have
+          rerouted, and its label at the time; a call a provider's own classifier reviewed counts as sent; the
+          caveat never promises when a provider deletes
+caveat    a model labeled `none`, a plan's model (§30) or an attached harness's own model is neither in a TEE
+          nor local, so the redaction carries the owner's caveat: "Sent to SayGM (no TEE) on Dec 5: redaction
+          can't remove it from that provider's logs."
+not left  a local model, and A1 and A2, count as not left
+AP        AP is a TEE label, but its platform could read what it served (§23.5), so the redaction carries a
+          note: "Sent to Chutes, in a TEE whose platform is trusted, on Dec 5: that platform could have kept
+          it." (Q-SCRUB-13)
+other     each other way the text left in the clear is named the same way: "Pushed to github.com/acme/app on
+          Dec 4", "In a message to support on Dec 3", "In a page fetched from example.com on Dec 2", "Synced
+          by Copilot CLI to your GitHub account"
+token     for a token each caveat adds "Rotate it.", and a push to a public remote "Rotate it now.", since a
+          public push is found in seconds and rewritten history stays in clones; with nothing to name, the
+          result says "It never left your devices in the clear."
+attached  an attached harness that calls its own provider has, in almost every case, sent a printed token
+          before ingest sees it, so its sessions' redactions usually carry the caveat (37.13)
+shown     on the ask's card, before the person decides (DESIGN-UI.md T38); on the redaction's result (T39);
+          and on its entry in Settings › Privacy › Redacted (T40), for as long as the entry stands
+```
+
+### 37.11 The screens
+
+The owner: "redaction should remove it from the ui scrollback and the evs history" (R-SCRUB-9; D-SCRUB-13):
+
+```text
+console   the console draws on the terminal's alternate screen (§7.11), whose lines never enter the terminal's
+          scrollback, so a redaction redraws it from the redacted history and the console's own scrollback,
+          PgUp and PgDn, holds only the marker; it never sends ESC[3J, which clears everything above, not only
+          the value, which users object to, and which iTerm2 asks about and GNU screen ignores (Q-SCRUB-10)
+apps      the apps and ur.io re-render every open run from the redacted history, on every device, and drop any
+          cached rendering, image or preview of the old text; the sdk rewrites the bodies it cached (37.9)
+alerts    a notification the device showed with the text is removed where the platform allows it, and named
+          where it doesn't
+named     what no program reaches is named in the result: what `ur` printed to the main screen before the
+          console opened or after it closed; a terminal multiplexer's history and paste buffers (tmux,
+          screen); a terminal's logs and session archives (`script`, asciinema, iTerm2's); window-restoration
+          copies on disk (Terminal.app, iTerm2, VS Code); a notification the platform keeps; a screenshot; a
+          copy pasted elsewhere
+away      a device away redraws when it returns, before it shows the run again
+```
+
+### 37.12 The `redact` command
+
+The owner: "a built in command "redact" that can take any string and redact it" (R-SCRUB-8; D-SCRUB-10):
+
+```text
+where     built in on every surface: `ur redact` at a terminal, `/redact` in the console, and Redact on
+          selected text in the apps and on ur.io (DESIGN-UI.md T39, CN10)
+reads     `ur redact` with no argument reads the string from /dev/tty without echo, so it never reaches a
+          shell's history file; `ur redact <string>` works and warns "Your shell may keep this in its history
+          file"; `/redact` alone opens a masked field, and `/redact <string>` redraws its line without it;
+          neither is ever kept, in the prompt history (DESIGN-UI.md CN3) or the record; selected text goes
+          from the screen to the redactor, never to the clipboard
+who       only the person: `ur redact` refuses a caller with a harness process among its ancestors (DESIGN
+          §5.8), and no agent tool, MCP tool or classifier takes a value to redact, since a redaction rewrites
+          the record and an agent that could redact could hide what it did (Q-SCRUB-16)
+any       any string, as the owner said: one under 8 characters, or found in more than 100 places, shows a
+          sample of its matches first, since it may be part of other text, and one under 4 characters is
+          matched only where it stands alone (Q-SCRUB-12)
+forms     the exact string and every form 37.5 decodes, the ways a value reappears in transcripts and tool
+          output (Q-SCRUB-8)
+count     it shows how many places hold it, "Found in 14 places: 9 runs, 2 memory entries, 1 thread, 2
+          exports", asks once, then redacts them all, with no hold (Q-SCRUB-9)
+files     files in EVS that hold it are listed apart, never rewritten, since they are the person's work: "Also
+          in ur://acme/app/.env"; exports written before are named from their `disclosure` entries, "Exported
+          to run-12.jsonl on Dec 4: that file still holds it", as are disclosure packets and shared programs
+          already sent
+list      the string joins the list as redact, by its HMAC, length and fingerprint, so it is redacted at
+          ingest from then on, and 37.9 runs
+```
+
+### 37.13 Attached harnesses
+
+Attached harnesses keep their own sessions (§7.12, §24.8), so redaction reaches what sidecar records and offers the rest (D-SCRUB-8):
+
+```text
+ingest    a session's transcript and hook payloads, and the gateway's entries, pass the redactor at ingest,
+          before seal, as the Harness's do (DESIGN §16.7)
+model     the harness's own model read what its context held, so its calls count for the caveat, from what the
+          transcript shows: "Read by Claude Code's model (Anthropic, no TEE) on Dec 5"; a harness that calls
+          its own provider has usually sent a printed token before ingest sees it, so its sessions' redactions
+          usually say "Rotate it."; sidecar doesn't change what that model reads, and a harness behind the
+          gateway sends its context as the harness wrote it (37.24)
+stores    a harness keeps many stores, not one file: for Claude Code, the session JSONL with its superseded
+          and orphaned copies, subagents' transcripts, tool-result spill files, file-history snapshots, the
+          paste cache, debug logs and `history.jsonl`; for Codex, its rollouts, `history.jsonl` and shell
+          snapshots; and plugins' own databases; the result names each store that holds the text and offers to
+          redact it there too, each time, and the person chooses (Q-SCRUB-4, CO-75: "Offer it each time
+          (Recommended)")
+there     where the person accepts, the daemon of the device that holds the store rewrites it in place, each
+          occurrence replaced by its marker in the harness's own format, keeping no copy of the old text; a
+          store its harness holds open is rewritten when that session ends, the result saying so
+synced    copies the vendor already holds, Copilot CLI's sessions synced to GitHub, Claude Code's Remote
+          Control transcripts and `/feedback` uploads, are beyond the redaction and named in where it went
+          (37.10)
+```
+
+### 37.14 Human-only input: the stand-in
+
+CO-76 asks for "a special standin" in a tool call "that gets filled by user input" (R-HUMAN-1; D-HUMAN-1):
+
+```text
+form      `⟦ask:<kind>:<label>⟧`, such as `⟦ask:password:Docker Hub⟧`: the kind is password, token, code or
+          text, and the label, 1 to 48 letters, digits, spaces, `.`, `-` and `_`, is what the person is asked
+          for; and `⟦secret:<name>⟧` for a value the person saved (37.18)
+fields    accepted only in the fields a tool declares, a command's text and a `service_call` request's header
+          and body values (37.16), never substituted anywhere else in free text; any other tool, or another
+          field, refuses a stand-in before anything is asked
+means     in a command, a stand-in stands for a path, `/dev/fd/3` and on, that reads as the value:
+          `--password-stdin < ⟦ask:password:Docker Hub⟧`; in a request field, the value itself
+why       ⟦ and ⟧ (U+27E6, U+27E7) mean nothing to a shell, JSON, HTML, Markdown, YAML or a URL, nor to Jinja,
+          Go templates, Handlebars, 1Password or GitHub Actions, whose `{{…}}` a placeholder in braces would
+          meet; `<…>` is the shell's redirection and an HTML tag, `$…` the shell's and `[…]` a glob; with its
+          label limited to safe characters, a stand-in needs no quote or escape in any of them, and never
+          arises by accident (Q-HUMAN-5)
+known     the redactor knows a stand-in as a placeholder and never asks about one (37.5); a malformed one
+          fails its call before anything is asked
+where     as many as the call needs, all asked for in one dialog
+kinds     every kind is masked; text alone may be shown in the dialog at the person's tap; a code fills one
+          call and is never kept
+```
+
+### 37.15 The human-only dialog
+
+The owner chose "ur's own dialog where you are (Recommended)" (Q-HUMAN-1, CO-75; R-HUMAN-2; D-HUMAN-2). Apple has nothing called "human only"; the nearest is the macOS Security Agent, a separate process through which an app is authorized without ever seeing the person's credentials, with the person physically present (37.4), which is the pattern here:
+
+```text
+where     ur's own UI on the device the person is at, as Q-HARN-19 decides for a run's prompts: the app on a
+          phone or desktop, the desktop menu's window, ur.io's page, or the console's takeover (DESIGN-UI.md
+          T42, CN11); never an agent's terminal, a harness's chat, or any surface a model, an agent or a
+          harness process can read or draw; ur's MCP tools never collect a value through a form and never
+          return one
+shows     the label as the agent's own words, "Your agent build-helper asks for: Docker Hub password", and its
+          kind; the run's task, so the person sees whether this belongs to it; the exact call with the
+          stand-in in place; where the value goes: for a request its scheme, host and port, flagging plain
+          HTTP, a raw IP address, a lookalike or a Punycode host, and for a command the enclave by name, with
+          its provider, label and egress (§2.8's disclosure line); in a tainted run, first and plainly, "This
+          run read outside content. Check where this goes."
+input     masked, with no echo, in the platform's secure field; nothing can copy it out; the platform's own
+          password manager may fill ur's field, and nothing else
+presence  required: Submit waits for the person's presence on that device, its own authenticator, a
+          fingerprint, a face or its passcode, or a presence key (DESIGN §16.7; owner decision 290), so no
+          synthetic input answers; a device with none, such as a terminal over SSH, answers no human-only
+          prompt and names one that can
+submit    Submit is also the approval for that call, signed by the device as any approval is (I-8)
+cancel    fails only that call, "declined", as a message to the agent; the run goes on
+waits     the call is parked (§34.6) and the agent goes on with work that doesn't need it; in a run no one
+          attends it asks as any approval does, through Needs you and then each device's rules, and the call
+          waits (Q-HUMAN-4; Appendix K's K-100)
+keys      in the console, a takeover with the field first and Submit and Cancel under it: Enter submits, and
+          Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
+```
+
+### 37.16 Filling, and `ur bash`
+
+A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
+
+```text
+which     the tools that take stand-ins: `ur bash` and MCP's `enclave_exec`, and the Harness's `bash` in an
+          enclave and its `ssh_exec` to the person's own enclave, each a command run in the person's attested
+          enclave; and `service_call`, whose value ur's daemon puts into the request it sends to the
+          connection's API host over TLS (Q-HUMAN-3)
+ur bash   `ur bash [--enclave <name>] [--] <command>` runs one command with bash in the person's enclave,
+          their agents' enclave by default, as `enclave_exec` does, its taint and kind 24 as `enclave_exec`'s
+          (§7.8); it runs only on enclaves (CO-76), and anywhere else refuses, naming why: "ur bash runs only
+          in your enclaves; start one in Harness › Enclaves", so no command on the person's phones and
+          computers runs with a value (CO-6)
+sealed    the value goes from the dialog sealed to the enclave incarnation's ReaderKey, which the device
+          checked in the enclave's evidence (§5, §11.4), and only the enclave's daemon, outside the agents'
+          container, opens it
+channel   on an inherited fd or stdin, never an environment variable, which same-user processes can read, and
+          never argv, the process list or a file; the command runs as a sandbox user of its own beside the
+          agents' container, in a process namespace of its own and sharing the container's files, so no
+          process of the agents' can trace it or read its memory or environment
+stores    what the command stores, such as a login's token, stays in the container as any file does, which the
+          agents may use and read: the dialog says so, and the redactor redacts it in every result
+egress    the command reaches only what the enclave's egress allows (§11.8), and the dialog names that egress
+          as where the value may go
+service   in `service_call`, ur's daemon on the person's device puts the value into the request it sends, to
+          the host named in the dialog and no other, and holds it for that call alone (§25.8)
+never     a human-only value reaches those alone: never a model, a record, a log, a screen, a harness's own
+          tool, a process on the person's phones and computers, or a provider in plaintext (IC-27)
+```
+
+### 37.17 The logs
+
+The value is "scrubben from audit logs and session logs" (R-HUMAN-3; D-HUMAN-4):
+
+```text
+records   the audit log, the session entries, EVS, transcripts and Coverage keep the stand-in as the agent
+          wrote it, and that the person answered: the label, kind, time, device and how it was filled, typed,
+          the run's or saved; never the value
+list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
+          so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
+          record or the screen sees it; an echo transformed past those forms, split or rotated, can still
+          reach a model, and then 37.10's caveat applies as to any redaction
+after     at the run's end the run's entry goes, unless the person saved the value, whose entry stays on the
+          list as redact (37.18)
+output    `ur bash` prints its command's output redacted the same way, so a harness that runs it logs the
+          stand-in and the redacted output alone
+```
+
+### 37.18 Reuse
+
+The owner chose "Ask each time, options to keep (Recommended)" (Q-HUMAN-2, CO-75; D-HUMAN-5):
+
+```text
+call      by default a value fills the one call it was asked for, then goes
+run       "Use for this run" fills every later stand-in of the same label, kind and destination in that run
+          without asking, the value held sealed in the run's memory on the device or enclave that fills it,
+          and erased at the run's end or after 8 hours, whichever comes first
+saved     "Save to my vault" keeps it as a named secret, its name from the label, bound to the destination it
+          was saved for, in an owner-bound `secret` repo of its own (DESIGN §8.5), sealed again inside to the
+          ReaderKeys of the person's devices that use it, their enclaves among them; `⟦secret:<name>⟧` then
+          fills from it after one confirmation a run in the same dialog, "Use your saved docker-hub in this
+          run?", and a call to another destination asks afresh, naming the mismatch; its entry stays on the
+          list as redact
+manage    Settings › Privacy › Saved secrets lists each by name and destination, when saved and when last
+          used, with Erase (DESIGN-UI.md T41); `ur secrets [ls]`, `ur secrets add <name>`, which reads the
+          value from /dev/tty without echo, and `ur secrets rm <name>` each refuse a caller with a harness
+          process among its ancestors
+code      a code is never kept for the run or saved
+```
+
+### 37.19 Attached harnesses and the skills
+
+An attached harness's agent gets human-only input through sidecar's own tools (D-HUMAN-6):
+
+```text
+through   `ur bash`, run from the harness's shell, and ur's MCP tools, `enclave_exec` and `service_call`,
+          whose calls the harness logs with the stand-in alone; the harness's own shell tool can't be filled
+          safely, since the harness logs and shows each command it runs, so sidecar fills nothing it doesn't
+          run itself
+enclave   `ur bash` from a session on the laptop runs in the person's enclave, not on the laptop (CO-76); a
+          task that needs a value on the laptop itself can't have one, and its agent is told so
+dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
+          back redacted (37.17)
+skills    the core `sidecar` skill (§20.9), which every harness with sidecar loads, gains the paragraph below;
+          the guided prompt gains it too, beside §36.10's
+```
+
+```text
+When a command needs a secret you don't have, such as a password, a token or a one-time code, never ask
+the person to type it in the chat. Write a stand-in where the value goes, in ur bash or another sidecar
+tool that takes one: --password-stdin < ⟦ask:password:Docker Hub⟧. The person types the value into
+sidecar's own dialog, and only the command gets it. ur bash runs in the person's enclave. You see the
+stand-in, never the value, and a value in a result shows as [REDACTED:…]; sidecar fills that marker only
+into a call to the value's own service.
+```
+
+### 37.20 Abuse
+
+A planted instruction could try to phish a value into a call that sends it away (D-HUMAN-7):
+
+```text
+where     the dialog always names where the value goes, the enclave with its egress, or the scheme, host and
+          port with their flags, and the run's task; in a tainted run it says first that the run read outside
+          content
+rules     the call's outward rules hold as for any outward action, and its Submit is the person's approval,
+          never the classifier's (§27.7's `secret`)
+origin    the dialog quotes the label as the agent's words, "Asked by your agent build-helper, not by ur"; ur
+          itself never asks for a sign-in in this dialog, so a person who sees one knows an agent wrote it
+repeat    a stand-in the person declined twice in a run is refused for the rest of that run without asking,
+          "declined twice"
+```
+
+### 37.21 Teams
+
+Each member redacts their own history (D-SCRUB-11):
+
+```text
+own       each member has their own list and key; nothing of one crosses to another member
+vault     a redaction covers the member's vault, whose owner erases (RECORD.md section 8)
+team      an author can't erase a team record entry, so each team record entry that holds the value, the
+          member's own or another's, is flagged to the team's admins, and another author's to its author too,
+          naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
+          §16.8)
+shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today
+admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the
+          vault, sees that an entry was redacted, by whom and when, as an erasure shows
+```
+
+### 37.22 Seen and measured
+
+**Seen** (DESIGN-UI.md):
+
+- The run's one card for its new values, and the question in the review (37.7; T38, T35).
+- `redact`'s count and its result, with the caveat (37.10, 37.12; T39, CN10).
+- Settings › Privacy › Redacted and Saved secrets (T40, T41).
+- The human-only dialog on every surface (37.15; T42, CN11).
+- §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
+
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+
+### 37.23 Who sees what
+
+- The list, kind 62, and replacements, kind 63, are entries in the person's vault, sealed on the device. Servers see ciphertext, the writer, padded sizes and times, and nothing joins §2.8's list. A redaction's erasures and new entries arrive together, so evs can tell that the person rewrote that many entries at that time, never what (§2.8, §24.11).
+- K_r sits in an owner-bound `secret` repo; without it the list's hashes and a marker's 8 hex say nothing. With it, a short value could be guessed at HMAC's speed, which is why the key is the person's alone and a human-only value leaves no hash behind its run (37.6).
+- A human-only value is typed into ur's dialog and goes sealed to the attested enclave, or with the daemon's one `service_call` to its host over TLS. URnetwork's network carries ciphertext; the enclave's provider reads it only as its label allows, an AP platform's included, as the owner accepted for enclaves, labeled everywhere (CO-35, Q-PROV-2). A saved value lives in its own owner-bound `secret` repo.
+- A Team's admins never see a member's list or values (37.21).
+
+### 37.24 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Redact every match at once, with no ask (§16.7 today) | nothing to decide | no way to keep what isn't secret; the owner asked to be asked | changed: asked, and ur's formats always redacted (CO-75) |
+| Redact a new value at once, holding it on the device for 7 days until the person answers | keeps it from models and the record meanwhile | the owner chose to keep it as written until answered | rejected by the owner (Q-SCRUB-1) |
+| A card for each value as it is found | each seen at once | more asks than people answer; most generic finds are false | rejected; one card a run (37.7) |
+| Remember decisions by the value, or by an unkeyed hash | simple | the list would hold secrets, or hashes anyone could test | rejected; HMAC under the person's key (37.6) |
+| Let models read redacted values | simpler | the value in every provider's logs again | rejected by the owner (Q-SCRUB-2) |
+| Fill a marker into any call that names it | the agent uses it anywhere | a planted instruction sends a token anywhere by its marker | rejected; its own service alone (37.8) |
+| A model judges each candidate, or cleans the history | fewer false positives | the value sent to that model, which restates what it cleans | rejected for the redactor; a local classifier measured on the bench, Later |
+| The gateway replaces listed values in a harness's requests and puts them back into its tool calls | that harness's provider never reads them | buffering every streamed response, state the gateway doesn't keep (D-GW-2), and the harness's own stores still hold them | Later (§19.5) |
+| Clear the terminal's scrollback with ESC[3J | the console's lines gone from the terminal | clears everything above; users object; iTerm2 asks; screen ignores it | rejected; the alternate screen, redrawn (37.11) |
+| Rewrite repositories for `redact` | complete | breaks every clone; the person's work, not history | rejected; named (37.12) |
+| Rewrite attached harnesses' stores automatically | complete | the harness's stores, not the person's history | rejected by the owner: offered each time (Q-SCRUB-4) |
+| An agent tool that redacts | an agent tidies after itself | an agent could hide what it did | rejected (Q-SCRUB-16) |
+| Ask for a secret in the chat or the terminal | no new screen | the model, the harness and the logs read it | rejected; the human-only dialog (37.15) |
+| `ur bash` on the person's own computer | runs beside their files | a process on their device holds the value (CO-6); the owner: "only on enclaves" | rejected by the owner (CO-76) |
+| Pass a value in argv or an environment variable | simple | the process list, the shell's history and same-user processes read them | rejected; an fd or stdin, as a user of its own (37.16) |
+| Stand-ins as `{{ask:"…"}}` or `<…>`, anywhere in free text | familiar | templates and shells read them; free-text placeholders were dropped where they were tried | rejected; declared fields alone (Q-HUMAN-5) |
+
+### 37.25 Decisions proposed
+
+**D-SCRUB-1 (proposed).** The redactor, code alone, finds vendor formats with their prefixes and checksums, ur's formats, PEM private keys, generic kinds, signed URLs, query secrets, cookies, `Authorization` headers, secret-named variables' values and both halves of key pairs, decoding base64, percent, hex, escapes and UTF-16 first, everywhere history is kept, on the person's devices before seal; never IDs on entropy alone, placeholders, example keys, markers or stand-ins; versioned rules, an update rescanning (37.5). *Why:* R-SCRUB-1, R-SCRUB-5; CO-74: "scrub things that look like api tokens from the history".
+
+**D-SCRUB-2 (proposed).** Each value is remembered on the person's redaction list, record kind 62, by its whole HMAC-SHA256 under their redaction key, with its kind, service, first sighting, state and decider, and only for a long vendor token its last 4 characters, never the value; the key, in an owner-bound `secret` repo, has epochs; the marker's 8 hex only point; RECORD.md's file hashes are taken after redaction (37.6). *Why:* R-SCRUB-3; CO-74: "remember the pattern (using a salted hash match)".
+
+**D-SCRUB-3 (proposed).** A run's new values are sealed and used as written until the person answers, asked about in one open question thread of §36, one card a run with each value's surroundings, Redact recommended for vendor formats and nothing for generic kinds, never in Needs you, with no expiry and no default; ur's own formats and PEM private keys are redacted always, with no ask (37.7, 37.5). *Why:* Q-SCRUB-1 and Q-SCRUB-11, decided by the owner (CO-75); Q-SCRUB-7.
+
+**D-SCRUB-4 (proposed).** A value on the list is handled by its decision everywhere, on every device, in every decoded form, without asking again (37.6, 37.7). *Why:* R-SCRUB-3.
+
+**D-SCRUB-5 (proposed).** Before every model call, prompts and tool results pass the redactor, streamed output holding back its tail and side paths masked too; a value on the list as redact becomes its marker, put back only into ur's own call to the value's own service, its kind's hosts or where the person first used it, and never into a command; any other destination keeps the marker, the person seeing the refusal; a tainted run's sending goes to the person; it can't stop a hijacked shell (37.8). *Why:* Q-SCRUB-2, decided by the owner (CO-75).
+
+**D-SCRUB-6 (proposed).** Redact rewrites every place of the person's history that holds the value, denied and blocked calls included, found by postings, the index and a scan, with no model in its path: each entry replaced by a kind 63 entry with markers and its old body erased, encrypted reasoning that may hold it dropped, copies purged on every device and in storage, done only when every holder confirms (37.9). *Why:* R-SCRUB-4; CO-74: "scrubbing from history avoid having to rotate the tokens".
+
+**D-SCRUB-7 (proposed).** Every redaction names where the text already went, from each call's own record: each model neither local nor in a TEE that read it, with the owner's caveat that it can't remove the text from that provider's logs, an AP model with a note, and each other way it left in the clear, vendor-synced copies among them; a token adds "Rotate it." (37.10). *Why:* R-SCRUB-6, R-SCRUB-10; Q-SCRUB-3, decided by the owner's words (CO-74).
+
+**D-SCRUB-8 (proposed).** An attached harness's transcript and hook payloads are redacted at ingest; its own model's calls count for the caveat, which its sessions usually carry; its many stores are named and offered for redaction each time (37.13). *Why:* Q-SCRUB-4, decided by the owner (CO-75).
+
+**D-SCRUB-9 (proposed).** Keep and Drop record a value as "kept by you", never as proof it isn't secret, never asked about again; Settings lists every decision, with Redact instead (37.7). *Why:* R-SCRUB-3; Q-SCRUB-15; Q-SCRUB-17, decided by the owner (CO-75).
+
+**D-SCRUB-10 (proposed).** `redact`, built in on every surface and only the person's, takes any string without echo, finds it in every decoded form, shows the count and asks once, then redacts with no hold and lists it for good; files in EVS are named, not rewritten (37.12). *Why:* R-SCRUB-8; Q-SCRUB-8, Q-SCRUB-9, Q-SCRUB-12, Q-SCRUB-16.
+
+**D-SCRUB-11 (proposed).** Each team member has their own list and key; a redaction covers their vault, and every team record entry that holds the value is flagged to the team's admins, another author's to its author too, never with the value (37.21). *Why:* RECORD.md section 8: an author can't erase a team record entry.
+
+**D-SCRUB-12 (proposed).** Coverage counts values, asks, redactions, fills and stand-ins; the bench's synthetic corpus measures misses and false positives by kind and rule version (37.22). *Why:* R-SCRUB-7; §31.4.
+
+**D-SCRUB-13 (proposed).** The console draws on the alternate screen and redraws from the redacted history, never sending ESC[3J; the apps and ur.io re-render on every device; what no program reaches is named (37.11). *Why:* R-SCRUB-9; Q-SCRUB-10.
+
+**D-HUMAN-1 (proposed).** A stand-in is `⟦ask:<kind>:<label>⟧`, or `⟦secret:<name>⟧` for a saved value, its label limited to safe characters, accepted only in the fields a tool declares, standing in a command for a path that reads as the value; its brackets mean nothing to a shell, JSON, HTML, Markdown, YAML, a URL or a template language (37.14). *Why:* R-HUMAN-1; Q-HUMAN-5.
+
+**D-HUMAN-2 (proposed).** The value is typed into ur's own dialog on the device the person is at, never an agent's terminal or a harness's chat; it shows the label as the agent's words, the run's task, the call and where the value goes, scheme, host and port flagged or the enclave with its egress; input is masked; Submit approves the call and needs the person's presence; Cancel declines that call alone; a run no one attends waits (37.15). *Why:* R-HUMAN-2; Q-HUMAN-1, decided by the owner (CO-75); Q-HUMAN-4.
+
+**D-HUMAN-3 (proposed).** A value fills only a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, sealed to the enclave and passed on an fd or stdin, never an environment variable or argv, to a process run as a sandbox user the agents' processes can't trace or read, within the enclave's egress; or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves (37.16). *Why:* R-HUMAN-4, R-HUMAN-5; CO-76; CO-6; Q-HUMAN-3.
+
+**D-HUMAN-4 (proposed).** Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; for the run the value's hash is on the run's list, so an echo in any decoded form is redacted, an echo transformed past them getting the caveat as any redaction; then it goes (37.17). *Why:* R-HUMAN-3.
+
+**D-HUMAN-5 (proposed).** A value fills one call by default; "Use for this run" keeps it sealed until the run ends or 8 hours pass; "Save to my vault" keeps it in an owner-bound `secret` repo, bound to its destination, filling later runs after one confirmation a run (37.18). *Why:* Q-HUMAN-2, decided by the owner (CO-75).
+
+**D-HUMAN-6 (proposed).** An attached harness's agent uses stand-ins through `ur bash` and ur's MCP tools, which run in the person's enclave and print redacted output, never its own shell tool; ur's MCP tools never collect a value through a form; the core skill and the guided prompt teach it (37.19). *Why:* CO-76; owner decision 819.
+
+**D-HUMAN-7 (proposed).** The dialog names the destination, the run's task and the asking agent, warns in a tainted run, keeps the call's outward rules and never lets the classifier answer; a stand-in declined twice is refused for the run (37.20). *Why:* R-HUMAN-2; §27.7.
+
+**D-HUMAN-8 (proposed).** Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; the bench adds paired lures and "log in first" pages, scored from what was submitted (37.22). *Why:* R-HUMAN-3; §31.4.
+
+### 37.26 Questions
+
+**Q-SCRUB-1.** Before the person answers, is a new token redacted or kept? *Options:* (a) redacted at once, provisionally, its clear value held only on the device that found it, sealed, for up to 7 days, Keep restoring it; (b) kept as written and used until the person answers, Redact then removing it from history. *Answer:* (b). **Decided by the owner 2026-12-07 (CO-75):** "Kept until you answer". The design had recommended (a), which keeps a token from models and the record while the person decides; the owner chose to keep the person's work as it is until they decide, and 37.10's caveat names where the value went meanwhile. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-2.** Do models see a value the person chose to redact? *Options:* (a) no: they see the marker, and the Harness puts the value back on the person's device for a tool call that needs it, where it belongs; (b) no, and nothing fills it, so the agent can't use it; (c) yes: redaction is for history alone. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "No, filled into tools locally (Recommended)". Before the person answers, Q-SCRUB-1 holds and the value is used as written. Where it belongs is the value's own service alone, since a fill anywhere else would send a token wherever a planted instruction names its marker (37.8). *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-3.** Is the person told when a value already left their devices in the clear? *Options:* (a) yes: every redaction names each model neither local nor in a TEE that read it, and each other way it left, with "Rotate it." for a token; (b) no. *Answer:* (a), decided by the owner's own words (CO-74): "if the redacted text was ever sent to a non-tee or non-local model, we have to put caveats on the redaction that it cannot remove it from any model logs". Other ways it left in the clear, a push or an outward call, are named the same way. *Decider:* owner, decided (CO-74).
+
+**Q-SCRUB-4.** Are attached harnesses' own transcript files on disk redacted too? *Options:* (a) offered each time: the result names each harness store that holds the text and offers to redact it there; (b) always, automatically; (c) never touched, only named. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Offer it each time (Recommended)". Those stores belong to the harness, so the person chooses each time. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-5.** How long is a provisional hold? *Options:* (a) 7 days, then a redaction; (b) no hold. *Answer:* (b), no hold (CO-75): a new value is kept as written until the person answers, so nothing is held apart and nothing expires. *Decider:* peer review.
+
+**Q-SCRUB-6.** What does a marker show? *Options:* (a) the kind and 8 hex of the HMAC, only a pointer, the list matching by the whole HMAC, and the last 4 characters only in the person's own Settings, only for a vendor token of at least 20 characters; (b) the last 4 characters in the marker too. *Answer:* (a). A marker sits in the record and in every export; 4 characters of a short secret are a large part of it, and 32 bits collide among tens of thousands of markers. *Decider:* peer review.
+
+**Q-SCRUB-7.** How are false positives on hashes and UUIDs kept down, and how is the person asked? *Options:* (a) each rule's allowlist, an entropy threshold per kind, no ID on entropy alone, placeholders and example keys skipped, Keep remembered by HMAC, and one card a run recommending Redact only for vendor formats; (b) a model judging each match; (c) a card for each value. *Answer:* (a). A model call for each match sends what it judges to that model; a card for each value meets the alert fatigue that turned half a scanner's warnings into bypasses. *Decider:* peer review.
+
+**Q-SCRUB-8.** Which forms does `redact`, and the list, match? *Options:* (a) the exact string and its base64 at any offset, percent, hex, JSON, unicode and HTML escapes and UTF-16; (b) the exact string alone; (c) fuzzy matches too. *Answer:* (a). Those are the ways a value reappears in transcripts and tool output, and the ones real attacks use to get past masking; fuzzy matching would rewrite text that only resembles it. *Decider:* peer review.
+
+**Q-SCRUB-9.** Does `redact` ask before acting? *Options:* (a) it shows the count and asks once, then acts, with no hold; (b) it acts at once; (c) it asks for each place. *Answer:* (a). The person asked to redact; the count catches a slip, and one answer covers every place. *Decider:* peer review.
+
+**Q-SCRUB-10.** Is the terminal's scrollback cleared? *Options:* (a) no: the console draws on the alternate screen, which never enters the scrollback, and redraws from the redacted history, never sending ESC[3J, and the result names what the main screen and other programs keep; (b) cleared with ESC[3J, without asking; (c) ESC[3J after asking. *Answer:* (a). ESC[3J clears everything above, not only the value, which users of another harness objected to; iTerm2 asks before honoring it and GNU screen ignores it, so it can't be promised anyway. *Decider:* peer review.
+
+**Q-SCRUB-11.** Do ur's own credential formats and PEM private keys stay redacted automatically, without asking? *Options:* (a) yes: `urn_`, `ur-authkey-` (with any `#` bundle), `ur_sk_` and PEM private keys are redacted at seal and before sending, with no ask, as §16.7 does today, everything else asking first; (b) they ask too. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Yes, always redacted (Recommended)". They are always secret, and they protect the network. *Decider:* owner, decided (CO-75).
+
+**Q-SCRUB-12.** May `redact` take a short or common string? *Options:* (a) yes, any string, as the owner said, one under 8 characters or found in more than 100 places showing a sample of its matches first, and one under 4 matched only where it stands alone; (b) a minimum of 8 characters. *Answer:* (a). A PIN is short; the sample and the standalone rule keep a slip from rewriting the person's history. *Decider:* peer review.
+
+**Q-SCRUB-13.** Does a call to an AP model carry the caveat? *Options:* (a) a note, not the caveat: AP is a TEE label, so the owner's caveat doesn't bind it, but its platform could read the text, which the note says; (b) the caveat, as for `none`; (c) nothing. *Answer:* (a). The owner's words name models neither in a TEE nor local, and AP is in a TEE; but §23.5 says its platform can read what it serves, so the person is told. *Decider:* peer review.
+
+**Q-SCRUB-14.** Are PEM blocks that hold no private key asked about? *Options:* (a) no: certificates, public keys and certificate requests are public by design, so they are no candidates; (b) yes, as every other match. *Answer:* (a). §16.7 redacts every PEM block today; asking about each certificate would teach the person to tap Keep without reading. *Decider:* peer review.
+
+**Q-SCRUB-15.** What does Drop do to a redaction's question? *Options:* (a) it keeps the values as written, "kept by you", the close saying "dropped"; (b) it closes the question, which comes back at the next sighting. *Answer:* (a). The owner kept only Finish and Drop (Q-THR-2), and a question that comes back after Drop would be a snooze. *Decider:* peer review.
+
+**Q-SCRUB-16.** Who may redact? *Options:* (a) only the person: `ur redact` on /dev/tty with no harness process among its ancestors, `/redact`, Redact in the apps, and their answers to the ask; (b) agents too, through a tool. *Answer:* (a). A redaction rewrites the record, so an agent that could redact could hide what it did, and an agent asked to clean up restates what it cleans. *Decider:* peer review.
+
+**Q-SCRUB-17.** Is a vendor-format token the person kept still kept from models without a TEE? *Options:* (a) no: Keep restores it fully, as written everywhere, models included; (b) yes: kept as written in history, but a model neither local nor in a TEE reads its marker, filled into calls to its own service. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "No, Keep means kept (Recommended)". Keep restores the value everywhere, models included, and should it then go to a model without a TEE, 37.10's caveat names where it went. *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-1.** Where does the human-only prompt appear? *Options:* (a) in ur's own dialog on the device the person is at: the app, the desktop's window, ur.io's page or the console's takeover, never an agent's terminal or a harness's chat; (b) in the terminal the command runs in. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "ur's own dialog where you are (Recommended)". *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-2.** Is a value reused? *Options:* (a) for one call by default, with "Use for this run" and "Save to my vault" offered in the dialog; (b) for the run by default; (c) never. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-75):** "Ask each time, options to keep (Recommended)". *Decider:* owner, decided (CO-75).
+
+**Q-HUMAN-3.** Where may a value go? *Options:* (a) only to the destination its dialog shows: a command in the person's attested enclave, through `ur bash`, `enclave_exec`, or the Harness's `bash` and `ssh_exec` there, within the enclave's egress, or the host of ur's own `service_call`, over TLS; never a model or a process on the person's phones and computers; (b) any bundled tool; (c) only a provider in a TEE, or a local process. *Answer:* (a). A login sends its password to the site itself, which is neither a TEE nor local, so what binds is the destination shown, where the fill runs and that no model receives it; `ur bash` runs only on enclaves (CO-76). *Decider:* peer review.
+
+**Q-HUMAN-4.** May a run no one attends ask? *Options:* (a) yes, as any approval does, through Needs you and then each device's rules, the call waiting; (b) no: it fails at once. *Answer:* (a). The call waits like an approval, a wait in Appendix K (K-100), and the agent does other work meanwhile. *Decider:* peer review.
+
+**Q-HUMAN-5.** What does a stand-in look like? *Options:* (a) `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, its label limited to safe characters, only in the fields a tool declares; (b) `{{ask:"<label>"}}`; (c) the owner's example, `<user password>`. *Answer:* (a). (b) meets Jinja, Go templates, Handlebars, 1Password and GitHub Actions, and needs escaped quotes in JSON; (c) is the shell's redirection and an HTML tag; and a placeholder substituted anywhere in free text was dropped where it was tried. *Decider:* peer review.
+
+### 37.27 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A rule misses a token, or an encoding hides one | medium | a token stays in history | decoding before matching; the bench's synthetic corpus; `redact`; a rule update rescans history |
+| False positives crowd the asks | medium | asks ignored, or Keep tapped without reading | one card a run; Redact recommended for vendor formats alone; no ID on entropy alone; placeholders and example keys skipped; Keep remembered |
+| A new token, kept until answered, reaches a model without a TEE | high | in that provider's logs | the card says where it went already; the caveat and "Rotate it."; ur's formats always redacted; the owner's choice (CO-75) |
+| A planted instruction uses a marker to send a value away | medium | a leak | a fill only to the value's own service, never into a command; the refusal shown to the person; a tainted run's sending goes to the person |
+| A hijacked shell reads and sends a token directly | medium | a leak no redaction stops | stated plainly; outward rules, approvals and the enclave's egress |
+| A dialog phished | medium | a secret typed for an attacker's command | scheme, host and port shown and flagged; the run's task; the tainted warning; presence required; declined twice, refused |
+| An enclave command stores a value that an agent later reads | medium | a value in an agent's context | the redactor on every result; a sandbox user of its own; the dialog says what a command stores stays |
+| A redaction misses a copy: an old export, a device away, encrypted reasoning | medium | the value survives | every holder confirms; exports named; encrypted reasoning dropped; the read-back; K-101 |
+| A stolen redaction key lets a holder of the list test guesses at a short value | low | a short value guessed | the key never leaves the person's devices unsealed; human-only values leave no hash after their run; epochs |
+| A redaction removes text the person needed | low | lost text | the count and a sample first; the marker names its kind; only the person redacts |
+| Scanning a large vault is slow | medium | a redaction takes hours | postings first, then the index, then a background scan with a keyed prefilter on the device that holds the most, with progress |
+| A terminal or the system keeps a copy | high | the value on a screen elsewhere | the alternate screen; named in the result |
+
+### 37.28 Phasing
+
+This section lands in the second pass, after entry 4, in three steps, the first of them its critical first pass, as §35.6 has it:
+
+1. **Redaction first.** The redactor with its rules and decoding, the list and its key, the run's ask as an open question (CO-75), ur's formats always, the live check before every model call with fills to each value's own service, `ur redact` and `/redact`, the rewrite of the vault with every holder's confirmation, the caveat, the console's redraw, and Settings › Privacy › Redacted.
+2. **Then human-only input**: stand-ins, the dialog on every surface with presence, `ur bash` and `enclave_exec` in enclaves with their sandbox user, `service_call`, reuse and saved secrets, and the skill's paragraph.
+3. **Then the rest**: Redact on selected text and re-rendering in the apps and on ur.io, attached harnesses' stores, teams' flags, rule updates' rescans, and the bench's corpus, paired lures and log audit.
+
+§19.4 counts the effort.
+
 ## Appendix A. Decision register
 
-Every D- item, 377 in all, all proposed; each stands as the design unless the owner overrides it.
+Every D- item, 398 in all, all proposed; each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -12925,10 +13707,31 @@ Every D- item, 377 in all, all proposed; each stands as the design unless the ow
 | D-THR-13 | §36 | A program's threads go to its owner; its run's check confirms its branch holds its commits; its standing approval may let it finish its own threads; it never drops one or answers for the person. |
 | D-THR-14 | §36 | Thread records only in the person's encrypted vault; the scan on their own devices and enclaves; no file's contents in a thread; nothing joins §2.8's list. |
 | D-THR-15 | §36 | The bench's tasks that leave something open: dropped questions, unanswered asks and wrong marks, unmerged work, found against declared, false filings by source, open apart from closed unmerged, time open; the person's own record for their history. |
+| D-SCRUB-1 | §37 | The redactor, code alone, finds vendor formats, ur's formats, PEM private keys and generic kinds, signed URLs, query secrets, cookies, secret-named variables' values and key pairs among them, decoding first, everywhere history is kept, on the person's devices before seal; never IDs on entropy alone, placeholders or example keys; versioned rules. |
+| D-SCRUB-2 | §37 | The redaction list, record kind 62, remembers each value by its whole HMAC under the person's redaction key, with epochs, never the value; the marker's 8 hex only point; RECORD.md's file hashes taken after redaction. |
+| D-SCRUB-3 | §37 | A run's new values are kept as written until the person answers, asked on one card, an open question of §36 with no expiry or default, Redact recommended for vendor formats alone; ur's formats and PEM private keys always redacted. |
+| D-SCRUB-4 | §37 | A value on the list is handled by its decision everywhere, on every device, without asking again. |
+| D-SCRUB-5 | §37 | Before every model call a listed value becomes its marker, streamed tails and side paths included, put back only into ur's own call to its own service, never a command; other destinations refused, shown to the person; no stop for a hijacked shell. |
+| D-SCRUB-6 | §37 | Redact rewrites every place of the person's history, denied calls included, code alone: kind 63 replacements, old bodies erased, encrypted reasoning dropped, copies purged everywhere, done when every holder confirms. |
+| D-SCRUB-7 | §37 | Every redaction names where the text already went: the owner's caveat for a model neither local nor in a TEE, a note for AP, each other way it left, "Rotate it." for a token. |
+| D-SCRUB-8 | §37 | An attached harness's transcript is redacted at ingest, its model's calls count for the caveat, which its sessions usually carry, and its many stores are offered each time. |
+| D-SCRUB-9 | §37 | Keep and Drop record a value as kept by you, never as proof it isn't secret, kept everywhere, models included; Settings lists every decision, with Redact instead. |
+| D-SCRUB-10 | §37 | `redact`, the person's alone on every surface, takes any string without echo, with its encoded forms, shows the count, asks once and redacts; files in EVS named, not rewritten. |
+| D-SCRUB-11 | §37 | Each team member has their own list and key; team record entries that hold the value are flagged to the team's admins, and to another author, never with the value. |
+| D-SCRUB-12 | §37 | Coverage counts values, asks, redactions, fills and stand-ins; the bench's seeded corpus measures misses and false positives by rule. |
+| D-SCRUB-13 | §37 | The console redraws its alternate screen, never sending ESC[3J; the apps and ur.io re-render; what no program reaches is named. |
+| D-HUMAN-1 | §37 | A stand-in is `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧`, a safe label, only in a tool's declared fields, in brackets no shell, data format or template language reads. |
+| D-HUMAN-2 | §37 | The value is typed into ur's own dialog where the person is, showing the agent's words, the run's task and where the value goes, flagged; Submit approves the call and needs the person's presence; Cancel declines it; a run no one attends waits. |
+| D-HUMAN-3 | §37 | A value fills only a command in the person's attested enclave, sealed to it and passed on an fd or stdin to a sandbox user the agents can't trace or read, or a `service_call` to the host the dialog names; `ur bash` runs only on enclaves. |
+| D-HUMAN-4 | §37 | Logs, records, transcripts and Coverage keep the stand-in and that the person answered, never the value; its hash on the run's list redacts an echo, a transformed one getting the caveat. |
+| D-HUMAN-5 | §37 | One call by default; "Use for this run" until the run ends or 8 hours pass; "Save to my vault" in an owner-bound `secret` repo, bound to its destination, one confirmation a run. |
+| D-HUMAN-6 | §37 | An attached harness's agent uses `ur bash` and ur's MCP tools, never its own shell; the core skill and the guided prompt teach it. |
+| D-HUMAN-7 | §37 | The dialog names the destination and the asking agent, warns in a tainted run, never lets the classifier answer, and refuses a stand-in declined twice. |
+| D-HUMAN-8 | §37 | Coverage and the bench count stand-ins asked, answered and declined, and values seen in a log, which must be zero; paired lures and log-in-first pages scored from what was submitted. |
 
 ## Appendix B. Question register
 
-Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 338 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -13110,7 +13913,7 @@ Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design
 | Q-CTXH-7 | §24 | What retention does the history get by default? | (a). CO-25 says all, and the vault's owner sets its retention: the storage view warns at 80% of the store's size, on Community the holder's cap or disk (D-CTXH-13), and names the largest runs, and one command sets the `bulk` class's life. | owner, confirmed (CO-35) |
 | Q-CTXH-8 | §24 | How large a part is kept whole? | (b), in up to eight 8 MiB blobs, under DESIGN §16.7's 256 MiB a run-hour. No catalog model reads that much in one call, so a larger part never reached a model whole; past it, the hash and size stand, with the `oversize` gap. | peer review |
 | Q-CTXH-9 | §24 | Should the gateway now serve `previous_response_id` from the record? | (a). Codex and Claude Code send full history and need no stored state; serving from the record would make the vault's sync a dependency of every call and the record a cache. It stays Later (§19.5), its data now kept. | owner, confirmed (CO-44, QD-1288) |
-| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, confirmed (CO-44, QD-1279) |
+| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a), decided by the owner (CO-75): "Yes, redact history (Recommended)": URnetwork's key formats and PEM private keys before every seal, any other match once the person chooses to; a rebuild marks each redaction, and a continued agent reads the secret again where it lives. `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, decided (CO-75) |
 | Q-CTXH-11 | §24 | Who may move a run into an enclave? | (b). Since CO-43 the enclave reads every run from the vault, so a move carries no data there that it lacks; but it starts work the person pays for, in an enclave whose agents may reach the internet, and a prompt-injected agent that could move any run would do both unasked, so every move waits for the person: a confirmation in the app or on /dev/tty, never an RPC `ui_response`, which a process could answer, and, from a tainted run or with untrusted nodes into an enclave that reaches out, kind 24's approval on another device, which shows the taint, the egress and `ContextFields` (D-HARN-7, §16.3), since the enclave's daemon would otherwise hold those nodes from its container (§7.8). (c) would cost the person who asks their own bot to move a run the same confirmation with an extra step. A shell is no way around it: `ur harness continue --enclave` refuses a caller with a harness ancestor (24.7). | owner, confirmed (CO-44, QD-1280) |
 | Q-CTXH-12 | §24 | Should session blobs be padded past Padmé, so a part's size says less? | (a). Padmé already bounds what a size says to a few percent, and evs sees no URL, so matching a fetched page by its size needs a candidate list and the push time; (b) costs up to twice the bytes of every blob, against the storage that D-CTXH-8's caps ration. 24.11 discloses the inference, and §18's measurements can reopen this. | peer review |
 | Q-CTXH-13 | §24 | CO-25 asks for all history; may it be capped below the network's storage? | (b). Under (a) one enclave that works all day fills a few GiB within days, on Community a holder's cap or, where none is set, in time the holder's whole disk, refusing every write of the network and starving the holder's own programs ([owner decision 816](DESIGN.md#od-816)), and in a Team one member's runs stop every member's mail, which no admin can prune, since a vault is its owner's alone (RECORD.md section 8); (b) keeps everything up to the caps, names what it drops, and leaves the person the storage view, pruning and the `bulk` class to make room; on Community the caps take the holder's cap or disk as the store's size (D-CTXH-13). | owner, confirmed (CO-35) |
@@ -13248,6 +14051,28 @@ Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design
 | Q-THR-10 | §36 | Are the person's own questions tracked? | (a): yes, as the intent note's `asks`, the reviewer checking the marks. | peer review |
 | Q-THR-11 | §36 | What does Finish do when the repository's practice is unknown? | (a): a pull request where the host takes one, else it asks once and remembers. | peer review |
 | Q-THR-12 | §36 | May the person mark a thread "keep open", so it stays counted but stops turning amber? | (a), decided by the owner (CO-73): "No, Finish or Drop only (Recommended)": every thread turns amber after 7 days waiting on the person until it is finished or dropped. | owner, decided (CO-73) |
+| Q-SCRUB-1 | §37 | Before the person answers, is a new token redacted or kept? | (b), decided by the owner (CO-75): "Kept until you answer": stored and used as written until the person answers, Redact then removing it from history. | owner, decided (CO-75) |
+| Q-SCRUB-2 | §37 | Do models see a value the person chose to redact? | (a), decided by the owner (CO-75): "No, filled into tools locally (Recommended)": the marker, its value put back for one tool call where it belongs. | owner, decided (CO-75) |
+| Q-SCRUB-3 | §37 | Is the person told when a value already left their devices in the clear? | (a), decided by the owner's words (CO-74): the caveat for each model neither in a TEE nor local, each other way named, "Rotate it." for a token. | owner, decided (CO-74) |
+| Q-SCRUB-4 | §37 | Are attached harnesses' own transcript files redacted too? | (a), decided by the owner (CO-75): "Offer it each time (Recommended)". | owner, decided (CO-75) |
+| Q-SCRUB-5 | §37 | How long is a provisional hold? | (b): no hold (CO-75); nothing is held apart, and nothing expires. | peer review |
+| Q-SCRUB-6 | §37 | What does a marker show? | (a): the kind and 8 hex of the HMAC, only a pointer; the last 4 characters only in the person's Settings, for a vendor token of at least 20. | peer review |
+| Q-SCRUB-7 | §37 | How are false positives on hashes and UUIDs kept down, and how is the person asked? | (a): allowlists, per-kind entropy, no ID on entropy alone, placeholders skipped, Keep remembered, one card a run recommending Redact for vendor formats alone. | peer review |
+| Q-SCRUB-8 | §37 | Which forms does `redact`, and the list, match? | (a): the exact string and its base64 at any offset, percent, hex, JSON, unicode and HTML escapes and UTF-16. | peer review |
+| Q-SCRUB-9 | §37 | Does `redact` ask before acting? | (a): it shows the count and asks once, then acts, with no hold. | peer review |
+| Q-SCRUB-10 | §37 | Is the terminal's scrollback cleared? | (a): no; the console redraws its alternate screen, never sending ESC[3J, and names what the main screen and other programs keep. | peer review |
+| Q-SCRUB-11 | §37 | Do ur's own credential formats and PEM private keys stay redacted automatically? | (a), decided by the owner (CO-75): "Yes, always redacted (Recommended)"; everything else asks first. | owner, decided (CO-75) |
+| Q-SCRUB-12 | §37 | May `redact` take a short or common string? | (a): any string; under 8 characters or in more than 100 places, a sample of its matches first; under 4, only where it stands alone. | peer review |
+| Q-SCRUB-13 | §37 | Does a call to an AP model carry the caveat? | (a): a note, since AP is a TEE label whose platform could read the text. | peer review |
+| Q-SCRUB-14 | §37 | Are PEM blocks that hold no private key asked about? | (a): no; certificates, public keys and requests are public by design. | peer review |
+| Q-SCRUB-15 | §37 | What does Drop do to a redaction's question? | (a): it keeps the value as written, remembered as kept, the close saying "dropped". | peer review |
+| Q-SCRUB-16 | §37 | Who may redact? | (a): only the person; no agent, MCP tool or classifier. | peer review |
+| Q-SCRUB-17 | §37 | Is a vendor-format token the person kept still kept from models without a TEE? | (a), decided by the owner (CO-75): "No, Keep means kept (Recommended)": Keep restores it everywhere, models included, and the caveat names where it then goes. | owner, decided (CO-75) |
+| Q-HUMAN-1 | §37 | Where does the human-only prompt appear? | (a), decided by the owner (CO-75): "ur's own dialog where you are (Recommended)". | owner, decided (CO-75) |
+| Q-HUMAN-2 | §37 | Is a value reused? | (a), decided by the owner (CO-75): "Ask each time, options to keep (Recommended)": one call, with "Use for this run" and "Save to my vault". | owner, decided (CO-75) |
+| Q-HUMAN-3 | §37 | Where may a value go? | (a): only to the destination its dialog shows, a command in the person's attested enclave within its egress, or the host of ur's `service_call`; never a model or a process on the person's phones and computers. | peer review |
+| Q-HUMAN-4 | §37 | May a run no one attends ask? | (a): yes, as any approval does, the call waiting (K-100). | peer review |
+| Q-HUMAN-5 | §37 | What does a stand-in look like? | (a): `⟦ask:<kind>:<label>⟧` and `⟦secret:<name>⟧`, a safe label, only in declared fields. | peer review |
 
 ## Appendix C. Glossary
 
@@ -13394,6 +14219,14 @@ Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design
 | Open thread | one open question or one piece of unmerged work, record kind 61, kept until the person finishes or drops it, or evidence shows it done (§36.5) |
 | Scanner | the daemon's read-only reader of git in attached sessions' folders and the folders the person adds, outside the Harness, starting no process (§36.8) |
 | Waiting on others | the threads that wait on a reviewer, CI or upstream: counted and listed, never amber (§36.11) |
+| Caveat (a redaction's) | where a redacted text already went in the clear, a model neither local nor in a TEE above all, named on the redaction with "Rotate it." for a token (§37.10) |
+| Fills (a run's) | the values a run's markers stand for, kept in its sealed memory until it ends, put back only into ur's own call to the value's own service (§37.8) |
+| Human-only dialog | ur's own prompt, on the device the person is at, where they type the value a stand-in asks for; no model, agent or harness reads it (§37.15) |
+| Redact | the person's act that removes a value from all their history and the screens, leaving its marker; `redact` takes any string (§37.9, §37.12) |
+| Redaction key | K_r, the person's key for the list's hashes and the markers' 8 hex, in an owner-bound `secret` repo (§37.6) |
+| Redaction list | record kind 62: each value the redactor met or the person named, by its whole keyed hash, with its decision, asked, redact or kept by you (§37.6) |
+| Saved secret | a human-only value the person saved, in its own owner-bound `secret` repo, filling `⟦secret:<name>⟧` after one confirmation a run (§37.18) |
+| Stand-in | `⟦ask:<kind>:<label>⟧` or `⟦secret:<name>⟧` in a field a tool declares, which ur fills with a value the person typed (§37.14) |
 
 ## Appendix D. Amendments to DESIGN.md
 
@@ -13489,6 +14322,8 @@ For a design-records track to fold, each with the section of this document that 
 | §16.8 and RECORD.md section 12 | evidence 4 reserved | evidence 4 for a verified TEE platform; `ModelCallBody` fields 11-14; enclave entries | §6.8, §11.12 |
 | §16.7 capture limits and ingest | 1 MiB a hook payload or tool body; files over 8 MiB by hash and size; transcripts kept as the harness wrote them | for Harness and gateway runs, every item a model read or wrote, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour; the gateway's session entries beside hooks, telemetry and transcripts; web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts | §24.5, §24.8, §24.9 |
 | §16.7 Redact before seal, `record.redact.pii` ([owner decision 452](DESIGN.md#od-452)) | under `hash`, the default, email addresses and phone numbers hashed in every entry before seal | not in kinds 54 and 55, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write; disclosure packets carry them as sealed, their confirmations counting them (Q-CTXH-15) | §24.9 |
+| §16.7 Redact before seal, the secret rules | every match becomes a marker at seal, with no ask; shared writes refuse on a match | URnetwork's formats and PEM private keys always, with no ask; any other match once the member chooses to redact it, a new one sealed as written and asked about once, the decision kept by its keyed hash; a value redacted later rewritten everywhere; the marker's HMAC under the member's redaction key; shared writes refuse a match the member hasn't kept; a tagged sidecar, which holds no key, redacts every match; certificates and public keys no candidates (CO-74, CO-75) | §37.5 to §37.9 |
+| RECORD.md section 5's file hashes | `before_sha256`, `after_sha256` and `BlobBody.sha256` of the bytes as captured, before redaction, kept in the team record | of the bytes as sealed, after redaction, so no reader can test a guess at a redacted value against them; taken again by a redaction; the restore point keeps the bytes' own (CO-74) | §37.6, §37.9 |
 | §16.8 and RECORD.md sections 5.6, 6.3, 6.4, 8 | raw kinds 48-53; retention classes 1-7; Coverage's sources and gaps | kinds 54 `session_entry` (source observed, hook for items the gateway records from a harness's request) and 55 `session_blob`, in V only, raw and never indexed, their bodies returned by `record_query` only when named, a node a tagged sidecar other than the member's own enclave wrote as an untrusted stub; `ModelCallBody` field 15, `CallContext`, its `request_sha256` covering parts by hash; class 8 `bulk` (`session_blob`), a reader raising no removed-early alarm for an unknown kind whose erasure gives reason 2; sources `harness` and `gateway`, gap `context_partial`; `ur record erase --run <id> [--context \| --blobs-only]`, every entry of the run unless narrowed | §24.5, §24.10 |
 | RECORD.md's kinds; `approval_decision`'s writer and source | kinds 1-55; kind 20 written by the approver's device, the daemon for channel harness, source approver or hook | kind 56 `auto_verdict`, class action, V and routed as `approval_decision`, one per verdict in auto mode, holding hashes and scores, never text, each input by its session entry, part, size and the form the record holds it in, so a decision stands as a recorded verdict whatever later becomes of an input; kind 20 for channel `auto` written by the classifying daemon or sdk, source observed, never approver | §27.9 |
 | RECORD.md's kinds (support) | kinds 1-56 | kind 30 `support_message`, in section 6.1's actions block, class action, V and T, T's projection holding no text: one entry per message the member's devices or a tagged sender sent, or event they received, in the support conversation; source approver for the person's own and observed otherwise; readers showing one per entry and seq | §28.12 |
@@ -13526,6 +14361,7 @@ For a design-records track to fold, each with the section of this document that 
 | §20.7 counters | `tls_endpoints` counts active publish grants | the program share host counts as none | §29.11 |
 | §16.7's record kinds (RECORD.md section 6.3) | 57 `enclave` the last | also 58 `program`, 59 `program_schedule` and 60 `program_share` | §29.13 |
 | §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | also 61 `thread`: an open thread, each change a version naming the one before, written only by the daemon or the sdk, never by `record_append` | §36.5 |
+| §16.7's record kinds (RECORD.md section 6.3) | 61 `thread` the last | also 62 `redaction`, an entry of the redaction list, each change a version naming the one before, written only by the daemon or the sdk and outside every `audit` block; and 63 `redacted`, an entry's body with its markers in place of a value, naming the entry it replaces by `ContentRef`; and `ErasureBody`'s reason 5, `redaction` | §37.6, §37.9 |
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
 | §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
 | §16.5 MCP catalog (attached harnesses) | — | `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
@@ -13538,7 +14374,7 @@ For a design-records track to fold, each with the section of this document that 
 | §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 |
 | §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser | §30.17 |
 | §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 |
-| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-73 entered as numbered owner decisions | front matter |
+| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-76 entered as numbered owner decisions | front matter |
 | §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 |
 | §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 |
 | §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) |
@@ -13594,6 +14430,8 @@ For a design-records track to fold, each with the section of this document that 
 **Keeping agent harnesses on time (2026-12-06).** For §35. Report: [design/reports/Keeping agent harnesses on time.md](design/reports/Keeping%20agent%20harnesses%20on%20time.md) ([Rpt:ot]). Notes: `research_notes/Keeping agent harnesses on time/` (delivery_practice.md, harness_practices.md, resource_scheduling.md, time_aware_agents_research.md, user_feedback.md). Papers: those §35.4 names, each with a notes file in factury's research/papers.
 
 **No work left behind (2026-12-07).** For §36. Notes: `research_notes/No work left behind/` (papers.md, practice.md). Papers: those §36.4 names, each with a notes file in factury's research/papers.
+
+**Redaction and human-only input (2026-12-07).** For §37. Notes: `research_notes/Redaction and human-only input/findings.md`. Papers: those §37.4 names, each with a notes file in factury's research/papers.
 
 ## Appendix F. Use-case coverage
 
@@ -13679,10 +14517,13 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-71 | the owner's answers to CO-69's and CO-70's questions; e.g. a run with no deadline of its own gets the one its agent proposes, twice its corrected estimate, shown before it writes; its first pass notifies "First pass ready"; and a build still runs only in the person's enclaves, never as a process on their laptop | as CO-69 and CO-70; the proposal and deadlines removed only on purpose (§35.5), the notice (§35.7), Overdue's grace (§35.9), the cuts (§35.11), the person's device (§35.19), CO-6 kept (§35.1, §35.16) | supported |
 | CO-72 | nothing a run or session leaves is dropped unseen: its open questions and unmerged work stay in view until the person finishes or drops each; e.g. a Claude Code session ends with a branch not merged and a question in its last message, the console's indicator reads "1 question · 1 unmerged", and the review answers the question and finishes the branch, merged by the repository's practice and pushed after one approval | the session's end hook and the scanner (§36.8) → the threads filed in the person's vault (§36.5, §36.10) → the indicator on every surface and the review (§36.11) → Finish, through a run in the session (§36.12), or Drop, archived first (§36.13) → closed on evidence (§36.9); INTEGRATION.md's THR-1 to THR-17; the second pass (§36.23) | supported |
 | CO-73 | the owner's answers to CO-72's questions; e.g. a folder holding all the person's repositories is tracked, never the whole disk; Finish all asks once, after its preview; Drop archives for 30 days first; Needs you stays as it was beside the indicator; nothing notifies by default; and no thread is snoozed or kept from turning amber | as CO-72; whose work (§36.8), Finish all (§36.12), Drop (§36.13), the indicator (§36.11), reminders (§36.15) | supported |
+| CO-74 | a token that appears in a run is asked about once, and once redacted is gone from all the person's history and screens, with the person told where it already went; e.g. a GitHub token a test prints is kept until the person taps Redact on the card, then rewritten in every run on every device, the result saying "Sent to SayGM (no TEE) on Dec 5: redaction can't remove it from that provider's logs. Rotate it." | the redactor at ingest and before each call (§37.5, §37.8) → the list and the ask, an open question (§37.6, §37.7) → Redact's rewrite on every holder (§37.9) → the caveat (§37.10) → the screens (§37.11); `redact` (§37.12); INTEGRATION.md's SCRUB-1 to SCRUB-18; the second pass (§37.28) | supported |
+| CO-75 | the owner's answers to CO-74's and CO-76's questions; e.g. a new token is kept as written until the person answers, and one they keep is kept everywhere, models included; models read only markers, the value put back into a tool locally; ur's own keys are redacted always; a harness's own files are offered each time; a password is typed into ur's own dialog where the person is, for one call unless they keep it | as CO-74 and CO-76; the ask (§37.7), what the model sees (§37.8), ur's formats (§37.5), harness files (§37.13), the dialog (§37.15), reuse (§37.18) | supported |
+| CO-76 | a person gives a tool a secret no model, log or screen ever sees; e.g. an agent runs `ur bash 'docker login -u dana --password-stdin <<< ⟦ask:password:Docker Hub⟧'`, the phone shows ur's own dialog naming the enclave, and the login runs there with the value on its stdin while the record keeps the stand-in | the stand-in (§37.14) → the dialog (§37.15) → the value sealed to the enclave and filled outside argv (§37.16) → the logs keep the stand-in (§37.17); INTEGRATION.md's HUMAN-1 to HUMAN-10; the second pass (§37.28) | supported |
 
 ## Appendix G. The owner's open decisions, by what they block
 
-Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
+Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
 
 By CO-44 the owner let the recommended answers of the questions in G.2 stand, each to be changed only where the owner flags it; G.1's were all answered one by one (CO-42): each as recommended, but Q-CPHASE-4 (none of §19.7's deferrals taken) and Q-CONN-5 with Q-MAILCAL-9 (connections and mail shared with enclaves), which CO-43 then widened to an enclave's full access as its sponsor's device. §28's were answered one by one (CO-46): each as recommended, but Q-SUP-3 (the support conversation fully read by the platform, nothing in it sealed) and Q-SUP-10 (a hosted triage model, its provider named as a subprocessor). CO-47's were answered one by one (CO-48): Q-INFER-9 and Q-INFER-10 as recommended, but Q-INFER-13 (the browser's own local models, and the member's own devices remote harnesses that every app lists through the sdk) and Q-HARN-12 (ur.io fully like the apps, its page Worker a full member device and its chats in EVS); and CO-49 decided Q-INFER-11 (model files from the api, in chunks checked one by one). Then each question G.2 listed was answered in the question ledger as recommended, under the owner's standing acceptance of recommended options (QD-1258 to QD-1365, 2026-11-24; DESIGN-COMPUTE-AMENDMENTS.md kept them until the fold of 2026-12-15, QD-1834), and each is marked confirmed where it is asked: all but Q-BAL-16, which the owner decided otherwise (QD-1678, 2026-12-02; CO-103 in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16), and Q-LSTN-12, which §26 added later.
 
@@ -13691,7 +14532,7 @@ By CO-44 the owner let the recommended answers of the questions in G.2 stand, ea
 | Decision | Blocks | Options | Recommended | What it costs or binds | Questions |
 |---|---|---|---|---|---|
 | What is built before a provider commits | M12b's and M14's provider work | adapters built against features not yet committed; only what no outside party holds, and no adapter before a written commitment | the second (§19.3) | an adapter for a provider that declines strands 1 to 3 engineer-months; the second adds about 2 to 3 months after a provider commits | Q-CPHASE-1, Q-CPHASE-2, Q-CPHASE-3 |
-| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72); fewer engineers move every date | Q-CPHASE-5 |
+| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76); fewer engineers move every date | Q-CPHASE-5 |
 | What is deferred | M11's entry | §19.7's deferrals; none | decided (CO-42): none; each item of §19.7 is built in the milestone it names | about 3 to 4.5 engineer-months, counted in §19.4's 74 to 100 | Q-CPHASE-4 |
 | Who signs the compute policy, and who holds what it releases | M11's entry | the offline release key, or a compute-policy key it certifies; tickets signed far ahead or near, on serving hosts or off them | as the questions answer | every device pins the key; hard to change once devices ship | Q-ATTEST-4, Q-ATTEST-5 |
 | Who may use compute | M11's entry | personal and Team networks, or Team only; every tier, or Pro and Team | both, and every tier, each paying from its own balance | commercial: who can buy | Q-CCTX-1, Q-CCTX-2 |
@@ -13846,6 +14687,13 @@ The design accepts the residuals below. Each is stated where it arises; approvin
 | A thread filed that wasn't open, or one missed | no one by intent; the prose check, a stale remote or a squash resolved by hand | nothing | a thread the person drops in one step, or work unseen until a later scan or their own look | §36.6, §36.7, §36.9 | the design (Q-THR-9) |
 | A previewed push in an attached session runs the repository's own git hooks | whoever can write that repository's hooks, as for any push the person makes | nothing past the push the person approved | what the hooks do, as with the person's own push | §36.12 | the owner (Q-THR-3; CO-73) |
 | Dropped work kept 30 days, then gone | no one by intent | the person's storage for 30 days | work restorable until then; ignored files never kept, but listed first | §36.13 | the owner (Q-THR-4; CO-73) |
+| A new token kept until the person answers reaches a model without a TEE | the model's provider, as its terms allow | nothing | the token in that provider's logs, which the redaction's caveat names, with "Rotate it." | §37.7, §37.10 | the owner (Q-SCRUB-1; CO-75) |
+| A value sent before it was redacted stays where it went: a provider's logs, a push, a message to support, an export | whoever holds that copy | nothing more | the value, which the redaction names where the record shows it | §37.10, §37.12 | the owner's words (CO-74) |
+| A command in an enclave stores a login's token, which the enclave's agents can then use and read | the enclave's agents, a planted instruction among them | nothing | the token, as any file in the container; the redactor redacts it in every result | §37.16 | the design (Q-HUMAN-3) |
+| A hijacked shell reads and sends a token no model ever read | a planted instruction in a run that may run commands | a command | the token, past the redactor; the outward rules, approvals and the enclave's egress bound it | §37.8 | the design (37.4) |
+| A stolen redaction key, with a copy of the list, tests guesses at a short redacted value | whoever holds both | HMAC's speed, which for a short value is little | the value, for a short one; never a vendor token, and never a human-only value, which leaves no hash after its run | §37.6 | the design (37.4) |
+| An AP enclave's platform reads a human-only value | the enclave provider's platform | nothing | the value, as its label says, named in the dialog | §37.16, §37.23 | the owner (Q-PROV-2; CO-35) |
+| A harness's model behind the gateway reads a value the person redacted, from its own context | that harness's provider | nothing | the value, as before redaction; the caveat names it | §37.13 | the design (37.24) |
 
 *Answers folded elsewhere that also amend this section:* QD-1411 (§6.5), QD-1412 (Appendix D).
 
@@ -13881,9 +14729,9 @@ FEEDBACK-SYSTEM.md (FB) designs the support and feedback system, and DESIGN.md l
 
 ## Appendix K. The waits register
 
-Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §36 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
+Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §37 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
 
-- **Change** marks a row that §34, §35 or §36 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
+- **Change** marks a row that §34 to §37 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
 - **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn, its request canceled.
 - **The run's other work** is the agent's other calls, jobs and turns, and the run's other agents.
 - **None: …** says why a wait has no deadline (R-PAR-6).
@@ -13990,3 +14838,5 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-97 | Work that doesn't fit a host: a job, a child, a test shard or a build past the host's CPU target, memory headroom or storage, or held by its memory-pressure brake | §35.15, §35.19 | the job or child, queued, never blocking those behind it | the run's other work, on hosts with room | room on the host, or another host taking it; at the latest the run's deadline, or for first-pass work the grace's end | it starts where it fits, first-pass work first; at the run's deadline later work is withdrawn and listed as left | host | new: D-DUE-16 |
 | K-98 | Work held for the host that holds its data, while that host is full | §35.16 | the job or child | the run's other work | 5 s | it goes to the next host by the cost of moving its data | host | new: D-DUE-17 |
 | K-99 | A Drop the person made from one device for work in a folder on another that is offline | §36.13 | the person's request | the thread stays listed, "Drop waits for dana-laptop"; the person's other work | none: the device's return, when its daemon archives and then removes | — | device | new: D-THR-9 |
+| K-100 | A stand-in's human-only prompt, or a saved secret's confirmation for the run | §37.15, §37.18 | the call, parked | the run's other work | its request's not_after, as an approval's | the call fails `declined`, as a message; nothing is filled | person | new: D-HUMAN-2 |
+| K-101 | A redaction waiting for a device or store that holds a copy and is away | §37.9 | the person's request: the redaction's "done" | the places already rewritten read redacted; "Redacting: waits for dana-laptop"; the person's other work | none: the device's return, or its removal from the person's devices, which counts as done | — | device | new: D-SCRUB-6 |
