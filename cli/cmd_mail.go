@@ -11,6 +11,8 @@
 //	                                   (cmd_mail_credential.go)
 //	ur mail recipients rm <alias> <recipient> [--network=<net>]
 //	                                   removes an approved recipient, asked on /dev/tty (cmd_mail_recipients.go)
+//	ur mail place [--network=<net>]    where this device's mail is on a Community network: its own store, the
+//	                                   receiver it is paired with, or a receiver it is not (cmd_mail_place.go)
 //
 // `ur status` prints a mail line from the same method for each hosted network, and the prompt while it holds. The
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
@@ -40,8 +42,8 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mail",
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
-			"  ur mail recipients rm <alias> <recipient> [--network=<net>]",
-		summary: "turn mail on for the network, show its status, make its IMAP credential, or remove an approved recipient",
+			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]",
+		summary: "turn mail on for the network, show its status, make its IMAP credential, remove an approved recipient, or say where its mail is",
 		run:     runUrMail,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailMethods)
@@ -222,8 +224,10 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrMailCredential(ctx, cli, network)
 	case options["recipients"] == true && options["rm"] == true:
 		return runUrMailRecipientsRemove(ctx, cli, network, urOptionString(options, "<alias>"), urOptionString(options, "<recipient>"))
+	case options["place"] == true:
+		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes enable, status, credential or recipients rm")
+	return errors.New("ur mail takes enable, status, credential, recipients rm or place")
 }
 
 // The status as a person reads it.

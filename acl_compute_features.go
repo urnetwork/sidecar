@@ -4,7 +4,9 @@
 // is admitted, which repo kinds stand and who receives keys.
 //
 //	reserve   ServiceSettings.auth_features (11) and ProjectionSettings.auth_features (3), uint32 bits: agent_repos 1,
-//	          compute_policy 2, listeners 4, enclaves 8 (AuthFeature); SIDECAR_CAPABILITY_ENCLAVE (8), capability
+//	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
+//	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
+//	          acl_compile_implicit_tags.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
 //	          bit 3, beside them, which admissions keep refusing as an unknown bit until ENC's admission under enclaves
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
 //	          (ConfigProjectionSettings), and a network's first head sets every feature its creating release
@@ -73,6 +75,11 @@ const (
 	// Capability bit 3 and the predicates that read it, the claimed tag:enclave-<id>, the implicit ssh,
 	// compute:enclave and tag:enclave owners rules, and an IndexerSet naming an enclave (§11.4, §11.10).
 	AuthFeatureEnclaves AuthFeature = 8
+	// QD-1587's implicit tag owners (QD-1754, QD-1801): a head with no document projects its reviewed tags file's
+	// ordinary tag ids into AclRows.implicit_admission_tag_ids, which an Owner's or Admin's direct SidecarAdmit reads
+	// (acl_compile_implicit_tags.go, config_admit.go). Turned on only by the reviewed activation
+	// (Sidecar.ActivateImplicitTagOwners), which seals the inventory's commitment beside the bit.
+	AuthFeatureImplicitTagOwners AuthFeature = 16
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -84,10 +91,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureComputePolicy, name: "compute_policy"},
 	{feature: AuthFeatureListeners, name: "listeners"},
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
+	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 }
 
 // Every bit the format names.
-const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves
+const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
+	AuthFeatureImplicitTagOwners
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"
@@ -161,7 +170,7 @@ func ParseAuthFeatureNames(names string) AuthFeature {
 	return features
 }
 
-// The feature named name, one of §16.6's four.
+// The feature named name, one of §16.6's five.
 func ParseAuthFeature(name string) (AuthFeature, error) {
 	for _, entry := range authFeatureNames {
 		if entry.name == name {

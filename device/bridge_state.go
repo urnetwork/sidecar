@@ -29,6 +29,7 @@ import (
 	"slices"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -63,13 +64,13 @@ var (
 func (self *bridgeEgressHook) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
 	state := self.state.Load()
 	denied := connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: state.generation}
-	if self.bridge.localReach.Load().refusesFlow(flow) {
+	if self.bridge.localReach.Load().refusesFlow(self.profile, state, flow) {
 		return denied
 	}
 	testHookBarrier("bridge_local_reach.resolve.before", "")
 	var reachEvent BridgeReachEvent
 	decision := self.BridgeEgressPolicy.resolveEgress(state, flow, &reachEvent)
-	if self.bridge.localReach.Load().refusesFlow(flow) {
+	if self.bridge.localReach.Load().refusesFlow(self.profile, state, flow) {
 		return denied
 	}
 	self.noteEgressReach(&reachEvent)
@@ -136,9 +137,28 @@ type bridgeLocalReach struct {
 	overlay []PostureOverlayEntry
 }
 
-// Whether this limit refuses a flow's authenticated principal, or requires the whole bridge to wait for proof.
-func (self *bridgeLocalReach) refusesFlow(flow *connect.EgressFlow) bool {
-	return self != nil && (self.pending || flow != nil && flow.Principal != nil && self.refused[flow.Principal.Subject])
+// Whether this limit refuses a flow's subject, or requires the whole bridge to wait for proof, as state's resolve finds
+// the subject (§17.6's subject row): a verified principal's, and at an sdk provider before C16, which verifies none,
+// C13's sealed subject through state's compiled client ids, so a refused sidecar's flows end there as at a host
+// (D-ACL-27). A flow the public role passes as with no hook, any but a Network one at an sdk provider, is no island
+// reach, and the limit leaves it to the policy, as a pending posture does. No lock and no allocation.
+func (self *bridgeLocalReach) refusesFlow(profile BridgePolicyProfile, state *bridgePolicyState, flow *connect.EgressFlow) bool {
+	switch {
+	case self == nil:
+		return false
+	case flow != nil && profile.publicRole() && flow.ProvideMode != protocol.ProvideMode_Network:
+		return false
+	case self.pending:
+		return true
+	case flow == nil:
+		return false
+	case flow.Principal != nil:
+		return self.refused[flow.Principal.Subject]
+	case !profile.principals():
+		subject := state.subjectByClientId[flow.SourceSubject]
+		return subject != nil && self.refused[subject.sidecarId]
+	}
+	return false
 }
 
 // Whether two versions have the same effect on reach.

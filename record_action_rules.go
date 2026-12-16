@@ -86,7 +86,7 @@ const (
 	canonicalActionVersionAccessRequest = 3
 	// A dial or route grant's version, its prefixes and ports in sealed_detail (QD-740).
 	canonicalActionVersionSealedGrant = 4
-	// DESIGN-COMPUTE.md's version (§16.3): kinds 19 to 29, and kind 5 with field 49.
+	// DESIGN-COMPUTE.md's version (§16.3): kinds 19 to 29, 30 (QD-1753), and kind 5 with field 49.
 	canonicalActionVersionCompute = 5
 	// A publish setting field 120 or 121 (owner decisions 811, 812; QD-1510).
 	canonicalActionVersionTlsSignIn = 6

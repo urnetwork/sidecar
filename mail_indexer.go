@@ -24,6 +24,9 @@
 //	            mail whose receiver is none of them raises mail_receiver_alarm on every reader (reading 8), and so
 //	            does a member scope's deposit from a receiver that is no consented device of that member. With none
 //	            designated, any online receiver takes mail and nothing alarms (§15.6)
+//	community   on Community (owner decision 816), internet mail a sidecar other than its store's holder received
+//	            raises not_holder, and as mail arrives a reader lists smtp/25/mx, at most once a RelistInterval, raising
+//	            listed for each device past one of the network listed there (D-MAIL-17; mail_receiver_community.go)
 //
 // The alarm names the receiver and the repo, never an address (I-13). On every leg but the extension's.
 
@@ -229,6 +232,9 @@ func mailIndexerCovers(state *ConfigState, sidecarId Id, services MailIndexerSer
 // generation they are sealed to not held, or the seal refusing the network and nonce its row carries.
 var errMailIndexerServicesSealed = errors.New("mail: an indexer's services are sealed")
 
+// A reader's re-list of smtp/25/mx on Community (mail_receiver_community.go), on the legs that list; nil elsewhere.
+var mailCommunityReaderRelist func(client *MailClient)
+
 // Raises mail_receiver_alarm on the bound Sidecar, and logs its ids, never an address (I-13).
 func (self *MailClient) raiseReceiverAlarm(reason SidecarMailReceiverAlarm, sidecarId Id, repoId Id) {
 	binding := func() *MailBinding {
@@ -250,6 +256,16 @@ func (self *MailClient) raiseReceiverAlarm(reason SidecarMailReceiverAlarm, side
 func (self *MailClient) judgeReceiver(binding *MailBinding, message *MailMessage) {
 	if binding == nil || message == nil || !message.ReceiverDeposit {
 		return
+	}
+	if storage := self.storageState(); mailCommunityStorage(storage) {
+		// the one receiver is the holder of the store the mailbox is in (D-MAIL-17): a holder not known yet alarms on
+		// nothing, since it cannot tell
+		if storage.HolderId != nil && message.DepositorId != *storage.HolderId {
+			self.raiseReceiverAlarm(SidecarMailReceiverAlarmNotHolder, message.DepositorId, message.RepoId)
+		}
+		if mailCommunityReaderRelist != nil {
+			mailCommunityReaderRelist(self)
+		}
 	}
 	if label, scoped := mailSniScope(self.networkRow().Root, message.Sni); scoped {
 		var acl *AclState

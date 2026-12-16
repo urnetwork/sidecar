@@ -81,7 +81,8 @@ const (
 	DirectoryStandingSuspended
 	// read_only (D-TEAM-24): it reads the directory and writes nothing there.
 	DirectoryStandingReadOnly
-	// A member device not consented for its member (§8.5): parked for consent, so nothing it writes counts.
+	// A member device not consented for its member (§8.5): parked for consent, so nothing it writes counts. A paired
+	// device (bit 5), admitted for reach alone and never consented, stands so too (D-TEAM-41).
 	DirectoryStandingUnconsented
 )
 
@@ -429,7 +430,9 @@ func directoryStandingIn(state *ConfigState, sidecarId Id) DirectoryStanding {
 	if configRowReadOnly(row) {
 		return DirectoryStandingReadOnly
 	}
-	if configRowMemberDevice(row) && !acl.Consented(sidecarId) {
+	// a paired device (bit 5) is no member device, admitted for reach alone and never consented (D-TEAM-41, D-TEAM-42),
+	// so it stands as a member device never consented does, not as a tagged sidecar
+	if configRowPaired(row) || (configRowMemberDevice(row) && !acl.Consented(sidecarId)) {
 		return DirectoryStandingUnconsented
 	}
 	return DirectoryStandingStanding

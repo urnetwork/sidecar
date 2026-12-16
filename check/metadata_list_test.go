@@ -218,6 +218,36 @@ var metadataListAdditions = []metadataListAddition{
 		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
 	},
 	{
+		// compute-1 stores the prepaid USDC request independently of the customer ledger.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "and compute_direct_mismatch (MG-C1); Redis {cmp_<network_id>}",
+		list:     "and compute_direct_mismatch (MG-C1); compute_usdc_request (MG-C2); Redis {cmp_<network_id>}",
+	},
+	{
+		// compute-1 lists the fields retained per prepaid USDC call.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "never a direct call's nonce or hash; per direct provider and UTC day",
+		list:     "never a direct call's nonce or hash; per call against a prepaid USDC account: request id, the units held and served in the account's unit, and the provider's own request id once its usage matched; per direct provider and UTC day",
+	},
+	{
+		// compute-1 keeps the request for 90 days after its settlement or release.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "at most 24 h open; charge rows 90 days; daily rollups",
+		list:     "at most 24 h open; charge rows 90 days; prepaid USDC request rows 90 days after settlement or release; daily rollups",
+	},
+	{
+		// compute-7 stores the prepaid USDC account under its existing 7-year retention.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",
+		list:     "compute_provider_ledger, compute_gamma_op, compute_payout and compute_usdc_account (MG-C2)",
+	},
+	{
+		// compute-7 names the latest balance in the account's own unit.
+		question: "teep-m12b-chutes-usdc-durable-store", // QD-1793
+		block:    "(QD-1638); per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
+		list:     "(QD-1638); the prepaid USDC account's newest balance in its own unit, with its account and unit ids; per provider, its id, kind, status and gate results and its hourly price reads; and each published version",
+	},
+	{
 		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
 		question: "storage-plan-renewal-handback",
 		block:    "network_acl_head; Redis {acl_<networkId>}v",
@@ -232,6 +262,13 @@ var metadataListAdditions = []metadataListAddition{
 		question: "storage-plan-renewal-handback",
 		block:    "network_acl_head with its network; {acl_}v",
 		list:     "network_acl_head with its network, and the renewal's hand-back receipt until a later renewal replaces it or the head is deleted; {acl_}v",
+	}, {
+		// acl-no-document-tag-owners-second-half (QD-1801, QD-1754): api-7's rows gain the direct-admission list a base
+		// projects for a network with no document once an Owner or Admin activates implicit_tag_owners; the seal of the
+		// reviewed inventory rides ServiceSettings in config heads, which evs holds as ciphertext
+		question: "acl-no-document-tag-owners-second-half",
+		block:    "their AclRows (has_document; the compute block's projected fields",
+		list:     "their AclRows (has_document; with no document and implicit_tag_owners on, the direct-admission list, the ordinary tag ids of the implicit tag inventory an Owner or Admin reviewed, which an Owner's or Admin's own device admits a tagged sidecar under (QD-1587, QD-1754, QD-1801); the compute block's projected fields",
 	},
 }
 

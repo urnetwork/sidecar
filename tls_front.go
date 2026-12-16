@@ -315,12 +315,12 @@ type TlsFrontTarget struct {
 	Forwarded bool
 	// The registration's max_streams, whose share one visitor may hold. 0 takes §9.5's 256.
 	MaxStreams int
-	// §13.9's system publish of tls/443/mta-sts and no other name, which never shows the Community notice and is
-	// served by Handler.
+	// §13.9's system publish of tls/443/mta-sts, or of a program share host, tls/443/programs-<h>[.<scope>]
+	// (DESIGN-COMPUTE §29.11), and no other name, which never shows the Community notice and is served by Handler.
 	SystemPublish bool
 	// The system publish's component, which answers each request in place of a local port: a mail receiver's MTA-STS
-	// policy (TLS-M8-02, §15.5). Set exactly with SystemPublish, and then LocalAddress is empty, since no request
-	// reaches a port, and the visitor's address goes nowhere.
+	// policy (TLS-M8-02, §15.5), or ProgramShareServer's page (PROG-M13-16). Set exactly with SystemPublish, and then
+	// LocalAddress is empty, since no request reaches a port, and the visitor's address goes nowhere.
 	Handler http.Handler
 	// A built-in route table, which overrides the config repo's for this endpoint (§13.7's routes row): the seam for a
 	// system publish's fixed routes, an exception to §13.7's config-repo routes (DESIGN-COMPUTE §29.11's share page;
@@ -394,9 +394,9 @@ func newTlsFrontTarget(target *TlsFrontTarget) (*TlsFrontTarget, error) {
 		return nil, fmt.Errorf("%w: an ALPN id", errTlsFrontTarget)
 	case copied.MaxStreams < 1:
 		return nil, fmt.Errorf("%w: max_streams", errTlsFrontTarget)
-	case copied.SystemPublish != (copied.Name == tlsSystemPublishName):
-		// no other name takes the system publish's path (§13.9)
-		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts alone", errTlsFrontTarget)
+	case copied.SystemPublish != (copied.Name == tlsSystemPublishName || socketProgramShareName(copied.Name)):
+		// no other name takes the system publish's path (§13.9; DESIGN-COMPUTE §29.11)
+		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts or a share host alone", errTlsFrontTarget)
 	case copied.SystemPublish != (copied.Handler != nil):
 		return nil, fmt.Errorf("%w: a component handler serves the system publish alone", errTlsFrontTarget)
 	case copied.SystemPublish && (copied.AppMode != socketListenDefaultTlsAppMode || copied.LocalAddress != "" ||

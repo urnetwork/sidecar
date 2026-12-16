@@ -12,11 +12,60 @@ var skillGitText string
 
 const SkillGitName = "sidecar-git"
 
+//go:embed skill/sidecar-approvals/SKILL.md
+var skillApprovalsText string
+
+const SkillApprovalsName = "sidecar-approvals"
+
+//go:embed skill/sidecar-network/SKILL.md
+var skillNetworkText string
+
+// The private network area's (DESIGN §17's bridge, DESIGN-COMPUTE §26's listeners) directory and exact reader name.
+const SkillNetworkName = "sidecar-network"
+
+//go:embed skill/sidecar-sharing/SKILL.md
+var skillSharingText string
+
+// The sockets and share links area's (DESIGN §9) directory and exact reader name.
+const SkillSharingName = "sidecar-sharing"
+
+//go:embed skill/sidecar-publish/SKILL.md
+var skillPublishText string
+
+// The TLS edge publishing area's (DESIGN §13, its sign-in of owner decisions 811 to 813) directory and exact reader
+// name.
+const SkillPublishName = "sidecar-publish"
+
+//go:embed skill/sidecar-mail/SKILL.md
+var skillMailText string
+
+// The Mail area's directory and exact reader name.
+const SkillMailName = "sidecar-mail"
+
+//go:embed skill/sidecar-search/SKILL.md
+var skillSearchText string
+
+// The search area's (the indexes, web search and web fetch: DESIGN-COMPUTE §21, §22; DESIGN §16.10) directory and
+// exact reader name.
+const SkillSearchName = "sidecar-search"
+
+//go:embed skill/sidecar-calendar/SKILL.md
+var skillCalendarText string
+
+// The calendar area's (DESIGN-COMPUTE §23) directory and exact reader name.
+const SkillCalendarName = "sidecar-calendar"
+
 //go:embed skill/sidecar-programs/SKILL.md
 var skillProgramsText string
 
 // The programs' area (DESIGN-COMPUTE §29): its directory and the exact name a reader takes.
 const SkillProgramsName = "sidecar-programs"
+
+//go:embed skill/sidecar-connections/SKILL.md
+var skillConnectionsText string
+
+// The connected services' area (DESIGN-COMPUTE §25): its directory and the exact name a reader takes.
+const SkillConnectionsName = "sidecar-connections"
 
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
@@ -33,10 +82,34 @@ type SidecarSkill struct {
 var sidecarSkills = []SidecarSkill{
 	{Name: SkillName, WhenToRead: "for agent identity, summaries, and threads", source: skillTextSource},
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
+	{Name: SkillApprovalsName, WhenToRead: "for outward actions and pending approvals", source: skillApprovalsText},
+	{
+		Name:       SkillNetworkName,
+		WhenToRead: "for private names and addresses, port forwards, subnet routes, and the listeners list",
+		source:     skillNetworkText,
+	},
+	{
+		Name:       SkillSharingName,
+		WhenToRead: "for listening on a socket name and sharing files by link",
+		source:     skillSharingText,
+	},
+	{
+		Name:       SkillPublishName,
+		WhenToRead: "for publishing a local web service on the TLS edge and its sign-in",
+		source:     skillPublishText,
+	},
+	{Name: SkillMailName, WhenToRead: "for inbox summaries, reading messages, and mail approvals", source: skillMailText},
+	{Name: SkillSearchName, WhenToRead: "for index and web search, and reading web pages", source: skillSearchText},
+	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
 	{
 		Name:       SkillProgramsName,
-		WhenToRead: "for saved program Favorites and the person's schedule approvals",
+		WhenToRead: "for the program list and pages, and the actions that are the person's",
 		source:     skillProgramsText,
+	},
+	{
+		Name:       SkillConnectionsName,
+		WhenToRead: "for connected service accounts, features, and approvals",
+		source:     skillConnectionsText,
 	},
 	{
 		Name:       SupportSkillName,

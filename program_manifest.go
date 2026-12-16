@@ -50,10 +50,33 @@ type programManifest struct {
 	Inputs []ProgramInput         `json:"inputs"`
 	Agents []programManifestAgent `json:"agents"`
 	Edges  []ProgramEdge          `json:"edges"`
+	Work   json.RawMessage        `json:"work,omitempty"`
 }
 
-// Hashes the canonical format 1 manifest a standing approval covers (QD-1514).
+// Freezes the declared work as the bytes shared by the body, the archive and the execution manifest. Nil settings
+// take the format's defaults; an absent declaration contributes no bytes.
+func programWorkBytes(program *Program, settings *ProgramSettings) ([]byte, error) {
+	if program == nil {
+		return nil, fmt.Errorf("%w: no manifest", ErrProgramInvalid)
+	}
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	return encodeProgramDeclaredWork(program.DeclaredWork, settings.declaredWorkSettings())
+}
+
+// Hashes the canonical format 1 manifest a standing approval covers (QD-1514). A declared starting plan is a member
+// of it, so changing the declaration needs a fresh standing approval; a program without one keeps its old digest.
 func ProgramManifestSha256(program *Program) ([sha256.Size]byte, error) {
+	work, err := programWorkBytes(program, nil)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return programManifestSha256WithWork(program, work)
+}
+
+// Hashes the manifest using the same checked work bytes the signed body or the archive carries.
+func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]byte, error) {
 	if program == nil {
 		return [sha256.Size]byte{}, fmt.Errorf("%w: no manifest", ErrProgramInvalid)
 	}
@@ -64,6 +87,9 @@ func ProgramManifestSha256(program *Program) ([sha256.Size]byte, error) {
 		Inputs: append([]ProgramInput{}, program.Inputs...),
 		Agents: make([]programManifestAgent, 0, len(program.Agents)),
 		Edges:  append([]ProgramEdge{}, program.Edges...),
+	}
+	if len(work) != 0 {
+		manifest.Work = work
 	}
 	for _, agent := range program.Agents {
 		spec, err := programAgentSpecOf(agent.Spec)

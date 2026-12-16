@@ -81,17 +81,69 @@ func (self *recordCapture) stage(logId Id, build func(uint64, [sha256.Size]byte)
 	return entry, nil
 }
 
-// Finishes a committed capture with the writer's sealLock held. The capture disappears only after every destination
-// and its optional spool cursor are durable. The pump can then send and compact the individual chain journals.
+// Recovers a capture under sealLock. A failed directory sync can leave the renamed file visible, even to
+// a new writer on this machine. Require a durable copy of those exact bytes before installing any destination.
 func (self *recordWriter) finishCaptureWithLock() error {
 	if !self.capturePending {
 		return nil
 	}
+	if self.captureInstalled != nil {
+		return self.removeCaptureWithLock(nil)
+	}
 	reader, err := self.store.Open(recordCaptureFile)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
+		// A previous process may have unlinked the capture after installing its journals but
+		// failed to sync the directory. Repeat the removal before replay can retire those journals.
+		if !self.captureQueuesLoaded() {
+			logs, err := self.chain.PendingLogIds()
+			if err != nil {
+				return err
+			}
+			if len(logs) != 0 {
+				if err := self.store.Remove(recordCaptureFile); err != nil {
+					return err
+				}
+			}
+		}
 		self.capturePending = false
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	if err := self.recommitCapture(reader); err != nil {
+		return err
+	}
+	return self.installCaptureWithLock()
+}
+
+// Authenticate through EOF and close the source before replacing it. A failed swap leaves either version
+// of the same capture for the next attempt. No destination is signed again.
+func (self *recordWriter) recommitCapture(reader io.ReadCloser) error {
+	writer, err := self.store.Create(recordCaptureFile)
+	if err != nil {
+		reader.Close()
+		return err
+	}
+	defer writer.Close()
+	scratch := make([]byte, blobChunkByteCount)
+	defer clear(scratch)
+	_, err = io.CopyBuffer(writer, reader, scratch)
+	if err := errors.Join(err, reader.Close()); err != nil {
+		return err
+	}
+	testHookBarrier("record.capture.recover.before", recordChainIdText(self.sidecarId))
+	if err := writer.Commit(); err != nil {
+		return err
+	}
+	testHookBarrier("record.capture.recover.after", recordChainIdText(self.sidecarId))
+	return nil
+}
+
+// The capture disappears only after every destination and its optional spool cursor are durable.
+// The pump can then send and compact the individual chain journals. The caller holds sealLock.
+func (self *recordWriter) installCaptureWithLock() error {
+	reader, err := self.store.Open(recordCaptureFile)
 	if err != nil {
 		return err
 	}
@@ -134,24 +186,95 @@ func (self *recordWriter) finishCaptureWithLock() error {
 			return err
 		}
 	}
+	// A failed removal may already have unlinked the file. Keep the verified entries out of
+	// the pump until a successful removal, including a retry on an already absent path.
+	installed := entries
+	entries = nil
+	return self.removeCaptureWithLock(installed)
+}
+
+// A warm writer owns the installed entries. First load instead reads them from the durable journals.
+func (self *recordWriter) captureQueuesLoaded() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.loaded
+}
+
+// Pin each journal field separately so even the opening and the exact signed bytes must match on retry.
+func recordCapturePositionOf(entry *RecordSealedEntry) recordCapturePosition {
+	return recordCapturePosition{
+		logId: entry.LogId, entryId: entry.EntryId, seq: entry.Seq, leaf: entry.Leaf,
+		signedHash: sha256.Sum256(entry.Signed), bodyHash: sha256.Sum256(entry.SealedBody),
+		keyHash: sha256.Sum256(entry.Key), saltHash: sha256.Sum256(entry.Salt),
+		captureHash: sha256.Sum256(entry.CaptureId), version: recordJournalEntryVersion(entry.Version),
+	}
+}
+
+// Reads the exact already-installed destination without appending it again.
+func (self *recordWriter) installedCaptureEntry(position recordCapturePosition) (*RecordSealedEntry, error) {
+	content, err := self.chain.readFile(recordJournalName(position.logId, position.seq))
+	if err != nil {
+		return nil, err
+	}
+	defer clear(content)
+	stored, err := self.chain.decodeJournal(position.logId, position.seq, content)
+	if err != nil {
+		return nil, err
+	}
+	entry := &RecordSealedEntry{
+		LogId: stored.LogId, EntryId: stored.EntryId, Seq: stored.Seq, Leaf: [sha256.Size]byte(stored.Leaf),
+		Signed: stored.Signed, SealedBody: stored.SealedBody, Key: stored.Key, Salt: stored.Salt,
+		CaptureId: stored.CaptureId, Version: stored.EntryVersion,
+	}
+	recordCaptureSecrets(entry)
+	if stored.SealedBodyByteCount != 0 || len(stored.SealedBodySha256) != 0 || recordCapturePositionOf(entry) != position {
+		entry.Clear()
+		return nil, fmt.Errorf("%w: installed capture changed at %s/%d", ErrRecordChainCorrupt, position.logId, position.seq)
+	}
+	header, _ := entry.Header() // decodeJournal checked it
+	entry.BodyApart = header.Kind().BodyApart()
+	return entry, nil
+}
+
+// Takes ownership after all destinations and the optional spool cursor are durable. The caller holds sealLock.
+// Every failed attempt clears its openings, including a partial read of the ordered set.
+func (self *recordWriter) removeCaptureWithLock(entries []*RecordSealedEntry) error {
+	defer func() {
+		for _, entry := range entries {
+			entry.Clear()
+		}
+	}()
+	for _, position := range self.captureInstalled {
+		entry, err := self.installedCaptureEntry(position)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+	}
 	if err := self.store.Remove(recordCaptureFile); err != nil {
+		if self.captureInstalled == nil {
+			for _, entry := range entries {
+				self.captureInstalled = append(self.captureInstalled, recordCapturePositionOf(entry))
+			}
+		}
 		return err
 	}
+	self.captureInstalled = nil
 	self.capturePending = false
-	loaded := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.loaded
-	}()
-	if loaded {
+	if self.captureQueuesLoaded() {
 		for _, entry := range entries {
-			header, _ := entry.Header() // installCaptureEntry checked it
+			header, _ := entry.Header() // installCaptureEntry or decodeJournal checked it
 			self.enqueue(&recordRoute{logId: entry.LogId}, entry, header.Kind())
 		}
-		// The queues own the keys now. On first load they instead take the entries from the journals.
-		entries = nil
+		entries = nil // the queues own the openings now
 	}
 	return nil
+}
+
+// These keys and salts just came out of the sealed capture or its installed journal.
+func recordCaptureSecrets(entry *RecordSealedEntry) {
+	testHookSecret("record_entry_key", entry.Key)
+	testHookSecret("record_entry_salt", entry.Salt)
 }
 
 // Checks the stored destination against its chain and installs its exact signed bytes if recovery has yet to reach it.
@@ -162,8 +285,7 @@ func (self *recordWriter) installCaptureEntry(entry *RecordSealedEntry) error {
 		!bytes.Equal(header.Header.GetEntryId(), entry.EntryId[:]) || len(entry.Key) != RecordKeyByteCount || len(entry.Salt) != RecordSaltByteCount {
 		return fmt.Errorf("%w: invalid capture destination", ErrRecordChainCorrupt)
 	}
-	testHookSecret("record_entry_key", entry.Key)
-	testHookSecret("record_entry_salt", entry.Salt)
+	recordCaptureSecrets(entry)
 	head, err := self.chain.Head(entry.LogId)
 	if err != nil {
 		return err
@@ -317,12 +439,24 @@ func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRout
 	}
 	if capture != nil {
 		testHookBarrier("record.capture.commit.before", recordChainIdText(self.sidecarId))
+		self.capturePending = true
 		if err := capture.file.Commit(); err != nil {
+			// Only a proven absence allows the ordinary fallback to the spool. Otherwise the same
+			// draft could be signed again after recovery installs the renamed capture.
+			reader, openErr := self.store.Open(recordCaptureFile)
+			if errors.Is(openErr, ErrSidecarStoreAbsent) {
+				self.capturePending = false
+			} else {
+				if openErr == nil {
+					reader.Close()
+				}
+				draft.captureUncertain = true
+				self.signal()
+			}
 			return nil, err
 		}
-		self.capturePending = true
 		testHookBarrier("record.capture.commit.after", recordChainIdText(self.sidecarId))
-		if err := self.finishCaptureWithLock(); err != nil {
+		if err := self.installCaptureWithLock(); err != nil {
 			// The whole capture is durable. A later pump installs these exact entries.
 			self.log.Warningf("[record]a committed capture still needs installation: %s", err)
 			self.signal()

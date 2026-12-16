@@ -34,6 +34,7 @@ func TestSkillReadReturnsReleaseBodies(t *testing.T) {
 		}{
 			{name: SkillName, set: defaultSet, path: "testdata/skill/sidecar." + string(profile) + ".md"},
 			{name: SkillGitName, set: all, path: "testdata/skill/sidecar-git.md"},
+			{name: SkillConnectionsName, set: all, path: "testdata/skill/sidecar-connections.md"},
 			{name: SupportSkillName, set: all, path: "skill/sidecar-support/SKILL.md"},
 		} {
 			body, err := SkillRead(skill.set, skill.name, profile)
@@ -52,7 +53,9 @@ func TestSkillReadRejectsUnavailableNames(t *testing.T) {
 	settings.Skill.Installed = []string{SkillGitName}
 	set := SkillSet(settings)
 	set = append(set, nil, &SidecarSkill{Name: SupportSkillName}, &SidecarSkill{Name: "sidecar-future"})
-	for _, name := range []string{SkillName, SupportSkillName, "sidecar-future", "../sidecar-git/SKILL.md", "SIDECAR-GIT"} {
+	for _, name := range []string{
+		SkillName, SkillConnectionsName, SupportSkillName, "sidecar-future", "../sidecar-git/SKILL.md", "SIDECAR-GIT",
+	} {
 		body, err := SkillRead(set, name, SkillProfileLocal)
 		if body != "" || !errors.Is(err, ErrSkillReadUnknown) || err.Error() != "unknown skill (available skills: sidecar-git)" {
 			t.Errorf("reading %q returned %q with %v", name, body, err)

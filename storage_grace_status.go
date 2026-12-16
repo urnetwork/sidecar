@@ -127,14 +127,15 @@ func NewStorageGraceStatus(sidecar *Sidecar, isOwner func() bool) *StorageGraceS
 
 // Whether this device is an Owner's, the devices §20.7's warnings reach: in the newest verified config, a standing
 // member device of a member whose role is Owner, read as §7.9's store designation reads "an Owner's device"
-// (ConfigState.anyMemberDevice: not read_only, no agents' enclave and no paired device). False while no verified config
-// stands, so a warning waits for one rather than reaching a device that is no Owner's.
+// (ConfigState.anyMemberDevice: not read_only, no agents' enclave and no paired device), in the state the designation
+// reads (verifiedConfigState). False while no verified config stands, so a warning waits for one rather than reaching a
+// device that is no Owner's.
 func (self *Sidecar) storageGraceOwnerDevice() bool {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return false
 	}
-	state, err := self.configState()
+	state, err := self.verifiedConfigState()
 	if err != nil {
 		return false
 	}
@@ -143,6 +144,13 @@ func (self *Sidecar) storageGraceOwnerDevice() bool {
 		return role == bridge.MemberRole_MEMBER_ROLE_OWNER
 	})
 	return owner
+}
+
+// Whether this device is an Owner's, as storageGraceOwnerDevice reads it: the apps' migration bar shows an Owner's lines
+// by it (DESIGN-UI.md ST1, ST12, ST17), a remote app through storage.status's owner_device and an app's own core
+// directly (QD-1877). It grants nothing: every act checks its signer again.
+func (self *Sidecar) StorageOwnerDevice() bool {
+	return self.storageGraceOwnerDevice()
 }
 
 // The source: the grace's fields from the cached limits, with no I/O. A grace that moved starts a check on a goroutine

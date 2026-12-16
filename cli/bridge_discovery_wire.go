@@ -90,6 +90,10 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 	if hostname, err := os.Hostname(); err == nil {
 		hostLabel = sidecar.BridgeDiscoveryHostLabel(hostname)
 	}
+	var supportLog sidecar.SupportLogWriter
+	if wire.args.SidecarSettings != nil {
+		supportLog = wire.args.SidecarSettings.SupportLog
+	}
 	component, err := sidecar.NewBridgeDiscoveryComponent(&sidecar.BridgeDiscoveryArgs{
 		NetworkId: wire.args.NetworkId,
 		SidecarId: identity.SidecarId,
@@ -147,6 +151,7 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 		ProxyStatus: self.proxyStatus,
 		RoutePorts:  self.bridge.DiscoveryRoutePorts,
 		Log:         wire.args.Log,
+		SupportLog:  supportLog,
 		Settings:    settings,
 	})
 	if err != nil {

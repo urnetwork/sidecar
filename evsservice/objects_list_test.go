@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,8 @@ func listedFamily(listed []*protocol.EvsListedObject, family string) []*protocol
 // The list row: a repo's pmap, reseed, seg and slot objects by logical key in the mirror layout's names, ascending,
 // paged at the page bound by ?after=, each with its size and the SHA-256 of its bytes as served; the repo's other
 // stored families (idx, head, log, pidx, spidx, hp, drops, pack) are no listed object. stmt/ is read through the
-// heads, so a head that does not parse is a store's fault, 503. A moving and a moved source still list.
+// heads, so a head that does not parse is a store's fault, 503. A moving source still lists, unchanged, and a moved
+// source answers 409 MOVED naming the destination's mode, recording nothing, as every route of a moved repo does.
 func TestObjectsListPagesTheReposObjectsByLogicalKey(t *testing.T) {
 	fixture := newEvsFixtureWith(t, func(hostSettings *sidecartest.FakeHostSettings, settings *EvsSettings) {
 		settings.ObjectListPageCount = 2
@@ -121,9 +123,22 @@ func TestObjectsListPagesTheReposObjectsByLogicalKey(t *testing.T) {
 			t.Errorf("object %d: %s %d %x, want %s", i, object.GetKey(), object.GetByteCount(), object.GetSha256(), want[i])
 		}
 	}
-	fixture.moveOut(repoId, admin, testId("migration"), protocol.EvsStoreMode_EVS_STORE_NETWORK)
-	if moved := fixture.listObjects(repoId, admin, 2); len(moved) != len(want) {
-		t.Fatalf("a moved source lists %d", len(moved))
+	migrationId := testId("migration")
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	movePath := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "/move"
+	move := mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVING})
+	if response := fixture.serve(http.MethodPost, movePath, token, move); response.Code != http.StatusOK {
+		t.Fatalf("the cut-over answered %d", response.Code)
+	}
+	if moving := fixture.listObjects(repoId, admin, 2); !slices.EqualFunc(moving, listed, func(a, b *protocol.EvsListedObject) bool { return proto.Equal(a, b) }) {
+		t.Fatalf("a moving source changed its object list: %v", moving)
+	}
+
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	response := fixture.serve(http.MethodGet, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/objects", token, nil)
+	requireRefusal(t, response, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if refusal := refusalOf(t, response); refusal.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_NETWORK || refusal.GetRecorded() {
+		t.Fatalf("a moved source answered %v", refusal)
 	}
 }
 
@@ -182,12 +197,12 @@ func TestObjectsListAnArrivingCopysStatementsMatchTheSources(t *testing.T) {
 		bodies = append(bodies, body)
 	}
 	source.auth.grant(source.check.otherId, source.check.repoId, sidecar.AclEvsAdmin)
-	sourceStatements := listedFamily(source.listObjects(source.token(source.check.otherId, "admin"), evsObjectListMaxCount), "stmt")
+	sourceStatements := listedFamily(source.listObjects(source.token(source.check.otherId, "admin"), DefaultEvsSettings().ObjectListMaxCount), "stmt")
 
 	destination := newMigrateFixture(t)
 	destination.arriving()
 	adminToken := destination.token(destination.adminId, "admin")
-	if listed := destination.listObjects(adminToken, evsObjectListMaxCount); len(listed) != 0 {
+	if listed := destination.listObjects(adminToken, DefaultEvsSettings().ObjectListMaxCount); len(listed) != 0 {
 		t.Fatalf("an empty arrival lists %v", listed)
 	}
 	for i, body := range bodies {
@@ -196,7 +211,7 @@ func TestObjectsListAnArrivingCopysStatementsMatchTheSources(t *testing.T) {
 	if record := destination.recordAt(destination.check.refId, 1); record.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
 		t.Fatalf("the destination's record is %s", record.Type)
 	}
-	destinationStatements := listedFamily(destination.listObjects(adminToken, evsObjectListMaxCount), "stmt")
+	destinationStatements := listedFamily(destination.listObjects(adminToken, DefaultEvsSettings().ObjectListMaxCount), "stmt")
 	if len(sourceStatements) != 2 || len(destinationStatements) != 2 {
 		t.Fatalf("the source lists %d statements, the destination %d", len(sourceStatements), len(destinationStatements))
 	}

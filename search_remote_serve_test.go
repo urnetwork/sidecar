@@ -64,6 +64,34 @@ func TestChecksRunInOrder(t *testing.T) {
 	}
 }
 
+// Step 2's E3 through the remote search route (QD-1865, D-TEAM-41): a caller the Owner's device admitted as paired (bit
+// 5), for reach alone, is refused PERMISSION_DENIED before its body is read, where a full device of the same Owner,
+// admitted beside it, is let through to the body, which then fails as INVALID.
+func TestAPairedCallerIsRefusedBeforeTheBody(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	paired := team.net.admitPaired("owner's paired laptop")
+	full := team.net.device("owner's full laptop", team.net.ownerMemberId)
+	team.net.admitDevice(team.net.owner, full, 0)
+	fixture := newTestSearchRemoteServer(t, team, team.danaNas)
+	garbage := bytes.Repeat([]byte{0xff}, fixture.wire.RequestByteCount)
+	_, err := fixture.ask(t, paired, garbage)
+	var refusal *SidecarRemoteRefusal
+	code, _ := SubprotocolErrorCode(err)
+	if errors.As(err, &refusal) {
+		code = refusal.SubprotocolError().Code
+	}
+	if code != protocol.ErrorCode_ERR_PERMISSION_DENIED {
+		t.Errorf("the paired caller: %v", err)
+	}
+	answer, err := fixture.ask(t, full, garbage)
+	if err != nil {
+		t.Fatalf("the full caller: %v", err)
+	}
+	if reply, ok := searchRemoteAcceptReply(answer, 1, fixture.wire); !ok || reply.GetStatus() != uint32(protocol.SearchStatus_SEARCH_INVALID) {
+		t.Errorf("the full caller's garbage: not INVALID")
+	}
+}
+
 // FS-83's refusals by repo, in coverage and never as an error: the requester's own vault and the team repo served; a
 // vault it does not read and a secret refused as not reader; and on Ben's NAS, Dana's vault, which the NAS reads by a
 // share but Dana never consented, refused as not consented.

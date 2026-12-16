@@ -122,7 +122,7 @@ func (self *scriptedTestJournal) TurnEnd(ctx context.Context, runId sidecar.Id) 
 	return nil
 }
 
-// The recURd skill as a test fixes it: its text, and the name each agent asks for.
+// The sidecar skill as a test fixes it: its text, and the name each agent asks for.
 type scriptedTestSkill struct {
 	text string
 }
