@@ -185,6 +185,8 @@ type EvsClient struct {
 	epochs    *evsClientEpochs
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
+	// One private installer, including its last admitted call during retirement.
+	receiptOwner *evsReceiptOwner
 	// RefHeads' rotation (evs_witness.go)
 	witnessCursors evsWitnessCursors
 	// the local tier's mount registry, an *EvsMounts on desktop legs (evs_local_mount.go), nil in head mode
@@ -294,6 +296,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	}
 	self.http.setEndpoint(endpoint)
 	return nil
+}
+
+// Whether the store this client reaches now is the hosted store, which a service token authorizes, and not a local
+// store judged by its peer (StorageEndpoint.PeerAuthenticated): what a downgrade's grace makes read-only.
+func (self *EvsClient) ReachesHostedStore() bool {
+	return !self.http.currentEndpoint().peerAuthenticated
 }
 
 // The network the client serves.

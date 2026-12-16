@@ -1,13 +1,13 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // The daemon's telemetry listener (§16.18's harness OpenTelemetry; I-17; QD-822): IngestTelemetry's handler
-// (ingest_model.go) on 127.0.0.1 at the port of the telemetry pair `ur install-harness` sealed (harness_telemetry.go),
+// (ingest_model.go) on 127.0.0.1 at the port of the telemetry pair `ur install` sealed (harness_telemetry.go),
 // taking that pair's token, while Ingest.ModelCalls is on (M6's capture, off by default).
 //
 //	start      at the daemon's start, from the pair as it stands. With no pair, one that does not read, capture off,
 //	           or a port the loopback interface will not give, it serves nothing and Status says why, the closed
 //	           direction
-//	reload     ur install-harness asks again once it seals a pair (the daemon's telemetry.reload): another pair stops
+//	reload     ur install asks again once it seals a pair (the daemon's telemetry.reload): another pair stops
 //	           the old server and serves the new one, and the same pair, already serving, changes nothing
 //	loopback   it binds 127.0.0.1 alone, whatever the daemon's --listen names, and refuses 401 a request whose Host
 //	           names anything but that address, as git's http front refuses a misdirected one, so a page a browser
@@ -103,10 +103,10 @@ func (self *IngestTelemetryListener) readPair() (*HarnessTelemetry, string) {
 	pair, err := ReadHarnessTelemetry(self.stateDirectory, self.settings.HarnessConfigByteCount)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return nil, "no harness's exporter settings are installed: ur install-harness writes them"
+		return nil, "no harness's exporter settings are installed: ur install writes them"
 	case err != nil:
 		// the error names no path or token, and neither does the reason
-		return nil, "the telemetry pair does not read: run ur install-harness again"
+		return nil, "the telemetry pair does not read: run ur install again"
 	case !self.settings.ModelCalls:
 		return pair, "model calls are off: M6's capture, off by default"
 	}

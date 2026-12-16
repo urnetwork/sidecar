@@ -41,6 +41,12 @@
 //	           Deposit refuses such a target at once too, as ErrMailDepositRefused
 //	bound      the deposits take at most DepositTimeout, past which every one still open is cancelled and the message
 //	           answers 451 4.3.0 inside the sender's wait
+//	holder     every deposit asks EvsDepositArgs.RequireHolder (D-MAIL-18): on Community it commits in this receiver's
+//	           own store or not at all, never queued for a holder elsewhere and never relayed, so the 250 means durable
+//	           where the mailbox is; a device whose store another holds answers 451 4.3.0 (ErrEvsNotHolder), and a
+//	           result that came back queued all the same is a failure too. A deposit refused for its repo's move
+//	           (MOVING at the cut-over, MOVED after) tells the receiver its store no longer holds the mail repos
+//	           (MailDepositorArgs.Moved; mail_receiver_move.go), and the sender's retry finds the new holder
 //
 // The spool is read here and never written. Nothing here logs a recipient, an address or a byte of a message (I-13).
 // Safe for concurrent use.
@@ -156,6 +162,9 @@ type MailDepositorArgs struct {
 	Repo func(repoId Id) *EvsRepo
 	// This receiver.
 	ReceiverSidecarId Id
+	// Called with a deposit's refusal for its repo's move, EVS_REFUSAL_MOVING or EVS_REFUSAL_MOVED, on the deposit's
+	// goroutine: the receiver's store no longer holds that repo (the file header's holder row). Nil for none.
+	Moved func(repoId Id, err error)
 	// What DepositTimeout runs on; nil is real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -192,6 +201,7 @@ type MailDepositInput struct {
 type MailDepositor struct {
 	repo              func(repoId Id) mailDepositRepo
 	receiverSidecarId Id
+	moved             func(repoId Id, err error)
 	clock             Clock
 	log               Logger
 	settings          *MailSessionSettings
@@ -221,7 +231,10 @@ func newMailDepositor(repo func(repoId Id) mailDepositRepo, args *MailDepositorA
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &MailDepositor{repo: repo, receiverSidecarId: args.ReceiverSidecarId, clock: clockOrReal(args.Clock), log: log, settings: settings}
+	return &MailDepositor{
+		repo: repo, receiverSidecarId: args.ReceiverSidecarId, moved: args.Moved, clock: clockOrReal(args.Clock), log: log,
+		settings: settings,
+	}
 }
 
 // The trailer of target's deposit: what every repo shares, and this repo's recipients alone.
@@ -353,10 +366,23 @@ func (self *MailDepositor) depositOne(ctx context.Context, spool *mailSpool, tar
 	}
 	key := target.RepoId.String()
 	testHookBarrier("mail.deposit.repo.before", key)
-	_, err := repo.Deposit(ctx, &EvsDepositArgs{
-		Body: io.MultiReader(spool.Reader(), bytes.NewReader(trailer)),
-		Size: spool.Size() + int64(len(trailer)),
+	result, err := repo.Deposit(ctx, &EvsDepositArgs{
+		Body:          io.MultiReader(spool.Reader(), bytes.NewReader(trailer)),
+		Size:          spool.Size() + int64(len(trailer)),
+		RequireHolder: true,
 	})
 	testHookBarrier("mail.deposit.repo.after", key)
+	if err == nil && result != nil && result.Queued != nil {
+		// never a 250 for a deposit that is not durable here (the file header's holder row)
+		err = ErrEvsNotHolder
+	}
+	if err != nil && self.moved != nil && mailDepositRepoMoved(err) {
+		self.moved(target.RepoId, err)
+	}
 	return err
+}
+
+// Whether err is evs's refusal of a push to a repo at or past its cut-over.
+func mailDepositRepoMoved(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 }

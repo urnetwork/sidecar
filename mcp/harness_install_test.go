@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// MCP-M3-16: ur install-harness's exact edits and the config hashes. Golden diffs against fixture files holding a
+// MCP-M3-16: ur install's exact edits and the config hashes. Golden diffs against fixture files holding a
 // person's settings (testdata/harness/install/), then the seal's rules: an unrelated edit keeps the hash, and a removed
 // hook, a changed ask rule, a competing hook or allow rule, a forged seal or another ur changes it.
 
@@ -874,18 +874,48 @@ name = "y"
 	}
 }
 
-// Agent-config paths match by last name or by tail.
+// A project may be nested. Only complete raw names match, and a directory needs a file below it.
 func TestAgentConfigPaths(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	for _, path := range []string{"CLAUDE.md", "docs/CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json", "sub/.cursor/hooks.json", ".ur"} {
-		if !McpAgentConfigPath(ingest, path) {
-			t.Errorf("%s is not an agent-config path", path)
+	check := func(path string, want bool) {
+		t.Helper()
+		if got := McpAgentConfigPath(ingest, path); got != want {
+			t.Errorf("agent-config path %q matched %t, want %t", path, got, want)
 		}
 	}
-	for _, path := range []string{"README.md", "claude.md", "settings.json", "x.claude/settings.json", "CLAUDE.md.bak"} {
-		if McpAgentConfigPath(ingest, path) {
-			t.Errorf("%s is an agent-config path", path)
+	for _, entry := range ingest.AgentConfigPaths {
+		check(entry, true)
+		check("docs/project/"+entry, true)
+		check("x"+entry, false)
+		check(entry+".bak", false)
+		check(entry+"/note", false)
+	}
+	for _, root := range ingest.AgentConfigDirectories {
+		for _, content := range ingest.AgentConfigContentDirectories {
+			dir := root + "/" + content
+			check(dir+"/note", true)
+			check("apps/x/"+root+"/config/sub/"+content+"/topic/example/note", true)
+			check(dir, false)
+			check(dir+"/", false)
+			check("x"+dir+"/note", false)
+			check(dir+"-old/note", false)
+			check(content+"/"+root+"/note", false)
 		}
+	}
+	for _, hooks := range ingest.AgentConfigHookDirectories {
+		check(hooks+"/start", true)
+		check("apps/x/"+hooks+"/local/start", true)
+		check(hooks, false)
+		check(hooks+"/", false)
+		check("x"+hooks+"/start", false)
+		check(hooks+"-old/start", false)
+	}
+	for _, path := range []string{
+		"", "README.md", "claude.md", "settings.json", "skills/x/SKILL.md", ".claude/skill/note",
+		".agents/Skills/x/note", ".Agents/skills/x/note", ".copilot/skills/note", ".agents/hooks/start",
+		".github/project/hooks/start", "apps/.github/./copilot-instructions.md", `.agents\skills\note`,
+	} {
+		check(path, false)
 	}
 }
 

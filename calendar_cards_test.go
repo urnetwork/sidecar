@@ -39,7 +39,9 @@ var errTestCalendarProposalExternal = errors.New("unexpected proposal fixture op
 // Installs the actual CalendarTools type, so a native Add built from the registry finds its own Sidecar's component.
 func newTestCalendarProposalHost(t *testing.T, readOnly bool) *testCalendarProposalHost {
 	t.Helper()
-	host := &testCalendarProposalHost{sidecar: &Sidecar{log: NewNoopLogger()}, enabled: true}
+	host := &testCalendarProposalHost{sidecar: &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}, enabled: true}
+	net := newTestConfigNet(t)
+	installTestMailCalendarAuthority(host.sidecar, net, net.owner)
 	if readOnly {
 		host.links = []*CalendarLinkEntry{{
 			RepoId: NewId(), Link: &CalendarLink{
@@ -63,7 +65,9 @@ func newTestCalendarProposalHost(t *testing.T, readOnly bool) *testCalendarPropo
 	registration := newSidecarComputeRegistration(calendarToolsComponentName, func(_ *Sidecar) (*CalendarTools, error) {
 		return core, nil
 	}, nil)
-	host.sidecar.compute.Store(newSidecarComputeComponents(host.sidecar, []*sidecarComputeRegistration{registration}))
+	// the Harness reads the person's standing instructions through the models component as each run starts
+	models := testHarnessModelsRegistration(t, net.owner.sidecarId, net.ownerMemberId)
+	host.sidecar.compute.Store(newSidecarComputeComponents(host.sidecar, []*sidecarComputeRegistration{registration, models}))
 	t.Cleanup(host.sidecar.closeComputeComponents)
 	return host
 }

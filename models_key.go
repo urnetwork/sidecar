@@ -11,7 +11,7 @@
 //	mcp_mail      true, the default, or false: whether MCP sessions read mail and calendars, which the daemon refuses
 //	              every MCP session's mail_list, mail_read, calendar_list and ur://mail while it is false (QD-1658,
 //	              S-REACH-4; mcp/tools_mail_switch.go)
-//	harness       codex's tier model; claude-code's tiers opus, sonnet and haiku: each a canonical name (§8.8)
+//	harness       codex's tier model; claude's tiers opus, sonnet and haiku: each a canonical name (§8.8)
 //	egress        default and per-provider choices for remote calls (§30.8)
 //	agents        <label>.default: an agent's default model, its label an agent label (SidecarAgentLabelSettings)
 //
@@ -56,7 +56,7 @@ const (
 // The harnesses and their tiers, as §16.4 and §8.8 name them.
 const (
 	HarnessModelsCodex      = "codex"
-	HarnessModelsClaudeCode = "claude-code"
+	HarnessModelsClaudeCode = "claude"
 
 	HarnessModelsTierModel  = "model"
 	HarnessModelsTierOpus   = "opus"

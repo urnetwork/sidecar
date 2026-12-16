@@ -2,10 +2,11 @@
 // terminal, through the daemon's harness methods (the root's harness_daemon.go, appended to the daemon's with
 // urDaemonMethodExtensions), so a run started here stays open after its terminal closes, and /close closes it:
 //
-//	ur harness [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]
+//	ur harness [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]
 //	    an agent of the daemon's Harness: the open one registered as <name>, else a new one on <model>, or on this
 //	    device's recommended local model where none is named; its events rendered as terminal text (§7.11's renderer,
-//	    the root's harness_render_terminal.go), or with --json printed raw, one a line
+//	    the root's harness_render_terminal.go), or with --json printed raw, one a line. --run-budget caps a new
+//	    agent's run in USD to the cent (the root's harness_run_budget.go); an open agent keeps its own
 //	ur harness --enclave=<name> [--plain | --json] [--network=<net>]
 //	    an attached remote session, which urHarnessAttachEntry runs (HARN-M14-03): refused while it is nil
 //	ur harness <subcommand> ...
@@ -45,7 +46,7 @@ import (
 )
 
 // ur harness's own forms.
-const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]\n" +
+const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
 	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
@@ -120,6 +121,11 @@ func init() {
 
 // The daemon's harness methods, each over the network's Sidecar.
 func urHarnessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	if hosted, ok := target.(interface {
+		hosted() []sidecar.DaemonNetwork
+	}); ok {
+		return sidecar.HarnessDaemonMethods(hosted.hosted)
+	}
 	return sidecar.HarnessDaemonMethods()
 }
 
@@ -139,9 +145,11 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
+	runBudget, _ := options.String("--run-budget")
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
-	if !plain && !jsonOut {
+	// the full-screen console names no run budget, so a budgeted agent opens in the line view
+	if !plain && !jsonOut && runBudget == "" {
 		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
 			return err
 		}
@@ -165,10 +173,14 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	agent := &sidecar.HarnessAgentReply{}
-	params := &sidecar.HarnessAgentParams{Network: network, Name: name, Model: model}
-	if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodAgent, params, view.person, agent); err != nil {
+	params := &sidecar.HarnessAgentParams{
+		Network: network, Name: name, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
+	}
+	client, err := view.openEventSession(ctx, params, agent)
+	if err != nil {
 		return err
 	}
+	defer client.Close()
 	view.agent = agent
 	view.running = agent.Running
 	if !jsonOut {
@@ -189,7 +201,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if !view.person {
 		view.notice("no terminal: lines are read from stdin, as an unknown run's, which taints the run")
 	}
-	return view.run(ctx)
+	return view.run(ctx, client)
 }
 
 // One view of an agent: its input, its renderer or raw output, and what it tracks of the run.
@@ -206,6 +218,8 @@ type urHarnessView struct {
 	acker    sidecar.HarnessDisclosureAcker
 	// The agent and run IDs are fixed. The events goroutine owns the projection.
 	work *urHarnessWorkView
+	// Person answers and event snapshots share the terminal question view.
+	questions urHarnessQuestionView
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
 
@@ -234,24 +248,27 @@ func (self *urHarnessView) call(ctx context.Context, method string, params any, 
 
 // Runs the view until the run closes, the person leaves, or the daemon goes: events on one goroutine, input on another,
 // each line handled here in order.
-func (self *urHarnessView) run(ctx context.Context) error {
+func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	self.questions.ready = make(chan struct{}, 1)
 	eventsDone := make(chan error, 1)
 	go func() {
-		eventsDone <- self.events(ctx)
+		eventsDone <- self.events(ctx, client)
 	}()
-	lines := make(chan string)
+	lines := make(chan urHarnessInputLine)
 	inputDone := make(chan error, 1)
 	go func() {
 		for {
+			read := self.questions.beginRead()
 			line, err := self.input()
+			question := self.questions.endRead(read)
 			if err != nil {
 				inputDone <- err
 				return
 			}
 			select {
-			case lines <- line:
+			case lines <- urHarnessInputLine{text: line, question: question}:
 			case <-ctx.Done():
 				return
 			}
@@ -270,9 +287,10 @@ func (self *urHarnessView) run(ctx context.Context) error {
 			return ended(err)
 		case <-inputDone:
 			// the end of input leaves the view, after the prompt it sent settles; the run stays open in the daemon
-			for self.awaitingSettle() {
+			for self.awaitingSettle() && !self.questions.waiting() {
 				select {
 				case <-self.settled:
+				case <-self.questions.ready:
 				case err := <-eventsDone:
 					return ended(err)
 				case <-ctx.Done():
@@ -292,9 +310,7 @@ func (self *urHarnessView) run(ctx context.Context) error {
 				return nil
 			case urHarnessDrainClose:
 				finishClose := func(err error) error {
-					if snapshot := closeReply.Work; urHarnessWorkEnded(snapshot) {
-						self.work.accept(snapshot, self.notice)
-					}
+					self.work.accept(closeReply.Work, self.notice)
 					return ended(err)
 				}
 				select {
@@ -327,12 +343,7 @@ func (self *urHarnessView) awaitingSettle() bool {
 
 // Long-polls the agent's events on a session of its own, which the daemon takes as the person's view while it lasts,
 // rendering or printing each, until the run closes or ctx ends.
-func (self *urHarnessView) events(ctx context.Context) error {
-	client, err := self.cli.connectDaemon(ctx, self.cli.hello(sidecar.DaemonModeControl), nil)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
+func (self *urHarnessView) events(ctx context.Context, client *sidecar.DaemonClient) error {
 	waitMs := self.cli.settings.HarnessEventsWait.Milliseconds()
 	after := uint64(0)
 	for {
@@ -354,9 +365,13 @@ func (self *urHarnessView) events(ctx context.Context) error {
 		}
 		if reply.Gap {
 			self.notice("(some of the run's events are no longer kept, so they are not shown)")
+			self.questions.clear(sidecar.Id{})
 		}
 		for _, raw := range reply.Events {
 			self.show(ctx, raw)
+		}
+		for _, question := range reply.Questions {
+			self.showQuestion(ctx, sidecar.NewHarnessQuestionEvent(question))
 		}
 		if self.work != nil {
 			if after == 0 || reply.Gap {
@@ -395,6 +410,11 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 			self.work.event(event, self.notice)
 		}
 		return
+	case sidecar.HarnessEventQuestion, sidecar.HarnessEventQuestionAnswered:
+		self.showQuestion(ctx, event)
+		return
+	case sidecar.HarnessEventAgentEnd:
+		self.showQuestionDecisions(event)
 	case sidecar.HarnessEventAgentStart:
 		self.stateLock.Lock()
 		self.running = true
@@ -467,9 +487,13 @@ const (
 )
 
 // Handles a dialog answer, a view command, or a prompt or steer.
-func (self *urHarnessView) line(ctx context.Context, line string, closeReply *sidecar.HarnessCloseReply) (urHarnessLineAction, error) {
+func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, closeReply *sidecar.HarnessCloseReply) (urHarnessLineAction, error) {
 	agentId := self.agent.Agent
-	if self.renderer != nil && self.renderer.Dialog() != nil {
+	line := input.text
+	if handled, err := self.answerQuestionLine(ctx, input); handled {
+		return urHarnessContinue, err
+	}
+	if input.question == (sidecar.Id{}) && self.renderer != nil && self.renderer.Dialog() != nil {
 		answer := self.renderer.Answer(ctx, line, self.acker)
 		if answer != nil && answer.Response != nil {
 			params := &sidecar.HarnessRespondUiParams{Network: self.network, Agent: agentId, Response: answer.Response}
@@ -502,14 +526,16 @@ func (self *urHarnessView) line(ctx context.Context, line string, closeReply *si
 		return urHarnessContinue, self.earlierWork(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/work earlier")))
 	case trimmed == "/close":
 		params := &sidecar.HarnessCloseParams{Network: self.network, Agent: agentId}
+		wire := &urHarnessCloseReply{}
 		var result any
 		if self.work != nil {
-			result = closeReply
+			result = wire
 		}
 		if err := self.call(ctx, sidecar.HarnessDaemonMethodClose, params, result); err != nil {
 			return urHarnessContinue, err
 		}
-		if self.work != nil && closeReply.WorkRunId == self.work.runId {
+		if self.work != nil && wire.WorkRunId == self.work.runId {
+			*closeReply = sidecar.HarnessCloseReply{WorkRunId: wire.WorkRunId, Work: wire.finalWork()}
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil

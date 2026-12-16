@@ -30,9 +30,13 @@ type urStatusContextReply struct {
 func urStatusContextLines(networkId sidecar.Id, partials []*sidecar.SessionGatewayPartial) []string {
 	lines := []string{}
 	for _, partial := range partials {
-		lines = append(lines, fmt.Sprintf("context:    network %s: %s calls its own provider, so its runs keep only what their transcripts show "+
-			"(context_partial, run %s); `ur install-harness %s --gateway` sets it to the gateway",
-			networkId, partial.Harness, partial.RunId, partial.Harness))
+		line := fmt.Sprintf("context:    network %s: %s calls its own provider, so its runs keep only what their transcripts show "+
+			"(context_partial, run %s)", networkId, partial.Harness, partial.RunId)
+		switch partial.Harness {
+		case sidecar.HarnessModelsClaudeCode, sidecar.HarnessModelsCodex:
+			line += fmt.Sprintf("; `ur install %s --gateway` sets it to the gateway", partial.Harness)
+		}
+		lines = append(lines, line)
 	}
 	return lines
 }

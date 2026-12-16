@@ -58,7 +58,11 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "gateway grants", owner: "GW-M12-02"},
 	{form: "gateway config", owner: "GW-M12-07"},
 	{form: "gateway run", owner: "GW-M12-08"},
-	{form: "install-harness --gateway", owner: "GW-M12-07"},
+	{form: "install --gateway", owner: "GW-M12-07"},
+	{form: "uninstall --gateway", owner: "GW-M12-07"},
+	// the whole uninstall beside it (§15.1's `ur uninstall <binary>`; DESIGN §16.7; owner decision 819), the plan's
+	// harness-uninstall-command, which no ledger task names
+	{form: "uninstall", owner: "HARNESS-818-T20"},
 	// the compute balance (§9, §16.4, §21.9)
 	{form: "compute status", owner: "BAL-M12-18"},
 	{form: "compute buy", owner: "BAL-M12-18"},
@@ -96,7 +100,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "ssh agent", owner: "SSH-M14-06"},
 	{form: "ssh known-hosts", owner: "SSH-M14-06"},
 	{form: "git", owner: "GIT-M13-07"},
-	// the recURd skill (§20)
+	// the sidecar skill (§20)
 	{form: "agents ls", owner: "SKILL-M11-08"},
 	{form: "agents send", owner: "SKILL-M11-08"},
 	{form: "agents broadcast", owner: "SKILL-M11-08"},
@@ -204,11 +208,7 @@ var urComputeCommandUnbuilt = []string{
 	"approvals --json",
 	"approvals mode --kind",
 	"approvals digest --day --json",
-	"program run --input --enclave",
-	"program export --history -o",
 	"program export --goal",
-	"program import",
-	"program trust",
 	"program share --goal --history",
 	"program unshare --all",
 	"program schedule --runner",

@@ -1,13 +1,14 @@
-// How the fence test reports what it finds during the draft (S-GOV-8; the owner's answer of 2026-12-02, QD-1677:
-// "Report, reconcile once"). What differs between compute's wire and DESIGN-COMPUTE.md's fences, or the compute entries
-// design_unfenced_test.go holds, is reported with t.Log and a summary and never fails, and so is what reading and
-// joining DESIGN-COMPUTE.md's fences finds. DESIGN.md's and RECORD.md's own fences, and the rest of
-// design_unfenced_test.go, fail exactly as before, and wire_lock_test.go's freeze of released numbers is not touched.
+// How the fence test reports what it finds of compute's wire (S-GOV-8; the owner's answer of 2026-12-02, QD-1677:
+// "Report, reconcile once"). During the draft, what differed between compute's wire and DESIGN-COMPUTE.md's fences, or
+// the compute entries design_unfenced_test.go holds, was reported with t.Log and a summary and failed nothing, and so was
+// what reading and joining DESIGN-COMPUTE.md's fences found. DESIGN.md's and RECORD.md's own fences, and the rest of
+// design_unfenced_test.go, failed throughout, and wire_lock_test.go's freeze of released numbers was never touched.
 //
-// compute-amendments-fold (QD-1483) is the one reconciliation: once the compute draft is done it folds
-// DESIGN-COMPUTE-AMENDMENTS.md into DESIGN-COMPUTE.md, reconciles compute's code and fences once, and turns
-// testComputeFencesReportOnly off, after which a compute difference fails as any other does. Drift is found at the fold
-// rather than at landing, which is what the owner's answer accepts.
+// compute-amendments-fold (QD-1483) was the one reconciliation. On 2026-12-15 the owner had it fold
+// DESIGN-COMPUTE-AMENDMENTS.md into DESIGN-COMPUTE.md before the compute draft's end (QD-1834); the amendments held no
+// fence, compute's code and DESIGN-COMPUTE.md's fences then differed in nothing, and the fold turned
+// testComputeFencesReportOnly off, so a compute difference now fails as any other does. The reporting mode stays,
+// tested below, for the mode's own checks.
 
 package protocol
 
@@ -21,10 +22,10 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// On during the draft (S-GOV-8, QD-1677): compute's differences go to the log with a summary. compute-amendments-fold
-// (QD-1483), the one reconciliation, sets this false once code and DESIGN-COMPUTE.md's fences agree, and nothing else
-// does.
-const testComputeFencesReportOnly = true
+// Off since compute-amendments-fold (QD-1483, QD-1834), the one reconciliation, found code and DESIGN-COMPUTE.md's
+// fences agreeing on 2026-12-15: a compute difference fails. It was on during the draft (S-GOV-8, QD-1677), compute's
+// differences going to the log with a summary; nothing turns it on again.
+const testComputeFencesReportOnly = false
 
 // The files compute's areas alone write (CONTRACTS C-36 and the compute plans): what one declares that no fence writes,
 // and a rule of a file's own it breaks, is compute's wire. A declaration a fence of DESIGN.md or RECORD.md writes stays

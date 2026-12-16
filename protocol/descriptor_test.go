@@ -255,6 +255,7 @@ func TestEnumNumbersStable(t *testing.T) {
 				"GKM_HINT":         0x1301,
 				"EVS_HEAD_CHANGED": 0x1401, "SEARCH": 0x1404, "SEARCH_RESULT": 0x1405,
 				"EVIDENCE": 0x1406, "EVIDENCE_RESULT": 0x1407, // DESIGN-COMPUTE §11.6 (CARCH-M11-05)
+				"ENCLAVE_SETTINGS": 0x1408, "ENCLAVE_SETTINGS_RESULT": 0x1409, // DESIGN-COMPUTE §11.7 (QD-1543)
 				"TLS_EDGE_OPEN": 0x1501, "TLS_HINT": 0x1502,
 				"TLS_CHARGE_BIND": 0x1503, "TLS_CHARGE_BIND_RESULT": 0x1504, // §13.7 (owner decision 812)
 				"SMTP_PREAMBLE": 0x1601, "SMTP_PREAMBLE_RESULT": 0x1602, "SMTP_OUTCOME": 0x1603, "SMTP_STATUS": 0x1604,
@@ -840,6 +841,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			// the authorization features, reserved with the hold before the first release a user runs (DESIGN-COMPUTE
 			// §16.6; owner decision 775; CACL-M11-02)
 			"auth_features": 11,
+			// the seal of the implicit tag inventory an Owner or Admin reviewed (QD-1754, QD-1801)
+			"implicit_tag_inventory_sha256": 12,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

@@ -9,10 +9,13 @@
 //	/network/config/         StorageRoutePreAdmission  the log's routes: an admitted or unadmitted peer
 //	POST /evs/v1/store/pair  StorageRoutePairing       any client of the network, a paired device's unpair and reach
 //	/mail/v1/remote/         StorageRoutePairedMail    a device paired with the mail receiver's island
+//	POST /evs/v1/store/migrate StorageRouteDriver      an admitted peer, which the Sidecar's route judges a
+//	                                                   migration's driver (storage_migrate_remote.go)
 //	anything else            404
 //
-// Handle takes only the Sidecar's own routes, its pairing route and remote mail, never the keyless service's: evs's,
-// gkm's and the log's prefixes are the service's, so a pattern under them is refused, the pairing route excepted.
+// Handle takes only the Sidecar's own routes, its pairing route, its migration driver's route and remote mail, never
+// the keyless service's: evs's, gkm's and the log's prefixes are the service's, so a pattern under them is refused,
+// the pairing and driver routes excepted.
 
 package sidecar
 
@@ -55,6 +58,19 @@ func (self *StorageListener) Handle(pattern string, access StorageRouteAccess, h
 				return
 			}
 			pair.ServeHTTP(w, request)
+		})
+	case pattern == StorageStoreMigrateRoute:
+		if access != StorageRouteDriver {
+			return ErrStorageRouteRefused
+		}
+		migrate := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			if request.Method != storageListenRouteMethod {
+				w.Header().Set("Allow", storageListenRouteMethod)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			migrate.ServeHTTP(w, request)
 		})
 	case strings.HasPrefix(pattern, StorageRemoteMailPrefix):
 		if access != StorageRoutePairedMail {

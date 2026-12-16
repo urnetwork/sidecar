@@ -185,6 +185,7 @@ func (self *Subprotocol) receiveStreamOpen(
 		stream.identity = identity
 		stream.clientPublicKey = clientPublicKey
 		stream.target = open.Target
+		stream.delivery = newStorageHttpDelivery(stream, open.EarlyData)
 		stream.metadata = open.Metadata
 		stream.ticket = open.Ticket
 		stream.opts = opts

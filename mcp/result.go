@@ -4,7 +4,7 @@
 // fields tag it,
 //
 //	{"trust": "own" | "member" | "untrusted", "source": "...", "metered_bytes": n, "marker_broken": true?,
-//	 "data": {...}}
+//	 "offline": {"holder": "...", "holder_id": "...", "since_millis": n}?, "data": {...}}
 //
 // in structuredContent, and, with Content left empty, one TextContent of the same JSON, the typed handler's form
 // (go-sdk mcp/server.go:398-442), so a client of any version reads the same tagged data. trust is the lowest the
@@ -22,8 +22,12 @@
 // result's trust, and fails when the taint fails; the framework refuses a result holding fenced text whose trust is
 // not untrusted, or whose run does not read tainted.
 //
-// metered_bytes is what the call's evs and mail calls reported through McpMeter: the debit itself is theirs (§20), so
-// a result only reports it.
+// The installed catalog reports metered_bytes through McpMeter. A compatible Community file read instead reports
+// its verified relay octets, or null for incomplete evidence. Neither result changes the debit (§20).
+//
+// On Community a result read from this device's cache while the store's holder is away carries offline {holder,
+// holder_id, since_millis} (§16.5's offline row, D-MCP-36): SetOffline, which the evs tools call from the read's own
+// EvsFileInfo.Offline, so the agent reads that the data is the cache's as of its fetch, and its holder's to refresh.
 //
 // A result past SidecarMcpSettings.ResultByteCount keeps its tags and drops its data for the ur:// resource that holds
 // it: a resource_link from 2025-06-18 on, else a text naming the resource, by the session's negotiated version, since
@@ -60,6 +64,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -111,6 +116,31 @@ type McpResult struct {
 	// what the record keeps in place of the result, set by RecordStub
 	recordStub []byte
 	stubbed    bool
+	// SetOffline's holder, nil for data the store served
+	offline *McpHolderOffline
+	// A compatible Community read supplies its own measurement, even when incomplete.
+	evsRead *mcpEvsReadReport
+}
+
+// The store's holder a Community result or refusal names while it is away (§16.5's offline row, D-MCP-36): its config
+// device name, "" where this device has not read it, its sidecar_id, and since when it is away, ms, 0 where unknown.
+// The holder is the person's own device, which the agent may name to them as "on <holder>, offline".
+type McpHolderOffline struct {
+	Holder      string `json:"holder"`
+	HolderId    string `json:"holder_id"`
+	SinceMillis int64  `json:"since_millis,omitempty"`
+}
+
+// The holder offline names: an *EvsOfflineRead's or an *EvsHolderOfflineError's, its id "" where none was heard.
+func mcpHolderOffline(holderId sidecar.Id, holder string, since time.Time) *McpHolderOffline {
+	offline := &McpHolderOffline{Holder: holder}
+	if holderId != (sidecar.Id{}) {
+		offline.HolderId = holderId.String()
+	}
+	if !since.IsZero() {
+		offline.SinceMillis = since.UnixMilli()
+	}
+	return offline
 }
 
 // A fresh result of call, its trust own.
@@ -147,6 +177,17 @@ func (self *McpResult) SetResource(uri string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.resource = uri
+}
+
+// Notes that the data came from this device's cache while the store's holder was away (EvsFileInfo.Offline): the
+// envelope carries offline naming the holder. Nil notes nothing.
+func (self *McpResult) SetOffline(read *sidecar.EvsOfflineRead) {
+	if read == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.offline = mcpHolderOffline(read.HolderId, read.Holder, read.Since)
 }
 
 // Lowers the trust to member, for data another member wrote.
@@ -376,13 +417,19 @@ func (self *McpResult) Fence(text string) string {
 	return McpUntrustedBegin + "\n" + broken + "\n" + McpUntrustedEnd
 }
 
-// The envelope a result goes out in.
-type mcpResultEnvelope struct {
-	Trust        McpTrust        `json:"trust"`
-	Source       string          `json:"source"`
-	MeteredBytes int64           `json:"metered_bytes"`
-	MarkerBroken bool            `json:"marker_broken,omitempty"`
-	Data         json.RawMessage `json:"data,omitempty"`
+// Keep the integer form for legacy readers and size checks. The wire form always writes the key, including
+// when a compatible read lacks complete evidence. Both forms have the same tags and field order.
+type mcpResultEnvelope = mcpEnvelope[int64]
+type mcpWireEnvelope = mcpEnvelope[*int64]
+
+type mcpEnvelope[Count int64 | *int64] struct {
+	Trust        McpTrust `json:"trust"`
+	Source       string   `json:"source"`
+	MeteredBytes Count    `json:"metered_bytes"`
+	MarkerBroken bool     `json:"marker_broken,omitempty"`
+	// Community data read from the cache while the store's holder is away (SetOffline)
+	Offline *McpHolderOffline `json:"offline,omitempty"`
+	Data    json.RawMessage   `json:"data,omitempty"`
 	// An over-limit result's: no data, and the resource that holds it.
 	Truncated bool   `json:"truncated,omitempty"`
 	Resource  string `json:"resource,omitempty"`
@@ -390,8 +437,8 @@ type mcpResultEnvelope struct {
 
 // The envelope of data under the result's tags, refusing fenced text that is not untrusted from a tainted run. An
 // untrusted result's data is registered as its run's inputs before the envelope goes out.
-func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpResultEnvelope, error) {
-	envelope, untrusted, stubbed, err := func() (*mcpResultEnvelope, bool, bool, error) {
+func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpWireEnvelope, error) {
+	envelope, untrusted, stubbed, err := func() (*mcpWireEnvelope, bool, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.fenced && (self.trust != McpTrustUntrusted || !self.tainted) {
@@ -403,11 +450,16 @@ func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpR
 		if self.limitedUse && (self.call == nil || !self.call.LimitedUse()) {
 			return nil, false, false, errMcpUnmarkedLimitedUse
 		}
-		return &mcpResultEnvelope{
+		count := &meteredBytes
+		if self.evsRead != nil {
+			count = self.evsRead.relayBytes()
+		}
+		return &mcpWireEnvelope{
 			Trust:        self.trust,
 			Source:       self.source,
-			MeteredBytes: meteredBytes,
+			MeteredBytes: count,
 			MarkerBroken: self.markerBroken,
+			Offline:      self.offline,
 			Data:         data,
 		}, self.trust == McpTrustUntrusted, self.stubbed, nil
 	}()
@@ -470,7 +522,7 @@ func mcpProtocolVersion(request *gomcp.CallToolRequest) string {
 // The CallToolResult for an envelope: its JSON as structuredContent and as the one TextContent, or past byteLimit the
 // tags alone with a link to resource, as the version takes it. errMcpTooLarge for an over-limit result with no
 // resource.
-func mcpShapeResult(envelope *mcpResultEnvelope, version string, byteLimit int, resource string) (*gomcp.CallToolResult, []byte, error) {
+func mcpShapeResult(envelope *mcpWireEnvelope, version string, byteLimit int, resource string) (*gomcp.CallToolResult, []byte, error) {
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
 		return nil, nil, errMcpFailed

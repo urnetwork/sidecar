@@ -17,9 +17,9 @@ import (
 // §11.6's two more statements after it, 0x11xx and 0x12xx as §8.8's and §7.9's rows do, with 0x1111 as DESIGN-DETAILS
 // 16.2.2 numbers RepoPrefixRules (QD-212), 0x1110 left for QD-013's ApprovalDelivery, 0x15xx as
 // plan-TLS-small-readings#2 numbers §13.8's attestation and M6's edge login and QD-134 the link token, and
-// 0x1Axx as plan-CORE-binding-wire #1 numbers the binding, QD-159's agent certificate at 0x1A02 being withdrawn (owner
-// decision 821; TestWithdrawnSignedTypesStayReserved). Values are permanent once released, so a change here is a change
-// to the wire.
+// 0x1Axx as plan-CORE-binding-wire #1 numbers the binding and §6.4 the session proof at 0x1A03, QD-159's agent
+// certificate at 0x1A02 being withdrawn (owner decision 821; TestWithdrawnSignedTypesStayReserved). Values are permanent
+// once released, so a change here is a change to the wire.
 func TestSignedTypeNumbersStable(t *testing.T) {
 	cases := []struct {
 		signedType SignedType
@@ -110,6 +110,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_SHARE_CERT, number: 0x1909},
 
 		{signedType: SignedType_SIGNED_SIDECAR_BINDING, number: 0x1A01},
+		{signedType: SignedType_SIGNED_SESSION_PROOF, number: 0x1A03},
 	}
 	for _, c := range cases {
 		if int32(c.signedType) != c.number {

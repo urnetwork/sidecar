@@ -19,6 +19,7 @@ message ProgramBody {
   bool trusted = 12;
   bool favorite = 13;
   bytes manifest_sha256 = 14;
+  bytes work_json = 15;  // canonical RFC 8785 declaration of the entry plan, absent when undeclared
 }
 
 message ProgramAgentBody {
@@ -54,6 +55,10 @@ message ProgramScheduleBody {
   bytes last_run_id = 13;
   string last_outcome = 14;
   int64 last_time_millis = 15;
+  // QD-1790: the narrower tools, outward scope and budgets, as RFC 8785 JSON in the standing approval body's own
+  // shape, written by the person's device with no approval; never wider than the approval approval_id names, which
+  // a run's start refuses. Empty reads as the approval's own scope.
+  bytes narrowed_scope_json = 16;
 }
 
 message ProgramShareBody {

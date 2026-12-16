@@ -263,7 +263,8 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 	if spend, ok := ApprovalSpendFromContext(ctx); ok {
 		queued := []string{}
 		for _, recipient := range result.Recipients {
-			if recipient.Outcome == MailSendQueued {
+			// a same-network deposit waiting for its Community holder is no internet recipient (WaitingFor)
+			if recipient.Outcome == MailSendQueued && recipient.WaitingFor == "" {
 				queued = append(queued, recipient.Address)
 			}
 		}

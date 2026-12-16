@@ -8,7 +8,9 @@
 //	SidecarAdmit      for a device of a member outside the AdminSet, one admin's device (an Owner, Admin or IT
 //	                    admin) or, while self_admit is on, the member's consented device (§8.5); for an AdminSet
 //	                    member's device, authority, its existing device counting as one; for a tagged one, a
-//	                    device of a member who owns each of its tags (§8's tagOwners)
+//	                    device of a member who owns each of its tags (§8's tagOwners), or under implicit_tag_owners
+//	                    with no document, each tag in the rows' direct-admission list, its sole signer an Owner's or
+//	                    Admin's standing device (QD-1754; implicitTagAdmitSigner)
 //	SidecarRevoke     the device itself (sign-out), or whoever may admit it but that the member's consented device
 //	                    revokes whatever self_admit says (§7.10)
 //	AdmissionConfirm  any signer allowed to admit the device, never the device itself
@@ -28,6 +30,7 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -47,7 +50,8 @@ const configCapabilityPersistentDisk = uint32(bridge.SidecarCapability_SIDECAR_C
 
 // Capability bit 5, paired: a Community island's admission of a member device it is paired with, for reach alone (§7.9's
 // pair row; D-TEAM-42, D-ACL-29). It needs no feature, so M2's readers hold its rules: the row is no member device
-// for leaves, keys, consent, signatures or k of n (configRowSigner, config_leaves.go, gkm_holders.go, acl_consent.go),
+// (configRowMemberDevice) for leaves, keys, consent, signatures, k of n, live_since, the directory or remote search
+// (configRowSigner, config_leaves.go, gkm_holders.go, acl_consent.go, directory_auth.go, search_remote_eligible.go),
 // and acl_state.go classes it for reach rules alone.
 const configCapabilityPaired = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
 
@@ -547,7 +551,62 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 		return err
 	}
 	statement.rowSigner, err = state.admitSigners(statement.signers, admission, statement.timeMs)
+	if err != nil && admission.tagged && errors.Is(err, ErrConfigAuthority) {
+		if signer, ok := state.implicitTagAdmitSigner(statement, admission); ok {
+			statement.rowSigner = signer
+			return nil
+		}
+	}
 	return err
+}
+
+// QD-1754's direct admission (QD-1587, QD-1801): under implicit_tag_owners, on at a base before the statement, and with
+// no document, a tagged SidecarAdmit each of whose tags the rows list in implicit_admission_tag_ids, signed by exactly
+// one signer, a standing, unsuspended config_signer device of a member whose role at this position is Owner or Admin,
+// never the device itself. The signer the row keeps, and whether this path admits. Only this check reads the list:
+// AdmissionConfirm, every revocation, CanApplyTag and every Delegation path never do, so an implicit owner confirms,
+// revokes and delegates nothing as one, and an IT admin, two signers, a Delegation's key or a recovery key admit
+// nothing by it.
+func (self *ConfigState) implicitTagAdmitSigner(statement *configStatement, admission *configAdmission) (ConfigSigner, bool) {
+	if self.RequireAuthFeature(AuthFeatureImplicitTagOwners, statement.n) != nil {
+		return ConfigSigner{}, false
+	}
+	rows := self.aclRows
+	if rows == nil || rows.GetHasDocument() || !admission.tagged || len(admission.tagIds) == 0 ||
+		len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar {
+		return ConfigSigner{}, false
+	}
+	listed, ok := configImplicitAdmissionTagIds(rows)
+	if !ok {
+		return ConfigSigner{}, false
+	}
+	for _, tagId := range admission.tagIds {
+		if _, found := slices.BinarySearchFunc(listed, tagId, Id.Cmp); !found {
+			return ConfigSigner{}, false
+		}
+	}
+	acl, err := self.Acl()
+	if err != nil {
+		return ConfigSigner{}, false
+	}
+	return self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return signerId != admission.sidecarId && !acl.Suspended(signerId) &&
+			(role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	})
+}
+
+// The rows' direct-admission list as ids: each 16 bytes, in strictly ascending byte order, as the compile projects it.
+// False for a list that is not, which admits nothing.
+func configImplicitAdmissionTagIds(rows *protocol.AclRows) ([]Id, bool) {
+	listed := make([]Id, 0, len(rows.GetImplicitAdmissionTagIds()))
+	for _, raw := range rows.GetImplicitAdmissionTagIds() {
+		tagId, err := IdFromBytes(raw)
+		if err != nil || (0 < len(listed) && tagId.Cmp(listed[len(listed)-1]) <= 0) {
+			return nil, false
+		}
+		listed = append(listed, tagId)
+	}
+	return listed, true
 }
 
 // A SidecarAdmit carrying bit 5 (§7.9's pair row; D-TEAM-41, D-TEAM-42): an untagged, non-ephemeral device of a member

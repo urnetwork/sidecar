@@ -1,2 +1,8 @@
 # connections owns identifiers 19000–19999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: refreshed, number: 19000, severity: info, fields: []}
+  - {code: refresh_rejected, number: 19001, severity: failed, fields: []}
+  - {code: refresh_suspended, number: 19002, severity: failed, fields: []}
+  - {code: refresh_failed, number: 19003, severity: degraded, fields: []}

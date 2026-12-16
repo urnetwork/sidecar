@@ -1,8 +1,8 @@
 // ur storage against an in-process daemon whose storage methods a test scripts (D-CORE-22; FS-128's, FS-131's and
 // FS-141's CLI cases): status prints where the data lives, an island naming this device as holder; cap asks y/N on the
-// terminal and sends a confirmed call only after a yes, never without a terminal; cache goes at once; export, import
-// and migrate say they are not built and send nothing; the native host relays storage's plain methods and refuses
-// storage.cap before the daemon. The root's handlers are tested in daemon_storage_test.go.
+// terminal and sends a confirmed call only after a yes, never without a terminal; cache goes at once; the native host
+// relays storage's plain methods and refuses storage.cap before the daemon. export, import and migrate are tested in
+// cmd_storage_migrate_test.go, and the root's handlers in daemon_storage_test.go.
 
 package main
 
@@ -240,24 +240,6 @@ func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 		if last.confirmed || !strings.Contains(string(last.params), want) {
 			t.Errorf("%s: %+v %s", args, last, last.params)
 		}
-	}
-}
-
-// export, import and migrate are storage-daemon-migrate's: each says so and sends nothing.
-func TestUrStorageMigrationsAreNotBuilt(t *testing.T) {
-	storage := &testUrStorage{reply: testUrStorageIsland()}
-	daemon := startTestStorageDaemon(t, storage)
-	for _, args := range [][]string{{"export", "/x"}, {"import", "/x"}, {"migrate"}} {
-		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		if code := cli.main(context.Background(), append([]string{"ur", "storage"}, args...)); code == urExitOk ||
-			!strings.Contains(stderr.String(), "not built yet") {
-			t.Errorf("%v: exit %d, %q", args, code, stderr.String())
-		}
-	}
-	storage.stateLock.Lock()
-	defer storage.stateLock.Unlock()
-	if len(storage.calls) != 0 {
-		t.Errorf("calls %+v", storage.calls)
 	}
 }
 

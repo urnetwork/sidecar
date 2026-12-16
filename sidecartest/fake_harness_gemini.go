@@ -9,15 +9,31 @@ package sidecartest
 // `ur hook`'s argument for Gemini CLI, and its process's name.
 const FakeHarnessGemini = "gemini"
 
-// A Gemini CLI payload's common fields.
-func fakeGeminiPayload(payload map[string]any, sessionId string, cwd string) {
+// Registers Gemini CLI's kind.
+func init() {
+	registerFakeHarnessKind(FakeHarnessGemini, &fakeHarnessKind{
+		payload:      fakeGeminiPayload,
+		sessionStart: fakeSourceSessionStart,
+		sessionEnd:   fakeReasonSessionEnd,
+		toolPayload:  fakeGeminiToolPayload,
+	})
+}
+
+// A Gemini CLI payload's common fields, its event's name among them.
+func fakeGeminiPayload(payload map[string]any, sessionId string, cwd string, event string) {
 	payload["session_id"] = sessionId
 	payload["cwd"] = cwd
 	payload["transcript_path"] = cwd + "/.transcripts/" + sessionId + ".jsonl"
+	payload["hook_event_name"] = event
+}
+
+// A SessionStart naming its source alone, as Gemini CLI's and Antigravity's do.
+func fakeSourceSessionStart(source string) (string, map[string]any) {
+	return "SessionStart", map[string]any{"source": source}
 }
 
 // A Gemini CLI tool event's name and fields: BeforeTool before the tool runs, AfterTool after.
-func fakeGeminiToolPayload(pre bool, toolName string, toolInput map[string]any) (string, map[string]any) {
+func fakeGeminiToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) (string, map[string]any) {
 	event := "AfterTool"
 	if pre {
 		event = "BeforeTool"
