@@ -16,7 +16,7 @@
   - CACHE-7, CACHE-8, CACHE-10, CACHE-12, CACHE-17 and CACHE-20 to CACHE-22 at M12b;
   - CACHE-11 and CACHE-25 at M13b.
 - CACHE-9 and CACHE-13 to CACHE-16 gate the second pass, in wave 8 after entry 24's IREV tests. They cover program bursts and heads, the fan-out, and pauses, lifetimes and pings.
-- Once all twenty-five entries are folded, section 10 plans 543 tests: 235 P0, 287 P1 and 21 P2. Version 0's gate grows from 191 tests, with entry 23's amendment, to 211.
+- Once all twenty-five entries are folded, section 10 plans 544 tests: 236 P0, 287 P1 and 21 P2. Version 0's gate grows from 192 tests, with entry 23's amendment, to 212.
 - Eleven are P0: CACHE-1 to CACHE-4, CACHE-7, CACHE-8, CACHE-10, CACHE-11, CACHE-17, CACHE-18 and CACHE-22. Each guards a cost every run pays from its first call: the head's bytes, the release test, planned breaks, the meter's hit rate, affinity, the pin, the summary fork, markers, OpenAI's developer-message head and the gateway's pass-through.
 
 ## The tests that gate version 0
