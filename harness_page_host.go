@@ -14,6 +14,11 @@
 //	harness_respond_ui {agent, response}: a select, confirm or input's answer, or a disclosure's decline; a
 //	                   disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
 //	harness_close      {agent}: ends the agent's run for good
+//	harness_continue   {run, act?, at?, model?, name?}: one of the person's runs read from the vault, another device's
+//	                   or this page's, continued (the default), forked or cloned here as a new agent's run that hangs
+//	                   from it (§24.7, CTXH-M11-05's SessionContinue, CTXH-M13-02); a continue is refused while the run
+//	                   is live elsewhere, a fork never. No enclave is named here: continuing in one is CTXH-M14-01's.
+//	                   Answers the new agent's view
 //
 // Every prompt, steer and follow-up carries the person's origin (§7.10), which only the frame's verified port gives:
 // the frame takes a message only from ur.io's own page at its exact origin (mmm's sidecar.ur.io/v1/loader.js), so
@@ -49,6 +54,7 @@ const (
 	HarnessPageOpPrompt    = "harness_prompt"
 	HarnessPageOpRespondUi = "harness_respond_ui"
 	HarnessPageOpClose     = "harness_close"
+	HarnessPageOpContinue  = "harness_continue"
 )
 
 // The stop reason harness_agents answers for a run reopened after its page closed or was discarded (§7.5): stopped
@@ -62,6 +68,7 @@ const (
 	harnessPageCodeUnavailable      = "unavailable"
 	harnessPageCodeNotFound         = "not_found"
 	harnessPageCodeTooLarge         = "too_large"
+	harnessPageCodeUnverified       = "unverified"
 	harnessPageCodeFailed           = "failed"
 )
 
@@ -87,13 +94,17 @@ type HarnessPagePort interface {
 type HarnessPageHostArgs struct {
 	Harness *Harness
 	Port    HarnessPagePort
+	// The page Worker's continuer over its record's session reader and this Harness (Sidecar.SessionContinue), read
+	// at each harness_continue; nil answers harness_continue unavailable.
+	Continue func() (*SessionContinue, error)
 }
 
 // ur.io's page host. See the file header.
 type HarnessPageHost struct {
-	harness  *Harness
-	port     HarnessPagePort
-	settings *HarnessSettings
+	harness   *Harness
+	port      HarnessPagePort
+	settings  *HarnessSettings
+	continues func() (*SessionContinue, error)
 
 	stateLock sync.Mutex
 	closed    bool
@@ -113,11 +124,12 @@ func NewHarnessPageHost(args *HarnessPageHostArgs) (*HarnessPageHost, error) {
 		return nil, fmt.Errorf("%w: a page host needs the Harness and the frame's port", ErrHarnessSpecInvalid)
 	}
 	host := &HarnessPageHost{
-		harness:  args.Harness,
-		port:     args.Port,
-		settings: args.Harness.Settings(),
-		taken:    map[Id]bool{},
-		detaches: map[Id]func(){},
+		harness:   args.Harness,
+		port:      args.Port,
+		settings:  args.Harness.Settings(),
+		continues: args.Continue,
+		taken:     map[Id]bool{},
+		detaches:  map[Id]func(){},
 	}
 	host.unsubscribe = args.Harness.Subscribe(host.postEvent)
 	args.Harness.SetHost(host)
@@ -210,6 +222,10 @@ type harnessPageRequest struct {
 	Text      string                 `json:"text,omitempty"`
 	Mode      string                 `json:"mode,omitempty"`
 	Response  *harnessPageUiResponse `json:"response,omitempty"`
+	// harness_continue's
+	Run string `json:"run,omitempty"`
+	At  string `json:"at,omitempty"`
+	Act string `json:"act,omitempty"`
 }
 
 // A dialog's answer as the page sends it: never an acknowledgment, which the page cannot set.
@@ -249,7 +265,8 @@ type HarnessPagePromptView struct {
 // Whether op is one of the page host's.
 func HarnessPageOperation(op string) bool {
 	switch op {
-	case HarnessPageOpAgent, HarnessPageOpAgents, HarnessPageOpPrompt, HarnessPageOpRespondUi, HarnessPageOpClose:
+	case HarnessPageOpAgent, HarnessPageOpAgents, HarnessPageOpPrompt, HarnessPageOpRespondUi, HarnessPageOpClose,
+		HarnessPageOpContinue:
 		return true
 	}
 	return false
@@ -304,19 +321,25 @@ func (self *HarnessPageHost) readableId(id string) bool {
 // The code a refusal answers.
 func harnessPageCode(err error) string {
 	switch {
-	case errors.Is(err, ErrHarnessAgentUnknown):
+	case errors.Is(err, ErrHarnessAgentUnknown), errors.Is(err, ErrSessionRunUnknown):
 		return harnessPageCodeNotFound
-	case errors.Is(err, ErrHarnessSpecInvalid), errors.Is(err, ErrHarnessUiAnswerInvalid), errors.Is(err, ErrHarnessUiAnswerRefused):
+	case errors.Is(err, ErrHarnessSpecInvalid), errors.Is(err, ErrHarnessUiAnswerInvalid), errors.Is(err, ErrHarnessUiAnswerRefused),
+		errors.Is(err, ErrSessionContinueInvalid):
 		return harnessPageCodeInvalid
 	case errors.Is(err, ErrHarnessPageClosed), errors.Is(err, ErrHarnessSkillUnavailable), errors.Is(err, ErrHarnessJournalUnavailable),
-		errors.Is(err, ErrComputeComponentUnavailable):
+		errors.Is(err, ErrComputeComponentUnavailable), errors.Is(err, ErrSessionContinueLive), errors.Is(err, ErrSessionContinueUnheld):
 		return harnessPageCodeUnavailable
+	case errors.Is(err, ErrSessionContinueRefused):
+		return harnessPageCodeUnverified
 	}
 	return harnessPageCodeFailed
 }
 
 // One checked request's operation.
 func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRequest) (any, error) {
+	if request.Operation != HarnessPageOpContinue && (request.Run != "" || request.At != "" || request.Act != "") {
+		return nil, ErrHarnessSpecInvalid
+	}
 	switch request.Operation {
 	case HarnessPageOpAgent:
 		if request.Text != "" || request.Mode != "" || request.Response != nil {
@@ -355,8 +378,41 @@ func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRe
 		self.detach(agent.Run().Id())
 		agent.Close()
 		return nil, nil
+	case HarnessPageOpContinue:
+		if request.Agent != "" || request.Text != "" || request.Mode != "" || request.Response != nil {
+			return nil, ErrHarnessSpecInvalid
+		}
+		return self.continueRun(ctx, request)
 	}
 	return nil, ErrHarnessSpecInvalid
+}
+
+// harness_continue: one of the person's runs continued, forked or cloned here, as a new agent of the local profile
+// that the page then holds as its own.
+func (self *HarnessPageHost) continueRun(ctx context.Context, request *harnessPageRequest) (*HarnessPageAgentView, error) {
+	runId, err := ParseId(request.Run)
+	if err != nil {
+		return nil, fmt.Errorf("%w: not a run's id", ErrHarnessSpecInvalid)
+	}
+	if self.continues == nil {
+		return nil, fmt.Errorf("%w: this page continues no run", ErrHarnessJournalUnavailable)
+	}
+	continues, err := self.continues()
+	if err != nil {
+		return nil, err
+	}
+	continued, err := continues.Continue(ctx, &SessionContinueSpec{RunId: runId, At: request.At, Act: SessionContinueAct(request.Act),
+		Model: request.Model, Name: request.Name})
+	if err != nil {
+		return nil, err
+	}
+	agent, ok := self.harness.Agent(continued.AgentId)
+	if !ok {
+		return nil, ErrHarnessAgentUnknown
+	}
+	self.take(agent)
+	self.attach(agent)
+	return self.view(agent, true), nil
 }
 
 // The open agent of id's text.
