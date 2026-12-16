@@ -27,8 +27,9 @@ import (
 // The bundled key component in the compute registry.
 const sshKeysComponentName = "ssh-keys"
 
-// The offered or registered key does not belong to the expected standing sidecar.
-var ErrSshKeyRefused = errors.New("SSH key refused")
+// The offered or registered device SSH key, a client key or an incarnation's host key (purpose ssh), does not
+// belong to the expected standing sidecar. A member's sshsig keys refuse with ErrSshKeyRefused (daemon_ssh_key.go).
+var ErrSshDeviceKeyRefused = errors.New("SSH device key refused")
 
 // Registers the keys with the compute components of each eligible Sidecar.
 func init() {
@@ -47,8 +48,8 @@ type SshKeys struct {
 	posting bool
 }
 
-// The SSH key component of this Sidecar.
-func (self *Sidecar) SshKeys() (*SshKeys, error) {
+// The device SSH key component of this Sidecar. SshKeys (daemon_ssh_key.go) lists the member's sshsig keys instead.
+func (self *Sidecar) SshDeviceKeys() (*SshKeys, error) {
 	return sidecarComputeComponent[SshKeys](self, sshKeysComponentName)
 }
 
@@ -76,7 +77,7 @@ func (self *SshKeys) activeIdentity() (*SidecarIdentity, error) {
 	case SidecarStateLocked:
 		return nil, ErrSidecarStoreLocked
 	default:
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	identity := sidecar.identity
 	if identity == nil || sidecar.networkId == nil {
@@ -85,7 +86,7 @@ func (self *SshKeys) activeIdentity() (*SidecarIdentity, error) {
 	if identity.NetworkId != *sidecar.networkId || identity.SidecarId == (Id{}) ||
 		identity.ClientId == (Id{}) || identity.Generation <= 0 || identity.Generation <= sidecar.endedGeneration ||
 		sidecar.lifecycle.generation != identity.Generation || sidecar.lifecycle.reason != "" {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	return identity, nil
 }
@@ -108,7 +109,7 @@ func (self *SshKeys) owner() (sshKeyOwner, *keychain, error) {
 	row, ok := sidecar.networkRecordOf(identity.NetworkId)
 	if !ok || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
 		(row.Generation != 0 && row.Generation != identity.Generation) {
-		return sshKeyOwner{}, nil, ErrSshKeyRefused
+		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
 	}
 	opened, err := instance.keychainFor(identity.NetworkId)
 	if err != nil {
@@ -126,25 +127,25 @@ func (self *SshKeys) owner() (sshKeyOwner, *keychain, error) {
 		binding.ClientId != identity.ClientId || binding.Generation != identity.Generation ||
 		!bytes.Equal(binding.IdentityPublicKey, identity.IdentityPublicKey) ||
 		!bytes.Equal(binding.ClientPublicKey, identity.ClientPublicKey) {
-		return sshKeyOwner{}, nil, ErrSshKeyRefused
+		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
 	}
 	token, err := loadSidecarByJwt(secrets)
 	if err != nil || !sshTokenMatches(token, identity, sidecar.clock.Now()) {
-		return sshKeyOwner{}, nil, ErrSshKeyRefused
+		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
 	}
 	current, err := self.activeIdentity()
 	if err != nil {
 		return sshKeyOwner{}, nil, err
 	}
 	if !sshSameOwner(current, identity) {
-		return sshKeyOwner{}, nil, ErrSshKeyRefused
+		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
 	}
 	if err := opened.requireOpen(); err != nil {
 		return sshKeyOwner{}, nil, err
 	}
 	select {
 	case <-changed:
-		return sshKeyOwner{}, nil, ErrSshKeyRefused
+		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
 	default:
 		return sshKeyOwner{identity: identity, instanceChanged: changed}, opened, nil
 	}
@@ -165,7 +166,7 @@ func (self *SshKeys) ownedKeychain(owner sshKeyOwner) (*keychain, error) {
 		return nil, err
 	}
 	if !owner.matches(current) {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	return opened, nil
 }
@@ -186,7 +187,7 @@ func (self *SshKeys) lockSigningEnrollment() (func(), error) {
 	}
 	if !self.sidecar.enrollLock.TryLock() {
 		self.signingLock.Unlock()
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	return func() {
 		self.sidecar.enrollLock.Unlock()
@@ -218,7 +219,7 @@ func (self *SshKeys) signer() (*sshDeviceSigner, error) {
 	name := sidecarCoreSecretsNamespace + "/ssh/client/" + owner.identity.SidecarId.String()
 	seed, err := opened.getRecord(name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
-		generated, generateErr := newSidecarKeySeed(rand.Reader, "ssh_client_key")
+		generated, generateErr := newSidecarKeySeed(rand.Reader, "ssh_client_key", ed25519.SeedSize)
 		if generateErr != nil {
 			return nil, generateErr
 		}
@@ -226,11 +227,9 @@ func (self *SshKeys) signer() (*sshDeviceSigner, error) {
 		if _, err := self.ownedKeychain(owner); err != nil {
 			return nil, err
 		}
-		if err := opened.updateRecords(func(records map[string][]byte) {
-			if _, exists := records[name]; !exists {
-				records[name] = bytes.Clone(generated)
-			}
-		}); err != nil {
+		// Only this component writes the record, and signingLock is held from the absence check through the read
+		// below, so the put cannot replace a seed another signer created.
+		if err := opened.updateRecords(keychainEdit{name: name, value: bytes.Clone(generated)}); err != nil {
 			return nil, err
 		}
 		seed, err = opened.getRecord(name)
@@ -292,7 +291,7 @@ func (self *sshDeviceSigner) Sign(_ io.Reader, message []byte) (*ssh.Signature, 
 	defer clear(key)
 	testHookSecret("ssh_client_private_key", key)
 	if !bytes.Equal(key[ed25519.SeedSize:], self.public) {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	signature := ed25519.Sign(key, message)
 	if _, err := self.keys.ownedKeychain(self.owner); err != nil {
@@ -308,7 +307,7 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 		return ErrSidecarActMode
 	}
 	if !self.registerLock.TryLock() {
-		return ErrSshKeyRefused
+		return ErrSshDeviceKeyRefused
 	}
 	defer self.registerLock.Unlock()
 	sidecar := self.sidecar
@@ -341,7 +340,7 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 		return err
 	}
 	if !owner.matches(signer.owner) {
-		return ErrSshKeyRefused
+		return ErrSshDeviceKeyRefused
 	}
 	// One key id for this SSH client key. The log itself refuses a duplicate id.
 	keyIdBody := append([]byte("urnetwork-sidecar-v1/ssh-client-key\x00"), owner.identity.SidecarId[:]...)
@@ -374,7 +373,7 @@ func (self *SshKeys) Register(ctx context.Context, origin SidecarActOrigin, chec
 			return err
 		}
 		if act.authority != authority || !sshSameOwner(owner.identity, act.identity) || !proto.Equal(state.Pin(), act.at) {
-			return ErrSshKeyRefused
+			return ErrSshDeviceKeyRefused
 		}
 		if err := act.Add(bridge.SignedType_SIGNED_KEY_REGISTER, register); err != nil {
 			return err
@@ -418,7 +417,7 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 	self.signingLock.Lock()
 	if !sidecar.enrollLock.TryLock() {
 		self.signingLock.Unlock()
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	self.posting = true
 	self.signingLock.Unlock()
@@ -441,7 +440,7 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 	}
 	if sidecar.sidecarApi == nil || current != state ||
 		!sshTokenMatches(sidecar.sidecarApi.currentByJwt(), owner.identity, sidecar.clock.Now()) {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	if pending != nil {
 		standing, err := sidecar.pendingStands(pending)
@@ -462,7 +461,7 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 		return nil, err
 	}
 	if len(pins) != 1 || pins[0] == nil || pins[0].GetVersion() == 0 {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	return pins[0], nil
 }
@@ -476,13 +475,13 @@ func (self *SshKeys) registrationState(authority *ConfigAuthority, owner sshKeyO
 	state := sshKeyConfigState(authority.client)
 	if state == nil || state.NetworkId() != identity.NetworkId || !state.AuthFeatureOn(AuthFeatureEnclaves) ||
 		self.sidecar.authority() != authority {
-		return nil, nil, ErrSshKeyRefused
+		return nil, nil, ErrSshDeviceKeyRefused
 	}
 	at := max(state.TimeMs(), self.sidecar.statementTime().UnixMilli())
 	row, standing := state.standingSidecar(identity.SidecarId, at)
 	if !standing || configRowReadOnly(row) || state.Suspended(identity.SidecarId) ||
-		!bytes.Equal(row.GetIdentityPublicKey(), identity.IdentityPublicKey) {
-		return nil, nil, ErrSshKeyRefused
+		!state.IdentityKeyMatches(identity.SidecarId, identity.IdentityPublicKey) {
+		return nil, nil, ErrSshDeviceKeyRefused
 	}
 	return state, row, nil
 }
@@ -502,17 +501,17 @@ func (self *SshKeys) checkRegisteredKey(ctx context.Context, authority *ConfigAu
 	key := state.RegisteredKey(keyId)
 	id, live := sshKeyRowOwner(state, key, at)
 	if !live || id != owner.identity.SidecarId || !bytes.Equal(key.GetPublicKey(), public) {
-		return ErrSshKeyRefused
+		return ErrSshDeviceKeyRefused
 	}
 	registeredOwner, unique := sshRegisteredOwner(state, public, at)
 	if !unique || registeredOwner != id {
-		return ErrSshKeyRefused
+		return ErrSshDeviceKeyRefused
 	}
 	if _, err := self.ownedKeychain(owner); err != nil {
 		return err
 	}
 	if sshKeyConfigState(authority.client) != state || self.sidecar.authority() != authority {
-		return ErrSshKeyRefused
+		return ErrSshDeviceKeyRefused
 	}
 	return ctx.Err()
 }
@@ -548,7 +547,7 @@ func (self *SshKeys) pendingRegistration(owner *SidecarIdentity, expected *proto
 			!bytes.Equal(header.GetNetworkId(), owner.NetworkId.Bytes()) ||
 			!bytes.Equal(signed.GetSignerId(), owner.SidecarId.Bytes()) || !proto.Equal(register, expected) ||
 			bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, owner.IdentityPublicKey) != nil {
-			return nil, ErrSshKeyRefused
+			return nil, ErrSshDeviceKeyRefused
 		}
 		match = pending
 	}
@@ -591,22 +590,22 @@ func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
 // and its signed admission names enclaveId.
 func (self *SshKeyRegistry) HostKey(enclaveId Id, incarnationSidecarId Id, attestedKey ed25519.PublicKey) (ssh.PublicKey, error) {
 	if enclaveId == (Id{}) || incarnationSidecarId == (Id{}) || len(attestedKey) != ed25519.PublicKeySize {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	state, at := self.current()
 	if state == nil {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	tagId := EnclaveIdTagAtom(enclaveId)
 	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(incarnationSidecarId))
 	claim := state.EnclaveTagClaim(tagId)
 	if !ok || !admission.Agents || admission.EnclaveTagId != tagId ||
 		!bytes.Equal(claim.GetMemberId(), admission.MemberId.Bytes()) {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	owner, ok := sshRegisteredOwner(state, attestedKey, at)
 	if !ok || owner != incarnationSidecarId || sshKeyConfigState(self.client) != state {
-		return nil, ErrSshKeyRefused
+		return nil, ErrSshDeviceKeyRefused
 	}
 	return ssh.NewPublicKey(ed25519.PublicKey(bytes.Clone(attestedKey)))
 }

@@ -92,7 +92,7 @@ func TestSshKeyMadeOnceAndKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened.publishPausedEnrollment(replacement.Generation)
-	if signer, err := reopenedKeys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signer, err := reopenedKeys.Signer(); signer != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("a signer issued before the network record committed: %v", err)
 	}
 	record, ok := reopened.networkRecordOf(networkId)
@@ -103,7 +103,7 @@ func TestSshKeyMadeOnceAndKept(t *testing.T) {
 	if err := instance.RecordNetwork(record); err != nil {
 		t.Fatal(err)
 	}
-	if signature, err := second.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signature, err := second.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an old generation's signing handle gave %v", err)
 	}
 	if public := second.PublicKey(); public == nil || !bytes.Equal(public.Marshal(), originalBytes) {
@@ -132,14 +132,14 @@ func TestSshKeyRequiresCommittedEnrollment(t *testing.T) {
 		if err := persistSidecarByJwt(enrollment.secrets, token); err != nil {
 			t.Fatal(err)
 		}
-		if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+		if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 			t.Fatalf("an invalid client token admitted a signer: %v", err)
 		}
 	}
 	if err := enrollment.secrets.Delete(sidecarByJwtRecordName); err != nil {
 		t.Fatal(err)
 	}
-	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("a missing client token admitted a signer: %v", err)
 	}
 	if err := persistSidecarByJwt(enrollment.secrets, enrollment.token); err != nil {
@@ -156,7 +156,7 @@ func TestSshKeyRequiresCommittedEnrollment(t *testing.T) {
 	if err := enrollment.secrets.Put(sidecarIdentityRecordName, corrupt); err != nil {
 		t.Fatal(err)
 	}
-	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("a binding with a corrupted signature admitted a signer: %v", err)
 	}
 	if names, err := enrollment.secrets.List("ssh/client/"); err != nil || len(names) != 0 {
@@ -177,16 +177,16 @@ func TestSshKeyRequiresCommittedEnrollment(t *testing.T) {
 		t.Fatalf("a token refresh for the same client ended its signing handle: %v", err)
 	}
 	device.generationRefused(device.Identity().Generation)
-	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an ended generation signed before the state changed: %v", err)
 	}
 	if !device.applyTransition(sidecarTransition{to: SidecarStateUnenrolled, reason: SidecarReasonRefused, generation: device.Identity().Generation}) {
 		t.Fatal("cannot suspend the fixture's credential")
 	}
-	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an unenrolled cached identity admitted a signer: %v", err)
 	}
-	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("the old handle signed after the credential ended: %v", err)
 	}
 }
@@ -208,7 +208,7 @@ func TestSshKeySigningHandleEndsAtKeychainLock(t *testing.T) {
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
-	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signature, err := signer.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an issued handle crossed an ended keychain opening: %v", err)
 	}
 	current, err := keys.Signer()
@@ -250,7 +250,7 @@ func TestSshKeyRegisteredOnce(t *testing.T) {
 	}
 	token := device.sidecarApi.currentByJwt()
 	device.sidecarApi.SetByJwt(testSshTokenOf(net.networkId, testConfigId("different installed client"), device.clock.Now(), time.Hour))
-	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSshKeyRefused) || len(transport.posts) != 0 {
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSshDeviceKeyRefused) || len(transport.posts) != 0 {
 		t.Fatalf("a credential for another client did not stop a registration: %v, %d posts", err, len(transport.posts))
 	}
 	device.sidecarApi.SetByJwt(token)
@@ -349,11 +349,11 @@ func TestSshKeySigningDuringRegistration(t *testing.T) {
 
 	device.enrollLock.Lock()
 	defer device.enrollLock.Unlock()
-	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signer, err := keys.Signer(); signer != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an unrelated enrollment holder admitted a signer: %v", err)
 	}
 	message := []byte("synthetic SSH signature during enrollment")
-	if signature, err := existing.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if signature, err := existing.Sign(nil, message); signature != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an unrelated enrollment holder admitted a signature: %v", err)
 	}
 }
@@ -422,7 +422,7 @@ func TestSshKeyRegistrationRejectsAmbiguousOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireTestSshUnknownKey(t, NewSshKeyRegistry(client), public)
-	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSshKeyRefused) || len(transport.posts) != 1 {
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); !errors.Is(err, ErrSshDeviceKeyRefused) || len(transport.posts) != 1 {
 		t.Fatalf("an ambiguous key registration reported success or posted again: %v, %d posts", err, len(transport.posts))
 	}
 }
@@ -521,7 +521,7 @@ func TestSshKeyRegistryHostKey(t *testing.T) {
 	foreign := testConfigDeviceKey("ssh wrong public key").Public().(ed25519.PublicKey)
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
 	testFileSshKey(net, net.sponsorDevice, testConfigId("ssh ordinary member key"), foreign)
-	if _, err := registry.HostKey(enclaveId, incarnation.sidecarId, attested); !errors.Is(err, ErrSshKeyRefused) {
+	if _, err := registry.HostKey(enclaveId, incarnation.sidecarId, attested); !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("an unapplied host registration gave %v", err)
 	}
 	testFileSshKey(net, incarnation, testConfigId("ssh enclave host key"), attested)
@@ -542,14 +542,14 @@ func TestSshKeyRegistryHostKey(t *testing.T) {
 		{enclaveId, net.sponsorDevice.sidecarId, foreign},
 		{enclaveId, incarnation.sidecarId, foreign},
 	} {
-		if got, err := registry.HostKey(c.enclaveId, c.sidecarId, c.public); got != nil || !errors.Is(err, ErrSshKeyRefused) {
+		if got, err := registry.HostKey(c.enclaveId, c.sidecarId, c.public); got != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 			t.Fatalf("a mismatched host binding gave %v", err)
 		}
 	}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 		Header: net.header(), SidecarId: incarnation.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 	})
-	if got, err := registry.HostKey(enclaveId, incarnation.sidecarId, attested); got != nil || !errors.Is(err, ErrSshKeyRefused) {
+	if got, err := registry.HostKey(enclaveId, incarnation.sidecarId, attested); got != nil || !errors.Is(err, ErrSshDeviceKeyRefused) {
 		t.Fatalf("a stopped incarnation's host binding gave %v", err)
 	}
 }
@@ -635,7 +635,7 @@ func testSshComponent(t *testing.T, device *Sidecar) *SshKeys {
 	for _, registration := range sidecarComputeRegistrations {
 		if registration.name == sshKeysComponentName {
 			device.compute.Store(newSidecarComputeComponents(device, []*sidecarComputeRegistration{registration}))
-			keys, err := device.SshKeys()
+			keys, err := device.SshDeviceKeys()
 			if err != nil {
 				t.Fatal(err)
 			}
