@@ -63,6 +63,8 @@ type harnessContextEditJournal interface {
 	branchPath(runId Id, key string) ([]*HarnessJournalNode, error)
 	// Journals a branch's node, durable when it returns, telling the recorder of no new prompt or tool call.
 	journalCopy(ctx context.Context, node *HarnessJournalNode) error
+	// Whether the run holds a node keyed key on any of its branches.
+	holdsKey(runId Id, key string) bool
 }
 
 // An accepted edit waiting for its turn's results: the turn's assistant entry, the call and its arguments.
@@ -210,6 +212,20 @@ func harnessContextEditAuthorityOf(call *HarnessCall) harnessContextEditAuthorit
 	return harnessContextEditUnknown
 }
 
+// Fresh entry ids for one branch: none that taken holds, and none issued twice, so the planner never refuses a branch
+// for an id it was given.
+func harnessContextEditIds(taken func(id string) bool) func() string {
+	issued := map[string]bool{}
+	return func() string {
+		for {
+			if id := NewHarnessPiEntryId(); !issued[id] && !taken(id) {
+				issued[id] = true
+				return id
+			}
+		}
+	}
+}
+
 // Keeps the evidence of the tool result journaled as entryId.
 func (self *harnessAgent) noteContextEditAuthority(entryId string, authority harnessContextEditAuthority) {
 	if authority == harnessContextEditUnknown {
@@ -310,7 +326,7 @@ func (self *harnessAgent) acceptContextEdit(callId string, args *harnessContextE
 		marks = harnessMarkAll
 	}
 	if _, err := planHarnessContextEdit(path, system, turnId, args, self.run.Tainted(), marks,
-		self.harness.settings.ContextEditSummaryByteCount, now, NewHarnessPiEntryId); err != nil {
+		self.harness.settings.ContextEditSummaryByteCount, now, harnessContextEditIds(func(id string) bool { return seen[id] })); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
@@ -356,8 +372,11 @@ func (self *harnessAgent) applyContextEdit(ctx context.Context) error {
 		marks = harnessMarkAll
 	}
 	tainted := self.run.Tainted()
+	runId := self.run.Id()
+	// a copy's id is new to the whole run, the branches off the path included, not just to the path
+	nextId := harnessContextEditIds(func(id string) bool { return journal.holdsKey(runId, id) })
 	branch, err := planHarnessContextEdit(path, system, pending.turnId, pending.args, tainted, marks,
-		self.harness.settings.ContextEditSummaryByteCount, self.harness.clock.Now(), NewHarnessPiEntryId)
+		self.harness.settings.ContextEditSummaryByteCount, self.harness.clock.Now(), nextId)
 	if err == nil {
 		err = self.checkContextEditBranch(branch, byId)
 	}
@@ -504,7 +523,8 @@ func harnessCompleteContextEditPath(path []*HarnessJournalNode, keyNodes map[str
 		from, complete := "", true
 		for i, node := range path {
 			start, ok := harnessContextEditStartOf(node.Entry)
-			if !ok {
+			if !ok || node.untrustedAccounting {
+				// only the run's own writer starts a branch
 				continue
 			}
 			if start.Tail == "" || !slices.ContainsFunc(path[i+1:], func(later *HarnessJournalNode) bool {
@@ -539,18 +559,26 @@ func harnessContextEditCopies(nodes []*HarnessJournalNode) map[string]bool {
 	copies := map[string]bool{}
 	for id, node := range keyNodes {
 		start, ok := harnessContextEditStartOf(node.Entry)
-		if !ok {
+		if !ok || node.untrustedAccounting {
 			continue
 		}
 		if _, whole := keyNodes[start.Tail]; whole && start.Tail != "" {
+			// the chain from its last entry up to its start, and nothing where the last does not hang from the start
+			chain := []string{}
 			seen := map[string]bool{}
-			for key := start.Tail; key != "" && key != id && !seen[key]; {
+			for key := start.Tail; key != "" && !seen[key]; {
+				if key == id {
+					for _, copied := range chain {
+						copies[copied] = true
+					}
+					break
+				}
 				seen[key] = true
 				copied, held := keyNodes[key]
 				if !held {
 					break
 				}
-				copies[key] = true
+				chain = append(chain, key)
 				key, _ = copied.Entry.ParentId()
 			}
 			continue

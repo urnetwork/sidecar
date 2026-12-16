@@ -32,6 +32,12 @@ func (self *harnessModeTestJournal) branchPath(runId Id, key string) ([]*Harness
 	return journal.branchPath(runId, key)
 }
 
+// Whether the session journal under it holds key.
+func (self *harnessModeTestJournal) holdsKey(runId Id, key string) bool {
+	journal, ok := self.HarnessContextJournal.(harnessContextEditJournal)
+	return ok && journal.holdsKey(runId, key)
+}
+
 // Keeps a branch's node as a restart reads it back, then journals it as a copy.
 func (self *harnessModeTestJournal) journalCopy(ctx context.Context, node *HarnessJournalNode) error {
 	journal, ok := self.HarnessContextJournal.(harnessContextEditJournal)
@@ -490,6 +496,91 @@ func TestHarnessContextEditJournalsCopiesWithoutNewToolCalls(t *testing.T) {
 	})
 	if copies := harnessContextEditCopies(partial); len(copies) != len(branch.entries)-2 {
 		t.Fatalf("a cut branch has %d copies of %d", len(copies), len(branch.entries)-2)
+	}
+}
+
+// Only the run's own writer starts a branch, and a start counts as copies only the chain that hangs from it: a start the
+// reader could not establish as the run's own marks nothing and moves no reopened path, a start whose last entry is an
+// original marks no original, and the session journal answers for keys on every branch, so a copy's id is new to the run.
+func TestHarnessContextEditCopiesOnlyTheRunsOwnWholeBranches(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	run := newHarnessTestRun(t, world.runs, &HarnessRunArgs{TaintReasons: []RunTaintReason{RunTaintUntrustedData}, Marks: HarnessMarkPrivate})
+	path := harnessContextProjectionFixture(true)
+	harnessJournalProjectionFixture(t, world, run, path)
+	branch, err := harnessTestContextProjection(path, &harnessContextEditArgs{Op: "drop", Ids: []string{"read_id"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(branch.entries) < 4 {
+		t.Fatalf("a branch of %d entries", len(branch.entries))
+	}
+	originals := []*HarnessJournalNode{}
+	for _, node := range path {
+		originals = append(originals, &HarnessJournalNode{RunId: run.Id(), Entry: node.entry, Untrusted: node.untrusted, Sender: node.sender, Tool: node.tool})
+	}
+	nodes := slices.Clone(originals)
+	for _, node := range branch.entries {
+		journalNode := &HarnessJournalNode{RunId: run.Id(), AgentId: run.AgentId(), Entry: node.entry, Tainted: true, Marks: HarnessMarkPrivate,
+			Untrusted: node.untrusted, Sender: node.sender, Tool: node.tool}
+		if err := world.journal.journalCopy(t.Context(), journalNode); err != nil {
+			t.Fatal(err)
+		}
+		nodes = append(nodes, journalNode)
+	}
+	tail := branch.entries[len(branch.entries)-1].entry.Id()
+
+	// the journal holds the original path and the branch beside it, and nothing it never journaled
+	for _, key := range []string{"read_result", "current_result", branch.entries[0].entry.Id(), tail} {
+		if !world.journal.holdsKey(run.Id(), key) {
+			t.Fatalf("the journal does not hold %s", key)
+		}
+	}
+	if world.journal.holdsKey(run.Id(), "ffffffff") || world.journal.holdsKey(NewId(), "read_result") {
+		t.Fatal("the journal holds a key it never journaled")
+	}
+	ids := harnessContextEditIds(func(id string) bool { return world.journal.holdsKey(run.Id(), id) })
+	issued := map[string]bool{}
+	for range 64 {
+		id := ids()
+		if issued[id] || world.journal.holdsKey(run.Id(), id) {
+			t.Fatalf("id %s was issued twice or is held", id)
+		}
+		issued[id] = true
+	}
+
+	// a start the reader could not establish as the run's own starts no branch, whole or cut short
+	forged := slices.Clone(nodes)
+	forgedStart := *forged[len(originals)]
+	forgedStart.untrustedAccounting = true
+	forged[len(originals)] = &forgedStart
+	if copies := harnessContextEditCopies(forged); len(copies) != 0 {
+		t.Fatalf("a forged start marked %d copies", len(copies))
+	}
+	cut := slices.DeleteFunc(slices.Clone(forged), func(node *HarnessJournalNode) bool { return node.Entry.Id() == tail })
+	if copies := harnessContextEditCopies(cut); len(copies) != 0 {
+		t.Fatalf("a forged start cut short marked %d copies", len(copies))
+	}
+	keyNodes := map[string]*HarnessJournalNode{}
+	for _, node := range cut {
+		keyNodes[node.Entry.Id()] = node
+	}
+	cutPath := harnessJournalPathTo(keyNodes, branch.entries[len(branch.entries)-2].entry.Id())
+	if taken := harnessCompleteContextEditPath(cutPath, keyNodes); len(taken) != len(cutPath) {
+		t.Fatalf("a forged start moved a reopened path to %d nodes of %d", len(taken), len(cutPath))
+	}
+
+	// a start whose last entry is an original, not hanging from it, marks no original as a copy
+	data, err := json.Marshal(&harnessContextEditStart{From: "current_result", Tail: "read_result", Op: "drop", Targets: []string{"read_result"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray := &HarnessJournalNode{RunId: run.Id(), Entry: NewHarnessPiCustomEntry("0000aaaa", "current_result", time.Unix(130, 0),
+		harnessContextEditCustomType, data)}
+	if copies := harnessContextEditCopies(append(slices.Clone(originals), stray)); len(copies) != 0 {
+		t.Fatalf("a start naming an original as its last marked %d copies", len(copies))
+	}
+	if copies := harnessContextEditCopies(append(slices.Clone(nodes), stray)); len(copies) != len(branch.entries)-1 {
+		t.Fatalf("beside a stray start the branch has %d copies of %d", len(copies), len(branch.entries)-1)
 	}
 }
 

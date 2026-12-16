@@ -196,6 +196,18 @@ func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJ
 	return nodes, nil
 }
 
+// Whether the run holds a node keyed key, on any of its branches.
+func (self *harnessSessionJournal) holdsKey(runId Id, key string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, ok := self.runs[runId]
+	if !ok {
+		return false
+	}
+	_, held := run.keyNodes[key]
+	return held
+}
+
 // Journals node, telling the recorder only where record.
 func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJournalNode, record bool) error {
 	if node == nil || node.Entry == nil {
