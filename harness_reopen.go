@@ -432,9 +432,14 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if leafKey == "" || systemKey == "" {
 		return nil, fmt.Errorf("%w: no system message on the run's path", ErrHarnessReopenUnread)
 	}
+	// a record naming no profile predates the enclave profile, so it is local; an agent of the profile this Harness
+	// does not serve stays closed (harness_container.go)
 	profile := open.Profile
 	if profile == "" {
 		profile = HarnessProfileLocal
+	}
+	if _, err := self.agentProfile(profile); err != nil {
+		return nil, err
 	}
 	skillText, err := self.skill.Text(profile)
 	if err != nil {

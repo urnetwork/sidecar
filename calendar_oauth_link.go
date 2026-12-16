@@ -15,8 +15,10 @@
 //	401      a call's 401 drops the token and refreshes it once (ConnectionClient.Unauthorized), the request sent
 //	         again with the fresh one; a fresh token refused again rejects the connection, and the call answers
 //	         link_rejected, as a refresh answered invalid_grant does (§23.6, §25.7)
-//	device   a connection not usable on this device answers what its tools answer: connect_on_device (the run's
-//	         connect request, which asks the person, is the tools' to raise and is not wired here yet)
+//	device   a connection not usable on this device answers as its own tools do (§25.13's On each device row): the
+//	         caller's ask, a Harness run's, raises the connect request naming the connection, which a person attached
+//	         to the run answers by making it usable here (ConnectionTokenArgs.Ask, §25.7); with none to ask, or no
+//	         answer in time, connect_on_device, or account_mismatch for a sign-in here as another account
 //
 //	save     a link's check (calendar_save.go) finds the connection a link names (Find: the member's active
 //	         connection of the service carrying the calendar feature, by its label or the only one) and lists the
@@ -25,12 +27,12 @@
 //
 //	mark     every call through a connection whose definition's model rule is not any (Google's limited_use) gives the
 //	         caller's run the limited_use mark, fsynced, before anything of its provider returns (calendarToolMarked,
-//	         MarkServiceRead's rule); a caller that cannot mark a run (MCP's tools and the person's own listing, for now)
-//	         is refused such a calendar
+//	         MarkServiceRead's rule): a Harness run its own, ur calendar the runs above it (Sidecar.MarkAncestorRuns);
+//	         a caller that cannot mark a run, MCP's tools for now, is refused such a calendar
 //
-// Not built yet (MAILCAL-M13-12's other parts): making a connection from a link's save (the sdk's Connect, CONN's
-// flow), MCP's and the person's listing's marks, and the recovery rows of §23.9 for Google and Graph. Safe for
-// concurrent use: each call opens its own.
+// A link's check finds an existing connection only: making one is CONN's flow, from the app by the sdk's
+// SidecarCalendar.Connect and on a desktop by ur connect, which ur calendar link set names when none carries the
+// feature. Safe for concurrent use: each call opens its own.
 
 package sidecar
 
@@ -55,8 +57,9 @@ var errCalendarOauthFeature = errors.New("calendar: the link's connection does n
 // What an OAuth link's call is opened through: the connection's token and its exit.
 type CalendarOauthConnections interface {
 	// One call of link's connection: a doer through its exit with its token, and the API host its definition names.
-	// Refused where the connection cannot be used here; the answer's Close ends it.
-	Open(ctx context.Context, link *CalendarLink) (*CalendarOauthCall, error)
+	// Refused where the connection cannot be used here, ask raising the connect request first where it is not nil
+	// (ConnectionTokenArgs.Ask); the answer's Close ends it.
+	Open(ctx context.Context, link *CalendarLink, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) (*CalendarOauthCall, error)
 	// The member's active connection of form's service carrying the calendar feature that label names, or with label
 	// empty the only one: ErrCalendarLinkNoConnection where none, or more than one, does.
 	Find(ctx context.Context, form CalendarLinkForm, label string) (*CalendarOauthConnection, error)
@@ -106,10 +109,15 @@ func NewCalendarOauthConnections(client func() (*ConnectionClient, error), store
 	return &calendarClientConnections{client: client, store: store}
 }
 
-// A connection's refusal as the calendar's code: a rejected one link_rejected; the rest as they stand.
+// A connection's refusal as the calendar's code: a rejected one link_rejected, one not usable here connect_on_device or
+// account_mismatch; the rest as they stand.
 func calendarOauthRefusal(err error) error {
-	if ServiceErrorCodeOf(err) == ServiceCodeConnectionRejected {
+	code := ServiceErrorCodeOf(err)
+	switch code {
+	case ServiceCodeConnectionRejected:
 		return calendarRefusal(CalendarCodeLinkRejected, err)
+	case ServiceCodeConnectOnDevice, ServiceCodeAccountMismatch:
+		return calendarRefusal(calendarServiceCode(code), err)
 	}
 	return err
 }
@@ -180,7 +188,7 @@ func (self *calendarClientConnections) Account(ctx context.Context, repoId Id) (
 }
 
 // See CalendarOauthConnections.
-func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarLink) (*CalendarOauthCall, error) {
+func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarLink, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) (*CalendarOauthCall, error) {
 	if link == nil || !link.Form.Oauth() || link.Connection == nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, nil)
 	}
@@ -192,7 +200,7 @@ func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarL
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	access, err := client.Token(ctx, &ConnectionTokenArgs{RepoId: *link.Connection})
+	access, err := client.Token(ctx, &ConnectionTokenArgs{RepoId: *link.Connection, Ask: ask})
 	if err != nil {
 		return nil, calendarOauthRefusal(err)
 	}
@@ -287,8 +295,9 @@ type calendarOauthOpened struct {
 	host       string
 }
 
-// opened's OAuth form through connections (see the file header).
-func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLinkOpened) (*calendarOauthOpened, error) {
+// opened's OAuth form through connections (see the file header), ask raising the connect request where the connection
+// is not usable here.
+func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLinkOpened, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) (*calendarOauthOpened, error) {
 	if self.connections == nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
 	}
@@ -296,7 +305,7 @@ func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLi
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	call, err := connections.Open(ctx, opened.Link)
+	call, err := connections.Open(ctx, opened.Link, ask)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +372,8 @@ func (self *CalendarTransport) oauthCalendars(ctx context.Context, form Calendar
 	repoId := connection.RepoId
 	// a link as the save would make it, its calendar not chosen yet: the opening reads the connection and its host
 	probe := &CalendarLink{Form: form, Connection: &repoId, Calendar: &CalendarLinkCalendar{Id: "-", Account: connection.Account}}
-	call, err := connections.Open(ctx, probe)
+	// the person's own save, in no run: a connection not usable here answers connect_on_device, which names the fix
+	call, err := connections.Open(ctx, probe, nil)
 	if err != nil {
 		return nil, "", err
 	}

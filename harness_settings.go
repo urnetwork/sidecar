@@ -26,6 +26,10 @@ type HarnessSettings struct {
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
 	MaxTurnCount int
+	// In lean mode, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
+	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
+	// loops: 1,000 (Q-HARN-32). A lean run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
+	LeanMaxTurnCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
@@ -119,10 +123,19 @@ type HarnessSettings struct {
 	// 8 KiB. Non-positive skips no file as binary.
 	GrepBinaryProbeByteCount int
 
-	// §7.5's enclave profile (HARN-M14-05): bash's timeout, 10 minutes, and what it keeps of each of stdout and stderr,
-	// 256 KiB. Non-positive ends every command at once and keeps nothing.
-	BashTimeout         time.Duration
+	// §7.5's enclave profile (HARN-M14-05; D-HARN-31, Q-HARN-29): bash runs a command for the timeout_s its call
+	// names, whole seconds from BashMinTimeout to BashMaxTimeout, 1 second to 24 hours, or for BashTimeout where the
+	// call names none, 120 seconds. A call naming anything else is refused before anything runs, and so is every call
+	// while the bound it reads is not positive.
+	BashTimeout    time.Duration
+	BashMinTimeout time.Duration
+	BashMaxTimeout time.Duration
+	// What bash keeps of each of stdout and stderr: the first 256 KiB, the rest read and dropped, the result marking
+	// the stream truncated. Non-positive keeps nothing of either.
 	BashStreamByteCount int64
+	// How long a command bash stopped, at its limit or at a cancel, has to end with everything it started before the
+	// call fails with none of its output: 30 seconds. Non-positive refuses every call before it runs.
+	BashStopTimeout time.Duration
 
 	// §7.6's delivery: the most message_update events a second the batcher passes for one agent, text, thinking and
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
@@ -199,10 +212,11 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:   100,
-		RetryCount:     3,
-		RetryBase:      2 * time.Second,
-		HeldRetryCount: 3,
+		MaxTurnCount:     100,
+		LeanMaxTurnCount: 1000,
+		RetryCount:       3,
+		RetryBase:        2 * time.Second,
+		HeldRetryCount:   3,
 
 		CompactionReserveTokenCount: 16384,
 		CompactionReserveFraction:   0.25,
@@ -240,8 +254,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		GrepBinaryProbeByteCount: 8 * 1024,
 
-		BashTimeout:         10 * time.Minute,
+		BashTimeout:         120 * time.Second,
+		BashMinTimeout:      time.Second,
+		BashMaxTimeout:      24 * time.Hour,
 		BashStreamByteCount: 256 * 1024,
+		BashStopTimeout:     30 * time.Second,
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
