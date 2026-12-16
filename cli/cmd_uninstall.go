@@ -3,6 +3,14 @@
 // the whole install, exactly what ur install wrote. The gateway form is the gateway-only uninstall below. --project
 // goes with the plain form alone, since the gateway is a user install's; docopt refuses the two together.
 //
+// The plain form shows mcp.PlanHarnessUninstall's diff, names each skill file it keeps (changed since the install
+// wrote it, or named by another harness's seal), asks once on /dev/tty, and writes; the plan rechecks the instance and
+// the ownership record when it writes, and a write that stops part way is finished by running the command again. It
+// reaches no daemon. A harness with nothing installed for the instance says so and exits 0. This release's plan
+// covers the user installs whose first write it recorded (Codex): another harness is refused by the plan, a project
+// install here before anything is read, and an install that holds the gateway by the plan, naming the --gateway form
+// that takes the gateway out first; so the plain form has no grant to revoke.
+//
 // ur uninstall <harness> --gateway takes the gateway's settings out of a harness (GW-M12-07). The saved config values
 // are restored byte for byte. The gateway's files are removed, the remaining install is sealed again, and the grant
 // on the sealed network is revoked with its tokens. The change is shown as a diff and written once the person
@@ -44,10 +52,78 @@ func runUrUninstall(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	return runUrUninstallWhole(ctx, cli, options)
 }
 
-// The whole uninstall waits on harness-uninstall-core's plan (mcp.PlanHarnessUninstall, HARNESS-818 T19). Until it
-// lands this form refuses before it reads any install, so ur uninstall <harness> never removes less than it says.
+// Previews the whole uninstall and writes it once the person confirms on the terminal.
 func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	return errors.New("the whole uninstall is not built yet: ur uninstall <harness> --gateway takes out the gateway's settings alone")
+	harness := urOptionString(options, "<harness>")
+	name := mcp.HarnessDisplayName(harness)
+	if urOptionBool(options, "--project") {
+		return fmt.Errorf("ur uninstall %s --project is not built yet: this release removes user installs only, and nothing was read or written", harness)
+	}
+	urPath, err := urHarnessExecutable()
+	if err != nil {
+		return fmt.Errorf("ur's own path: %w", err)
+	}
+	home, err := urHarnessHome()
+	if err != nil {
+		return fmt.Errorf("the home directory: %w", err)
+	}
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return err
+	}
+	plan, err := mcp.PlanHarnessUninstall(&mcp.HarnessUninstallArgs{
+		Harness:        harness,
+		Instance:       cli.instance,
+		Home:           home,
+		StateDirectory: stateDirectory,
+		UrPath:         urPath,
+		Ingest:         cli.ingest,
+	})
+	if errors.Is(err, mcp.ErrHarnessUninstallGateway) {
+		return fmt.Errorf("%w: take the gateway's settings out first with ur --instance=%s uninstall %s --gateway, then run this again",
+			err, cli.instance, harness)
+	}
+	if err != nil {
+		return err
+	}
+	if plan == nil {
+		cli.printf("no %s user install for this instance, nothing to uninstall\n", name)
+		return nil
+	}
+	for _, path := range plan.RetainedSkills {
+		if _, err := fmt.Fprintf(cli.stdout, "keeping edited skill %q\n", path); err != nil {
+			return err
+		}
+	}
+	for _, path := range plan.SharedSkills {
+		if _, err := fmt.Fprintf(cli.stdout, "keeping shared skill %q\n", path); err != nil {
+			return err
+		}
+	}
+	question := fmt.Sprintf("remove the remaining %s install metadata for this instance?", name)
+	if diff := plan.Diff(); diff != "" {
+		if _, err := fmt.Fprint(cli.stdout, diff); err != nil {
+			return err
+		}
+		question = fmt.Sprintf("apply these changes and remove the %s install metadata for this instance?", name)
+	}
+	confirmed, err := confirmOnTty(cli, question)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := plan.Write(); err != nil {
+		return fmt.Errorf("the %s removal did not finish: once the error is resolved, run ur --instance=%s uninstall %s again: %w",
+			name, cli.instance, harness, err)
+	}
+	cli.printf("removed ur's %s user install for this instance\n", name)
+	return nil
 }
 
 // Previews and confirms removal of the sealed gateway before trying to revoke the grant.

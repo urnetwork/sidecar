@@ -169,8 +169,6 @@ var urComputeCommandDesign = []urComputeCommandForm{
 // The forms whose owners have not registered them. Each area's command task builds its own; this file's lines are
 // the review phase's to prune (C-29).
 var urComputeCommandUnbuilt = []string{
-	// registered, and refused until harness-uninstall-core's plan lands (cmd_uninstall.go's runUrUninstallWhole)
-	"uninstall",
 	// registered, and refused until HARN-M14-03's attach lands (cmd_harness.go's urHarnessAttachEntry)
 	"harness --enclave",
 	"harness rpc --session --new --harness",
