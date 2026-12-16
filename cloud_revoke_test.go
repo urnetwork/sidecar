@@ -107,7 +107,7 @@ func (self *cloudRevokeTestAuthority) CloudRevokeSnapshot(signerId, targetId Id,
 		NetworkId:         self.networkId,
 		Pin:               proto.Clone(self.pin).(*bridge.AuthPin),
 		Target:            configCloneAclSidecar(self.sidecars[targetId]),
-		SignerIdentityKey: bytes.Clone(self.sidecars[signerId].Row.GetIdentityPublicKey()),
+		SignerIdentityKey: bytes.Clone(self.sidecars[signerId].IdentityKey),
 		ApprovalCapable:   true,
 		PresenceRequired:  retryPresence != nil && 0 < len(self.liveKeys) && self.covered[retryPresence.Type],
 		Invalidated:       self.cloudSnapshotInvalidated,
@@ -117,11 +117,14 @@ func (self *cloudRevokeTestAuthority) CloudRevokeSnapshot(signerId, targetId Id,
 func cloudRevokeTestInstallAuthority(t *testing.T, world *revokeTestWorld) {
 	t.Helper()
 	identity := world.sidecar.currentIdentity()
-	world.editRow(identity.SidecarId, func(row *bridge.SidecarRow) {
-		row.IdentityPublicKey = bytes.Clone(identity.IdentityPublicKey)
+	// the row names the key by its hash (D-TEAM-44), and the admission carries the key its view resolves
+	world.authority.edit(func() {
+		admission := world.authority.sidecars[identity.SidecarId]
+		admission.Row.IdentityKeySha256 = testSigningKeyHash(identity.IdentityPublicKey)
+		admission.IdentityKey = bytes.Clone(identity.IdentityPublicKey)
 	})
 	authority := &cloudRevokeTestBoundAuthority{revokeTestAuthority: world.authority, networkId: identity.NetworkId}
-	t.Cleanup(world.sidecar.InstallAuthority(&cloudRevokeTestAuthority{authority}))
+	t.Cleanup(world.sidecar.InstallAuthority(&cloudRevokeTestAuthority{cloudRevokeTestBoundAuthority: authority}))
 }
 
 func newCloudRevokeTestWorld(t *testing.T) *revokeTestWorld {

@@ -162,11 +162,13 @@ type sidecarRevokePreview struct {
 	derivation *deviceRevokeDerivation
 }
 
+// The limits of a Sidecar's in-memory revoke previews.
 type sidecarRevokePlanSettings struct {
 	// The number of previews kept for this Sidecar, with the oldest dropped first.
 	previewMaxCount int
 }
 
+// The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
 	return &sidecarRevokePlanSettings{previewMaxCount: 32}
 }

@@ -63,6 +63,7 @@ type deviceCloudEnrollment struct {
 	record   SidecarNetworkRecord
 }
 
+// Whether identity is this enrollment's own: the same network, device, client, generation and both public keys.
 func (self deviceCloudEnrollment) matchesBinding(identity *SidecarIdentity) bool {
 	own := self.identity
 	return own != nil && identity != nil && own.NetworkId == identity.NetworkId && own.SidecarId == identity.SidecarId &&
@@ -70,20 +71,25 @@ func (self deviceCloudEnrollment) matchesBinding(identity *SidecarIdentity) bool
 		bytes.Equal(own.IdentityPublicKey, identity.IdentityPublicKey) && bytes.Equal(own.ClientPublicKey, identity.ClientPublicKey)
 }
 
+// Whether other is the same selection with the same committed network record.
 func (self deviceCloudEnrollment) matches(other deviceCloudEnrollment) bool {
 	return self.record == other.record && self.sameSelection(other)
 }
 
+// Whether other is this selection of the enrollment: the same network pointer and the same bound identity.
 func (self deviceCloudEnrollment) sameSelection(other deviceCloudEnrollment) bool {
 	return self.network == other.network && self.matchesBinding(other.identity)
 }
 
+// The enrollment, authority installation and effects installation a cloud revocation was sampled under; any change
+// to one of them ends that revocation's authorization.
 type deviceCloudRevokeScope struct {
 	enrollment       deviceCloudEnrollment
 	authorityVersion uint64
 	effectsVersion   uint64
 }
 
+// Whether other was sampled under the same enrollment, authority installation and effects installation.
 func (self deviceCloudRevokeScope) matches(other deviceCloudRevokeScope) bool {
 	return self.authorityVersion == other.authorityVersion && self.effectsVersion == other.effectsVersion &&
 		self.enrollment.matches(other.enrollment)
@@ -100,6 +106,8 @@ type deviceCloudRevoke struct {
 	standingRetry bool
 }
 
+// Whether the act runs under the scope's enrollment and authority with the cloud effects of the scope's installation,
+// so that its landing may start cloud cleanup. False for a scope without an enrollment.
 func (self *Sidecar) cloudRevokeOwnsAct(scope deviceCloudRevokeScope, act *sidecarAct, authority SidecarAuthority) bool {
 	if scope.enrollment.identity == nil {
 		return false
@@ -109,6 +117,8 @@ func (self *Sidecar) cloudRevokeOwnsAct(scope deviceCloudRevokeScope, act *sidec
 		scope.enrollment.matchesBinding(act.identity)
 }
 
+// The current enrollment while the Sidecar is open, unlocked and enrolled on its selected network at its live
+// generation, else the zero enrollment. The caller holds stateLock.
 func (self *Sidecar) cloudRevokeEnrollmentWithLock() deviceCloudEnrollment {
 	switch self.lifecycle.state {
 	case SidecarStateLocked, SidecarStateUnenrolled, SidecarStateRevoked:
@@ -122,6 +132,7 @@ func (self *Sidecar) cloudRevokeEnrollmentWithLock() deviceCloudEnrollment {
 	return deviceCloudEnrollment{network: self.networkId, identity: self.identity}
 }
 
+// The current enrollment, read under stateLock.
 func (self *Sidecar) cloudRevokeEnrollmentSnapshot() deviceCloudEnrollment {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -152,6 +163,7 @@ func (self *Sidecar) committedCloudRevokeEnrollment(enrollment deviceCloudEnroll
 	}
 }
 
+// The current enrollment with its committed network record, or the zero enrollment.
 func (self *Sidecar) cloudRevokeEnrollment() deviceCloudEnrollment {
 	return self.committedCloudRevokeEnrollment(self.cloudRevokeEnrollmentSnapshot())
 }
@@ -197,6 +209,7 @@ func cloudRevokeBinding(enrollment deviceCloudEnrollment, opened *keychain) ([sh
 	return sha256.Sum256(encoded), true
 }
 
+// The installed authority and its installation count, read together.
 func (self *Sidecar) revokeAuthority() (SidecarAuthority, uint64) {
 	self.authorities.stateLock.Lock()
 	defer self.authorities.stateLock.Unlock()
@@ -230,6 +243,8 @@ func (self *Sidecar) deviceRevokeState() (*SidecarIdentity, SidecarAuthority, de
 	}, nil
 }
 
+// The installed cloud effects when they were installed for this enrollment (nil otherwise), the effects installation
+// count, and whether this selection of the enrollment is known to have had cloud access.
 func (self *Sidecar) cloudRevokeEffects(enrollment deviceCloudEnrollment) (SidecarCloudRevokeEffects, uint64, bool) {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
@@ -241,10 +256,12 @@ func (self *Sidecar) cloudRevokeEffects(enrollment deviceCloudEnrollment) (Sidec
 	return effects, self.revokePlans.effectsVersion, known
 }
 
+// The provider-facing identity of this revocation: its network, target device and standing log position.
 func (self deviceCloudRevoke) attempt() CloudRevokeAttempt {
 	return CloudRevokeAttempt{NetworkId: self.scope.enrollment.identity.NetworkId, SidecarId: self.targetId, RevokedAt: self.revokedAt}
 }
 
+// For a standing retry, the statement whose presence requirement the retry must meet; nil for a signed revocation.
 func (self deviceCloudRevoke) retryPresenceStatement() *SidecarStatement {
 	if !self.standingRetry {
 		return nil
@@ -282,7 +299,7 @@ func (self *Sidecar) cloudRevokeVerified(cloud deviceCloudRevoke, landing *bridg
 		}
 		acl, err := state.Acl()
 		if err != nil || !acl.ApprovalCapable(identity.SidecarId) || state.Suspended(identity.SidecarId) ||
-			!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) ||
+			!state.IdentityKeyMatches(identity.SidecarId, identity.IdentityPublicKey) ||
 			(retryPresence != nil && state.PresenceRequired(retryPresence)) {
 			return false
 		}
@@ -375,6 +392,8 @@ func (self *Sidecar) cloudRevokeCurrent(scope deviceCloudRevokeScope, opened *ke
 	}
 }
 
+// Whether the config client, and the managed follower when there is one, still stand on state for the network and
+// are still the installed ones. Without wait it gives up rather than block on a busy lock.
 func (self *Sidecar) cloudRevokeConfigLive(client *ConfigClient, state *ConfigState, networkId Id, managed any, wait bool) bool {
 	if managed == nil {
 		return cloudRevokeClientLive(client, state, networkId, wait) && self.configFollower.Load() == nil
@@ -385,6 +404,8 @@ func (self *Sidecar) cloudRevokeConfigLive(client *ConfigClient, state *ConfigSt
 	return ok && follower.cloudRevokeStanding(client, state, networkId, wait) && self.configFollower.Load() == managed
 }
 
+// Whether the client is open on the network with state as its verified state and no fork or rederivation pending.
+// Without wait it gives up rather than block on a busy log lock.
 func cloudRevokeClientLive(client *ConfigClient, state *ConfigState, networkId Id, wait bool) bool {
 	if client == nil || client.args == nil || state == nil || client.NetworkId() != networkId || client.ctx == nil {
 		return false
@@ -410,6 +431,8 @@ func cloudRevokeClientLive(client *ConfigClient, state *ConfigState, networkId I
 		client.Log() == confirmed && client.unconfirmed.Load() == unconfirmed && client.startFork.Load() == nil && client.ctx.Err() == nil
 }
 
+// Whether the host durably confirms this exact attempt, with the authorization verified both before and after the
+// read. A provider is never contacted here.
 func (self *Sidecar) cloudRevocationConfirmed(ctx context.Context, effects SidecarCloudRevokeEffects, cloud deviceCloudRevoke, landing *bridge.AuthPin) bool {
 	if effects == nil || ctx.Err() != nil || !self.cloudRevokeVerified(cloud, landing) {
 		return false
@@ -511,6 +534,8 @@ type deviceCloudRevokeWatch struct {
 	notAfterMs int64
 }
 
+// The cloud revocation an applied entry completes: only an entry of the same authority whose effect carries the exact
+// revoke bytes, signed by this device, and for a cosign landed by this device's own cosign. Zero otherwise.
 func (self *deviceCloudRevokeWatch) applied(authority SidecarAuthority, entry *SidecarAuthorityEntry, effect *SidecarAuthorityEffect) deviceCloudRevoke {
 	if self == nil || self.cloud.scope.enrollment.identity == nil || self.authority != authority || !entry.Applied || !bytes.Equal(effect.Body, self.revoke) {
 		return deviceCloudRevoke{}

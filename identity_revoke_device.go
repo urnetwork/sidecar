@@ -107,6 +107,7 @@ type sidecarRevokeWatch struct {
 	directPin *bridge.AuthPin
 }
 
+// The cloud revocation an exact applied entry completed, and that entry's pin, kept for the issuing call.
 type sidecarCloudRevokeLanding struct {
 	cloud deviceCloudRevoke
 	pin   *bridge.AuthPin
@@ -310,6 +311,8 @@ func (self *Sidecar) applyRevokeEntry(authority SidecarAuthority, entry *Sidecar
 	}
 }
 
+// Holds the watch until its entry applies. A cloud part also ends at its statement's not-after time or when the
+// Sidecar closes: before the local apply only the cloud part retires, after it the whole watch goes.
 func (self *Sidecar) addRevokeWatch(watch *sidecarRevokeWatch) {
 	cloud := watch.cloud
 	func() {
@@ -353,6 +356,7 @@ func (self *Sidecar) addRevokeWatch(watch *sidecarRevokeWatch) {
 	}
 }
 
+// Removes the watch and stops its cloud expiry.
 func (self *Sidecar) dropRevokeWatch(watch *sidecarRevokeWatch) {
 	stop := func() func() {
 		self.revokePlans.stateLock.Lock()
@@ -364,11 +368,15 @@ func (self *Sidecar) dropRevokeWatch(watch *sidecarRevokeWatch) {
 	}
 }
 
+// Removes the watch under the revoke plans' lock, which the caller holds, and returns its cloud expiry's stop to
+// call after the lock is released (nil for none).
 func (self *Sidecar) dropRevokeWatchWithLock(watch *sidecarRevokeWatch) func() {
 	self.revokeWatches.watches = slices.DeleteFunc(self.revokeWatches.watches, func(each *sidecarRevokeWatch) bool { return each == watch })
 	return watch.retireCloudWithLock()
 }
 
+// Ends the watch's cloud part under the revoke plans' lock and returns its expiry's stop to call after the lock is
+// released (nil for none).
 func (self *sidecarRevokeWatch) retireCloudWithLock() func() {
 	stop := self.cloudExpiry
 	self.cloud, self.cloudExpiry = nil, nil
