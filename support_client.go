@@ -1718,7 +1718,8 @@ func (self *SupportClient) Read(ctx context.Context, args *SupportReadArgs) (*Su
 }
 
 // Removes an item's bodies and attachments at the service (FB section 10.4), and its place in this device's view; the
-// vault's kind-30 entries stay, for the person's erasure to take (§28.12).
+// vault's kind-30 entries stay, for the person's erasure to take (§28.12), the item noted deleted for that second act
+// (support_erase.go).
 func (self *SupportClient) Delete(ctx context.Context, entry string) error {
 	if !supportEntryPattern.MatchString(entry) {
 		return supportRefused(SupportRefusalNotFound)
@@ -1730,10 +1731,16 @@ func (self *SupportClient) Delete(ctx context.Context, entry string) error {
 	if err := self.service.deleteEntry(ctx, host, token, entry); err != nil {
 		return err
 	}
-	return self.changeState(func(state *supportState) error {
+	if err := self.changeState(func(state *supportState) error {
 		state.Items = slices.DeleteFunc(state.Items, func(item *supportItem) bool { return item.Entry == entry })
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	if err := self.noteDeleted(entry); err != nil {
+		return fmt.Errorf("support: the item was deleted, but this device could not note it for erasing its record: %w", err)
+	}
+	return nil
 }
 
 // The bundle a sent message carried, kept 7 days (§28.7), for the person to read whole.
