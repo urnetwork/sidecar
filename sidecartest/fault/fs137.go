@@ -1,10 +1,11 @@
 //go:build sidecar_testhooks && !sidecar_http && !js && !ios_extension
 
 // FS-137 on T2 (§22.8; §15.4, §15.5, §15.6 and §11's deposits on Community; D-MAIL-17, D-MAIL-18, D-SOCK-22; owner
-// decision 816's answers 8 and 23; STORAGE-814 T58), its two M7-out cases over mailworld.MailCommunityWorld: a Community
-// network with no store indexer, its mail through MailWorld's router to the one receiver among its devices, each
-// device's receiver the shipping MailReceiver held to Community's rule over the world's listeners list, and the
-// mailbox's deposits on the receiver's own island store, the local backend over a FakeFs.
+// decision 816's answers 8 and 23; STORAGE-814 T58), its two M7-out cases, with the queued deposit of its M9-out
+// deposit case beside the deliveries as T58 lists it, over mailworld.MailCommunityWorld: a Community network with no
+// store indexer, its mail through MailWorld's router to the one receiver among its devices, each device's receiver the
+// shipping MailReceiver held to Community's rule over the world's listeners list, and the mailbox's deposits on the
+// receiver's own island store, the local backend over a FakeFs.
 //
 // The main case, deliveries:
 //
@@ -23,6 +24,12 @@
 //	                       token of its own network's and the network's config as if it had read it: the store
 //	                       refuses it, 403 SCOPE at its first upload, as no sidecar its config admits, and nothing
 //	                       stands; its twin, the same message through the router to D, stands
+//	Fs137QueuedDeposit     with D offline, a deposit from P, one of the network's own sidecars, waits in P's write
+//	                       queue, its status one change waiting for D, nothing standing; P killed, its client built
+//	                       again from its store keeps it; D back, the round's push applies and its answer is lost, D
+//	                       going with it, so it still waits; D back again, the next round lands it once, by the push id
+//	                       that applied, no other push id ever sent, and a round after it sends nothing (§11.11;
+//	                       D-MAIL-18)
 //
 // The one-receiver case:
 //
@@ -53,9 +60,14 @@
 //     modified client serves beside D, an accepted loss of owner decision 816's, is not shown; D's alarm is.
 //   - Not composed here, each run in its owner's tests: E's mail settings naming D and offering pairing (FS-148), the
 //     receiver's move with the mail repos' migration (TestMailReceiverMoveCutsOverWithTheMailRepos), a reader's alarms
-//     (TestMailReaderCommunityAlarmsOnAnotherReceiver), api holding no receiver row (server's), and a same-network
-//     deposit queued in its sender's write queue landing once by its push id (TestMailSameNetworkDepositWaitsForTheHolder
-//     answers it queued; the queue's once-by-push-id delivery is FS-130's), which FS-137's M9-out deposit case owns.
+//     (TestMailReaderCommunityAlarmsOnAnotherReceiver), api holding no receiver row (server's), and the send that
+//     makes a same-network deposit (TestMailSameNetworkDepositWaitsForTheHolder answers it queued, the sent copy saying
+//     so), which FS-137's M9-out send case owns.
+//   - Fs137QueuedDeposit's holder is D, this world having no store indexer: the row's deposit addressed to I is the
+//     same write queue's with I's link, FS-130's world (fs130.go). Its depositor is a deposit-only client of the
+//     network with a link of its own to D's island (fs137Link), standing for the device's held-store transport, and
+//     its body is the message alone, as the queue carries a deposit whatever it holds. CC3's scan of URnetwork's
+//     servers is the privacy harness's (S7 under it), not this world's.
 //   - fs137_test.go runs these under the convention's names, TestFs137 and TestFs137OneReceiver, which M7's exit runs,
 //     QD-995's way, since the world is MailWorld's and needs a testing.TB: no fault.Builder is registered, so the
 //     gate's registry reads both cases missing until the review phase writes one, with its explorer and every write's
@@ -65,13 +77,20 @@ package fault
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
+	"io"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
@@ -536,4 +555,258 @@ func Fs137NeverYields(t testing.TB) {
 	}
 	fs137ExpectStanding(t, world, "with M registered", message)
 	fs137ExpectOpens(t, d, 1)
+}
+
+// D's island store as a same-network device's link gives it (storage_current_remote.go): its hints name D; each
+// request carries the device's deposit token for the world's evs, in place of the held store's own admission
+// (FS-129's); while D is away every request answers EVS_HOLDER_OFFLINE naming D; and where a step says, the answer to
+// the next push is dropped once the push applied, the link going with it, as a holder that went offline mid-answer.
+// Every push id it carried to evs is kept, in order.
+type fs137Link struct {
+	lb       http.RoundTripper
+	holderId sidecar.Id
+	token    func() (string, error)
+	now      func() time.Time
+
+	stateLock sync.Mutex
+	away      bool
+	since     time.Time
+	dropNext  bool
+	pushIds   []sidecar.Id
+}
+
+var _ sidecar.StorageHintSource = (*fs137Link)(nil)
+
+func (self *fs137Link) HintHolderId() sidecar.Id {
+	return self.holderId
+}
+
+// The store D's island is, which the queue keeps each change against.
+func (self *fs137Link) StorageGenesisSha256() [sha256.Size]byte {
+	return sha256.Sum256([]byte("fs137 D's island Genesis"))
+}
+
+// Cache reads refer to the same store as queued writes.
+func (self *fs137Link) HintStoreGenesis() [sha256.Size]byte {
+	return self.StorageGenesisSha256()
+}
+
+// No hints stream: the queue's rounds are this run's, each a step's.
+func (self *fs137Link) FeedHints(ctx context.Context, lane *sidecar.PushHolderLane, opened func()) (func(), error) {
+	return func() {}, nil
+}
+
+func (self *fs137Link) offline(since time.Time) error {
+	return &sidecar.EvsHolderOfflineError{HolderId: self.holderId, Holder: "D", Since: since, Err: sidecar.ErrStorageHolderOffline}
+}
+
+func (self *fs137Link) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	away, since := self.away, self.since
+	self.stateLock.Unlock()
+	if away {
+		if request.Body != nil {
+			request.Body.Close()
+		}
+		return nil, self.offline(since)
+	}
+	token, err := self.token()
+	if err != nil {
+		return nil, err
+	}
+	request = request.Clone(request.Context())
+	request.Header.Set("Authorization", "Bearer "+token)
+	drop := false
+	if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") && request.Body != nil {
+		body, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		pushId, ok := evsWorldPushIdOf(request, body)
+		if !ok {
+			return nil, errors.New("fs137: a push whose statement names no push id")
+		}
+		self.stateLock.Lock()
+		self.pushIds = append(self.pushIds, pushId)
+		drop = self.dropNext
+		self.dropNext = false
+		self.stateLock.Unlock()
+	}
+	response, err := self.lb.RoundTrip(request)
+	if !drop || err != nil {
+		return response, err
+	}
+	// applied, its answer lost and D gone with it
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	self.goAway()
+	self.stateLock.Lock()
+	since = self.since
+	self.stateLock.Unlock()
+	return nil, self.offline(since)
+}
+
+func (self *fs137Link) goAway() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.away {
+		self.away, self.since = true, self.now()
+	}
+}
+
+// D answers again; with dropNext, the answer to the next push is lost once it applied, and D goes with it.
+func (self *fs137Link) comeBack(dropNext bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.away = false
+	self.dropNext = dropNext
+}
+
+// Every push id the link carried to evs, in order.
+func (self *fs137Link) carried() []sidecar.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.pushIds)
+}
+
+// A device of the network that deposits into the mailbox: its evs client over store, which it keeps across a kill,
+// its store endpoint link.
+func fs137Depositor(t testing.TB, world *mailworld.MailCommunityWorld, signer *sidecartest.FakeGkmSigner, store sidecar.SidecarStore, link *fs137Link) *sidecar.EvsClient {
+	t.Helper()
+	client := world.Mail.Device(signer, true, store, nil)
+	if err := client.SetStoreEndpoint(sidecar.StorageEndpoint{Url: "https://evs.example", Transport: link, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// The deposits standing on depositor's ref of the mailbox as its owner's device reads them, each with its body.
+func fs137DepositsOf(t testing.TB, world *mailworld.MailCommunityWorld, depositorId sidecar.Id) ([]*sidecar.EvsDeposit, [][]byte) {
+	t.Helper()
+	owner := world.Mail.Device(world.Mail.Owner, false, sidecartest.NewFakeStore().Root(), nil)
+	deposits := []*sidecar.EvsDeposit{}
+	bodies := [][]byte{}
+	err := owner.Repo(world.Mail.RepoId).ReadDeposits(t.Context(), depositorId, 0, func(deposit *sidecar.EvsDeposit, body io.Reader) error {
+		data, err := io.ReadAll(body)
+		if err != nil {
+			return err
+		}
+		deposits = append(deposits, deposit)
+		bodies = append(bodies, data)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("the mailbox's deposits of %s: %v", depositorId, err)
+	}
+	return deposits, bodies
+}
+
+// FS-137's main case, a same-network deposit while D is away (see the file header).
+func Fs137QueuedDeposit(t testing.TB) {
+	t.Helper()
+	world := newFs137World(t)
+	mail := world.Mail
+	// P, a device of the mailbox's member, so its pushes verify against the network's config as every device's do
+	signer := mail.AdmitReader()
+	store := sidecartest.NewFakeStore().Root()
+	scopes := []string{"repo:" + mail.RepoId.String() + ":deposit"}
+	link := &fs137Link{
+		lb:       mail,
+		holderId: world.Receiver.SidecarId,
+		token: func() (string, error) {
+			senderId := connect.Id(signer.SidecarId)
+			return mail.Host.Authenticator.Issue(&sidecar.Principal{
+				NetworkId: connect.Id(mail.NetworkId), ClientId: connect.Id(mail.ClientId), SidecarId: &senderId,
+				Audience: evsservice.EvsAudience, Scopes: scopes, IssuedAt: mail.Clock.Now(), ExpiresAt: mail.Clock.Now().Add(15 * time.Minute),
+			}), nil
+		},
+		now: mail.Clock.Now,
+	}
+
+	// D offline: P's deposit waits in P's write queue, waiting for D, and nothing stands
+	link.goAway()
+	sender := fs137Depositor(t, world, signer, store, link)
+	body := fs137Message(world, "from the network's own sidecar")
+	result, err := sender.Repo(mail.RepoId).Deposit(t.Context(), &sidecar.EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil {
+		t.Fatalf("P's deposit with D away: %v", err)
+	}
+	if result.Queued == nil || result.Queued.Count != 1 {
+		t.Fatalf("P's deposit with D away answered %+v, not queued", result)
+	}
+	queueId := result.Queued.QueueId
+	status, err := sender.QueueStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Count != 1 || status.HolderId == nil || *status.HolderId != world.Receiver.SidecarId || status.Holder != "D" {
+		t.Fatalf("P's queue status %+v, want one change waiting for D", status)
+	}
+	if deposits, _ := fs137DepositsOf(t, world, signer.SidecarId); len(deposits) != 0 {
+		t.Fatalf("%d deposits stand with D away", len(deposits))
+	}
+	if pushIds := link.carried(); len(pushIds) != 0 {
+		t.Fatalf("the link carried %d pushes with D away", len(pushIds))
+	}
+
+	// P killed: the client built again from its store alone keeps the deposit
+	sender.Close()
+	sender = fs137Depositor(t, world, signer, store, link)
+	entry, found, err := sender.QueueEntry(queueId)
+	if err != nil || !found || entry.State != sidecar.EvsQueueWaiting || entry.Kind != sidecar.EvsQueueKindDeposit {
+		t.Fatalf("after P's kill its queue holds %+v, found %t, %v", entry, found, err)
+	}
+
+	// D back: the round's push applies and its answer is lost, D going with it, so the deposit still waits
+	link.comeBack(true)
+	if err := sender.DeliverQueue(t.Context()); err == nil {
+		t.Fatal("the round whose answer was lost answered nothing")
+	}
+	pushIds := link.carried()
+	if len(pushIds) != 1 {
+		t.Fatalf("the first round carried %d pushes", len(pushIds))
+	}
+	if entry, _, err := sender.QueueEntry(queueId); err != nil || entry.State != sidecar.EvsQueueWaiting {
+		t.Fatalf("after the lost answer the queue holds %+v, %v", entry, err)
+	}
+	// the push did apply: its deposit stands, under the push id the link carried
+	if deposits, bodies := fs137DepositsOf(t, world, signer.SidecarId); len(deposits) != 1 || deposits[0].PushId != pushIds[0] || !bytes.Equal(bodies[0], body) {
+		t.Fatalf("after the lost answer %d deposits stand, want the push that applied", len(deposits))
+	}
+
+	// D back again: the next round lands it once, by its push id, the push that applied
+	link.comeBack(false)
+	if err := sender.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the round once D is back: %v", err)
+	}
+	entry, found, err = sender.QueueEntry(queueId)
+	if err != nil || !found || entry.State != sidecar.EvsQueueCommitted || entry.PushId == nil || *entry.PushId != pushIds[0] {
+		t.Fatalf("once D is back the queue holds %+v, found %t, %v", entry, found, err)
+	}
+	for _, carried := range link.carried() {
+		if carried != pushIds[0] {
+			t.Fatal("a round sent the deposit again under another push id")
+		}
+	}
+	deposits, bodies := fs137DepositsOf(t, world, signer.SidecarId)
+	if len(deposits) != 1 || deposits[0].PushId != pushIds[0] || deposits[0].EntryId != entry.EntryId || !bytes.Equal(bodies[0], body) {
+		t.Fatalf("%d deposits stand once D is back, want the one P queued under its push id", len(deposits))
+	}
+
+	// nothing waits: another round sends nothing
+	carriedCount := len(link.carried())
+	if err := sender.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(link.carried()); count != carriedCount {
+		t.Fatalf("a round with nothing waiting carried %d pushes", count-carriedCount)
+	}
+	if deposits, _ := fs137DepositsOf(t, world, signer.SidecarId); len(deposits) != 1 {
+		t.Fatalf("%d deposits stand after another round", len(deposits))
+	}
+	if count := sender.QueueCount(); count != 0 {
+		t.Fatalf("P's queue counts %d waiting", count)
+	}
 }

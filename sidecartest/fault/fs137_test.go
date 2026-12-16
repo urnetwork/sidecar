@@ -12,11 +12,13 @@ import (
 )
 
 // The deliveries: an offline receiver's temporary failure and the retry's arrival at D alone, 250 only once the
-// deposit is durable and a PowerLoss after it losing nothing, and another network's deposit refused.
+// deposit is durable and a PowerLoss after it losing nothing, another network's deposit refused, and a same-network
+// deposit waiting in its sender's write queue for D, kept across a kill and landing once by its push id.
 func TestFs137(t *testing.T) {
 	Fs137OfflineReceiver(t)
 	Fs137DurableDeposit(t)
 	Fs137OtherNetwork(t)
+	Fs137QueuedDeposit(t)
 }
 
 // The one receiver: a second device refused while one is listed, the race leaving the lower sidecar_id in both orders,
