@@ -55,6 +55,7 @@ message Hello {
   uint32 max_body_byte_count = 5;
   uint32 initial_window = 6;       // credit the sender grants a stream before accepting it (§6.7)
   bytes binding = 7;               // §5.5 SidecarIdentityBinding, both signatures; empty from edges
+  bytes session_proof = 8;         // 6.4: the sender's Signed SessionProof; empty from edges
 }
 
 // Hello's fields.
@@ -66,6 +67,18 @@ message HelloResult {
   uint32 max_body_byte_count = 5;
   uint32 initial_window = 6;
   bytes binding = 7;
+  bytes session_proof = 8;
+}
+
+// The body of a Hello's or HelloResult's session proof (§6.4, D-PROTO-28; owner decision 821): §6.9's Signed by the
+// sender's identity key, purpose session-proof, type SIGNED_SESSION_PROOF, over the session that carries it, so a
+// binding relayed onto another session never passes.
+message SessionProof {
+  bytes network_id = 1;
+  bytes sidecar_id = 2;            // the signer
+  bytes client_id = 3;             // the signer's client
+  bytes peer_client_id = 4;        // the client it answers
+  bytes exporter = 5;              // 32 B: the session's exporter (C25)
 }
 
 message HeadCheck {                // any admitted sidecar answers
