@@ -271,92 +271,99 @@ type testSessionTotalsJournal struct {
 	sessionJournalCounter
 }
 
+// A holder sample that goes stale while the caps read it, in six ways, each a case of the table run in order (a
+// positive case is a table loop, never a subtest): the generation retired, its genesis unknown on first use, the
+// check cancelled, the holder's status refused, another store generation and an older selection. None changes the
+// view, and only those of the current store hold history.
 func TestSessionVaultTotalsStaleHolderCount(t *testing.T) {
 	for _, scenario := range []string{"retired", "first-use", "cancelled", "refused", "other-generation", "old-selection"} {
-		t.Run(scenario, func(t *testing.T) {
-			args, streams := testPayloadSource(t)
-			g, err := newRecordPayloadGeneration(t.Context(), args, streams.world.auth.logId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { g.close() })
-			record := testPrivateLiveHold(t, g).record
-			world := newTestSessionTotals(t, record)
-			record.writer.store = &testSessionTotalsJournal{testSessionTotalsStore: world.store,
-				sessionJournalCounter: world.store.SidecarStore.(sessionJournalCounter)}
-			caps := world.storage.caps
-			caps.store = world.store
-			status := SessionStoreStatus{HolderId: Id{9}, StoreMode: StorageModeIsland, selection: 1,
-				DiskBytes: 1 << 30, FreeBytes: 1 << 30, StoreGenesisSha256: bytes.Repeat([]byte{1}, 32)}
-			if scenario == "first-use" {
-				status.StoreGenesisSha256 = nil
-			}
-			var during func()
-			caps.sources.storeSelection = func() (StorageMode, uint64) { return StorageModeIsland, 1 }
-			caps.sources.StoreStatus = func(context.Context) (*SessionStoreStatus, error) {
-				if during != nil {
-					during()
-				}
-				snapshot := status
-				if scenario == "refused" && during != nil {
-					return &snapshot, errors.New("holder status refused")
-				}
-				return &snapshot, nil
-			}
-			if state, err := world.storage.Tick(t.Context()); err != nil || state == nil ||
-				state.StoreSize != SessionStoreSizeDisk || state.Capped() || record.writer.historyBytesLeft(g.logId) <= 0 {
-				t.Fatalf("missing initial disk allowance: %+v, %v", state, err)
-			}
-			before, lists := caps.State(), world.store.lists
-			status.CapBytes = 1 << 30
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			want := ErrBlobClosed
-			observed := false
-			during = func() {
-				if err := g.close(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			switch scenario {
-			case "first-use":
-				status.StoreGenesisSha256 = bytes.Repeat([]byte{1}, 32)
-			case "refused":
-				caps.sources.QueuedBytes = func() (int64, error) {
-					if !observed {
-						observed = true
-						if record.writer.historyBytesLeft(g.logId) != 0 {
-							t.Fatal("writer still open at the queue callback")
-						}
-					}
-					return 0, nil
-				}
-			case "other-generation":
-				status.StoreGenesisSha256 = bytes.Repeat([]byte{2}, 32)
-			case "old-selection":
-				status.selection = 2
-			case "cancelled":
-				during, want = cancel, context.Canceled
-			}
-			state, err := world.storage.Tick(ctx)
-			if state != nil || !errors.Is(err, want) || world.store.lists != lists || !reflect.DeepEqual(caps.State(), before) {
-				t.Fatalf("refused sample changed the view or overflow: %+v, %v", state, err)
-			}
-			if scenario == "refused" && !observed {
-				t.Fatal("queue callback was skipped")
-			}
-			hold := scenario != "other-generation" && scenario != "old-selection"
-			if room := record.writer.historyBytesLeft(g.logId); (room == 0) != hold || caps.Capped() != hold ||
-				record.writer.holdBodies(g.logId) != hold {
-				t.Fatalf("writer has %d bytes after incomplete count, want hold %t", room, hold)
-			}
-			if scenario == "cancelled" {
-				during, status.StoreCounted = nil, true
-				if state, err := world.storage.Tick(t.Context()); err != nil || state == nil || state.StatusUnavailable ||
-					state.StoreSize != SessionStoreSizeCap || record.writer.historyBytesLeft(g.logId) <= 0 {
-					t.Fatalf("current counted sample did not supersede the hold: %+v, %v", state, err)
+		testSessionVaultTotalsStaleHolderCount(t, scenario)
+	}
+}
+
+// One case of TestSessionVaultTotalsStaleHolderCount, every failure naming it.
+func testSessionVaultTotalsStaleHolderCount(t *testing.T, scenario string) {
+	args, streams := testPayloadSource(t)
+	g, err := newRecordPayloadGeneration(t.Context(), args, streams.world.auth.logId)
+	if err != nil {
+		t.Fatalf("%s: %v", scenario, err)
+	}
+	t.Cleanup(func() { g.close() })
+	record := testPrivateLiveHold(t, g).record
+	world := newTestSessionTotals(t, record)
+	record.writer.store = &testSessionTotalsJournal{testSessionTotalsStore: world.store,
+		sessionJournalCounter: world.store.SidecarStore.(sessionJournalCounter)}
+	caps := world.storage.caps
+	caps.store = world.store
+	status := SessionStoreStatus{HolderId: Id{9}, StoreMode: StorageModeIsland, selection: 1,
+		DiskBytes: 1 << 30, FreeBytes: 1 << 30, StoreGenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	if scenario == "first-use" {
+		status.StoreGenesisSha256 = nil
+	}
+	var during func()
+	caps.sources.storeSelection = func() (StorageMode, uint64) { return StorageModeIsland, 1 }
+	caps.sources.StoreStatus = func(context.Context) (*SessionStoreStatus, error) {
+		if during != nil {
+			during()
+		}
+		snapshot := status
+		if scenario == "refused" && during != nil {
+			return &snapshot, errors.New("holder status refused")
+		}
+		return &snapshot, nil
+	}
+	if state, err := world.storage.Tick(t.Context()); err != nil || state == nil ||
+		state.StoreSize != SessionStoreSizeDisk || state.Capped() || record.writer.historyBytesLeft(g.logId) <= 0 {
+		t.Fatalf("%s: missing initial disk allowance: %+v, %v", scenario, state, err)
+	}
+	before, lists := caps.State(), world.store.lists
+	status.CapBytes = 1 << 30
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	want := ErrBlobClosed
+	observed := false
+	during = func() {
+		if err := g.close(); err != nil {
+			t.Fatalf("%s: %v", scenario, err)
+		}
+	}
+	switch scenario {
+	case "first-use":
+		status.StoreGenesisSha256 = bytes.Repeat([]byte{1}, 32)
+	case "refused":
+		caps.sources.QueuedBytes = func() (int64, error) {
+			if !observed {
+				observed = true
+				if record.writer.historyBytesLeft(g.logId) != 0 {
+					t.Fatalf("%s: writer still open at the queue callback", scenario)
 				}
 			}
-		})
+			return 0, nil
+		}
+	case "other-generation":
+		status.StoreGenesisSha256 = bytes.Repeat([]byte{2}, 32)
+	case "old-selection":
+		status.selection = 2
+	case "cancelled":
+		during, want = cancel, context.Canceled
+	}
+	state, err := world.storage.Tick(ctx)
+	if state != nil || !errors.Is(err, want) || world.store.lists != lists || !reflect.DeepEqual(caps.State(), before) {
+		t.Fatalf("%s: refused sample changed the view or overflow: %+v, %v", scenario, state, err)
+	}
+	if scenario == "refused" && !observed {
+		t.Fatalf("%s: queue callback was skipped", scenario)
+	}
+	hold := scenario != "other-generation" && scenario != "old-selection"
+	if room := record.writer.historyBytesLeft(g.logId); (room == 0) != hold || caps.Capped() != hold ||
+		record.writer.holdBodies(g.logId) != hold {
+		t.Fatalf("%s: writer has %d bytes after incomplete count, want hold %t", scenario, room, hold)
+	}
+	if scenario == "cancelled" {
+		during, status.StoreCounted = nil, true
+		if state, err := world.storage.Tick(t.Context()); err != nil || state == nil || state.StatusUnavailable ||
+			state.StoreSize != SessionStoreSizeCap || record.writer.historyBytesLeft(g.logId) <= 0 {
+			t.Fatalf("%s: current counted sample did not supersede the hold: %+v, %v", scenario, state, err)
+		}
 	}
 }
