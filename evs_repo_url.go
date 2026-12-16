@@ -18,11 +18,7 @@ type EvsRepoRemote struct {
 func (self *Sidecar) EvsRepoRemotes(client *EvsClient, kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
 	repoIds := make([]Id, 0, len(kinds))
 	for repoId, kind := range kinds {
-		switch kind {
-		case protocol.RepoKind_REPO_KIND_UNSPECIFIED, protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_SECRET:
-			continue
-		}
-		if _, known := protocol.RepoKind_name[int32(kind)]; known && repoId != (Id{}) {
+		if EvsRepoKindHasRemote(kind) && repoId != (Id{}) {
 			repoIds = append(repoIds, repoId)
 		}
 	}
@@ -63,6 +59,17 @@ func (self *Sidecar) EvsRepoRemotes(client *EvsClient, kinds map[Id]protocol.Rep
 		remotes[repoId] = remote
 	}
 	return remotes
+}
+
+// Whether evs_repos gives a repo of kind its url and ref mode: never the config repo, which evs_repos alone names, nor a
+// secret repo, which it never names, nor a kind this build does not know.
+func EvsRepoKindHasRemote(kind protocol.RepoKind) bool {
+	switch kind {
+	case protocol.RepoKind_REPO_KIND_UNSPECIFIED, protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_SECRET:
+		return false
+	}
+	_, known := protocol.RepoKind_name[int32(kind)]
+	return known
 }
 
 // Only this network's own row under the Sidecar's user root can name it. An unreadable table cannot establish

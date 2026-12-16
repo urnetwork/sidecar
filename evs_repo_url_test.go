@@ -4,6 +4,9 @@ package sidecar
 
 import (
 	"encoding/json"
+	"maps"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -130,4 +133,127 @@ func TestEvsRepoRemotesWithholdUnreadableName(t *testing.T) {
 	if raw, err := json.Marshal(remote); err != nil || string(raw) != "{}" {
 		t.Fatalf("locked table supplied metadata: %s, %v", raw, err)
 	}
+}
+
+// evs_repos in the Harness (§16.5, owner decision 819 (c)): each readable repo but the config repo carries the URL the
+// network's own label gives, or its canonical id without one, which git-remote-ur's parser and the daemon's Git resolver
+// take back, and main's mode where the network holds it; a repo with no main yet carries the URL alone and an offline
+// network neither. Only the named, readable rows' remotes are asked, so the config repo, a secret repo and an
+// unreadable repo never carry one even where a network offers it. Each row is MCP's byte for byte
+// (TestEvsReposUrlAndMode in mcp).
+func TestHarnessEvsReposUrlAndMode(t *testing.T) {
+	networkId := testConfigId("evs_repos network")
+	hosted := newLabelTestSidecar(t, networkId)
+	hosted.settings.UserRoot = testLabelRoot
+	hosted.identity = &SidecarIdentity{NetworkId: networkId}
+	table, err := hosted.NetworkLabels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := newHarnessTestNetwork()
+	network.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId()}
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	gitId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	fileId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	noMainId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	configId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_CONFIG)
+	secretId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_SECRET)
+	unreadableId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{unreadableId: true}
+	network.refused[protocol.AclAction_ACL_ACTION_WRITE] = map[Id]bool{fileId: true}
+	modes := map[Id]string{gitId: "git", fileId: "file", configId: "file", unreadableId: "git"}
+	offline := false
+	asked := []map[Id]protocol.RepoKind{}
+	network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+		asked = append(asked, maps.Clone(kinds))
+		if offline {
+			return nil
+		}
+		remotes := hosted.EvsRepoRemotes(nil, kinds)
+		for repoId, remote := range remotes {
+			remote.RefMode = modes[repoId]
+			remotes[repoId] = remote
+		}
+		// a network that offers more than it was asked for
+		for _, repoId := range []Id{configId, secretId, unreadableId} {
+			remotes[repoId] = EvsRepoRemote{Url: (&GitRemoteUrl{Network: networkId.String(), RepoId: repoId}).String(), RefMode: modes[repoId]}
+		}
+		return remotes
+	}
+	row := func(repoId Id, kind string, write bool, url string, mode string) string {
+		text := `{"repo_id":"` + repoId.String() + `","kind":"` + kind + `","write":` + strconv.FormatBool(write)
+		if url != "" {
+			text += `,"url":"` + url + `"`
+		}
+		if mode != "" {
+			text += `,"ref_mode":"` + mode + `"`
+		}
+		return text + `}`
+	}
+	check := func(name string) {
+		t.Helper()
+		result, err := world.call(t, HarnessToolEvsRepos, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := &struct {
+			Repos []json.RawMessage `json:"repos"`
+		}{}
+		harnessDesignTestEnvelope(t, result, out)
+		rows := map[string]bool{}
+		for _, raw := range out.Repos {
+			rows[string(raw)] = true
+		}
+		url := func(repoId Id) string {
+			if name == "" {
+				return ""
+			}
+			return "ur://" + name + "/id:" + repoId.String()
+		}
+		mode := func(repoId Id) string {
+			if name == "" {
+				return ""
+			}
+			return modes[repoId]
+		}
+		want := []string{
+			row(gitId, "general", true, url(gitId), mode(gitId)),
+			row(fileId, "general", false, url(fileId), mode(fileId)),
+			row(noMainId, "general", true, url(noMainId), ""),
+			row(configId, "config", true, "", ""),
+		}
+		if len(out.Repos) != len(want) || strings.Contains(result.Text, secretId.String()) || strings.Contains(result.Text, unreadableId.String()) {
+			t.Fatalf("evs_repos for %q: %s", name, result.Text)
+		}
+		for _, text := range want {
+			if !rows[text] {
+				t.Fatalf("evs_repos for %q lacks %s: %s", name, text, result.Text)
+			}
+		}
+		wantKinds := map[Id]protocol.RepoKind{gitId: protocol.RepoKind_REPO_KIND_GENERAL, fileId: protocol.RepoKind_REPO_KIND_GENERAL,
+			noMainId: protocol.RepoKind_REPO_KIND_GENERAL}
+		if len(asked) == 0 || !maps.Equal(asked[len(asked)-1], wantKinds) {
+			t.Fatalf("asked for %v", asked)
+		}
+		if name == "" {
+			return
+		}
+		for _, repoId := range []Id{gitId, fileId, noMainId} {
+			parsed, err := ParseGitRemoteUrl(url(repoId))
+			if err != nil || parsed.Network != name || parsed.RepoId != repoId {
+				t.Fatalf("git-remote-ur's parser: %+v, %v", parsed, err)
+			}
+			if resolved, err := EvsGitRemoteRepo(url(repoId)); err != nil || resolved != name+"/id:"+repoId.String() {
+				t.Fatalf("the daemon's Git resolver: %q, %v", resolved, err)
+			}
+		}
+	}
+	// a network with no label: its canonical id (QD-1758)
+	check(networkId.String())
+	if err := table.SetNetwork(NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: testDaemonLabelB}); err != nil {
+		t.Fatal(err)
+	}
+	check(testDaemonLabelB)
+	offline = true
+	check("")
 }

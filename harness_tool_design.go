@@ -67,6 +67,9 @@ type harnessDesignNetwork interface {
 	RepoKind(repoId Id) protocol.RepoKind
 	// The repos the installed state holds, sorted.
 	RepoIds() []Id
+	// Each listed repo's url and held main ref mode, for kinds holding only the rows evs_repos names and the sidecar may
+	// read (Sidecar.EvsRepoRemotes); a repo whose remote cannot be told now is absent or carries what can.
+	EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 	// One repo's calls, nil while the network holds no evs client.
 	EvsRepo(repoId Id) harnessEvsRepo
 	// The effect of an outward write or delete in repoId: the EvsWriteEffect over its repo, nil with no client.

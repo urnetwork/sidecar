@@ -96,6 +96,9 @@ type McpEvsNetwork interface {
 	McpToolNetwork
 	// The repos the installed state holds, sorted.
 	RepoIds() []sidecar.Id
+	// Each listed repo's url and held main ref mode, for kinds holding only the rows evs_repos names and the sidecar may
+	// read (sidecar.Sidecar.EvsRepoRemotes); a repo whose remote cannot be told now is absent or carries what can.
+	EvsRepoRemotes(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote
 	// One repo's calls, nil while the daemon holds no evs client for the network.
 	EvsRepo(repoId sidecar.Id) McpEvsRepo
 	// The effect of an outward write or delete in repoId: EvsWriteEffect over its EvsRepo, nil with no client.
@@ -367,6 +370,10 @@ type mcpEvsRepoOut struct {
 	RepoId string `json:"repo_id"`
 	Kind   string `json:"kind"`
 	Write  bool   `json:"write"`
+	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
+	Url string `json:"url,omitempty"`
+	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
+	RefMode string `json:"ref_mode,omitempty"`
 }
 
 // evs_repos' data.
@@ -872,7 +879,7 @@ func addEvsTools(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[mcpEvsReposIn]{
 		Name:        "evs_repos",
 		Tier:        McpTierRead,
-		Description: "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named.",
+		Description: "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now.",
 		// the listing names repos, each judged by the guard as it is named
 		Targets: func(call *McpCall, in *mcpEvsReposIn) ([]McpTarget, error) { return nil, nil },
 		Access:  func(call *McpCall, in *mcpEvsReposIn) ([]McpAccess, error) { return nil, nil },
@@ -887,6 +894,8 @@ func addEvsTools(catalog *McpCatalog) {
 		repoIds := McpGuardOmit(network.RepoIds(), func(repoId sidecar.Id) McpTarget {
 			return mcpEvsTarget(call, repoId, McpRepoName, "")
 		})
+		rows := map[sidecar.Id]*mcpEvsRepoOut{}
+		kinds := map[sidecar.Id]protocol.RepoKind{}
 		for _, repoId := range repoIds {
 			readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_READ)[0].Resource, now)
 			if !installed {
@@ -896,7 +905,21 @@ func addEvsTools(catalog *McpCatalog) {
 				continue
 			}
 			writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_WRITE)[0].Resource, now)
-			out.Repos = append(out.Repos, &mcpEvsRepoOut{RepoId: repoId.String(), Kind: mcpRepoKindName(network.RepoKind(repoId)), Write: writable.Allowed})
+			kind := network.RepoKind(repoId)
+			row := &mcpEvsRepoOut{RepoId: repoId.String(), Kind: mcpRepoKindName(kind), Write: writable.Allowed}
+			out.Repos = append(out.Repos, row)
+			if sidecar.EvsRepoKindHasRemote(kind) {
+				rows[repoId] = row
+				kinds[repoId] = kind
+			}
+		}
+		// the remotes of the rows named above, the config repo's and an unreadable repo's never asked
+		if len(kinds) != 0 {
+			for repoId, remote := range network.EvsRepoRemotes(kinds) {
+				if row, ok := rows[repoId]; ok {
+					row.Url, row.RefMode = remote.Url, remote.RefMode
+				}
+			}
 		}
 		return out, nil
 	})
