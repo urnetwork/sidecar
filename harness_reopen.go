@@ -405,6 +405,8 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		key, _ = node.Entry.ParentId()
 	}
 	slices.Reverse(path)
+	// a context_edit branch whose last entry did not journal is not taken (harness_context_edit.go)
+	path = harnessCompleteContextEditPath(path, keyNodes)
 	path = harnessCompleteModePath(path)
 	path = harnessCompleteToolsLoadPath(path)
 	if 0 < len(path) {
@@ -471,7 +473,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	if _, err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
+	// a context_edit branch's copies report no work, usage or turn of their own
+	originals := harnessWithoutContextEditCopies(nodes)
+	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -519,7 +523,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
-		meter:        harnessRestoreMeter(nodes),
+		meter:        harnessRestoreMeter(originals),
 
 		modePatchSections: modeSections,
 		toolsLoad:         toolsLoad,

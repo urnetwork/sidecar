@@ -145,6 +145,8 @@ type harnessAgent struct {
 	modePatchSections []*HarnessPiSection
 	// the tools tools_load declared and accepted (harness_tools_load.go)
 	toolsLoad harnessToolsLoadState
+	// the edit context_edit accepted and the evidence of the run's results (harness_context_edit.go)
+	contextEdit harnessContextEditState
 	// a SetModel waiting for the next call, and who asked
 	pendingModel     string
 	pendingChangedBy string
