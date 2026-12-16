@@ -14,12 +14,13 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-34, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-36, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
 // its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
-// picker (CO-89 to CO-92; §40, folded in from its entry 12), and IC-31 to IC-34 with program templates (CO-93, CO-94;
-// §41, folded in from its entry 13), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// picker (CO-89 to CO-92; §40, folded in from its entry 12), IC-31 to IC-34 with program templates (CO-93, CO-94;
+// §41, folded in from its entry 13), and IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
+// from its entry 14), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
@@ -39,6 +40,9 @@
 // (§19.4's effort), so H owns them, the checks' readers, the guard, the program's own branches and pull requests and the
 // tools' pins in the root package beside the Harness and programs; the plan has no tasks for §41, and their tests come
 // with them (INTEGRATION.md's TMPL).
+// IC-35's and IC-36's rows are §42's, built in the second pass after entry 13's (§42.26) by track H's engineers (§19.4's
+// effort), so H owns them, the meter's limits, the prompts' text and `ur`'s commands in the root package beside the
+// Harness; the plan has no tasks for §42, and their tests come with them (INTEGRATION.md's HSTR).
 
 package sidecar
 
@@ -121,20 +125,22 @@ const (
 
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
-// IC-30 names, and §41's TMPL, which IC-31 to IC-34 name; no invariant names the sections between.
+// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, and §42's HSTR, which IC-35 and IC-36 name; no invariant names
+// the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
 // design by its own track (support_skill_notes.md), §37's redaction and human-only input are §19.4's track H's, the
 // Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
-// §39's files and `open`, §40's model picker and §41's program templates, track H's and the apps' engineers'.
+// §39's files and `open`, §40's model picker and §41's program templates, track H's and the apps' engineers', and
+// §42's strong and weak harnesses, track H's.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1574,6 +1580,48 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "TMPL",
 				point:     "a template's previews, checks, findings, marks, runs and eval reports stay on the person's devices, their enclave and their vault, and no call to a URnetwork server carries them",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-35",
+		summary: "every limit that can end a run is shown to the model before it binds: its turn cap, its budgets, its deadline, its no-progress and cost stops and a command's time limit, on the meter, in its prompt or in the tool's description; the Harness enforces no other",
+		areas:   []string{"HSTR"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "HSTR",
+				point:     "the meter shows the turn cap, the smallest budget left, the deadline, and the turns without progress once they count, and a cost stop as the budget it is, before any of them binds, at both strengths",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "HSTR",
+				point:     "a limit the meter can't show is in the prompt or the tool's description, a command's time limit among them, and a run never ends on a limit the model was not shown",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-36",
+		summary: "no agent on a person's device runs a shell or starts a process: a weak harness's ur tool runs only sidecar's built-in commands, in the Harness's own process, each through every check of the typed tool whose handler it calls",
+		areas:   []string{"HSTR"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "HSTR",
+				point:     "ur parses one command line with the CLI's own parser, argv words and quotes only, and runs the built-in command's own handler in the Harness's process: never a shell, a process or the ur binary",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "HSTR",
+				point:     "each ur command passes every check its typed tool makes, its tier and approval kind, the taint its reads give, its outward actions' rules and the stand-ins only the person's dialog fills, since it calls the same handler",
 				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
