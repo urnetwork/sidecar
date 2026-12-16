@@ -121,7 +121,14 @@ func TestUnboundTokenUnionOfLiveRuns(t *testing.T) {
 // A process name reads as a harness's where it is one of the harness's names, or one of them and "-" and more, in any
 // case, without .exe; nothing else does.
 func TestHarnessProcessNames(t *testing.T) {
-	names := DefaultGatewaySettings().HarnessProcessNames
+	settings := DefaultGatewaySettings()
+	names, headers := settings.HarnessProcessNames, settings.HarnessSessionHeaders
+	if len(names) != 2 || !slices.Equal(names["claude"], []string{"claude", "node"}) || !slices.Equal(names["codex"], []string{"codex"}) {
+		t.Fatalf("harness processes: %v", names)
+	}
+	if len(headers) != 2 || headers["claude"] != "X-Claude-Code-Session-Id" || headers["codex"] != "Session-Id" {
+		t.Fatalf("harness session headers: %v", headers)
+	}
 	for _, each := range []struct {
 		harness string
 		name    string
@@ -132,9 +139,9 @@ func TestHarnessProcessNames(t *testing.T) {
 		{harness: "codex", name: "Codex.exe", matches: true},
 		{harness: "codex", name: "codexx", matches: false},
 		{harness: "codex", name: "zsh", matches: false},
-		{harness: "claude-code", name: "claude", matches: true},
-		{harness: "claude-code", name: "node", matches: true},
-		{harness: "claude-code", name: "iTerm2", matches: false},
+		{harness: "claude", name: "claude", matches: true},
+		{harness: "claude", name: "node", matches: true},
+		{harness: "claude", name: "iTerm2", matches: false},
 		{harness: "opencode", name: "opencode", matches: false},
 	} {
 		if gatewayHarnessNameMatches(names[each.harness], each.name) != each.matches {

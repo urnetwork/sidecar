@@ -13,11 +13,17 @@
 // network rather than to another. A legacy network_name, the one kind another network may hold since, resolves for a
 // person's typed input only while every hosted network's table was read, since the network that holds it now may be
 // the one unread. With no root nothing resolves by name.
+// A canonical git network id also needs every table when names are enabled, since an unread table may hold it as an alias.
 //
 // Safe for concurrent use: it reads the daemon's registry and each table under their own locks, holding neither while
 // it reads the other.
 
 package sidecar
+
+import "errors"
+
+// A lookup could not establish whether another hosted network claims the name.
+var errDaemonNetworkLabelsUnavailable = errors.New("network labels are unavailable")
 
 // §12.14's NetworkLabelResolver over a daemon's hosted networks' own tables (the file's comment).
 type daemonHostedLabels struct {
@@ -57,11 +63,19 @@ func (self *daemonHostedLabels) hostedRows() ([]DaemonNetwork, map[Id][]NetworkL
 // text answers the only hosted network, and an ambiguous one names every hosted network, by its id where it has no
 // label.
 func (self *daemonHostedLabels) ResolveNetworkLabel(root string, text string, interactive bool) (Id, NetworkLabelKind, error) {
+	return self.resolveNetworkLabel(root, text, interactive, false)
+}
+
+// A lookup proving a name has no competing claim also needs the tables that gave no readable row.
+func (self *daemonHostedLabels) resolveNetworkLabel(root string, text string, interactive bool, requireAll bool) (Id, NetworkLabelKind, error) {
 	root = canonicalNetworkLabelRoot(root)
 	if !isNetworkLabelRoot(root) {
 		return Id{}, "", ErrNetworkLabelUnknown
 	}
 	hosted, networkIdRows, read := self.hostedRows()
+	if requireAll && !read {
+		return Id{}, "", errDaemonNetworkLabelsUnavailable
+	}
 	rows := make([]NetworkLabelRow, 0, len(hosted))
 	for _, network := range hosted {
 		row := NetworkLabelRow{Root: root, NetworkId: network.NetworkId}

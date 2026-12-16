@@ -15,6 +15,8 @@
 //	             line goes through; a harness line read meanwhile waits for the new connection
 //	2026-07-28   a peer that sends no initialize keeps no session, so nothing replays, and its long-lived
 //	             subscriptions/listen is in flight and fails retryably like any call
+//	EVS offer    a configured offer or a visible agreement with a running daemon requires a fresh reader connection
+//	             on loss. A replacement daemon cannot enable new terms through a hidden initialize replay.
 //
 // A harness line past RelayRequestByteCount is answered as an invalid request and goes no further; a daemon line past
 // RelayAnswerByteCount counts as the daemon lost. A daemon of another version ends the relay.
@@ -39,6 +41,8 @@ import (
 // The relay's own ids for the requests it replays, whose answers it keeps from the harness.
 const urRelayReplayIdPrefix = "ur-relay-replay-"
 
+var errUrRelayEvsReadReconnect = errors.New("the daemon connection ended. Open a new MCP connection and negotiate EVS read reporting again")
+
 // What a request does to the session the relay replays, once the daemon answers it with a result.
 type urRelayKind int
 
@@ -56,14 +60,31 @@ type urRelayRequest struct {
 	kind       urRelayKind
 	line       []byte
 	uri        string
+	evsReadAck func(json.RawMessage) bool
+}
+
+// One private replay and the response check belonging to its request.
+type urRelayReplay struct {
+	connection *urRelayConnection
+	answered   chan struct{}
+	evsReadAck func(json.RawMessage) bool
 }
 
 // One connection to the daemon.
 type urRelayConnection struct {
-	client *sidecar.DaemonClient
+	client io.Closer
 	stream io.ReadWriter
 	// closed once the connection is lost
 	done chan struct{}
+
+	// Set under stateLock before forwarding a configured offer or a
+	// matched agreement from a daemon another process may have started.
+	evsReadReconnect bool
+	// A pending handshake already failed on loss. Drop a late acceptance.
+	evsReadLost bool
+	// The single reader installs this under stateLock when it claims a
+	// daemon line that may need to finish before terminal loss.
+	forwarded chan struct{}
 
 	writeLock sync.Mutex
 }
@@ -79,10 +100,10 @@ func (self *urRelayConnection) write(line []byte) error {
 // One harness's relay. Safe for concurrent use: the harness's reader, each connection's reader and a reconnect run at
 // once, and state is under stateLock, which is never held across a read or a write.
 type urRelay struct {
-	ctx       context.Context
-	cli       *urCli
-	hello     *sidecar.DaemonHello
-	spawnArgs []string
+	ctx          context.Context
+	cli          *urCli
+	dial         func(context.Context) (*urRelayConnection, error)
+	evsReadOffer func(string, json.RawMessage) bool
 
 	// one line at a time to stdout
 	stdoutLock sync.Mutex
@@ -98,12 +119,12 @@ type urRelay struct {
 	keyRequests map[string]*urRelayRequest
 	// a pre-2026-07-28 peer's session: its answered initialize line, whether initialized followed, and its
 	// subscriptions in the order taken
-	initializeLine    []byte
+	initialize        *urRelayRequest
 	initialized       bool
 	subscribeUris     []string
 	uriSubscribeLines map[string][]byte
-	// replayed requests' id keys, each with the channel its answer closes
-	replayKeyAnswered map[string]chan struct{}
+	// replayed requests' id keys, each with its original connection
+	replayKeyAnswered map[string]*urRelayReplay
 	nextReplayId      int
 	// why the relay cannot go on, nil while it can; stopped closes when it is set
 	fatal   error
@@ -111,9 +132,33 @@ type urRelay struct {
 }
 
 // Relays the harness's stdin to the daemon's session of hello's mode and the session's lines to stdout until the
-// harness closes stdin, ctx ends, or a daemon of another version answers.
-func relayToDaemon(ctx context.Context, cli *urCli, hello *sidecar.DaemonHello, spawnArgs []string) error {
-	client, err := cli.connectDaemon(ctx, hello, spawnArgs)
+// harness closes stdin, ctx ends, or the session requires a fresh connection.
+func relayToDaemon(ctx context.Context, cli *urCli, hello *sidecar.DaemonHello, name string) error {
+	var spawnArgs []string
+	if name != "" {
+		spawnArgs = []string{"--mcp-evs-read-extension=" + name}
+	}
+	return runUrRelay(ctx, cli, name, func(ctx context.Context) (*urRelayConnection, error) {
+		client, err := cli.connectDaemon(ctx, hello, spawnArgs)
+		if err != nil {
+			return nil, err
+		}
+		return newUrRelayConnection(client, client.Stream()), nil
+	})
+}
+
+// Use the same daemon dial for the first connection and any permitted
+// reconnects. Snapshot the optional offer check before the first dial.
+func runUrRelay(ctx context.Context, cli *urCli, name string, dial func(context.Context) (*urRelayConnection, error)) error {
+	var offer func(string, json.RawMessage) bool
+	if name != "" {
+		var err error
+		offer, err = mcp.NewMcpEvsReadOfferCheck(name)
+		if err != nil {
+			return err
+		}
+	}
+	connection, err := dial(ctx)
 	if err != nil {
 		return err
 	}
@@ -122,16 +167,15 @@ func relayToDaemon(ctx context.Context, cli *urCli, hello *sidecar.DaemonHello, 
 	relay := &urRelay{
 		ctx:               relayCtx,
 		cli:               cli,
-		hello:             hello,
-		spawnArgs:         spawnArgs,
+		dial:              dial,
+		evsReadOffer:      offer,
 		connected:         make(chan struct{}),
 		lostConnections:   map[*urRelayConnection]bool{},
 		keyRequests:       map[string]*urRelayRequest{},
 		uriSubscribeLines: map[string][]byte{},
-		replayKeyAnswered: map[string]chan struct{}{},
+		replayKeyAnswered: map[string]*urRelayReplay{},
 		stopped:           make(chan struct{}),
 	}
-	connection := relay.newConnection(client)
 	relay.publish(connection)
 	go relay.readDaemon(connection)
 	err = relay.readHarness()
@@ -148,8 +192,8 @@ func relayToDaemon(ctx context.Context, cli *urCli, hello *sidecar.DaemonHello, 
 }
 
 // A connection over client.
-func (self *urRelay) newConnection(client *sidecar.DaemonClient) *urRelayConnection {
-	return &urRelayConnection{client: client, stream: client.Stream(), done: make(chan struct{})}
+func newUrRelayConnection(client io.Closer, stream io.ReadWriter) *urRelayConnection {
+	return &urRelayConnection{client: client, stream: stream, done: make(chan struct{})}
 }
 
 // One line to stdout, for the harness.
@@ -257,10 +301,25 @@ func (self *urRelay) awaitConnection() (*urRelayConnection, error) {
 
 // One JSON-RPC message as the relay reads it: enough to track requests and answers.
 type urRelayMessage struct {
-	Id     json.RawMessage `json:"id"`
-	Method string          `json:"method"`
-	Params json.RawMessage `json:"params"`
-	Error  json.RawMessage `json:"error"`
+	Id         json.RawMessage `json:"id"`
+	Method     string          `json:"method"`
+	Params     json.RawMessage `json:"params"`
+	Error      json.RawMessage `json:"error"`
+	raw        []byte
+	evsReadAck func(json.RawMessage) bool
+}
+
+// Decode the result only for an offer's own response. Ordinary large
+// tool and resource replies need no additional copy.
+func (self *urRelayMessage) evsReadAccepted(check func(json.RawMessage) bool) bool {
+	if check == nil || len(self.Error) != 0 && string(self.Error) != "null" {
+		return false
+	}
+	var reply struct {
+		JsonRpc string          `json:"jsonrpc"`
+		Result  json.RawMessage `json:"result"`
+	}
+	return json.Unmarshal(self.raw, &reply) == nil && reply.JsonRpc == "2.0" && check(reply.Result)
 }
 
 // Whether the message is a request: a method and an id that is not null.
@@ -292,14 +351,14 @@ func urRelayMessages(line []byte) ([]*urRelayMessage, bool) {
 		}
 		messages := []*urRelayMessage{}
 		for _, element := range elements {
-			message := &urRelayMessage{}
+			message := &urRelayMessage{raw: element}
 			if json.Unmarshal(element, message) == nil {
 				messages = append(messages, message)
 			}
 		}
 		return messages, true
 	}
-	message := &urRelayMessage{}
+	message := &urRelayMessage{raw: line}
 	if json.Unmarshal(line, message) != nil {
 		return nil, false
 	}
@@ -310,10 +369,26 @@ func urRelayMessages(line []byte) ([]*urRelayMessage, bool) {
 // False when the connection was lost already, so the line waits for the next.
 func (self *urRelay) note(connection *urRelayConnection, line []byte) bool {
 	messages, batch := urRelayMessages(line)
+	// Decode any candidate before the lock. A loss before note retries
+	// this unsent line on the new connection. After note it must fail closed.
+	offered := false
+	for _, message := range messages {
+		if !message.isRequest() || message.Method != "initialize" && message.Method != "server/discover" {
+			continue
+		}
+		if self.evsReadOffer != nil && self.evsReadOffer(message.Method, message.Params) {
+			offered = true
+		} else {
+			message.evsReadAck = mcp.NewMcpEvsReadAckCheck(message.Method, message.Params)
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.lostConnections[connection] {
 		return false
+	}
+	if offered {
+		connection.evsReadReconnect = true
 	}
 	for _, message := range messages {
 		if message.Method == "notifications/initialized" && !message.isRequest() {
@@ -323,7 +398,7 @@ func (self *urRelay) note(connection *urRelayConnection, line []byte) bool {
 		if !message.isRequest() {
 			continue
 		}
-		request := &urRelayRequest{id: message.Id, connection: connection, kind: urRelayKindCall}
+		request := &urRelayRequest{id: message.Id, connection: connection, kind: urRelayKindCall, evsReadAck: message.evsReadAck}
 		if !batch {
 			switch message.Method {
 			case "initialize":
@@ -356,40 +431,69 @@ func (self *urRelay) readDaemon(connection *urRelayConnection) {
 		if err != nil || tooLong {
 			break
 		}
-		if self.fromDaemon(connection, line) {
-			self.toHarness(line)
+		if forward, forwarded := self.fromDaemon(connection, line); forward {
+			self.forwardDaemon(line, forwarded)
 		}
 	}
 	self.lose(connection)
 }
 
-// Notes one daemon line: an answer ends its request, keeping a session request's line when it succeeded. False for
-// the answer to one of the relay's replays, which the harness never sees.
-func (self *urRelay) fromDaemon(connection *urRelayConnection, line []byte) bool {
+func (self *urRelay) forwardDaemon(line []byte, forwarded chan struct{}) {
+	self.toHarness(line)
+	if forwarded != nil {
+		close(forwarded)
+	}
+}
+
+// Claim one daemon line, keeping a successful session request's line for replay.
+// Loss on an offered connection owns every remaining ID and suppresses late answers.
+func (self *urRelay) fromDaemon(connection *urRelayConnection, line []byte) (bool, chan struct{}) {
 	messages, _ := urRelayMessages(line)
+	changed := false
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	defer func() {
+		self.stateLock.Unlock()
+		if changed {
+			// Close the unpublished connection. Its replay request wakes on
+			// connection.done and cannot release queued harness work.
+			self.lose(connection)
+		}
+	}()
+	if (connection.evsReadReconnect || connection.evsReadLost) && self.lostConnections[connection] {
+		return false, nil
+	}
 	for _, message := range messages {
 		if !message.isResponse() {
 			continue
 		}
 		key := urRelayIdKey(message.Id)
-		if answered, ok := self.replayKeyAnswered[key]; ok {
+		if replay, ok := self.replayKeyAnswered[key]; ok {
+			if replay.connection != connection {
+				return false, nil
+			}
 			delete(self.replayKeyAnswered, key)
-			close(answered)
-			return false
+			if message.evsReadAccepted(replay.evsReadAck) {
+				connection.evsReadReconnect = true
+				changed = true
+			} else {
+				close(replay.answered)
+			}
+			return false, nil
 		}
 		request, ok := self.keyRequests[key]
 		if !ok || request.connection != connection {
 			continue
 		}
 		delete(self.keyRequests, key)
+		if message.evsReadAccepted(request.evsReadAck) {
+			connection.evsReadReconnect = true
+		}
 		if len(message.Error) != 0 && string(message.Error) != "null" {
 			continue
 		}
 		switch request.kind {
 		case urRelayKindInitialize:
-			self.initializeLine = request.line
+			self.initialize = request
 		case urRelayKindSubscribe:
 			if _, ok := self.uriSubscribeLines[request.uri]; !ok {
 				self.subscribeUris = append(self.subscribeUris, request.uri)
@@ -405,12 +509,18 @@ func (self *urRelay) fromDaemon(connection *urRelayConnection, line []byte) bool
 			}
 		}
 	}
-	return true
+	if self.evsReadOffer != nil || connection.evsReadReconnect {
+		// A matching offer may arrive while this line is waiting for stdout.
+		connection.forwarded = make(chan struct{})
+	}
+	return true, connection.forwarded
 }
 
-// Gives up on a connection, once: every request in flight on it answers as restarted, and a reconnect starts. Once
+// Gives up on a connection once. Answer in-flight requests before a reconnect or a required fresh session. Once
 // the relay is ending, its harness gone or its daemon of another version, a lost connection answers nothing.
 func (self *urRelay) lose(connection *urRelayConnection) {
+	var freshSession bool
+	var forwarded <-chan struct{}
 	failed, reconnect := func() ([]*urRelayRequest, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -429,17 +539,34 @@ func (self *urRelay) lose(connection *urRelayConnection) {
 		failed := []*urRelayRequest{}
 		for key, request := range self.keyRequests {
 			if request.connection == connection {
+				if request.evsReadAck != nil {
+					connection.evsReadLost = true
+				}
 				failed = append(failed, request)
 				delete(self.keyRequests, key)
 			}
 		}
-		return failed, true
+		freshSession = connection.evsReadReconnect
+		forwarded = connection.forwarded
+		return failed, !freshSession
 	}()
 	connection.client.Close()
 	for _, request := range failed {
 		self.toHarness(urRelayRestartedAnswer(request.id))
 	}
-	if reconnect {
+	if freshSession {
+		// A simultaneous write failure can see an ID already removed by
+		// the reader. Let its reply finish outside both locks before exit.
+		if forwarded != nil {
+			select {
+			case <-forwarded:
+			case <-self.ctx.Done():
+			}
+		}
+		// A loss between requests has no in-flight answer that could warn
+		// the reader. End the pipe in that case too.
+		self.stop(errUrRelayEvsReadReconnect)
+	} else if reconnect {
 		go self.reconnect()
 	}
 }
@@ -475,7 +602,7 @@ func (self *urRelay) reconnect() {
 		if self.ctx.Err() != nil {
 			return
 		}
-		client, err := self.cli.connectDaemon(self.ctx, self.hello, self.spawnArgs)
+		connection, err := self.dial(self.ctx)
 		if err != nil {
 			var refusal *sidecar.DaemonHelloRefusal
 			if errors.As(err, &refusal) {
@@ -491,7 +618,6 @@ func (self *urRelay) reconnect() {
 			}
 			continue
 		}
-		connection := self.newConnection(client)
 		go self.readDaemon(connection)
 		if err := self.replay(connection); err != nil {
 			return
@@ -525,19 +651,19 @@ func (self *urRelay) publish(connection *urRelayConnection) {
 // Replays a pre-2026-07-28 peer's session on connection, each request under a relay id whose answer it waits for: the
 // initialize, then initialized, then each subscription. A 2026-07-28 peer kept none, so nothing replays.
 func (self *urRelay) replay(connection *urRelayConnection) error {
-	initializeLine, initialized, subscribeLines := func() ([]byte, bool, [][]byte) {
+	initialize, initialized, subscribeLines := func() (*urRelayRequest, bool, [][]byte) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		subscribeLines := [][]byte{}
 		for _, uri := range self.subscribeUris {
 			subscribeLines = append(subscribeLines, self.uriSubscribeLines[uri])
 		}
-		return self.initializeLine, self.initialized, subscribeLines
+		return self.initialize, self.initialized, subscribeLines
 	}()
-	if initializeLine == nil {
+	if initialize == nil {
 		return nil
 	}
-	if err := self.replayRequest(connection, initializeLine); err != nil {
+	if err := self.replayRequest(connection, initialize.line, initialize.evsReadAck); err != nil {
 		return err
 	}
 	if initialized {
@@ -546,7 +672,7 @@ func (self *urRelay) replay(connection *urRelayConnection) error {
 		}
 	}
 	for _, line := range subscribeLines {
-		if err := self.replayRequest(connection, line); err != nil {
+		if err := self.replayRequest(connection, line, nil); err != nil {
 			return err
 		}
 	}
@@ -554,12 +680,13 @@ func (self *urRelay) replay(connection *urRelayConnection) error {
 }
 
 // Sends line on connection under a relay id, and waits for its answer, which the harness never sees.
-func (self *urRelay) replayRequest(connection *urRelayConnection, line []byte) error {
+func (self *urRelay) replayRequest(connection *urRelayConnection, line []byte, check func(json.RawMessage) bool) error {
 	fields := map[string]json.RawMessage{}
 	if err := json.Unmarshal(line, &fields); err != nil {
 		return err
 	}
 	answered := make(chan struct{})
+	replay := &urRelayReplay{connection: connection, answered: answered, evsReadAck: check}
 	key := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -567,7 +694,7 @@ func (self *urRelay) replayRequest(connection *urRelayConnection, line []byte) e
 		id, _ := json.Marshal(fmt.Sprintf("%s%d", urRelayReplayIdPrefix, self.nextReplayId))
 		fields["id"] = id
 		key := urRelayIdKey(id)
-		self.replayKeyAnswered[key] = answered
+		self.replayKeyAnswered[key] = replay
 		return key
 	}()
 	replayed, err := json.Marshal(fields)

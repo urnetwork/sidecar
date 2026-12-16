@@ -20,6 +20,11 @@
 // invited, AclVisitorPays, and AclRule's open_routes and visitor_pays, a publish's, which a requested grant's
 // GrantActivate shows api as it shows its audience (§13.9's api-7). An older reader keeps the two fields unread and
 // reads an audience it does not name as no grant, the closed direction.
+//
+// A Team's programs.share (DESIGN-COMPUTE §29.12; QD-1521, PROG-M13-14): AclComputeRows' programs_share, the next free
+// field, and ProgramsShareMode, under compute_policy as the block's other fields are. It joins that feature before the
+// feature's first release (prog-m13-14-field8-rollout): an older full reader refuses the block's programs key and stops
+// at the base, and an older rows-only reader keeps the field unread with no share path to widen.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -60,6 +65,9 @@ message AclComputeRows {
   bool search_enabled = 5;
   uint32 search_day_max = 6;              // a network's searches a UTC day
   repeated AclComputeBudgetRow budgets = 7;
+  // The block's programs.share (DESIGN-COMPUTE §29.12; QD-1521), which devices, the sockets service and DNS read
+  // alike: 0 where the block leaves it out, reading anyone; a value a reader does not name reads off
+  ProgramsShareMode programs_share = 8;
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are
@@ -86,6 +94,15 @@ enum AclComputeResource {
   ACL_COMPUTE_RESOURCE_ENCLAVE = 1;       // compute:enclave, create and admin
   ACL_COMPUTE_RESOURCE_BUY = 2;           // compute:buy
   ACL_COMPUTE_RESOURCE_SEARCH = 3;        // compute:search, query
+}
+
+// Who may see a member's shared program (DESIGN-COMPUTE §29.12; QD-1521): anyone signed in with a URnetwork account,
+// the team's members alone, or no one, kind 28 refused and every active share stopped.
+enum ProgramsShareMode {
+  PROGRAMS_SHARE_MODE_UNSPECIFIED = 0;    // the block leaves it out: anyone
+  PROGRAMS_SHARE_MODE_ANYONE = 1;
+  PROGRAMS_SHARE_MODE_TEAM = 2;
+  PROGRAMS_SHARE_MODE_OFF = 3;
 }
 
 // A tag or group atom, or a selector with no table name compiled to a derived atom: the first 16 bytes of
