@@ -51,7 +51,7 @@ func (self *AgentsClient) State(ctx context.Context) (*AgentsState, error) {
 func (self *AgentsClient) observeState(ctx context.Context, place *agentsPlace, snapshot bool) (*agentsStateObservation, error) {
 	if snapshot {
 		fresh := *place
-		fresh.agentsRepo = agentsStateFreshListing{place.agentsRepo}
+		fresh.agentsRepo = agentsStateFreshListing{AgentsRepoAccess: place.agentsRepo}
 		place = &fresh
 	}
 	names, err := self.cardNames(ctx, place)
@@ -111,6 +111,7 @@ type agentsStateFreshListing struct {
 	AgentsRepoAccess
 }
 
+// Lists the cards from a fresh ref head.
 func (self agentsStateFreshListing) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	fresh := *args
 	fresh.Fresh = true

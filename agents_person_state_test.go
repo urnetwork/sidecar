@@ -405,8 +405,8 @@ func TestAgentsPersonWatchRefusedAdmissionKeepsInboxUnread(t *testing.T) {
 		name      string
 		baselined bool
 	}{
-		{"new inbox", false},
-		{"existing inbox", true},
+		{name: "new inbox", baselined: false},
+		{name: "existing inbox", baselined: true},
 	} {
 		func() {
 			t.Logf("case %s", test.name)

@@ -93,7 +93,7 @@ func TestDaemonAgentsWatchStartupDoesNotBlockAnotherNetwork(t *testing.T) {
 	other := make(chan answer, 1)
 	go func() {
 		reply, err := hub.wait(fast.ctx, fast.reader, nil, "", false)
-		other <- answer{reply, err}
+		other <- answer{reply: reply, err: err}
 	}()
 	select {
 	case got := <-other:

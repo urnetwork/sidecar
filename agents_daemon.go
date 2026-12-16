@@ -406,11 +406,13 @@ type daemonAgentsHubWatch struct {
 	lastUsed time.Time
 }
 
+// One caller waiting on a hub watch: its call's ctx and its session's end.
 type daemonAgentsWatchPoll struct {
 	ctx         context.Context
 	sessionDone <-chan struct{}
 }
 
+// Whether the caller still waits: neither its call nor its session has ended.
 func (self *daemonAgentsWatchPoll) active() bool {
 	if self.ctx.Err() != nil {
 		return false

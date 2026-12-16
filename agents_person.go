@@ -166,6 +166,7 @@ func (self *AgentPersonWatch) Close() {
 	<-self.done
 }
 
+// Takes the watch's repo subscriptions and closes each, as its goroutine ends.
 func (self *AgentPersonWatch) closeSubscriptions() {
 	self.stateLock.Lock()
 	subscriptions := self.subscriptions
@@ -430,11 +431,14 @@ type agentsPersonSeenOwner struct {
 	witness    [sha256.Size]byte
 }
 
+// One pass's seen records: the verified owner they were captured for and the store holding them.
 type agentsPersonSeen struct {
 	owner agentsPersonSeenOwner
 	store agentsStoreTaken
 }
 
+// What the watch last confirmed of its native seen directory: the open keychain and directory it pinned, the
+// witness read there, and whether the baseline's publication was synced.
 type agentsPersonSeenControls struct {
 	keychain  *keychain
 	directory string
@@ -442,6 +446,7 @@ type agentsPersonSeenControls struct {
 	baselined bool
 }
 
+// Whether directory is the one these controls confirmed: the same open keychain, directory and witness.
 func (self agentsPersonSeenControls) matches(directory agentsPersonSeenDirectory) bool {
 	return self.keychain == directory.keychain && self.directory == directory.store.directory && self.witness == directory.witness
 }
@@ -455,6 +460,7 @@ type agentsPersonSeenDirectory struct {
 	witness      [sha256.Size]byte
 }
 
+// Opens a seen file, once the pinned signed enrollment is rechecked under the keychain's persist lock.
 func (self agentsPersonSeenDirectory) Open(name string) (io.ReadCloser, error) {
 	self.keychain.persistLock.Lock()
 	defer self.keychain.persistLock.Unlock()
@@ -468,6 +474,7 @@ func (self agentsPersonSeenDirectory) Open(name string) (io.ReadCloser, error) {
 	return self.keychain.openSealed(self.store.class, path)
 }
 
+// A writer for a seen file, made once the pinned signed enrollment is rechecked; its Commit rechecks it again.
 func (self agentsPersonSeenDirectory) Create(name string) (SidecarStoreWriter, error) {
 	self.keychain.persistLock.Lock()
 	defer self.keychain.persistLock.Unlock()
@@ -485,11 +492,14 @@ func (self agentsPersonSeenDirectory) Create(name string) (SidecarStoreWriter, e
 	return agentsPersonSeenWriter{sealedFileWriter: writer, directory: self}, nil
 }
 
+// A sealed seen-file writer whose commit is fenced at its directory's pinned enrollment.
 type agentsPersonSeenWriter struct {
 	*sealedFileWriter
 	directory agentsPersonSeenDirectory
 }
 
+// Publishes the file only while the pinned signed enrollment is still the installed one, checked under the persist
+// lock identity persistence holds through its swap and publication.
 func (self agentsPersonSeenWriter) Commit() error {
 	testHookBarrier("state.commit.before", self.keychain.hookKey)
 	err := func() error {
@@ -505,6 +515,8 @@ func (self agentsPersonSeenWriter) Commit() error {
 	return err
 }
 
+// The keychain's encoded identity record from the core's secrets namespace; ErrAgentsUnavailable when there is none.
+// The caller clears it.
 func agentsPersonSeenIdentityRecord(keychain *keychain) ([]byte, error) {
 	encoded, err := keychain.getRecord(sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -534,6 +546,7 @@ func (self agentsPersonSeenDirectory) checkEnrollmentWithLock() error {
 	return nil
 }
 
+// Syncs the directory holding a seen file, once the pinned enrollment is rechecked, so a visible rename is durable.
 func (self agentsPersonSeenDirectory) syncFile(name string) error {
 	self.keychain.persistLock.Lock()
 	defer self.keychain.persistLock.Unlock()
@@ -601,6 +614,9 @@ func (self *agentsPersonSeenDirectory) confirmWitnessWithLock(confirmed agentsPe
 	return writer.commitFile()
 }
 
+// Pins the agents store's seen directory to its open keychain and to the identity record installed there, whose
+// binding must verify and name identity exactly, then reads or makes the directory's witness. ErrAgentsUnavailable
+// for a store or record that does not match.
 func pinAgentsPersonSeenDirectory(store *sealedStore, identity *SidecarIdentity, confirmed agentsPersonSeenControls) (agentsPersonSeenDirectory, error) {
 	if identity.NetworkId == (Id{}) || store.networkId == nil || *store.networkId != identity.NetworkId || store.instance == nil ||
 		store.class != agentsStoreName || store.scratch {
@@ -642,6 +658,7 @@ func pinAgentsPersonSeenDirectory(store *sealedStore, identity *SidecarIdentity,
 	return pinned, nil
 }
 
+// Whether both identities are present and name the same network, sidecar, client, generation and keys.
 func sameAgentsPersonSeenIdentity(a, b *SidecarIdentity) bool {
 	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
 		a.ClientId == b.ClientId && a.Generation == b.Generation && bytes.Equal(a.ClientPublicKey, b.ClientPublicKey) &&
@@ -736,6 +753,7 @@ func (self *AgentPersonWatch) checkSeenOwner(owner agentsPersonSeenOwner) error 
 	return nil
 }
 
+// Whether the directory holds the inbox's baseline marker; ErrSidecarStoreFailed for a marker that says anything else.
 func agentsPersonBaselineExists(directory agentsTakenDirectoryAccess) (bool, error) {
 	reader, err := directory.Open(agentsPersonBaselineFile)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -793,6 +811,8 @@ func (self *AgentPersonWatch) confirmBaselineWithLock(owner agentsPersonSeenOwne
 	return agentsPersonBaselineExists(directory)
 }
 
+// Writes and commits the baseline marker. A native directory's outcome goes to the watch's controls; a custom
+// store's failed commit stays one pending receipt in the client's claims, until a commit succeeds.
 func (self *AgentPersonWatch) commitBaselineWithLock(owner agentsPersonSeenOwner, directory agentsTakenDirectoryAccess) error {
 	writer, err := directory.Create(agentsPersonBaselineFile)
 	if err != nil {
