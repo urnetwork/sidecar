@@ -5,12 +5,16 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // Checks the current grant to list agents on target for the verified peer on this exact link.
 // The receiving transport binds the link to its authenticated network and target incarnation.
 // The check uses the transport's admission state and does not read or write the link.
 type HarnessRpcListAgentsAuthorize func(ctx context.Context, link HarnessAttachLink, peerSidecarId Id, target *Harness) error
+
+// What a session the management endpoint does not admit is told: nothing of why, the origin, the grant or the Harness.
+const harnessRpcManageRefusal = "this session may not manage this Harness"
 
 // The receiving Harness's read-only management endpoint.
 type HarnessRpcServer struct {
@@ -58,6 +62,7 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 	peer := header.SidecarId
 	if peer == (Id{}) || header.Mode != HarnessAttachModeCarried || harnessOriginCheck(header.Origin) != nil ||
 		header.Origin.Kind != HarnessOriginPerson || !self.mayListAgents(ctx, link, peer) {
+		codec.RefuseHello(harnessRpcManageRefusal)
 		return ErrHarnessRpcRefused
 	}
 	if _, err := codec.AcceptHello(NewHarnessRpcHelloArgs(HarnessRpcModeManage, HarnessRpcHarnessUr)); err != nil {
@@ -127,4 +132,23 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 		return refuse("the agent list exceeds the RPC line bound")
 	}
 	return err
+}
+
+// The receiving end's refusal of a session before its handshake: reads the caller's first line, answers it failed with
+// message, and ends the session, so the caller learns it was refused rather than seeing the link close. Nothing of the
+// Harness is sent.
+func (self *HarnessRpcCodec) RefuseHello(message string) error {
+	if self.role != HarnessRpcReceiver {
+		return fmt.Errorf("%w: only the receiving end refuses a handshake", ErrHarnessRpcHandshake)
+	}
+	line, err := self.readLine()
+	if err != nil {
+		return err
+	}
+	id, commandType := "", HarnessRpcHello
+	if command, _, err := ParseHarnessRpcCommand(line); err == nil {
+		id, commandType = command.Id, command.Type
+	}
+	self.WriteResponse(NewHarnessRpcFailure(id, commandType, message))
+	return self.end(ErrHarnessRpcRefused)
 }
