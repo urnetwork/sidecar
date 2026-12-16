@@ -402,7 +402,7 @@ func (self *Subprotocol) receiveStreamFrame(
 		stream.resetLocal(protocol.StreamResetCode_RST_PROTOCOL)
 		return
 	}
-	stream.receive(message)
+	stream.receive(message, peer.ReceiveCarrier())
 }
 
 // Resets with code every stream with peerId that match keeps, sending each reset through the stream

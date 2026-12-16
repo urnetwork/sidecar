@@ -12,6 +12,7 @@ acl_approver.go
 acl_audit.go
 acl_compile.go
 acl_compile_atoms.go
+acl_compile_implicit_tags.go
 acl_compile_targets.go
 acl_compute_block.go
 acl_compute_block_compile.go
@@ -27,6 +28,7 @@ acl_grant.go
 acl_grant_route.go
 acl_hujson.go
 acl_implicit.go
+acl_implicit_tag_preview_projection.go
 acl_kind.go
 acl_limits.go
 acl_member_check.go
@@ -256,6 +258,7 @@ identity_pending.go
 identity_readonly.go
 identity_recover.go
 identity_remove_api.go
+identity_revoke_cloud.go
 identity_revoke_device.go
 identity_revoke_plan.go
 identity_revoke_self.go
@@ -415,6 +418,8 @@ state_seal.go
 state_store.go
 storage_component_none.go
 storage_engines_none.go
+storage_http_delivery_extension.go
+storage_http_framing.go
 storage_limits.go
 storage_migrate_boundary.go
 storage_state.go
@@ -422,6 +427,7 @@ storage_status.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go
+stream_delivery.go
 stream_edge.go
 stream_ids_extension.go
 stream_keepalive.go

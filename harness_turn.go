@@ -17,9 +17,10 @@
 //
 // A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount).
 //
-// MaxTurnCount turns per prompt end the run with stop reason max_turns. On a phone the loop starts no model call and
-// no tool call while the app is in the background, settling with stop reason backgrounded at the item boundary, and
-// Resume takes it up again from what it left.
+// MaxTurnCount turns per prompt end the run with stop reason max_turns; a lean run whose run budget is enforced takes
+// that budget and LeanMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
+// model call and no tool call while the app is in the background, settling with stop reason backgrounded at the item
+// boundary, and Resume takes it up again from what it left.
 
 package sidecar
 
@@ -247,7 +248,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			resuming := paused != nil
 			if !resuming {
-				if 0 < self.maxTurns && self.maxTurns <= turnCount {
+				if turnCap := self.turnCap(); 0 < turnCap && turnCap <= turnCount {
 					return &harnessRunEnd{stopReason: HarnessStopMaxTurns}
 				}
 				if !first {
@@ -318,6 +319,10 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				*newMessages = append(*newMessages, results...)
 				if !reopenedQuestion {
 					self.emitResponseUsage(message.Model(), response, meter)
+				}
+				// an edit the turn's context_edit accepted, taken now its results are journaled (harness_context_edit.go)
+				if err := self.applyContextEdit(ctx); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
@@ -645,6 +650,14 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
+	hold, refused := self.admitRunBudget(resolution)
+	if refused != nil {
+		return nil, refused, nil
+	}
+	// the tools this request offers, in the mode its context was rendered in, admit the answer's tool calls
+	// (harness_tool_schema.go)
+	toolAdmission := newHarnessToolAdmission(request, self.contextMode())
 	var observed *inferDispatchedCall
 	if receipt != nil {
 		observed = &receipt.dispatched
@@ -676,8 +689,10 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		}
 	}, observed)
 	if err != nil {
+		hold.release()
 		return nil, inferErrorOf(err), nil
 	}
+	hold.end(stream.actualUsage, failure, stream.started)
 	if receipt != nil && stream.actualUsage != nil {
 		usage := *stream.actualUsage
 		receipt.usage = &usage
@@ -733,6 +748,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	if asksPerson {
 		message.object.set(harnessQuestionTurnIdMember, entry.Id())
 	}
+	message.toolAdmission = toolAdmission
 	return message, nil, nil
 }
 

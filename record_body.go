@@ -570,12 +570,17 @@ func RecordSessionPointerValid(pointer string) bool {
 // session_blob (DESIGN-COMPUTE §24.5): one piece, index below count, of a part's 1 to SessionBlobPieceCount, the part's
 // 32-byte hash, and content within BlobByteCount.
 func recordSessionBlobValidate(body *protocol.SessionBlobBody) error {
+	return recordSessionBlobValidateSize(body, len(body.GetContent()))
+}
+
+// A storage tree can count a piece's bytes as it reads them.
+func recordSessionBlobValidateSize(body *protocol.SessionBlobBody, size int) error {
 	settings := DefaultRecordBodySettings()
 	return errors.Join(
 		recordBodyRule(recordBodyLength(body.GetPartSha256(), recordHashByteCount, false), "a blob's part_sha256 of %d bytes", len(body.GetPartSha256())),
 		recordBodyRule(1 <= body.GetCount() && int(body.GetCount()) <= settings.SessionBlobPieceCount, "a part in %d pieces", body.GetCount()),
 		recordBodyRule(body.GetIndex() < body.GetCount(), "piece %d of %d", body.GetIndex(), body.GetCount()),
-		recordBodyRule(len(body.GetContent()) <= settings.BlobByteCount, "a session blob of %d bytes", len(body.GetContent())),
+		recordBodyRule(size <= settings.BlobByteCount, "a session blob of %d bytes", size),
 	)
 }
 

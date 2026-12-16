@@ -106,10 +106,20 @@ type AclCompileInput struct {
 
 	// the head the input came from, nil for an input built by hand
 	head *ConfigHead
+	// the tags file as that head holds it, which only implicit tag owners read strictly (acl_compile_implicit_tags.go)
+	tagsFile aclCompileTagsFile
+	// L(folded_through)'s enclave tag claims, each binding its id to the one enclave name deriving it
+	tagClaims []*bridge.TagClaimRow
 }
 
 // The input a head and the log's rows at its folded_through give.
 func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileInput, error) {
+	return newAclCompileInput(head, rows, nil)
+}
+
+// NewAclCompileInput, handing observeTags, where not nil, the tags file as the head holds it: the network, whether the
+// file is present, its bytes and its table, nil for an absent file.
+func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags func(Id, bool, []byte, *protocol.ConfigAtomTable)) (*AclCompileInput, error) {
 	if head == nil || rows == nil {
 		return nil, fmt.Errorf("%w: no head or rows", ErrAclCompile)
 	}
@@ -141,6 +151,7 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 		Members:       rows.Members,
 		Sidecars:      rows.Sidecars,
 		Statements:    rows.AclStatements,
+		tagClaims:     rows.TagClaims,
 	}
 	if input.Statements == nil {
 		input.Statements = &protocol.AclRows{}
@@ -150,11 +161,20 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 		if err != nil {
 			return false, err
 		}
+		if path == ConfigHeadTagsPath {
+			input.tagsFile = aclCompileTagsFile{read: true, present: true, raw: data}
+		}
 		if data == nil {
+			if observeTags != nil && path == ConfigHeadTagsPath {
+				observeTags(networkId, true, nil, input.Tags)
+			}
 			return false, nil
 		}
 		if err := proto.Unmarshal(data, message); err != nil {
 			return false, fmt.Errorf("%w: the head's %s file", ErrAclCompile, path)
+		}
+		if observeTags != nil && path == ConfigHeadTagsPath {
+			observeTags(networkId, true, data, input.Tags)
 		}
 		return true, nil
 	}
@@ -171,6 +191,12 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	}
 	for _, table := range tables {
 		if !head.HasFile(table.path) {
+			if table.path == ConfigHeadTagsPath {
+				input.tagsFile = aclCompileTagsFile{read: true}
+				if observeTags != nil {
+					observeTags(networkId, false, nil, nil)
+				}
+			}
 			continue
 		}
 		if _, err := decode(table.path, table.target()); err != nil {
@@ -357,7 +383,13 @@ func (self *aclCompileView) CascadeVoids(signer []byte, at uint64) bool {
 // What rows drop on purpose, from the same input as CompileAcl (plan-ACL-small-readings #12). It never leaves the
 // device.
 func CompileAclLocal(input *AclCompileInput) (*AclLocalPolicy, error) {
-	compiler, err := newAclCompiler(input)
+	return compileAclLocal(input, nil)
+}
+
+// CompileAclLocal, projection, where not nil, recording the follower's preview facts as the compile runs; the policy
+// is the same either way.
+func compileAclLocal(input *AclCompileInput, projection *aclImplicitTagProjection) (*AclLocalPolicy, error) {
+	compiler, err := newAclCompilerWithProjection(input, projection)
 	if err != nil {
 		return nil, err
 	}
@@ -391,9 +423,8 @@ type AclLocalPolicy struct {
 	// DESIGN-COMPUTE §16.4's compute block, the document's or a network with no document's record, as compiled under
 	// the compute_policy feature; nil with none. What ComputePolicyView reads; the caller must not change it.
 	Compute *AclComputeBlock
-	// Whether the document's evidenceDefault admits channel auto (DESIGN-COMPUTE §27.10): true where the document wrote
-	// none, the implicit document's included, else only where it names auto. Rows' evidence_default never says it.
-	EvidenceDefaultAuto bool
+	// True once the compiler can apply the network switch without widening an older document's authority.
+	approvalPolicyKnown bool
 	// The document's listeners block as compiled under the listeners feature (DESIGN-COMPUTE §26.6;
 	// acl_compute_listeners.go), nil with none or no document, every subject publishing: what
 	// AclState.ListenersPublish reads. It enters no row.
@@ -433,9 +464,6 @@ type AclLocalRequest struct {
 	Note       string
 	// Whether the rule's own evidence names harness, which harness_ok reads in a tainted run (owner decision 142).
 	NamesHarness bool
-	// Whether the rule's governing evidence admits channel auto (DESIGN-COMPUTE §27.10): its own list where it wrote
-	// one, which then must name auto, else the document's evidenceDefault (EvidenceDefaultAuto).
-	EvidenceAuto bool
 	Sockets      []string
 	Aliases      []string
 	Cidrs        []netip.Prefix
@@ -461,21 +489,15 @@ func (self *AclLocalPolicy) Rule(ruleId []byte) *AclLocalRule {
 	return &self.Rules[index]
 }
 
-// Whether the evidence list governing an action admits channel auto (DESIGN-COMPUTE §27.9, §27.10; DESIGN §8.5): with no
-// rule_id, the document's evidenceDefault; with one, that requests rule's governing list, and no for a rule the head did
-// not give. A list the document left out admits every channel, auto among them; one it wrote admits auto only by naming
-// it, so a document that narrows a list to persons' channels forces ask for what that list governs. Read from the
-// document as this device compiled it, never from rows, whose lists stay the three persons' channels, so no network's
-// rows change by it. A nil policy, which no head compiled, admits nothing.
+// Only a compiled policy with an unambiguous switch can authorize automatic approvals.
+func (self *AclLocalPolicy) approvalAutoAllowed() bool {
+	return self != nil && self.approvalPolicyKnown && self.Compute.approvalAutoAllowed()
+}
+
+// Compatibility for the spend reader until it uses the network switch directly.
+// Channel 4 cannot spend an action governed by a requests rule (§27.9).
 func (self *AclLocalPolicy) EvidenceAdmitsAuto(ruleId []byte) bool {
-	if self == nil {
-		return false
-	}
-	if len(ruleId) == 0 {
-		return self.EvidenceDefaultAuto
-	}
-	request := self.Request(ruleId)
-	return request != nil && request.EvidenceAuto
+	return len(ruleId) == 0 && self.approvalAutoAllowed()
 }
 
 // The requests rule's detail, nil for none.
@@ -512,6 +534,11 @@ type aclCompiler struct {
 	socketKeys []*SocketKeys
 	// the atoms compiled so far, by id
 	atoms map[Id]*protocol.AclAtom
+	// The derived ids this compile materializes, collected for an inventory's check: the follower's private review, or
+	// a flagged head with no document's implicit tag owners (acl_compile_implicit_tags.go). Nil otherwise.
+	observedDerivedAtoms map[Id]struct{}
+	// The optional release view records selector provenance without changing any atom.
+	tagProjection *aclImplicitTagProjection
 	// a network with no document's block-alone compute record, nil for none (acl_compute_block_compile.go)
 	computeRecord *AclComputeBlock
 	// the outputs
@@ -526,12 +553,22 @@ func aclCompileRefusal(format string, a ...any) error {
 
 // Compiles both outputs.
 func newAclCompiler(input *AclCompileInput) (*aclCompiler, error) {
+	return newAclCompilerWithProjection(input, nil)
+}
+
+// newAclCompiler, projection, where not nil, observing the compile's selectors and taking its finished facts; no row
+// changes by it.
+func newAclCompilerWithProjection(input *AclCompileInput, projection *aclImplicitTagProjection) (*aclCompiler, error) {
 	self, err := newAclCompilerTables(input)
 	if err != nil {
 		return nil, err
 	}
+	self.tagProjection = projection
 	if err := self.compile(); err != nil {
 		return nil, err
+	}
+	if projection != nil {
+		projection.finish(self)
 	}
 	return self, nil
 }
@@ -697,9 +734,7 @@ func (self *aclCompiler) ruleId(key AclRuleKey, implicitIndex uint32) (Id, error
 	return ruleId, nil
 }
 
-// The ApprovalDecision.channel values of evidence names, sorted: the persons' channels alone. auto is no row's channel
-// (DESIGN-COMPUTE §16.6's spend check: no gate spends channel 4), so it compiles to none, and the parse refuses a list
-// naming it alone, which would read as the format's default here (aclPolicyReader.readEvidence).
+// The sorted ApprovalDecision.channel values of the person's channels.
 func aclEvidenceChannels(evidence []AclEvidence) []uint32 {
 	channels := []uint32{}
 	for _, name := range evidence {
@@ -714,31 +749,6 @@ func aclEvidenceChannels(evidence []AclEvidence) []uint32 {
 	}
 	slices.Sort(channels)
 	return slices.Compact(channels)
-}
-
-// Whether a list admits channel auto (DESIGN-COMPUTE §27.10): one left out admits every channel, one written only by
-// naming it.
-func aclEvidenceAdmitsAuto(evidence []AclEvidence, written bool) bool {
-	return !written || slices.Contains(evidence, AclEvidenceAuto)
-}
-
-// Refuses a document naming auto in any evidence list while the network's compute_policy feature is off, alike in every
-// reader: one built before the name refuses it as an unknown channel, one built after refuses it here, so no reader
-// compiles rows another withholds (DESIGN-COMPUTE §16.6's before row), as §16.2's actions and the compute block are
-// (question cacl-m13-01-auto-evidence-feature). A document that names no auto compiles as it always did.
-func (self *aclCompiler) checkEvidenceAuto() error {
-	if self.input.AuthFeatures&AuthFeatureComputePolicy != 0 {
-		return nil
-	}
-	if slices.Contains(self.policy.EvidenceDefault, AclEvidenceAuto) {
-		return aclCompileRefusal("evidenceDefault names auto while the network's compute_policy feature is off")
-	}
-	for i := range self.policy.Requests {
-		if slices.Contains(self.policy.Requests[i].Evidence, AclEvidenceAuto) {
-			return aclCompileRefusal("requests[%d]'s evidence names auto while the network's compute_policy feature is off", i)
-		}
-	}
-	return nil
 }
 
 // Actions as rows carry them, sorted.
@@ -759,11 +769,10 @@ func (self *aclCompiler) compile() error {
 		EvidenceDefault: aclEvidenceChannels(self.policy.EvidenceDefault),
 	}
 	self.local.HasDocument = self.hasDocument
-	// channel auto's admission stays on the device (DESIGN-COMPUTE §27.10), read where the document wrote its lists
-	if err := self.checkEvidenceAuto(); err != nil {
-		return err
+	// implicit tag owners refuse a listed id that any derived atom this compile materializes holds
+	if self.implicitTagOwnersApply() && self.observedDerivedAtoms == nil {
+		self.observedDerivedAtoms = map[Id]struct{}{}
 	}
-	self.local.EvidenceDefaultAuto = aclEvidenceAdmitsAuto(self.policy.EvidenceDefault, self.policy.EvidenceDefaultWritten)
 	keys, err := AclPolicyRuleKeys(self.policy)
 	if err != nil {
 		return err
@@ -879,15 +888,28 @@ func (self *aclCompiler) compile() error {
 	}
 	rows.Bridge = bytes.Clone(self.input.Bridge)
 	// owner decision 63's reader, under the opt-in record the log's rows hold (acl_audit.go)
-	if rows.Audit, err = self.compileAudit(); err != nil {
+	projection := self.tagProjection
+	self.tagProjection = nil
+	rows.Audit, err = self.compileAudit()
+	self.tagProjection = projection
+	if err != nil {
 		return err
 	}
 	// DESIGN-COMPUTE §16.4's compute block, under its feature, its budget subjects' atoms among the rows' atoms
 	if err := self.compileComputeBlock(rows); err != nil {
 		return err
 	}
+	// Before QD-1676, writing evidenceDefault with only human channels forced ask. The same bytes carry
+	// no schema version, so keep asking until such a document supplies the new boolean explicitly.
+	block := self.local.Compute
+	self.local.approvalPolicyKnown = !self.hasDocument || !self.policy.EvidenceDefaultWritten ||
+		(block != nil && block.Approvals != nil)
 	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
 	if err := self.compileListenersBlock(); err != nil {
+		return err
+	}
+	// QD-1587's implicit tag owners, last, once every other atom is materialized (acl_compile_implicit_tags.go)
+	if err := self.compileImplicitTagOwners(); err != nil {
 		return err
 	}
 
@@ -976,10 +998,6 @@ func (self *aclCompiler) compileRequest(ruleId Id, request *AclRequest) (*protoc
 		DocumentId:   request.Id,
 		Note:         request.Note,
 		NamesHarness: slices.Contains(request.Evidence, AclEvidenceHarness),
-		EvidenceAuto: self.local.EvidenceDefaultAuto,
-	}
-	if request.Evidence != nil {
-		local.EvidenceAuto = aclEvidenceAdmitsAuto(request.Evidence, true)
 	}
 	if err := self.checkComputeActions(request.Allow); err != nil {
 		return nil, local, err

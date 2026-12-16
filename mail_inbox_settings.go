@@ -5,6 +5,10 @@
 
 package sidecar
 
+import (
+	"time"
+)
+
 // What the apps' inbox calls are held to. Every count must be positive.
 type MailInboxSettings struct {
 	// The most entries a selected list reads through to fill a page, as AddressScanMaxCount bounds ListAddress: a
@@ -23,6 +27,37 @@ type MailInboxSettings struct {
 	VerdictMessageMaxCount int
 	// The private s/inboxes format. An all-zero value takes the defaults for callers predating the file.
 	PreferenceFormat MailInboxPreferenceFormatSettings
+	// One-click unsubscribe's request (mail_unsubscribe.go). An all-zero value takes the defaults.
+	Unsubscribe MailUnsubscribeSettings
+}
+
+// What one-click unsubscribe's request is held to (DESIGN.md §15.9's Mail tools item 1; 15.9.2's D-BW-8).
+type MailUnsubscribeSettings struct {
+	// The most bytes of the list's answer read before it is dropped: 64 KiB.
+	ResponseMaxByteCount int `settings:"zero"`
+	// The longest one request takes, from the session's opening to its answer read: 20 s.
+	Timeout time.Duration `settings:"zero"`
+	// The effect keys this process keeps the answer of, so a use retried after its POST went answers without
+	// sending again: 1,024, the oldest going first.
+	EffectEntryMaxCount int `settings:"zero"`
+}
+
+// The one default.
+func DefaultMailUnsubscribeSettings() MailUnsubscribeSettings {
+	return MailUnsubscribeSettings{
+		ResponseMaxByteCount: 64 * 1024,
+		Timeout:              20 * time.Second,
+		EffectEntryMaxCount:  1024,
+	}
+}
+
+// The unsubscribe settings in force: the defaults where none are set.
+func (self *MailInboxSettings) unsubscribeSettings() *MailUnsubscribeSettings {
+	settings := DefaultMailUnsubscribeSettings()
+	if self != nil && self.Unsubscribe != (MailUnsubscribeSettings{}) {
+		settings = self.Unsubscribe
+	}
+	return &settings
 }
 
 // What a reader or writer of the member's private inbox preferences accepts.
@@ -45,6 +80,7 @@ func DefaultMailInboxSettings() *MailInboxSettings {
 			EntryMaxCount:           512,
 			DisplayNameMaxByteCount: 256,
 		},
+		Unsubscribe: DefaultMailUnsubscribeSettings(),
 	}
 }
 
@@ -54,5 +90,7 @@ func (self *MailInboxSettings) valid() bool {
 		0 < self.FlagMessageMaxCount && 0 < self.VerdictMessageMaxCount &&
 		(self.PreferenceFormat == (MailInboxPreferenceFormatSettings{}) ||
 			0 < self.PreferenceFormat.FileMaxByteCount && 0 < self.PreferenceFormat.EntryMaxCount &&
-				0 < self.PreferenceFormat.DisplayNameMaxByteCount)
+				0 < self.PreferenceFormat.DisplayNameMaxByteCount) &&
+		(self.Unsubscribe == (MailUnsubscribeSettings{}) ||
+			0 < self.Unsubscribe.ResponseMaxByteCount && 0 < self.Unsubscribe.Timeout && 0 < self.Unsubscribe.EffectEntryMaxCount)
 }

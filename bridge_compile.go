@@ -94,15 +94,18 @@ const (
 	BridgeCompileWaitShareBinding BridgeCompileWaitKind = "share_binding"
 )
 
-// One thing the compile lacked, which the component fetches before it compiles again.
+// One thing the compile lacked, which the component fetches before it compiles again. Comparable, and small: a
+// network of 1,000 devices none of whose bindings are held waits for about 1,000.
 type BridgeCompileWait struct {
 	Kind       BridgeCompileWaitKind
 	Generation uint64
 	SidecarId  Id
 	ShareId    Id
-	// A share link host's network and the identity key the alias pinned for it.
+	// A share link host's network and the identity key the alias pinned for it, the key's bytes as a string so a wait
+	// stays comparable without carrying 1,984 bytes inline in every wait of every kind (a binding wait held the
+	// array too, 2 MB at 1,000 devices, held by each copy of the list).
 	NetworkId         Id
-	IdentityPublicKey [bridge.SigningPublicKeyByteCount]byte
+	IdentityPublicKey string
 }
 
 // One bridge_alarm the compile or the component raises.
@@ -631,7 +634,7 @@ func (self *bridgeCompiler) finish(rules *bridge.BridgeRules) error {
 	}
 	slices.SortFunc(self.compiled.Waits, func(a BridgeCompileWait, b BridgeCompileWait) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Generation, b.Generation), a.SidecarId.Cmp(b.SidecarId),
-			a.ShareId.Cmp(b.ShareId), a.NetworkId.Cmp(b.NetworkId), bytes.Compare(a.IdentityPublicKey[:], b.IdentityPublicKey[:]))
+			a.ShareId.Cmp(b.ShareId), a.NetworkId.Cmp(b.NetworkId), strings.Compare(a.IdentityPublicKey, b.IdentityPublicKey))
 	})
 	self.compiled.State = state
 	self.compiled.Digest = digest

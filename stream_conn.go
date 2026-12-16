@@ -120,6 +120,8 @@ type SubprotocolStream struct {
 
 	stateLock sync.Mutex
 	state     *streamState
+	// Incoming carrier evidence for a store HTTP stream, under stateLock.
+	delivery *streamDelivery
 	// closed and replaced at each change, a deadline's wait firing among them, so a waiting Read, Write or
 	// open looks again
 	changed       chan struct{}
@@ -266,6 +268,9 @@ func (self *SubprotocolStream) Read(b []byte) (int, error) {
 				// an opener before its answer, an acceptor before its accept: nothing to read yet
 			default:
 				frames, n, err = state.read(b)
+				if d := self.delivery; n > 0 && d != nil && d.response != nil {
+					d.response.observe(b[:n])
+				}
 				if err != nil && err != io.EOF {
 					err = streamEndError(err, true)
 				}
@@ -759,7 +764,7 @@ func (self *SubprotocolStream) queueFrame(messageType protocol.MessageType, mess
 
 // One frame from the peer, routed inline: streamState's rule for it, a wake for what waits, and whatever
 // that rule asks sent, through the stream sender.
-func (self *SubprotocolStream) receive(message proto.Message) {
+func (self *SubprotocolStream) receive(message proto.Message, carrier connect.ReceiveCarrier) {
 	var frames streamFrames
 	var err error
 	func() {
@@ -772,7 +777,11 @@ func (self *SubprotocolStream) receive(message proto.Message) {
 		case *protocol.StreamReject:
 			frames, err = state.receiveReject(frame)
 		case *protocol.StreamData:
+			before := state.receivedOffset
 			frames, err = state.receiveData(frame)
+			if self.delivery != nil && err == nil && !state.readStopped && before < state.receivedOffset {
+				self.delivery.accept(before, state.receivedOffset, carrier)
+			}
 		case *protocol.StreamWindow:
 			frames, err = state.receiveWindow(frame)
 		case *protocol.StreamClose:
