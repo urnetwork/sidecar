@@ -108,6 +108,10 @@ type BridgeResolverClient struct {
 	clock    Clock
 	// the zone of the state in force, nil for none
 	zone func() *BridgeZone
+	// A bridge's local reach check for names in the currently installed zone, nil for a standalone resolver.
+	zoneAnswer func(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool)
+	// Checks cached discovery and reverse replies against the same live route restrictions.
+	zoneReach func(*BridgeZone) (allows func(netip.Addr, connect.Id) bool, current func() bool)
 	// the discovery view in force, nil for none (bridge_discovery.go); the bridge sets it before its first packet
 	discovery func() *BridgeDiscoveryView
 	// where replies enter the tun, which borrows each; nil sends none
@@ -313,7 +317,14 @@ func (self *BridgeResolverClient) receiveQuery(reply bridgeResolverReply, messag
 		if self.answerDiscovery(reply, message, query, zone) {
 			return
 		}
-		addrs, ttl, owned := zone.Answer(query.name, query.qtype)
+		var addrs []netip.Addr
+		var ttl uint32
+		var owned bool
+		if self.zoneAnswer != nil {
+			addrs, ttl, owned = self.zoneAnswer(zone, query.name, query.qtype)
+		} else {
+			addrs, ttl, owned = zone.Answer(query.name, query.qtype)
+		}
 		if owned {
 			if query.qclass != bridgeDnsClassIn || (query.qtype != bridgeDnsTypeA && query.qtype != bridgeDnsTypeAny) {
 				addrs = nil
@@ -346,16 +357,21 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	if self.discovery != nil {
 		view = self.discovery()
 	}
+	var allows func(netip.Addr, connect.Id) bool
+	var current func() bool
+	if self.zoneReach != nil {
+		allows, current = self.zoneReach(zone)
+	}
 	answer := bridgeDnsSdAnswer{}
 	for _, zoneLabels := range zone.zoneLabels {
 		if relative, found := bridgeDnsRelative(labels, zoneLabels); found {
-			if answer = view.answer(relative, zoneLabels, query.qtype, zone.clientName); answer.owned {
+			if answer = view.answer(relative, zoneLabels, query.qtype, zone, allows); answer.owned {
 				break
 			}
 		}
 	}
 	if !answer.owned {
-		answer = bridgeDnsReverseAnswer(labels, query.qtype, zone.blocks, zone.zoneLabels, zone.reverseNames)
+		answer = bridgeDnsReverseAnswer(labels, query.qtype, zone.blocks, zone.zoneLabels, zone.reverseNames, allows)
 	}
 	if !answer.owned {
 		return false
@@ -369,8 +385,15 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	if !reply.tcp {
 		maxByteCount = bridgeDnsUdpByteCount(message, query, self.settings)
 	}
+	ttl := bridgeDiscoveryTtl(self.settings)
+	response := buildBridgeDnsSdResponse(query, answer, ttl, maxByteCount)
+	if current != nil && (len(answer.answers) != 0 || len(answer.additionals) != 0) && !current() {
+		answer.answers = nil
+		answer.additionals = nil
+		response = buildBridgeDnsSdResponse(query, answer, ttl, maxByteCount)
+	}
 	self.answeredCount.Add(1)
-	self.answer(reply, buildBridgeDnsSdResponse(query, answer, bridgeDiscoveryTtl(self.settings), maxByteCount))
+	self.answer(reply, response)
 	return true
 }
 

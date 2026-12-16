@@ -124,6 +124,11 @@ type SearchRequest struct {
 	IncludeTrash bool
 }
 
+// Whether an empty query has a field or time restriction to list under.
+func (self *SearchRequest) hasFilters() bool {
+	return len(self.Filters) > 0 || !self.Since.IsZero() || !self.Until.IsZero()
+}
+
 // §5.4's hit.
 type SearchHit struct {
 	Repo Id
@@ -209,6 +214,8 @@ type SearchStatus struct {
 	AllCachedByteCount  int64
 	AllMissingByteCount int64
 	Uncovered           int
+	// Repositories and refs left out of the search index and their reasons.
+	Excluded []SearchExclusion
 }
 
 // An indexer that may answer this device: §18.5's SidecarIndexer.

@@ -203,7 +203,7 @@ func mustPackDnsSignerRecords(t testing.TB, records []dns.RR) []byte {
 	return data
 }
 
-// GET /key's answer reads back as the key's canonical DNSKEY field, and a key that is no P-256 point of
+// GET /key's answer reads back as the key's canonical DNSKEY field, and a key that is no P-384 point of
 // the one algorithm, or a newer format, is refused.
 func TestDnsSignerKeyAnswerRoundTrips(t *testing.T) {
 	signing := newTestSigning(t, testRoot)
@@ -217,10 +217,10 @@ func TestDnsSignerKeyAnswerRoundTrips(t *testing.T) {
 		t.Errorf("read %q %v", text, err)
 	}
 	for _, body := range []string{
-		`{"format":1,"algorithm":14,"public_key":"` + signing.zskRecord.PublicKey + `"}`,
-		`{"format":2,"algorithm":13,"public_key":"` + signing.zskRecord.PublicKey + `"}`,
-		`{"format":1,"algorithm":13,"public_key":"AAAA"}`,
-		`{"format":1,"algorithm":13,"public_key":"` + strings.Repeat("A", 88) + `"}`,
+		`{"format":1,"algorithm":13,"public_key":"` + signing.zskRecord.PublicKey + `"}`,
+		`{"format":2,"algorithm":14,"public_key":"` + signing.zskRecord.PublicKey + `"}`,
+		`{"format":1,"algorithm":14,"public_key":"AAAA"}`,
+		`{"format":1,"algorithm":14,"public_key":"` + strings.Repeat("A", 128) + `"}`,
 		`{"format":1`,
 	} {
 		if _, err := decodeDnsSignerKeyAnswer([]byte(body), settings); !errors.Is(err, ErrDnsSignerMalformed) {

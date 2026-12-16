@@ -14,7 +14,7 @@ func TestSessionSearchRejectsAnIncompleteLogAtTheSameRevision(t *testing.T) {
 	vault := NewId()
 	log := &recordReadLog{logId: vault, complete: true}
 	reader := &RecordReader{logs: map[Id]*recordReadLog{vault: log}}
-	snapshot := sessionSearchSnapshot{log: log, revision: log.searchRevision}
+	snapshot := sessionSearchSnapshot{sessionSearchWitness: sessionSearchWitness{log: log, revision: log.searchRevision}}
 	scope := sessionSearchScope{vault: vault}
 	run := &sessionSearchRun{}
 	remaining := 1

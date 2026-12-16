@@ -173,7 +173,7 @@ func codexGatewayProfile(home string, template *harnessTemplate) ([]byte, error)
 	if template.gateway == nil {
 		return nil, harnessConfigError("no gateway to render")
 	}
-	text := "# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install-harness codex --gateway: run codex --profile " +
+	text := "# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install codex --gateway: run codex --profile " +
 		CodexGatewayProfileName + "\n"
 	text += codexGatewayRootText(home, template.gateway) + "\n" + codexGatewayProviderBlock(template)
 	return []byte(text), nil
@@ -391,7 +391,7 @@ func (self *codexInstallAdapter) gatewayReplaced(path string, content []byte, ex
 		return nil, err
 	}
 	if 0 < len(tables) {
-		return nil, fmt.Errorf("%w: %s defines a provider named %s already, which ur install-harness --default does not replace",
+		return nil, fmt.Errorf("%w: %s defines a provider named %s already, which ur install --default does not replace",
 			ErrHarnessGatewayRefused, path, codexGatewayProviderId)
 	}
 	replaced := &harnessGatewayReplaced{

@@ -280,6 +280,11 @@ type InferSettings struct {
 	// it.
 	DirectRefusedModelMaxCount int
 
+	// §6.6's TEE path (INFER-M15-01 as M12b's teep-m12b-device-path builds it; infer_tee_path.go): the largest body it
+	// seals, how far it reads past an answer's end to the envelope's, how many instances a call moves to at capacity and
+	// how far the broker's load hints may weight the choice, DefaultInferTeeSettings' values. Nil reads those defaults.
+	Tee *InferTeeSettings
+
 	// §6.6's settlement on the device (INFER-M12-05; infer_direct_settle.go). How long a direct call's end waits for the
 	// broker's first settlement answer, where the provider served something, so its usage event carries the charge, the
 	// part charged and what URnetwork covered: 5 s, a round trip to the broker and its lookup at the provider. Past it
@@ -417,6 +422,7 @@ func DefaultInferSettings() *InferSettings {
 		ChargeMismatchKeepMaxCount:     64,
 		ChargeMismatchKeepMaxAge:       7 * 24 * time.Hour,
 		DisputeAnswerMaxByteCount:      4 * 1024,
+		Tee:                            DefaultInferTeeSettings(),
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

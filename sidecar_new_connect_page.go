@@ -178,6 +178,7 @@ func NewPageConnect(args *PageConnectArgs) (connectParts *PageConnect, remove fu
 		overlay: overlay,
 		witness: newPageWitness(ctx, args.Sidecar, sources, settings.Witness),
 	}
+	connectParts.witness.installSealingGuard()
 	remove, err = args.Sidecar.AddComponent(connectParts)
 	if err != nil {
 		connectParts.Close()

@@ -13,7 +13,7 @@
 //	compute.auto_renew.set   one mode's change: Confirm
 //	compute.charges          a page of charges, named on the device
 //	compute.statement        a month's statement, named on the device
-//	compute.spend            §9.13's spend view by one dimension, named on the device
+//	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
@@ -314,7 +314,7 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.Spend(ctx, by))
+				return answer(client.spendRecent(ctx, by, nil))
 			},
 		},
 		{

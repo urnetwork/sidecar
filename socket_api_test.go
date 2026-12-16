@@ -50,6 +50,8 @@ func testSocketApiRegistration() *SocketRegistration {
 		AcmeNames:      []*SocketAcmeName{{Name: "app.customer.example", ClaimSeq: 4}},
 		// an evs/store registration's (owner decision 816)
 		StoreGenesis: bytes.Repeat([]byte{0x06}, 32),
+		// a tls/ registration's stated expiry (D-TLS-16; QD-1576)
+		GrantExpireMillis: 1_800_000_000_000,
 	}
 }
 
@@ -198,18 +200,19 @@ func TestSocketRouteBodyNames(t *testing.T) {
 		{
 			body: testSocketApiRegistration(),
 			keys: []string{
-				"acme_names", "affinity", "alpn", "app_mode", "certified_names", "claim", "draining", "exclusive", "inflight",
-				"listen_id", "max_streams", "name", "name_token", "protocol", "sealed_name", "serving", "store_genesis",
-				"version", "weight",
+				"acme_names", "affinity", "alpn", "app_mode", "certified_names", "claim", "draining", "exclusive",
+				"grant_expire_millis", "inflight", "listen_id", "max_streams", "name", "name_token", "protocol",
+				"sealed_name", "serving", "store_genesis", "version", "weight",
 			},
 		},
-		// a registration with neither of 17.2.10's lists, and of no evs/store name, shows none of them
+		// a registration with neither of 17.2.10's lists, of no evs/store name and stating no expiry shows none of them
 		{
 			body: func() *SocketRegistration {
 				registration := testSocketApiRegistration()
 				registration.CertifiedNames = nil
 				registration.AcmeNames = nil
 				registration.StoreGenesis = nil
+				registration.GrantExpireMillis = 0
 				return registration
 			}(),
 			keys: []string{

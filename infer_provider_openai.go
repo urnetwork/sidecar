@@ -212,20 +212,35 @@ func inferOpenAiRefused(format string, a ...any) *InferError {
 // cannot be written: no call, no model id from the policy, no caller value, or a part, tool or schema the API cannot
 // carry.
 func inferOpenAiRequestBody(args *InferProviderRequestArgs) (*inferOpenAiBody, error) {
+	if args != nil && len(args.CallerValue) == 0 {
+		// the direct path's caller value is what keeps the body's hash from confirming a guess (§6.6)
+		return nil, newInferError(InferErrorEngineFailed, "the direct path gave no caller value")
+	}
+	return inferOpenAiBodyOf(args)
+}
+
+// The body of a TEE call, which the provider's envelope seals: inferOpenAiRequestBody's without the caller value, which
+// only the direct path's body hash needs (§6.6), so its user field stays empty. A caller value given is refused, since
+// it belongs to no TEE call.
+func inferOpenAiSealedRequestBody(args *InferProviderRequestArgs) (*inferOpenAiBody, error) {
+	if args != nil && 0 < len(args.CallerValue) {
+		return nil, newInferError(InferErrorEngineFailed, "a caller value for a sealed call")
+	}
+	return inferOpenAiBodyOf(args)
+}
+
+// The body both forms share, its user field the caller value's hex where one is given.
+func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error) {
 	if args == nil || args.Call == nil || args.Call.Request == nil || args.Call.Entry == nil {
 		return nil, inferOpenAiRefused("no call to write")
 	}
 	if args.ProviderModelId == "" {
 		return nil, inferOpenAiRefused("the policy names no provider id for the model")
 	}
-	if len(args.CallerValue) == 0 {
-		// the direct path's caller value is what keeps the body's hash from confirming a guess (§6.6)
-		return nil, newInferError(InferErrorEngineFailed, "the direct path gave no caller value")
-	}
 	if args.CacheSaltLine == "" || strings.ContainsAny(args.CacheSaltLine, "\r\n") {
 		// without its salt line the body would share the provider's cache with every other caller of URnetwork's
 		// account (§6.6)
-		return nil, newInferError(InferErrorEngineFailed, "the direct path gave no cache salt line")
+		return nil, newInferError(InferErrorEngineFailed, "the path gave no cache salt line")
 	}
 	request := args.Call.Request
 	// the salt is the system text's first line, never appended (§6.6)
