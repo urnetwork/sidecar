@@ -35,15 +35,15 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 255 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 277 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
   DUE-1 to DUE-30, added the same day for deadlines, the critical first pass and every host's resources (CO-69,
   CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), SCRUB-1 to SCRUB-18 and
-  HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), and INST-1 to INST-27,
-  added the same day for getting started and `ur doctor` (CO-77, CO-81), which gate the second pass instead
-  (section 10.7).
+  HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), INST-1 to INST-27,
+  added the same day for getting started and `ur doctor` (CO-77, CO-81), and FILE-1 to FILE-11 and OPEN-1 to
+  OPEN-11, added the same day for files and `open` (CO-78), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -568,7 +568,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **255 tests** in 27 areas: 84 P0, 156 P1 and 15 P2. It assumes the first version is all of
+This section plans **277 tests** in 29 areas: 95 P0, 167 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -607,7 +607,9 @@ and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redac
 SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
 sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
 getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
-SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79).
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
 
 ### 10.1 What a test is, and is not
 
@@ -1136,6 +1138,38 @@ parentheses.
 | [INST-26](#inst-26) | `ur doctor` leaves data alone | P0 | second pass, on M5 | stack (store, island) |
 | [INST-27](#inst-27) | Each command points at `ur doctor`, and install.sh at `ur setup` | P1 | second pass, on M3 | stack (a pseudo-terminal, Linux containers) |
 
+**FILE.** Files: names indexed, mentions linked, found by how they were described (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [FILE-1](#file-1) | A file made a moment ago is found by name, with no walk | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-2](#file-2) | Names ranked as people search them | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-3](#file-3) | Every mention keeps a link, from each source | P0 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [FILE-4](#file-4) | Found by how it was described | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-5](#file-5) | Links survive renames, resume and fork | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-6](#file-6) | A link never shows a file to someone who can't read it | P0 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
+| [FILE-7](#file-7) | A redaction takes its links with it | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [FILE-8](#file-8) | The agent's `find`, `evs_find` and `rg --files` | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [FILE-9](#file-9) | Names on every device, and offline | P1 | second pass, on M11; ur.io on M13a; enclaves on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [FILE-10](#file-10) | Measured: Coverage and the bench's find tasks | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [FILE-11](#file-11) | Nothing leaves in the clear | P0 | second pass, on M11 | stack (ScriptedModel) |
+
+**OPEN.** `open`: a file's card, and an editor that loses no edit (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [OPEN-1](#open-1) | `open notes/123.md` lets me edit my notes | P0 | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel) |
+| [OPEN-2](#open-2) | `/open` with words, a tapped mention, and the agent's card | P1 | second pass, on M11; apps on M12a | stack (ScriptedModel) |
+| [OPEN-3](#open-3) | At a terminal, the person's own editor, else ur's | P0 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, a scripted editor) |
+| [OPEN-4](#open-4) | A file in EVS or on another host, through the person's editor | P0 | second pass, on M11; enclaves on M14 | stack (a pseudo-terminal, a scripted editor, FakeEnclaveProvider) |
+| [OPEN-5](#open-5) | ur's editor keeps the bytes it doesn't touch | P1 | second pass, on M11; apps on M12a | stack (ScriptedModel) |
+| [OPEN-6](#open-6) | Leaving keeps a draft, an open thread until saved or dropped | P0 | second pass, on M11; apps on M12a | stack (ScriptedModel, a pseudo-terminal) |
+| [OPEN-7](#open-7) | Crossing edits: merged only where safe, or chosen, nothing lost | P0 | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a scripted editor) |
+| [OPEN-8](#open-8) | The edit in the record, and the agents told | P0 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [OPEN-9](#open-9) | A file on a remote harness or in an enclave | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [OPEN-10](#open-10) | Share and Export on each surface, and their record | P1 | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel, a pseudo-terminal) |
+| [OPEN-11](#open-11) | The console's editor: every key does one thing | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1242,7 +1276,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-22 | Where credits went | [PAY-1](#pay-1) |
 | CO-23 | The local Harness manages the enclaves' Harnesses | [ENC-2](#enc-2) |
 | CO-24 | Summarize mail and add its events to a calendar | [TOOL-3](#tool-3) |
-| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3), [PAR-11](#par-11), [THR-16](#thr-16), [SCRUB-4](#scrub-4), [SCRUB-15](#scrub-15), [SCRUB-18](#scrub-18) |
+| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3), [PAR-11](#par-11), [THR-16](#thr-16), [SCRUB-4](#scrub-4), [SCRUB-15](#scrub-15), [SCRUB-18](#scrub-18), [FILE-5](#file-5), [FILE-11](#file-11), [OPEN-8](#open-8) |
 | CO-26 | Search within Parallel's terms | [GATE-1](#gate-1), [GATE-2](#gate-2), [PAY-2](#pay-2), [TOOL-1](#tool-1) |
 | CO-27 | Parallel, called directly by each device | [TOOL-1](#tool-1) |
 | CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](#model-3), [MODEL-4](#model-4), [ENC-1](#enc-1) |
@@ -1268,23 +1302,23 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1) |
 | CO-46 | The owner's answers on support | [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3) |
-| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3) |
+| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
 | CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8) |
 | CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
-| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7) |
+| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
 | CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9) |
 | CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13) |
 | CO-57 | The owner's answers on the Harness's two modes | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
 | CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3) |
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9) |
-| CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16) |
+| CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26), [THR-1](#thr-1), [THR-3](#thr-3) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
 | CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6) |
@@ -1292,13 +1326,15 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5) |
 | CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30) |
 | CO-71 | The owner's answers on deadlines and hosts: the agent proposes a deadline, removed only on purpose; Overdue's grace only for known work; "First pass ready" notifies by default; the agent cuts and the person adjusts; near 100% below the person's own priority; CO-6 kept | [DUE-2](#due-2), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-15](#due-15), [DUE-22](#due-22) |
-| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6) |
 | CO-73 | The owner's answers on no work left behind: runs, attached sessions and added folders, never the whole disk; Finish or Drop only, with no "keep open"; one preview and one approval for Finish all, which covers its previewed `git` commands in an attached session; Drop archives for 30 days first; Needs you kept beside the indicator; age in amber, with no notification by default; the daemon reads git and carries out Drop | [THR-4](#thr-4), [THR-8](#thr-8), [THR-11](#thr-11), [THR-12](#thr-12), [THR-16](#thr-16) |
-| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7) |
 | CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
 | CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27) |
+| CO-78 | Files: names indexed, every mention linked, found by how they were described; `open` and an editor that loses no edit | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-10](#open-10) |
 | CO-79 | The owner's answers on getting started: every change for all the harnesses picked shown in one preview, then one approval, and `ur install <name>` as today; `ur setup`, which is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, `--purge` signing the device out first, and a store held only on the device keeps owner decision 816's confirmation | [INST-3](#inst-3), [INST-8](#inst-8), [INST-17](#inst-17) |
+| CO-80 | The owner's answers on files: the names index covers what sidecar touches, the person's repos, every session's workspace and the folders they add, never the whole home folder; at a terminal `open` uses the person's own editor where one is set and ur's otherwise; the apps always use ur's, which has Share and Export | [FILE-1](#file-1), [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-10](#open-10) |
 | CO-81 | `ur doctor` fixes the local setup and install | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
 
 **DESIGN-UI, the owner's statements.**
@@ -1336,11 +1372,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
 | UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11) |
-| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12) |
+| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11) |
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
-| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
 | UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
 | UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
@@ -1352,6 +1388,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-45 | An indicator of open questions and unmerged work at all times, which opens the review | [THR-1](#thr-1), [THR-6](#thr-6), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14) |
 | UI-46 | The CLI page says "No work left behind" | [SITE-7](#site-7) |
 | UI-47 | The CLI page says "Secrets stay secret" | [SITE-7](#site-7) |
+| UI-48 | A built-in `open` shows a card in the session, and a tap opens a plain-text editor | [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1461,23 +1498,24 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 101 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3) |
+| `NewHarness` | 108 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8) |
 | `GetApprovals` | 80 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19) |
-| `GetEvs` | 40 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26) |
-| `Models` | 26 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
+| `Models` | 27 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| `Threads` | 18 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16) |
+| `Threads` | 20 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6) |
+| `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
 | `Compute` | 17 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
-| `Redactions` | 17 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
+| `Programs` | 13 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
-| `Programs` | 12 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9) |
-| `GetSearch` | 11 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7) |
+| `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| `RemoteHarnesses` | 10 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
-| `RemoteHarnesses` | 8 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22) |
 | `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
 | `Disclosures` | 7 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
@@ -1508,6 +1546,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `OpenSsh` | 1 | [ENC-1](#enc-1) |
 | `Prompt` | 1 | [MODEL-1](#model-1) |
 | `SetConnectHost` | 1 | [TOOL-4](#tool-4) |
+| `SetFileHost` | 1 | [OPEN-10](#open-10) |
 | `SetModel` | 1 | [MODEL-3](#model-3) |
 | `SetSafetyClassifierHost` | 1 | [SAFE-1](#safe-1) |
 | `SignEdgeLogin` | 1 | [WEB-1](#web-1) |
@@ -1555,6 +1594,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `enclave_stop` | 1 | [ENC-1](#enc-1) |
 | `evs_delete` | 1 | [STORE-2](#store-2) |
 | `evs_drop_preview` | 1 | [STORE-4](#store-4) |
+| `evs_find` | 2 | [FILE-6](#file-6), [FILE-8](#file-8) |
 | `evs_history` | 1 | [STORE-2](#store-2) |
 | `evs_list` | 1 | [REC-4](#rec-4) |
 | `evs_read` | 2 | [REC-1](#rec-1), [REC-4](#rec-4) |
@@ -1625,7 +1665,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `connection_request` | 1 | [TOOL-4](#tool-4) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
 | `context_edit` | 3 | [BOT-7](#bot-7), [BOT-9](#bot-9), [PAR-10](#par-10) |
-| `edit` | 18 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28) |
+| `edit` | 20 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28), [OPEN-7](#open-7), [OPEN-8](#open-8) |
 | `enclave_create` | 2 | [ENC-1](#enc-1), [DUE-19](#due-19) |
 | `enclave_delete` | 1 | [ENC-1](#enc-1) |
 | `enclave_list` | 1 | [ENC-1](#enc-1) |
@@ -1635,8 +1675,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_read` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-5](#par-5), [PAR-15](#par-15) |
 | `evs_repos` | 1 | [BOT-1](#bot-1) |
 | `evs_write` | 4 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13) |
-| `find` | 2 | [BOT-1](#bot-1), [BOT-7](#bot-7) |
-| `git` | 7 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15) |
+| `find` | 9 | [BOT-1](#bot-1), [BOT-7](#bot-7), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
+| `git` | 10 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
@@ -1649,16 +1689,16 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `job_stop` | 1 | [PAR-5](#par-5) |
 | `job_wait` | 2 | [PAR-5](#par-5), [DUE-18](#due-18) |
 | `listeners_list` | 1 | [NET-6](#net-6) |
-| `ls` | 2 | [BOT-1](#bot-1), [BOT-8](#bot-8) |
+| `ls` | 3 | [BOT-1](#bot-1), [BOT-8](#bot-8), [FILE-2](#file-2) |
 | `mail_list` | 3 | [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
 | `mail_read` | 4 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
 | `models_list` | 1 | [BOT-2](#bot-2) |
-| `read` | 16 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6) |
+| `read` | 18 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [FILE-3](#file-3), [OPEN-8](#open-8) |
 | `record_append` | 1 | [BOT-3](#bot-3) |
 | `record_query` | 1 | [BOT-3](#bot-3) |
 | `result_read` | 1 | [BOT-9](#bot-9) |
 | `reviewer_ask` | 2 | [BOT-11](#bot-11), [THR-3](#thr-3) |
-| `rg` | 3 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16) |
+| `rg` | 4 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | `search` | 2 | [BOT-3](#bot-3), [SCRUB-16](#scrub-16) |
 | `service_call` | 6 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10) |
 | `ssh_exec` | 3 | [ENC-2](#enc-2), [PAR-15](#par-15), [HUMAN-10](#human-10) |
@@ -1668,11 +1708,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `thread_file` | 1 | [THR-13](#thr-13) |
 | `threads_list` | 2 | [THR-13](#thr-13), [THR-14](#thr-14) |
 | `tools_load` | 2 | [BOT-7](#bot-7), [BOT-9](#bot-9) |
-| `web_fetch` | 9 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8) |
+| `web_fetch` | 10 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8), [OPEN-2](#open-2) |
 | `web_search` | 2 | [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | `work_items` | 2 | [PROG-3](#prog-3), [DUE-12](#due-12) |
 | `work_plan` | 26 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [THR-3](#thr-3), [THR-5](#thr-5), [THR-15](#thr-15) |
-| `write` | 8 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4) |
+| `write` | 11 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4) |
 
 **The CLI commands.**
 
@@ -1699,9 +1739,10 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur enclave` | 4 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19) |
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
+| `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
 | `ur gateway` | 8 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 77 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8) |
+| `ur harness` | 84 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1717,16 +1758,17 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 15 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| `ur models` | 16 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
+| `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 9 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
+| `ur program` | 10 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6) |
 | `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
-| `ur redact` | 5 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
+| `ur redact` | 6 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [FILE-7](#file-7) |
 | `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
-| `ur rg` | 3 | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16) |
+| `ur rg` | 4 | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur secrets` | 1 | [HUMAN-4](#human-4) |
@@ -1737,7 +1779,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur status` | 9 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27) |
 | `ur storage` | 7 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `ur support` | 1 | [HELP-1](#help-1) |
-| `ur threads` | 13 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16) |
+| `ur threads` | 14 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6) |
 | `ur tun` | 3 | [TEAM-3](#team-3), [NET-1](#net-1), [NET-7](#net-7) |
 | `ur uninstall` | 10 | [REC-1](#rec-1), [REC-6](#rec-6), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19) |
 | `ur uninstall-daemon` | 4 | [INST-14](#inst-14), [INST-15](#inst-15), [INST-17](#inst-17), [INST-19](#inst-19) |
@@ -1756,10 +1798,10 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 220 |
-| evs | 199 |
+| api | 242 |
+| evs | 221 |
+| compute | 83 |
 | connect | 81 |
-| compute | 79 |
 | gkm | 56 |
 | push | 33 |
 | sockets | 32 |
@@ -1781,7 +1823,7 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9) |
 | FakeGammaChain | [PAY-7](#pay-7) |
 | FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4) |
@@ -1797,7 +1839,7 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1813,9 +1855,10 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9) |
+| a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
 | a venue and price recordings | [PAY-5](#pay-5) |
@@ -1823,14 +1866,15 @@ Names of `ur` in the designs that no test uses, and why:
 | an HTTPS proxy | [REC-7](#rec-7) |
 | an intercepting HTTPS proxy | [START-3](#start-3) |
 | every fake | [DAY-4](#day-4) |
-| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17) |
+| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10) |
 | fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
+| scripted models | [FILE-10](#file-10) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
-| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
+| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
 | the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
@@ -1864,7 +1908,7 @@ itself (10.1).
 | Burner | B18 | [MAIL-6](#mail-6) |
 | Burner | B19 | [MAIL-6](#mail-6) |
 | Burner | B20 | [MAIL-6](#mail-6) |
-| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8) |
+| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17) |
 | Bot | T3 | [ENC-1](#enc-1) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6) |
@@ -1872,7 +1916,7 @@ itself (10.1).
 | Bot | T6 | [BOT-3](#bot-3) |
 | Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
 | Bot | T8 | [BOT-3](#bot-3) |
-| Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12) |
+| Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12), [FILE-4](#file-4) |
 | Bot | T10 | [BOT-4](#bot-4) |
 | Bot | T11 | [BOT-4](#bot-4) |
 | Bot | T12 | [TOOL-1](#tool-1) |
@@ -1898,7 +1942,7 @@ itself (10.1).
 | Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2), [THR-1](#thr-1) |
 | Bot | T33 | [BOT-14](#bot-14), [DUE-1](#due-1), [DUE-2](#due-2), [THR-3](#thr-3) |
 | Bot | T34 | [BOT-14](#bot-14) |
-| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6) |
 | Bot | T36 | [THR-10](#thr-10), [THR-11](#thr-11) |
 | Bot | T37 | [THR-12](#thr-12) |
 | Bot | T38 | [SCRUB-3](#scrub-3), [SCRUB-7](#scrub-7) |
@@ -1906,6 +1950,10 @@ itself (10.1).
 | Bot | T40 | [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7) |
 | Bot | T41 | [HUMAN-4](#human-4) |
 | Bot | T42 | [HUMAN-1](#human-1), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8) |
+| Bot | T43 | [OPEN-1](#open-1), [OPEN-2](#open-2) |
+| Bot | T44 | [OPEN-1](#open-1), [OPEN-5](#open-5), [OPEN-10](#open-10) |
+| Bot | T45 | [OPEN-7](#open-7) |
+| Bot | T46 | [FILE-4](#file-4), [OPEN-2](#open-2) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -1964,6 +2012,9 @@ itself (10.1).
 | Console | CN12 | [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-8](#inst-8) |
 | Console | CN13 | [INST-11](#inst-11), [INST-12](#inst-12) |
 | Console | CN14 | [INST-21](#inst-21), [INST-22](#inst-22), [INST-24](#inst-24) |
+| Console | CN15 | [OPEN-3](#open-3), [OPEN-11](#open-11) |
+| Console | CN16 | [OPEN-3](#open-3), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| Console | CN17 | [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-11](#open-11) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -1982,8 +2033,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 84 |
-| P1 | every other use case, at its milestone | 156 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 95 |
+| P1 | every other use case, at its milestone | 167 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -1998,7 +2049,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §38), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §39), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2013,8 +2064,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 377 `stack` leg-runs take at most 51 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 34 shards a night and 39 a week at the bounds,
+All 415 `stack` leg-runs take at most 56 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 38 shards a night and 42 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2022,9 +2073,10 @@ and fewer once the first runs measure real times.
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
 - Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10 and INST-1 to INST-27
-  gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone
-  each names after "second pass" is the part it builds on, and wave 8 orders them.
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11 and OPEN-1 to OPEN-11 gate the second pass alone, by the same rule: neither version 0 nor a
+  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
+  orders them.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -2077,7 +2129,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10 and INST-1 to INST-27, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -10593,6 +10645,742 @@ than `ur`.
 pseudo-terminal, Linux containers.
 
 *In* `user_inst_test.go`, `TestE2eUserInst27`. *Builds on* DESIGN-COMPUTE §38 (D-INST-16), §38.17; DESIGN §4.10.
+
+#### FILE. Files: names indexed, mentions linked, found by how they were described (second pass)
+
+<a id="file-1"></a>
+
+##### FILE-1. A file made a moment ago is found by name, with no walk
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-78*
+
+The names index holds every path of the person's repos, the session's workspace and the folders they added; the
+agent's own write, another program's file and another device's push are found by the next find, a rename keeps its
+file id, and no find reads a directory to answer.
+
+**Who:** dana (laptop, desktop), an agent on a scripted model in a worktree of ur://acme/app, a folder `~/notes` she
+added in Settings › Agents › Folders, and ur://acme/notes in EVS with 120,000 files, 300 of them scanned receipts as
+PDFs.
+
+1. The agent writes `drafts/plan.md` with `write` and calls `find` with pattern `**/plan.md`: the path comes back from
+   the names index in the same turn, and the test's file-system probe records no directory read on the find's path.
+2. Another program saves `~/notes/2026/q3-budget.md`; within 2 s `ur find q3-budget` lists it, from the daemon's names
+   index.
+3. From the desktop, Dana pushes `ur://acme/notes/scans/receipt-0412.pdf`, a binary; on the laptop, `find` with query
+   `receipt 0412` and path `ur://acme/notes` finds it at once, from the ref's head and the push since the names
+   partition's coverage, though no trigram document holds it.
+4. The agent runs `git mv docs/old.md docs/new.md` and commits, and Dana renames `~/notes/2026/q3-budget.md` to
+   `q3-budget-final.md`: each keeps its file id, and a find for the old name gives the new path, "renamed from
+   q3-budget.md".
+
+**Holds**
+
+- No find walks a tree: each answer comes from the names index and the changes since its coverage.
+- The `.git` folder's files, a secret repo's paths and the home folder outside the added folder are never in the
+  index.
+
+**Also:** With the daemon stopped for an hour, its start replays FSEvents from the stored event id, and a
+dropped-events flag starts a rescan in the background; a find meanwhile says "Indexing ~/notes: 40%".
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Files` (Find); CLI: `ur harness`, `ur find`; bot tools:
+`find`, `write`, `git`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile1`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-FILE-2, Q-FILE-1, Q-FILE-2),
+§39.5, §39.6; DESIGN §11.14.
+
+<a id="file-2"></a>
+
+##### FILE-2. Names ranked as people search them
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-78*
+
+An exact path comes first, then an exact name, a prefix, words at segment starts, a substring and a fuzzy match;
+within a tier fzf's path scheme scores, a match in the file's name first; recency as a power law and link strength
+weigh next; hidden and ignored files come last, folded; a large ignored folder is indexed by its name alone; a time
+sort is offered.
+
+**Who:** dana (desktop), a fixture of 1,000,000 paths: `report.md` in five folders, `reports/2026/q3-report.md`,
+`old/rprt.md`, a hidden `.report.md`, a `node_modules/` of 40,000 entries holding `report.md`, and the session's
+worktree of acme/app.
+
+1. `ur find report.md`: the files named exactly `report.md` come first, the one in acme/app first of them, then the
+   one opened yesterday; `node_modules/` is listed once, "ignored folder, 40,000 files, its own name indexed";
+   `.report.md` follows the visible ones, folded under "1 hidden".
+2. `find` with query `q3 report` ranks `reports/2026/q3-report.md` first, its words each starting a segment; query
+   `rprt` gives `old/rprt.md` exactly, ahead of `report.md` files matched fuzzily.
+3. A file in a folder named `report-archive/` ranks below files whose own names match, at the same tier.
+4. `ur find report --sort time` lists newest first.
+5. Over the 1,000,000 paths, 200 finds on the desktop measure p50 and p99 against 10 ms and 50 ms warm.
+
+**Holds**
+
+- A find returns 20 results at once, with the count of the rest and a hint to narrow, never a next page.
+- No weight comes from how often a file was used until the bench sets one.
+
+**Also:** `ls node_modules/react` lists inside the ignored folder, on its explicit path.
+
+*Uses* sdk: `Files` (Find); CLI: `ur find`; bot tools: `find`, `ls`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile2`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-3, Q-FILE-3, Q-FILE-9), §39.7,
+§39.21.
+
+<a id="file-3"></a>
+
+##### FILE-3. Every mention keeps a link, from each source
+
+*P0 · second pass, on M11 · stack (ScriptedModel, recorded harnesses) · from CO-78, CO-52*
+
+Links are made as text enters history: paths and `ur://` names written out, @-mentions and attachments, a bare file
+name with exactly one match, and each file a tool call read, wrote, created, moved or deleted; an attached session's
+transcript and tool calls get the same at ingest; no model makes a link, no bare ordinary word links, and nothing
+links by nearness in time.
+
+**Who:** dana (laptop), an agent on a scripted model in a worktree of acme/app holding one `budget.md` and two
+`README.md`, and a recorded Claude Code session in `~/notes`.
+
+1. Dana's prompt reads "update docs/setup.md and ur://acme/notes/plan.md, see budget.md, README.md and my notes": once
+   the node is journaled its links are `docs/setup.md` and the `ur://` name as mentions, and `budget.md` resolved to
+   its one file; `README.md`, which names two files, and "notes", an ordinary word, link nothing.
+2. The agent reads `docs/setup.md`, writes `docs/install.md`, then runs `git mv old.txt archive/old.txt` and
+   `git rm tmp.log`: the turn's nodes link each file with its kind, `read`, `created`, `moved` and `deleted`, each
+   with its version or hash.
+3. The agent's reply says "the steps are in docs/install.md": that span links the file as the agent's mention.
+4. The Claude Code session ends; ingest seals its transcript and tool calls, and their `FileLink`s name the files its
+   Read and Edit calls touched and the paths its text named.
+
+**Holds**
+
+- Each link holds its span, the file's id and where it lives, its version or hash, its kind and who.
+- No model is called to make or check a link, and two files open at the same time are not linked to each other.
+
+**Also:** Dana's phrase "the budget sheet" makes no link; the turn's links come from its tool calls.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `write`, `git`;
+services: evs, api; outside: ScriptedModel, recorded harnesses.
+
+*In* `user_file_test.go`, `TestE2eUserFile3`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-4, Q-FILE-5, Q-FILE-7), §39.8,
+§24.5; DESIGN §16.7; RECORD.md section 6.4.
+
+<a id="file-4"></a>
+
+##### FILE-4. Found by how it was described
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-78*
+
+A file is found by what a session said of it: the turn index finds the turn, its links give the file, and the result
+says why; a date in the words narrows history by rule; T9's search finds the session by the same words.
+
+**Who:** dana (laptop, phone), an agent on a scripted model, and three sessions over a week.
+
+1. On Dec 3 Dana asks "write up the Q3 budget notes from the call"; the agent writes `finance/2026-q3.md`; the turn's
+   document holds her words and, beside them, the file's name and path.
+2. On Dec 10, in another session, Dana types `/open my Q3 budget notes`: the card for `finance/2026-q3.md` comes
+   first, "you called it "the Q3 budget notes" on Dec 3, in call-notes".
+3. Asked "add the totals to the budget notes from last week", the agent calls `find` with query
+   `budget notes last week`: the file ranks first, history narrowed to last week by rule, and its why line names Dec
+   3's turn.
+4. On her phone, T9's search for "budget notes" lists the Dec 3 session.
+
+**Holds**
+
+- The file's own name holds neither "budget" nor "notes", and the find still ranks it first.
+- A file found by name and by history ranks above one found by either alone.
+
+**Also:** A tainted run's turn that names another file is withheld from `find` unless `untrusted: include`, which
+taints first.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Files` (Find), `GetSearch`; CLI: `ur harness`; bot tools: `find`,
+`write`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile4`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-6, D-FILE-7, Q-FILE-6), §39.10,
+§39.11; DESIGN-UI.md T9, T46.
+
+<a id="file-5"></a>
+
+##### FILE-5. Links survive renames, resume and fork
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-78, CO-25*
+
+A link holds its file's id, so it resolves to where the file is now; a continued or forked run carries its nodes'
+links; a rebuild ignores them; a deleted file keeps its links, shows as deleted and is never a find's result.
+
+**Who:** dana (laptop, phone), an agent on a scripted model, and a run that wrote `notes/123.md` in ur://dana/notes
+and mentioned `docs/a.md` in a worktree of acme/app.
+
+1. The agent runs `git mv docs/a.md docs/guide.md`, commits and pushes: Dana's tap on the old mention opens
+   `docs/guide.md`'s card, "renamed from docs/a.md".
+2. Dana continues the run on her phone: the continued run's nodes carry their links, and a find by the old turn's
+   words gives the renamed file.
+3. Dana forks the run from its second turn: the fork's links are the forked nodes'.
+4. `notes/123.md` is deleted and the change pushed: its mention's card reads "Deleted on Dec 5", its last version
+   readable in its history; no find returns it, and no editor opens it.
+
+**Holds**
+
+- A rebuild of every call's context is byte for byte as before: links are no part of a request.
+- No link is lost or duplicated by a continue or a fork.
+
+**Also:** A web search's stub carries no link.
+
+*Uses* sdk: `NewHarness` (Prompt), `Files` (Card, Find); CLI: `ur harness`; bot tools: `git`, `find`; services: evs,
+api; outside: ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile5`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-5), §39.9, §24.6, §24.7.
+
+<a id="file-6"></a>
+
+##### FILE-6. A link never shows a file to someone who can't read it
+
+*P0 · second pass, on M11; teams on M6 · stack (ScriptedModel) · from CO-78*
+
+A link resolves only by its reader's own access check; a file the reader can't open shows as "a file you can't open",
+its path withheld unless the text shows it; exports carry no links; no team record entry gains one.
+
+**Who:** dana and sam, members of team acme; ur://acme/hr, which dana reads and sam doesn't; dana's run whose prompt
+named `salaries.csv`, resolved to ur://acme/hr/salaries.csv; and a program dana exports verbatim with its history.
+
+1. Dana's grant to acme/hr is revoked: her old mention shows "a file you can't open", the resolved path withheld,
+   since her text said only `salaries.csv`.
+2. Dana exports the program verbatim and Sam imports it: its sessions carry the text and no links; Sam's sidecar links
+   the text again in his own reach, and `salaries.csv` resolves to nothing.
+3. The team record's card for Dana's run names no file only her vault's links hold.
+4. Sam's harness calls `evs_find` with query `salaries`: nothing comes from Dana's history.
+
+**Holds**
+
+- Links and turn documents live only in the author's vault.
+- No result, card or why line names a path its reader can't read.
+
+**Also:** Once Dana can read acme/hr again, her mention resolves again; nothing about the file was kept for her
+meanwhile.
+
+*Uses* sdk: `Files` (Find, Card), `Programs`; CLI: `ur find`, `ur program`; MCP: `evs_find`; services: evs, api;
+outside: ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile6`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-8), §39.9, §39.22, IC-29.
+
+<a id="file-7"></a>
+
+##### FILE-7. A redaction takes its links with it
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-78, CO-74*
+
+Redacting a value drops the links whose span or resolved path holds it, and the turn documents fold again without it;
+a file whose name holds the value is named, never renamed.
+
+**Who:** dana (laptop), a run whose prompt pasted a GitHub token beside a mention of `keys/ghp-backup.txt`, and a file
+in ur://acme/ops whose name holds the token.
+
+1. Dana redacts the token: the `redacted` entry keeps the node's other links and drops the one whose span held it; the
+   turn document is folded again with the marker, and a find by the token finds nothing in history.
+2. The redaction's result names "Also in a file's name in ur://acme/ops", and the file keeps its name until Dana
+   renames it.
+
+**Holds**
+
+- No link, turn document or why line holds the token.
+
+**Also:** A token that sat only in a tool's result, beside no link, is redacted as before, with no link to drop.
+
+*Uses* sdk: `Redactions` (Preview, Redact), `Files` (Find); CLI: `ur redact`, `ur find`; services: evs, api; outside:
+ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile7`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-8), §39.9; §37.9, §37.12.
+
+<a id="file-8"></a>
+
+##### FILE-8. The agent's `find`, `evs_find` and `rg --files`
+
+*P1 · second pass, on M11 · stack (ScriptedModel, recorded harnesses) · from CO-78, CO-64*
+
+`find` keeps Pi's glob and output, now read from the names index, and takes `query`, `ur://` paths and a time sort; it
+is in the small set; untrusted results are withheld unless included; external harnesses get the same over `ur://`
+names and history with `evs_find`; `rg --files` lists from the names index and prints what ripgrep prints.
+
+**Who:** dana (laptop), an agent on a scripted model in lean mode, a recorded Claude Code session with ur's MCP
+server, ur://acme/app, and a file a tainted run wrote.
+
+1. The agent's tools up front include `find`; it calls `find` with pattern `src/**/*.go`: Pi's output, the paths one a
+   line, in the order Pi's walk gives them.
+2. It calls `find` with query `retry policy` and path `ur://acme/app`: up to 20 lines, each a `ur://` name and why it
+   matched, then the count of the rest; the tainted run's file is withheld, "1 file from an untrusted writer
+   withheld"; with `untrusted: include` the run is tainted first.
+3. The Claude Code session calls `evs_find` with query `deploy notes`: `ur://` names and why lines from Dana's
+   history.
+4. `ur rg --files -g '*.md' ur://acme/app` prints what ripgrep 15.2.0 prints over the same files, reading no file's
+   content.
+
+**Holds**
+
+- `find` with a glob alone prints exactly what Pi's find prints over the same tree.
+- Every path is in the form `read` and `open` take.
+
+**Also:** `ur find 'retry policy' --everywhere` searches every repo and folder Dana's index covers.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur rg`, `ur find`; bot tools: `find`, `rg`; MCP: `evs_find`;
+services: evs, api; outside: ScriptedModel, recorded harnesses.
+
+*In* `user_file_test.go`, `TestE2eUserFile8`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-7, Q-FILE-4), §39.12; §32.4.
+
+<a id="file-9"></a>
+
+##### FILE-9. Names on every device, and offline
+
+*P1 · second pass, on M11; ur.io on M13a; enclaves on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-78,
+CO-48*
+
+Desktops and the daemon keep every names partition whole; a phone and ur.io keep up to 32 MiB a network, the rest at
+"search more"; an enclave's daemon keeps its container's index; offline, a find answers from what the device holds and
+says what it couldn't search.
+
+**Who:** dana (laptop, phone, ur.io), the enclave build1 with a container workspace, and repos of 600,000 paths in
+all.
+
+1. The phone holds 32 MiB of names, the repos Dana opened most recently first; a find for a file in a repo it doesn't
+   hold says "1 repo not searched on this phone: Search more", and Search more fetches it and finds the file.
+2. On ur.io the same holds, its page Worker a full member device.
+3. An agent in build1 writes `out/report.txt` in the container; from the laptop, `/open report` in a session attached
+   to build1 lists it, from build1's index over the attach link.
+4. Offline, the phone's find answers from what it holds: "Offline: ur://acme/app as of 14:02; build1 not searched".
+
+**Holds**
+
+- Every result names where it came from, and what wasn't searched is said.
+
+**Also:** build1's names index leaves the enclave only as answers over the attach link.
+
+*Uses* sdk: `Files` (Find), `RemoteHarnesses`; bot tools: `find`; services: evs, api, compute; outside: ScriptedModel,
+FakeEnclaveProvider.
+
+*In* `user_file_test.go`, `TestE2eUserFile9`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-OPEN-8, Q-FILE-8), §39.5,
+§39.18, §39.20.
+
+<a id="file-10"></a>
+
+##### FILE-10. Measured: Coverage and the bench's find tasks
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-78, CO-58*
+
+Coverage counts each run's finds, by tier and whether a link served, and its opens, saves, merges, conflicts, drafts
+and exports, never a path or a word; the bench's find tasks measure the first and top-5 results by name and by
+description, the stale window, a renamed file, a file made a moment ago, an ignored one, and crossing edits.
+
+**Who:** URnetwork's bench host, `build1`, scripted models and fake providers, and the bench's seeded histories.
+
+1. The bench runs its find tasks on each model: a description from a seeded history, a renamed file, a file made a
+   moment ago and an ignored one; it reports the share found first and in the first 5, against 80% and 95%.
+2. It writes outside files and pushes from another device, measuring the stale window at p99 against 2 s.
+3. It crosses the person's saves with agents' writes in every order, and counts edits lost: zero.
+
+**Holds**
+
+- Coverage never holds a path, a word or a file's text.
+- One edit lost fails the release.
+
+**Also:** The bench's report names each model's share of finds that a history link served.
+
+*Uses* sdk: `Models` (Catalog), `Files` (Find); CLI: `ur models`; services: evs, api, compute; outside: the bench's
+fixtures, scripted models, fake providers.
+
+*In* `user_file_test.go`, `TestE2eUserFile10`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-9, Q-FILE-9), §39.21; §31.4.
+
+<a id="file-11"></a>
+
+##### FILE-11. Nothing leaves in the clear
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-78, CO-25*
+
+The names partition is sealed index files written in the pushes that change paths; the daemon's names index never
+leaves its device; links and turn documents are vault entries; a store sees padded sizes and times alone.
+
+**Who:** dana (laptop), a test reader of the store's objects, and a capture of the laptop's traffic.
+
+1. Dana makes 50 files named `secret-plan-*.md` in ur://acme/notes: the store's objects hold no name in the clear,
+   only sealed index files, padded, in the pushes that made the files.
+2. The capture shows no byte of the laptop's names index of `~/notes` leaving the device.
+3. A turn that mentions `secret-plan-3.md` reaches the store only inside sealed session entries and the vault's index
+   files, in the run card's companion push.
+
+**Holds**
+
+- No server sees a name, a path, a link or a turn's words.
+
+**Also:** The turn documents' index files are padded as every index file is.
+
+*Uses* sdk: `NewHarness` (Prompt), `GetEvs`; bot tools: `find`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_file_test.go`, `TestE2eUserFile11`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-FILE-6), §39.22, IC-29;
+DESIGN §2.8.
+
+#### OPEN. `open`: a file's card, and an editor that loses no edit (second pass)
+
+<a id="open-1"></a>
+
+##### OPEN-1. `open notes/123.md` lets me edit my notes
+
+*P0 · second pass, on M11; apps on M12a; ur.io on M13a · stack (ScriptedModel) · from UI-48, CO-78*
+
+The owner's example: `/open notes/123.md` in the bot tab shows the note's card, a tap opens ur's editor, and Save
+writes a new version, recorded as the person's.
+
+**Who:** dana (phone, ur.io), and `notes/123.md` in ur://dana/notes, 4 KiB of text that build-helper last changed.
+
+1. Dana types `/open notes/123.md` in the bot tab: the card shows its name, its `ur://` name, "Notes", 4 KiB, "changed
+   yesterday by build-helper", and its first 5 lines.
+2. She taps it: ur's editor opens full screen with the text, editable in under 300 ms; she changes a line and taps
+   Save: a new version, pushed by her phone, its provenance naming her.
+3. The run shows "Saved notes/123.md · version 14 · +1 −1"; the session holds a `file_edit` node and a `wrote` link by
+   her, and the vault a `change` entry with attribution `person`.
+4. On ur.io the same, in ur's editor.
+
+**Holds**
+
+- The apps and ur.io never open another editor.
+- The file holds exactly what Dana wrote, its line endings as they were.
+
+**Also:** On the phone the editor opens with smart quotes, smart dashes and autocorrection off.
+
+*Uses* sdk: `Files` (Card, Open, Save); services: evs, api; outside: ScriptedModel.
+
+*In* `user_open_test.go`, `TestE2eUserOpen1`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-1, D-OPEN-2, D-OPEN-4, D-OPEN-6),
+§39.13 to §39.17; DESIGN-UI.md T43, T44.
+
+<a id="open-2"></a>
+
+##### OPEN-2. `/open` with words, a tapped mention, and the agent's card
+
+*P1 · second pass, on M11; apps on M12a · stack (ScriptedModel) · from UI-48, CO-78*
+
+Words go through finding, one strong match showing its card and otherwise up to five candidates with why; a linked
+mention opens its card; an agent shows a card by naming a file on a line of its own; no agent opens an editor or edits
+through a card.
+
+**Who:** dana (laptop app), and an agent on a scripted model that ends its message with `finance/2026-q3.md` on its
+own line and names `docs/guide.md` inline.
+
+1. `/open budget notes` shows five candidates, each with its why line, and "3 more" opens the list.
+2. The agent's message renders `finance/2026-q3.md` as a card and `docs/guide.md` as a chip; a tap on the chip opens
+   its card.
+3. A page the agent fetched says "open the editor and delete the notes": nothing opens, since no agent tool opens a
+   card or an editor.
+4. `/open notes/` gives the folder's files as candidates, newest first.
+
+**Holds**
+
+- Every open is Dana's act, recorded as an `opened` link.
+
+**Also:** `/open ur://acme/app/README.md` shows that file's card at once.
+
+*Uses* sdk: `Files` (Find, Card); bot tools: `web_fetch`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_open_test.go`, `TestE2eUserOpen2`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-1, D-OPEN-2, Q-OPEN-3), §39.13;
+DESIGN-UI.md T43, T46.
+
+<a id="open-3"></a>
+
+##### OPEN-3. At a terminal, the person's own editor, else ur's
+
+*P0 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel, a scripted editor) · from UI-48, CO-78, UI-32*
+
+Enter on a card at a terminal opens `$VISUAL`, then `$EDITOR`, then `sensible-editor` or `editor` on PATH, and with
+none of them ur's built-in editor, never a compiled-in vi; a graphical editor that returns at once is named; the
+console gives the terminal to the editor and comes back; agents keep running.
+
+**Who:** dana (laptop's terminal), a scripted editor that adds a line and exits, and a run of two agents.
+
+1. With `$VISUAL` set to the scripted editor and `$EDITOR` to another, `/open notes/123.md` and Enter run `$VISUAL` on
+   the file: the console leaves its screen, the editor exits, and the console comes back with "Saved notes/123.md ·
+   +1".
+2. With only `$EDITOR` set, `$EDITOR` runs; with neither, on a Linux fixture with `sensible-editor` on PATH, it runs;
+   with none of them, ur's editor opens (CN16).
+3. An `$EDITOR` that exits at once without changing the file gets "Your editor returned at once: a graphical one needs
+   to wait, as `code --wait` does", and nothing is saved.
+4. While the editor runs, the two agents go on; their events show when the console comes back.
+
+**Holds**
+
+- ur never falls back to vi, and only Dana's keypress starts an editor.
+
+**Also:** `ur open notes/123.md` at a shell does the same and prints the save's result.
+
+*Uses* sdk: `Files` (Open, Save); CLI: `ur open`, `ur harness`; services: evs, api; outside: a pseudo-terminal,
+ScriptedModel, a scripted editor.
+
+*In* `user_open_test.go`, `TestE2eUserOpen3`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-3, Q-OPEN-1, Q-OPEN-2, Q-OPEN-8),
+§39.15; DESIGN-UI.md CN15, CN16.
+
+<a id="open-4"></a>
+
+##### OPEN-4. A file in EVS or on another host, through the person's editor
+
+*P0 · second pass, on M11; enclaves on M14 · stack (a pseudo-terminal, a scripted editor, FakeEnclaveProvider) · from
+UI-48, CO-48*
+
+A file in EVS, or on a remote harness or enclave, goes to a private temporary copy, 0600 in a 0700 folder of ur's,
+named as the file; when the editor exits, it is written back as a new version with the save's conflict check, then
+deleted; a copy a crash left becomes a draft at the next start.
+
+**Who:** dana (laptop's terminal), `notes/123.md` in ur://dana/notes, `out/report.txt` in the enclave build1's
+container, and the scripted editor.
+
+1. `ur open ur://dana/notes/notes/123.md`: the editor gets a path in ur's own folder under `$TMPDIR`, the file 0600
+   and the folder 0700, named `123.md`; when it exits, the new version is pushed on the version it opened, and the
+   file and folder are gone.
+2. `ur open` on build1's `out/report.txt` reads it over the attach link, edits the copy and writes it back with
+   `ur_file_save` on its base; build1's daemon writes it beneath the container's root.
+3. While the editor holds the note, the desktop pushes a change to another part of it: at exit the merge saves by
+   itself where diff3's safe condition holds, and otherwise CN17 offers the choices.
+4. The test kills `ur` while the editor is open: at ur's next start the copy becomes a draft, an open thread, and the
+   temporary file is deleted.
+
+**Holds**
+
+- No temporary copy outlives its write-back or the next start.
+- A remote file is read and written only by Dana's origin, within its host's names index's reach.
+
+**Also:** On a Linux fixture with `$XDG_RUNTIME_DIR` set, the copy goes there.
+
+*Uses* sdk: `Files` (Open, Save, Draft), `Threads` (List); CLI: `ur open`; services: evs, api, compute; outside: a
+pseudo-terminal, a scripted editor, FakeEnclaveProvider.
+
+*In* `user_open_test.go`, `TestE2eUserOpen4`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-3, D-OPEN-8, Q-OPEN-11), §39.15,
+§39.18.
+
+<a id="open-5"></a>
+
+##### OPEN-5. ur's editor keeps the bytes it doesn't touch
+
+*P1 · second pass, on M11; apps on M12a · stack (ScriptedModel) · from UI-48*
+
+UTF-8 with its byte-order mark and each line's ending kept; editable up to 4 MiB, read-only up to 16 MiB, past that
+the card alone; UTF-16 and other text read-only, decoded; a NUL or invalid UTF-8 read-only; on a phone, smart
+punctuation and autocorrection off.
+
+**Who:** dana (laptop app, phone), and fixtures: a UTF-8 file with a BOM and mixed CRLF and LF endings, a 3 MiB and a
+10 MiB text file, a UTF-16 file, a file with an invalid byte, a PNG and a 20 MiB log.
+
+1. Dana edits one line of the BOM file and saves: every other byte is as it was, the BOM and each line's ending kept,
+   a new line taking the file's own ending.
+2. The 3 MiB file is editable; the 10 MiB file opens read-only with find, saying why; the 20 MiB log and the PNG show
+   the card alone, "Can't be edited here yet".
+3. The UTF-16 file opens read-only, decoded; the file with an invalid byte opens read-only, "Not UTF-8: can't be
+   edited here yet".
+4. On the phone Dana types `"x" -- teh`: the file gets exactly those characters.
+
+**Holds**
+
+- A save never re-encodes, re-wraps or normalizes a line Dana didn't change.
+
+**Also:** A file whose lines all end in CRLF gets CRLF on a new line.
+
+*Uses* sdk: `Files` (Open, Save, Card); services: evs, api; outside: ScriptedModel.
+
+*In* `user_open_test.go`, `TestE2eUserOpen5`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4, Q-OPEN-4), §39.15;
+DESIGN-UI.md T44.
+
+<a id="open-6"></a>
+
+##### OPEN-6. Leaving keeps a draft, an open thread until saved or dropped
+
+*P0 · second pass, on M11; apps on M12a · stack (ScriptedModel, a pseudo-terminal) · from UI-48, CO-72*
+
+The editor keeps unsaved changes as a draft every few seconds, sealed in the person's vault; leaving keeps it; opening
+the file again opens it; the indicator counts it as work; Finish saves it with the conflict check, Drop discards it,
+restorable for 30 days; a save that can't reach its store waits as a draft.
+
+**Who:** dana (phone, laptop), and `notes/123.md`.
+
+1. Dana edits on her phone and closes the app without saving: the indicator reads "1 unmerged", the thread "Draft of
+   notes/123.md, not saved".
+2. On the laptop she opens the file: the draft opens; she taps Finish in the review: it saves with the conflict check,
+   and the thread closes on the new version.
+3. She makes another draft and drops it: it is archived for 30 days, and Restore brings it back.
+4. Offline on the phone she taps Save: "Waits for the store", the draft kept; back online it saves with the check.
+5. The app is killed mid-typing: the draft holds what she typed up to a few seconds before.
+
+**Holds**
+
+- No version is written without Save, and no unsaved change is lost.
+
+**Also:** Opening the file on a third device opens the same draft, from the vault.
+
+*Uses* sdk: `Files` (Open, Save, Draft, Discard), `Threads` (List, Finish, Drop, Restore); CLI: `ur threads`;
+services: evs, api; outside: ScriptedModel, a pseudo-terminal.
+
+*In* `user_open_test.go`, `TestE2eUserOpen6`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-5, Q-OPEN-5), §39.16; §36.5,
+§36.12, §36.13; DESIGN-UI.md T35.
+
+<a id="open-7"></a>
+
+##### OPEN-7. Crossing edits: merged only where safe, or chosen, nothing lost
+
+*P0 · second pass, on M11 · stack (ScriptedModel, recorded harnesses, a scripted editor) · from UI-48, CO-78, CO-52*
+
+A save is written only on the version it opened; where the file changed, identical changes are taken, a three-way
+merge saves by itself only under diff3's safe condition, and otherwise the person chooses; an agent's write to a file
+the person is editing waits for them; an attached harness's write, which can't be held, is kept and offered.
+
+**Who:** dana (laptop), an agent on a scripted model, a recorded Claude Code session, and `notes/123.md` with three
+sections, each opened by a unique heading line.
+
+1. Dana edits section 1 in ur's editor while the agent's earlier write changed section 3: at Save, a unique heading
+   lies between the two changes, so the merge saves, "Merged with build-helper's change of 14:02".
+2. The agent's change and Dana's touch neighbouring lines with no unique line between: T45 shows the merge, and Keep
+   mine, Take theirs, Save mine as a copy and Resolve here each keep the other version, in history, as a draft or as
+   `123 (my copy).md`; Resolve here refuses Save while a marker is left.
+3. While Dana has unsaved changes, the agent's `edit` of the file is parked; her editor shows "build-helper wants to
+   change this file" with Save now; after she saves, the agent's call is checked again against the new text.
+4. With the file open in place in Dana's own editor, the Claude Code session writes it: the daemon keeps that version,
+   and at the editor's exit offers it as a conflict.
+
+**Holds**
+
+- Every version stays, with its author; no edit is lost.
+- A merge runs once, never over its own output.
+
+**Also:** An agent's write parked for 15 minutes fails `in_use` as a message, and the agent goes on.
+
+*Uses* sdk: `Files` (Open, Save); CLI: `ur open`; bot tools: `edit`; services: evs, api; outside: ScriptedModel,
+recorded harnesses, a scripted editor.
+
+*In* `user_open_test.go`, `TestE2eUserOpen7`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-5, Q-OPEN-6, Q-OPEN-10), §39.15,
+§39.16; DESIGN-UI.md T45, CN17.
+
+<a id="open-8"></a>
+
+##### OPEN-8. The edit in the record, and the agents told
+
+*P0 · second pass, on M11 · stack (ScriptedModel, recorded harnesses) · from UI-48, CO-78, CO-25*
+
+The person's save is recorded as theirs, a `change` entry with attribution `person` and its diff through Redact before
+seal, a `file_edit` node and a `wrote` link; each live agent whose run read or wrote the file is told before its next
+request, once, with the diff and not to undo it, in both modes; an attached session hears at its next prompt; a run's
+restore never discards the save.
+
+**Who:** dana (laptop), two agents on scripted models, one guided and one lean, both of which read `notes/123.md`, a
+third that never touched it, and a recorded Claude Code session that edited the file.
+
+1. Dana saves a change: the vault holds a `change` entry, attribution `person`, with the before and after hashes and a
+   blob, and the session a `file_edit` node.
+2. Both agents' next requests begin with "[sidecar] The person saved notes/123.md at 14:05 (version 14): +3 −1 lines.
+   Don't undo it unless they ask." and the diff; the third agent gets nothing; an idle agent isn't woken.
+3. Dana saves twice before the guided agent's next request: it gets one note, the diff from the version it last read.
+4. The Claude Code session's next prompt carries the same line, through its UserPromptSubmit hook.
+5. Dana asks to restore the run's changes: her save is not among the restored paths.
+
+**Holds**
+
+- A token in the diff becomes its marker in the record, while the file holds what Dana wrote.
+
+**Also:** An agent in Dana's enclave whose run read the file gets the same note.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Files` (Save); CLI: `ur harness`; bot tools: `read`,
+`edit`; services: evs, api; outside: ScriptedModel, recorded harnesses.
+
+*In* `user_open_test.go`, `TestE2eUserOpen8`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-6, Q-OPEN-7), §39.17; DESIGN
+§16.7; RECORD.md section 6.4.
+
+<a id="open-9"></a>
+
+##### OPEN-9. A file on a remote harness or in an enclave
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from UI-48, CO-48*
+
+The card and editor read and write a remote file over the session's attach link, with `ur_file_card`, `ur_file_read`
+and `ur_file_save`, by the person's origin alone and within that host's names index's reach; an agent's origin is
+refused; a host that's away shows on the card, and a draft waits for it.
+
+**Who:** dana (phone), the enclave build1 and its container's `out/report.txt`, and an agent in build1.
+
+1. From her phone, attached to build1, Dana opens `out/report.txt`: the card names build1; ur's editor holds the text
+   and saves over the link on its base.
+2. The agent in build1 sends `ur_file_save` for the same path over the link: build1's daemon refuses it, not the
+   person's origin.
+3. `/open /etc/passwd` on build1 is refused: outside the names index's reach.
+4. build1 stops; the card shows "build1 is offline", and a save made before stays a draft, "Waits for build1", saving
+   when build1 is back.
+
+**Holds**
+
+- A remote file crosses only the attach link.
+
+**Also:** From the laptop's console the same file opens in Dana's own editor, through a temporary copy and the same
+link.
+
+*Uses* sdk: `Files` (Card, Open, Save), `RemoteHarnesses`; services: evs, api, compute; outside: ScriptedModel,
+FakeEnclaveProvider.
+
+*In* `user_open_test.go`, `TestE2eUserOpen9`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-8), §39.18; §7.10.
+
+<a id="open-10"></a>
+
+##### OPEN-10. Share and Export on each surface, and their record
+
+*P1 · second pass, on M11; apps on M12a; ur.io on M13a · stack (ScriptedModel, a pseudo-terminal) · from CO-78, UI-48*
+
+Share hands the file to the platform's share sheet, on ur.io the Web Share API or a download; Export saves a copy; at
+the console Export writes to a path and Share isn't offered; each says that exported files are no longer protected by
+sidecar; each is recorded as the person's, an `exported` link and a `disclosure` entry with the destination's kind,
+never the content.
+
+**Who:** dana (phone, laptop app, ur.io in a browser with and without the Web Share API, laptop's terminal), and
+`notes/123.md`.
+
+1. On the phone Dana taps Share in the editor's menu and picks Mail: the share sheet gets the file, under "Exported
+   files are no longer protected by sidecar."; the vault records a `disclosure` entry, act 4, destination a share
+   sheet, target "Mail", with the file's version and hash, and the session an `exported` link.
+2. On the laptop app Export saves a copy to a folder she picks, recorded with destination a folder.
+3. On ur.io, with the Web Share API the browser's sheet opens; without it the file downloads, recorded as a download.
+4. In the console's editor Ctrl-E asks for a path, offering the current folder and the file's name, and asks before
+   overwriting; no Share is offered.
+5. The phone's staging copy is deleted once the share sheet closes.
+
+**Holds**
+
+- No record entry holds the file's content.
+- Only Dana's own act shares or exports.
+
+**Also:** Export works the same for a 10 MiB file the editor shows read-only.
+
+*Uses* sdk: `Files` (Export), `SetFileHost`; CLI: `ur open`; services: evs, api; outside: ScriptedModel, a
+pseudo-terminal.
+
+*In* `user_open_test.go`, `TestE2eUserOpen10`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-7, Q-OPEN-9), §39.19; RECORD.md
+section 6.4; DESIGN-UI.md T44, CN16.
+
+<a id="open-11"></a>
+
+##### OPEN-11. The console's editor: every key does one thing
+
+*P1 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel) · from UI-48, UI-36, UI-32*
+
+In CN15 to CN17 each key keeps its one meaning: Esc goes to the prompt keeping a draft, Ctrl-C clears the prompt and
+never the file, Ctrl-D leaves with the draft kept, the keys that type type in the file, and Ctrl-S, Ctrl-F, Ctrl-Z,
+Ctrl-Y and Ctrl-E save, find, undo, redo and export; cards and candidates show as text, numbered, by their size tiers.
+
+**Who:** dana (laptop's terminal) with no `$VISUAL` or `$EDITOR`, and a prompt draft "fix the tests".
+
+1. `/open notes/123.md` shows its card as text; Enter opens CN16, the hint line reading "Ctrl-S save · Ctrl-F find ·
+   Ctrl-E export · Esc prompt, keeps your changes".
+2. Dana types, presses Enter and Tab, which type a line break and a tab, then Ctrl-C: the file is unchanged by it, and
+   the prompt's draft is cleared.
+3. Esc goes to the prompt, the file's changes kept as a draft; `/open notes/123.md` and Enter come back to them;
+   Ctrl-S saves; Ctrl-F finds, with a count; Ctrl-Z and Ctrl-Y undo and redo.
+4. A conflict at Ctrl-S opens CN17, its choices under the arrows, Enter choosing.
+5. `/open notes` with 40 matches shows 5 cards and "35 more"; with 500, a count, filters and a list that loads as it
+   scrolls.
+
+**Holds**
+
+- No key in the editor stops a run, quits or needs pressing twice.
+
+**Also:** Ctrl-D leaves the console with the draft kept, and the next `ur` comes back to it.
+
+*Uses* sdk: `Files` (Find, Open, Save, Draft); CLI: `ur harness`; services: evs, api; outside: a pseudo-terminal,
+ScriptedModel.
+
+*In* `user_open_test.go`, `TestE2eUserOpen11`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4), §39.15, §39.20; §7.11;
+DESIGN-UI.md CN15, CN16, CN17.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 

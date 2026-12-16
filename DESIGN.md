@@ -14592,7 +14592,7 @@ delete    at the grace's end taskworker deletes every hosted object of the netwo
 
 ### 11.14 The encrypted search index
 
-Each indexed repo keeps an encrypted, versionless trigram index that devices download whole and search locally or, on an app host whose network designates a search indexer, ask it (remote search, below), so evs never sees a query (owner decisions [151](#od-151)-[156](#od-156), [175](#od-175)-[178](#od-178)). Every committer updates it. An indexer serving the repo for search is one whose `IndexerSet` names `search` at a scope covering the repo (network scope: repos other than members' owner-bound ones; member scope, or a personal network's network scope: that member's own; §7.9); it runs roll-ups, backfills and verification first (owner decisions [150](#od-150), [157](#od-157)), but a network has none by default ([owner decision 177](#od-177)), so each row's fallback below (the next capable writer, a desktop or the daemon, the first writer after expiry) is the default path, and a roll-up still needs a writer of the ref. This subsection owns its placement, format, upkeep, erasure and read path, remote search included; §5.9 holds the local cache (D-CORE-16), §18.4 each device's fetch policy, remote mode and targets, §16.10 and §18.5 the tools, and §15.7, §16.8 and §16.11 their documents' fields.
+Each indexed repo keeps an encrypted, versionless trigram index that devices download whole and search locally or, on an app host whose network designates a search indexer, ask it (remote search, below), so evs never sees a query (owner decisions [151](#od-151)-[156](#od-156), [175](#od-175)-[178](#od-178)). Every committer updates it, and beside it a names partition that holds every path of the ref, binaries and folders included, each with its file id, which devices keep whole up to their cap, so a file is found by name without a walk (DESIGN-COMPUTE.md §39.5; CO-78). An indexer serving the repo for search is one whose `IndexerSet` names `search` at a scope covering the repo (network scope: repos other than members' owner-bound ones; member scope, or a personal network's network scope: that member's own; §7.9); it runs roll-ups, backfills and verification first (owner decisions [150](#od-150), [157](#od-157)), but a network has none by default ([owner decision 177](#od-177)), so each row's fallback below (the next capable writer, a desktop or the daemon, the first writer after expiry) is the default path, and a roll-up still needs a writer of the ref. This subsection owns its placement, format, upkeep, erasure and read path, remote search included; §5.9 holds the local cache (D-CORE-16), §18.4 each device's fetch policy, remote mode and targets, §16.10 and §18.5 the tools, and §15.7, §16.8 and §16.11 their documents' fields.
 
 **Placement and settings.**
 
@@ -14609,9 +14609,10 @@ settings  <root>/settings, a versioned IndexSettings (files and format, below); 
           a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
           (owner decision 159), and a repo lock does not refuse 2 (owner decision 168)
-never     config, mailcfg and secret repos; .ur-index/ paths and index files; binaries; a mailbox's i/, r/, vault/,
-          o/, forward, ra/, f/ and s/model (only m/ messages are mail documents); deposits before their ingest; an
-          index covers only documents every reader of its ref can open, so a mailbox's never covers vault/
+never     config, mailcfg and secret repos; .ur-index/ paths and index files; binaries' text, their names being
+          in the names partition (DESIGN-COMPUTE.md §39.5); a mailbox's i/, r/, vault/, o/, forward, ra/, f/ and
+          s/model (only m/ messages are mail documents); deposits before their ingest; an index covers only
+          documents every reader of its ref can open, so a mailbox's never covers vault/
 head      no single index head exists: the listing of <root> at a ref version is the index's state, each file's
           plaintext SHA-256 in its entry version (11.7's content_sha256), its buckets' and all's manifests naming
           their shards; one head file written by every committer would turn disjoint pushes into 409s
@@ -14628,7 +14629,7 @@ document  a text file; a mail message (§15.7's m/ files); a record entry, or a 
 key       doc_key = HMAC-SHA256(K_ref, "UR evs 1.0 doc" || ref_id || u16be(len(name)) || name || u32be(chunk))[:16];
           name = the path's bytes, or a derived document's registered name (a run card run/ || run_id, a directory
           announcement a/ || announcement_id); K_ref from RK_1 (§10.5), so keys survive rotations and path epochs;
-          a rename is a removal and a creation
+          a rename is a removal and a creation, the names partition carrying the file's id across it (names)
 version   the path's entry version (11.7's versions: known before the commit, never restarting, overlays included);
           a run card's, the index_epoch its push names times 2^32 plus the stream version of its run's newest
           source entry (§16.10; owner decision 459), and a directory announcement's, the Announcement's; everywhere
@@ -14696,6 +14697,8 @@ readings  (owner decision 389, each pinned by a vector in testdata/index/conform
           number; a part directly inside a multipart/digest with no Content-Type is message/rfc822 and not
           entered; the block list stays the 44 names above; format=flowed is not read
 ```
+
+**Names** (DESIGN-COMPUTE.md §39.5 to §39.7; CO-78). Beside a ref's trigram index, its names partition holds one name document per path the ref holds, binaries, folders and links included, never `.ur-index/` or what the never row names: kind `name`; its key HMAC-SHA256(K_ref, "UR evs 1.0 name" || ref_id || u16be(len(path)) || path)[:16]; its version the path's entry version; its row the path as locator, its size and time, and registered fields for its file id, 16 random bytes drawn when the path is made and carried by a version the removing push creates citing the removed path's segment (11.7's cite row), or on a git-mode ref by the committer's rename detection, for its kind, file, folder or link, and for its hidden, ignored and binary flags; and its key set the trigrams of normalizer 1's form of the path. It is versionless and sealed as every index file is, at `<root>/n/m` and `<root>/n/<n>`, and holds every path at once, in no time bucket. Every committer writes it as it writes the documents above, in the same statement or the companion push, a removal a tombstone and a rename a tombstone and a document that keeps the id, and roll-ups merge it as they merge the rest. Desktops, the daemon and indexers keep it whole; a phone and ur.io keep up to 32 MiB a network, fetching the rest at "search more". A find reads it and the paths changed since its coverage, never a ref's whole listing (DESIGN-COMPUTE.md §39.6).
 
 **Normalization (normalizer 1).**
 
@@ -18166,7 +18169,7 @@ Tiers (16.6): **R** read, with `readOnlyHint`; **W** in-network write; **O** out
 
 | Tool | Tier | Side effects (owner) |
 |---|---|---|
-| `evs_repos`, `evs_list`, `evs_history`, `evs_read`, `evs_drop_preview` | R | §11; `evs_repos` names each repo's `ur://<net>/<repo>` URL and its ref mode (11.7), git or file, so an agent clones a git repo and reads a file repo with `evs_read` ([owner decision 819](#od-819)); untrusted content taints, a version's trust read from its push's sealed provenance (16.6's taint row); never a `secret` repo, nor the config repo, the team directory, a mailbox's `vault/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` family (16.6); `evs_history` and `evs_read` report `drop_pending` and `dropped` with the drop's id and signer (§11.9); `evs_drop_preview` on admin-scoped sidecars only, within the repo's daily dry runs on the hosted store, reports what a drop would free and never drops (D-MCP-32); `evs_repos` also reports where the store lives, read-only; on Community, from the cache while the store's holder is unreachable (store and offline, below; [owner decision 816](#od-816)) |
+| `evs_repos`, `evs_list`, `evs_history`, `evs_read`, `evs_find`, `evs_drop_preview` | R | §11; `evs_repos` names each repo's `ur://<net>/<repo>` URL and its ref mode (11.7), git or file, so an agent clones a git repo and reads a file repo with `evs_read` ([owner decision 819](#od-819)); untrusted content taints, a version's trust read from its push's sealed provenance (16.6's taint row); never a `secret` repo, nor the config repo, the team directory, a mailbox's `vault/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` family (16.6); `evs_history` and `evs_read` report `drop_pending` and `dropped` with the drop's id and signer (§11.9); `evs_drop_preview` on admin-scoped sidecars only, within the repo's daily dry runs on the hosted store, reports what a drop would free and never drops (D-MCP-32); `evs_repos` also reports where the store lives, read-only; on Community, from the cache while the store's holder is unreachable (store and offline, below; [owner decision 816](#od-816)) |
 | `evs_write`, `evs_delete` | W; O for agent-config files in shared repos (CLAUDE.md, AGENTS.md, GEMINI.md, `.github/copilot-instructions.md`, `.mcp.json`, hooks, and any file in a `skills/`, `rules/` or `instructions/` directory under `.claude/`, `.agents/`, `.gemini/`, `.grok/`, `.cursor/` or `.github/`, at any depth: each instructs other members' harnesses; sidecar/design/pitch5.html:737; [owner decision 819](#od-819)) | a signed push on either ref mode (below), this sidecar as committer ([owner decision 81](#od-81)), its sealed provenance carrying the writing run's `tainted` bit ([owner decision 245](#od-245)) and, where the session has an agent, its `agent_id` ([owner decision 470](#od-470)); a conflict → FAILED_PRECONDITION; refuses repos of kind `config`, `mailcfg`, `secret` and `directory`, the search index's files (§11.14) and the vault's `harness/` path (16.7); versioning off where §11.7 or a repo's lock refuses it → FAILED_PRECONDITION; on Community the push queues while the store's holder is unreachable, the result saying so (offline, below; [owner decision 816](#od-816)) |
 | `mail_list`, `mail_read` | R | outside mail taints (§15) |
 | `mail_send` | W only when every non-member recipient has an approval record (§15.10's `rcpt/`; [owner decision 280](#od-280)) and the run is untainted; else O | an entry listing every recipient, BCC included; quota (§14, §20) |
@@ -18187,6 +18190,7 @@ every tool takes an optional network (16.4); results carry trust and source (16.
                  Community store this device does not hold, offline while its holder is unreachable (below)
 evs_repos() -> repos (url, ref_mode), store    evs_list(repo, path or prefix, cursor?) -> entries
 evs_history(repo, path, cursor?) -> versions   evs_read(repo, path or hit, version?) -> content or link
+evs_find(query?, pattern?, path?, limit?, everywhere?) -> files, each with why it matched (DESIGN-COMPUTE.md §39.12)
 evs_write(repo, path, content, base_version, message, versioning?) -> version
 evs_delete(repo, path, base_version)
                  a file-mode ref lands by path-level CAS; on a git-mode ref the daemon commits through its local
@@ -18739,6 +18743,7 @@ Sources (2026-11-03; edit payloads and `session_title` re-read 2026-11-05): http
 | Diffs, restore point | the restore point and ledger of D-MCP-15 (HEAD plus dirty-file copies, per-path before and after hashes), rescanned at each hook; file events in v1 | vault, one evs push per tree, multi-part when large (§11.8); a `change` entry with hashes in the team record |
 | Context | SessionStart, InstructionsLoaded, model, harness version, `permission_mode`; the run's redacted user prompts (UserPromptSubmit) as they arrive | `context` entries, the prompts in a stage-2 entry's `ContextBody.prompts` ([owner decision 467](#od-467)), so a run card reads them from the record; instruction files by hash |
 | Run title, run card | Claude Code's `session_title` at SessionStart or UserPromptSubmit when set (`--name`, `/rename`), else the run's first user prompt; tool names, touched paths and times from the rows above | the run card in the vault's index, and in the team record's from its own entries (16.10) |
+| File links (DESIGN-COMPUTE.md §39.8) | each path a tool call names, each file a change entry records, and each file a transcript line or a prompt mentions, resolved at ingest by the names index to the file it names, with its file id and version | `FileLink`s in the tool call's and the transcript's entries (RECORD.md section 6.4); the run's turn documents in the vault's index (DESIGN-COMPUTE.md §39.10) |
 | Run announcement | SessionStart's title, project and branch (team networks, `claims` auto; 16.11) | the team directory (an `announce` entry at M6, the card from M10); nothing else from the session (I-20) |
 | Approvals | PermissionRequest events, permission modes, I-8 decisions | team record (single-member networks: vault) |
 
@@ -18775,6 +18780,8 @@ attribution of a change a scan finds in interval i
             activity in i
   foreign   anything else: another run active in i, no activity of this run in i, a coverage gap (the
             interval spanning a daemon restart included)
+  person    a save the person made through `open`, in ur's editor or in their own editor that ur started,
+            which the daemon records as it happens, never inferred by a scan (DESIGN-COMPUTE.md §39.17)
 restorable(R, p) = every change of p since base is edit-attributed to R, the chain is unbroken (each before
             equals the previous after, the first the base), base(p) is exact (not redacted from local data,
             not hash-only, not changed during the walk), and the current bytes equal R's last after_sha256
@@ -19355,6 +19362,8 @@ mailbox     time, from, to (to and cc, §11.14's field 3), subject, outside; a s
             device mirrors it (§15.7), never from the index
 files       path, time, size, title (the first heading or line, 80 B), outside, tainted; the writer from the
             version's signed statement (§11.9)
+names       path, time, size, file id, file or folder, hidden, ignored and binary: the names partition's rows
+            (§11.14's names; DESIGN-COMPUTE.md §39.5)
 records     entry_id or run_id, time, tainted, and §11.14's fields as 16.8 registers them, the title (4) at
             most 120 B, session ids (11) at most 4 and a run card's tools (12) at most 32 names; each field
             within §11.14's 256 B cap and a row within its 2 KiB
@@ -19365,8 +19374,9 @@ directory   16.11's fields
 
 ```text
 documents   coordination log: in a team network the directory's announcements and entries (16.11); vault: one run
-            card per run and stream, and every claim, handoff, ask, answer, check and note entry in a personal
-            network; team record: one run card per run and stream built only from its own entries (context,
+            card per run and stream, one turn document per turn (DESIGN-COMPUTE.md §39.10), and every claim,
+            handoff, ask, answer, check and note entry in a personal network; team record: one run card per
+            run and stream built only from its own entries (context,
             change, approval, publish, route, reach, coverage), so it never holds a title, prompt or path that
             only the vault holds; a record repo: its own entries
 run card    one per run and stream (owner decision 459), the fold of the run's source entries that stream holds,
@@ -22501,6 +22511,8 @@ type SidecarSearchQuery struct { // json in the C ABI and js
 	Fuzzy        bool   // near hits even when 3 or more exact hits exist
 	AllowMetered bool   // "all" may download past 25 MiB on a metered link
 	Remote       string // "" (the network's mode, 18.4) | "off": this search stays on the device
+	Kinds        string // "": every kind; else §16.10's kinds, space-separated, `turn` among them for what a
+	                    // session said (DESIGN-COMPUTE.md §39.10)
 	PageSize     int32  // default 50
 }
 type SidecarSearchHit struct { // json in the C ABI and js
