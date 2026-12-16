@@ -93,7 +93,8 @@ const (
 	// deposit, which a reader that does not write holds, a read_only device among them, and ingest never takes as mail.
 	// Nothing was deposited there.
 	MailSendNoDepositRight MailSendOutcome = "refused"
-	// Internet mail queued at o/ for a prover host (§15.10's step 4): §14's outcomes follow in or/.
+	// Internet mail queued at o/ for a prover host (§15.10's step 4): §14's outcomes follow in or/. On Community, also a
+	// same-network deposit the write queue holds for the store's holder (MailSendRecipient.WaitingFor; D-MAIL-18).
 	MailSendQueued MailSendOutcome = "queued"
 	// Internet mail this network may not send: on probation, suspended or unverified (§21.7, D-SMTP-14).
 	MailSendInternetRefused MailSendOutcome = "internet_refused"
@@ -188,6 +189,10 @@ type MailSendRecipient struct {
 	// Its delivery address, with a canonical domain and the original external local part.
 	Address string
 	Outcome MailSendOutcome
+	// On Community, a same-network deposit the write queue holds while the store's holder is away (D-MAIL-18;
+	// mail_send_local.go's holder row): the holder it waits for, its config device name, else "holder", the Outcome
+	// reading queued. Empty for every other outcome.
+	WaitingFor string
 }
 
 // What Send answers.
@@ -645,12 +650,13 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		}
 		result.SentCopy = true
 	}
-	outcomes, err := self.depositSend(ctx, plan.depositRepo, sendable, fromAddress, targets, checkpointName, checkpoint)
+	outcomes, waitingFor, err := self.depositSend(ctx, plan.depositRepo, sendable, fromAddress, targets, checkpointName, checkpoint)
 	if err != nil {
 		return nil, err
 	}
 	for recipient, index := range targetIndexes {
 		recipient.Outcome = outcomes[index]
+		recipient.WaitingFor = waitingFor[index]
 	}
 	if queue != nil && 0 < len(outside) {
 		addresses := make([]string, 0, len(outside))
