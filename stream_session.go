@@ -257,7 +257,11 @@ func (self *SubprotocolStream) releaseSession(epoch connect.Id) {
 			self.hold = streamSessionHold{}
 			return
 		}
-		self.session.epoch = epoch
+		if self.session.epoch != epoch {
+			self.session.epoch = epoch
+			// what waits on the stream looks again, a test's wait for the epoch among them
+			self.notifyWithLock()
+		}
 		if len(self.hold.frames) == 0 {
 			return
 		}

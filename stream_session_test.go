@@ -194,7 +194,7 @@ func TestStreamFramesAtANewEpochWaitForTheOpenersHello(t *testing.T) {
 }
 
 // Waits until stream is held to epoch, which the HelloResult that proved it moves the opener's stream to on a Hello's
-// goroutine.
+// goroutine, waking what waits on the stream as it does.
 func testAwaitStreamSessionEpoch(t *testing.T, stream *SubprotocolStream, epoch connect.Id) {
 	t.Helper()
 	guard := time.After(testSubprotocolAwaitTimeout)
@@ -211,8 +211,6 @@ func testAwaitStreamSessionEpoch(t *testing.T, stream *SubprotocolStream, epoch 
 		}
 		select {
 		case <-changed:
-		case <-time.After(testScaled(10 * time.Millisecond)):
-			// the epoch moves with no wake when nothing was held
 		case <-guard:
 			t.Fatalf("the stream never moved to epoch %s", epoch)
 		}
