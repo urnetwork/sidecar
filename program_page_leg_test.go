@@ -172,14 +172,78 @@ func TestProgramsPageRefusesUrioAsRunner(t *testing.T) {
 	}
 }
 
-// ur.io serves no share (§29.11): no operation of the page host serves one, and the files that serve shares, the
-// share server, its page and its graph, are built on no browser leg, the page Worker's sidecar_page leg among them,
-// so a page Worker holds no share host and registers no listener for one.
+// The sharer the page host files kind 28 with, here recording what it was asked.
+type testProgramPageSharer struct {
+	reviewed  []*ProgramShareArgs
+	shared    []string
+	unshared  []string
+	unshareOf []Id
+}
+
+// A sheet naming the args' program.
+func (self *testProgramPageSharer) Review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error) {
+	if !confirmed {
+		return nil, ErrProgramConfirmationRequired
+	}
+	copied := *args
+	self.reviewed = append(self.reviewed, &copied)
+	return &ProgramShareReview{ReviewId: "share-review-1", ProgramId: args.ProgramId, ShareId: "share1"}, nil
+}
+
+// Pending, as kind 28 is until a person approves it.
+func (self *testProgramPageSharer) Share(ctx context.Context, reviewId string, confirmed bool) (*ProgramShareResult, error) {
+	self.shared = append(self.shared, reviewId)
+	approvalId := Id{21}
+	return &ProgramShareResult{State: ProgramShareStatePending, ApprovalId: &approvalId, ShareId: "share1"}, nil
+}
+
+// The share revoked.
+func (self *testProgramPageSharer) Unshare(ctx context.Context, shareId string, confirmed bool) (*ProgramUnshareResult, error) {
+	self.unshared = append(self.unshared, shareId)
+	return &ProgramUnshareResult{Revoked: []string{shareId}}, nil
+}
+
+// Every share of the program revoked.
+func (self *testProgramPageSharer) UnshareAll(ctx context.Context, programId Id, confirmed bool) (*ProgramUnshareResult, error) {
+	self.unshareOf = append(self.unshareOf, programId)
+	return &ProgramUnshareResult{Revoked: []string{}}, nil
+}
+
+// ur.io serves no share (§29.11). Kind 28 is filed from the page as from any device: the review, its filing (pending
+// until a person approves it), and revoking one share or all reach the member's shares. But no operation of the page
+// host serves one, the files that serve shares (the share server, its page and its graph) are built on no browser leg,
+// the page Worker's sidecar_page leg among them, and the sheet's servers from the page are the devices known to run
+// one: the review the page asks is never ur daemon's, so ProgramShares names the member's enclaves alone, never the
+// page, as ProgramCommunityServingDevices does over the page's devices with no daemon among them.
 func TestProgramsPageServesNoShare(t *testing.T) {
-	host, err := NewProgramPageHost(&ProgramPageHostArgs{})
+	sharer := &testProgramPageSharer{}
+	host, err := NewProgramPageHost(&ProgramPageHostArgs{Shares: func() (ProgramPageSharer, error) { return sharer, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
+	programId := NewId()
+	reply := testProgramPageDecode(t, host.HandleJson(context.Background(),
+		[]byte(`{"id":"h1","op":"program_share_review","program":"`+programId.String()+`"}`)))
+	sheet := &ProgramShareReview{}
+	if !reply.Ok || json.Unmarshal(reply.Programs, sheet) != nil || sheet.ReviewId != "share-review-1" || len(sharer.reviewed) != 1 ||
+		sharer.reviewed[0].ProgramId != programId || sharer.reviewed[0].daemon {
+		t.Fatalf("the share review: %+v %s %+v", reply, reply.Programs, sharer.reviewed)
+	}
+	reply = testProgramPageDecode(t, host.HandleJson(context.Background(), []byte(`{"id":"h2","op":"program_share","review":"share-review-1"}`)))
+	result := &ProgramShareResult{}
+	if !reply.Ok || json.Unmarshal(reply.Programs, result) != nil || result.State != ProgramShareStatePending || result.ApprovalId == nil {
+		t.Fatalf("the share: %+v %s", reply, reply.Programs)
+	}
+	if reply := testProgramPageDecode(t, host.HandleJson(context.Background(), []byte(`{"id":"h3","op":"program_unshare","share":"share1"}`))); !reply.Ok ||
+		len(sharer.unshared) != 1 || sharer.unshared[0] != "share1" {
+		t.Fatalf("unshare: %+v", reply)
+	}
+	if reply := testProgramPageDecode(t, host.HandleJson(context.Background(),
+		[]byte(`{"id":"h4","op":"program_unshare_all","program":"`+programId.String()+`"}`))); !reply.Ok || len(sharer.unshareOf) != 1 ||
+		sharer.unshareOf[0] != programId {
+		t.Fatalf("unshare all: %+v", reply)
+	}
+
 	for _, op := range []string{"program_share_serve", "program_serve", "program_share_page", "program_share_graph", "share_serve"} {
 		if ProgramPageOperation(op) {
 			t.Errorf("the page host answers %s", op)
@@ -205,6 +269,14 @@ func TestProgramsPageServesNoShare(t *testing.T) {
 		if expression.Eval(pageLeg) {
 			t.Errorf("%s builds on the page Worker's leg: %s", file, line)
 		}
+	}
+	fixture := newTestProgramPageDevices()
+	view := *fixture.devices.Devices
+	// ProgramShares' own reading for a review that is not ur daemon's: no device is known to run one
+	view.Daemon = func(sidecarId Id) bool { return false }
+	serving := ProgramCommunityServingDevices(&view)
+	if len(serving.Readers) != 1 || serving.Readers[0].SidecarId != fixture.enclave || serving.Warning != "" {
+		t.Fatalf("the page's share sheet's servers: %+v", serving)
 	}
 }
 

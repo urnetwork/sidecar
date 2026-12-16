@@ -22,6 +22,12 @@
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
+//	program_share_review    {program, history?, goal?}: kind 28's sheet (ProgramShares.Review), the devices that will
+//	                        serve it named as the page knows them (below)
+//	program_share           {review}: files kind 28 (ProgramShares.Share), pending until a person approves it, then
+//	                        the frozen .agentx in the member's vault and the link
+//	program_unshare         {share}: revokes one share (ProgramShares.Unshare)
+//	program_unshare_all     {program}: revokes every share of the program (ProgramShares.UnshareAll)
 //
 // The leg's refusals: ur.io runs no schedule and serves no share, since a page does not run in the background (§29.10,
 // §29.11). A schedule naming this page Worker, or any browser's read-only page, as its runner is refused before it is
@@ -29,8 +35,10 @@
 // the current store is refused too (ProgramPageReasonRunnerNotReader, ProgramCommunityMayRun's rule). The schedule sheet
 // names the devices that will run it as far as this page can tell: the member's agents' enclaves, always on. The
 // config's rows do not say which of the member's other devices run `ur daemon`, so those are named as candidates only,
-// for the runner to confirm when it arms the schedule; this page is never one. The page host has no operation that
-// serves a share, and the page leg builds no share server (program_share_serve.go stays off js).
+// for the runner to confirm when it arms the schedule; this page is never one. Kind 28 is filed from the page as from
+// any device, but the page host has no operation that serves a share and the page leg builds no share server
+// (program_share_serve.go stays off js), and the share sheet names as servers only the devices known to run one: the
+// review from the page is never ur daemon's (ProgramShareArgs' daemon is unset), so only the member's enclaves.
 //
 // Every request came through the key origin's frame, which takes a message only from ur.io's page at its exact origin
 // (mmm's sidecar.ur.io/v1/loader.js), so each is the person's act in the page, confirmed there as an app's UI confirms
@@ -41,8 +49,7 @@
 // Replies carry the page Worker's codes (sdk's sidecarworker) and, where it helps the screen, a fixed word saying why:
 // a program error's own code, an archive rule's name, a run refusal's code and what it names, or the leg's refusal,
 // never an error's text, which could name a path or a value (I-13). Status and Subscribe for the page are
-// program-progress-page-leg's (QD-1854); share, unshare and the share sheet join once PROG-M13-15 builds on this leg.
-// Safe for concurrent use.
+// program-progress-page-leg's (QD-1854). Safe for concurrent use.
 
 package sidecar
 
@@ -77,6 +84,10 @@ const (
 	ProgramPageOpTrust          = "program_trust"
 	ProgramPageOpScheduleReview = "program_schedule_review"
 	ProgramPageOpSchedule       = "program_schedule"
+	ProgramPageOpShareReview    = "program_share_review"
+	ProgramPageOpShare          = "program_share"
+	ProgramPageOpUnshare        = "program_unshare"
+	ProgramPageOpUnshareAll     = "program_unshare_all"
 )
 
 // The leg's own refusal words, beside the program errors' codes.
@@ -143,6 +154,14 @@ type ProgramPageExporter interface {
 	Export(ctx context.Context, reviewId string, output io.Writer, confirmed bool) (*ProgramExportResult, error)
 }
 
+// What a page host shares with: ProgramShares' own methods.
+type ProgramPageSharer interface {
+	Review(ctx context.Context, args *ProgramShareArgs, confirmed bool) (*ProgramShareReview, error)
+	Share(ctx context.Context, reviewId string, confirmed bool) (*ProgramShareResult, error)
+	Unshare(ctx context.Context, shareId string, confirmed bool) (*ProgramUnshareResult, error)
+	UnshareAll(ctx context.Context, programId Id, confirmed bool) (*ProgramUnshareResult, error)
+}
+
 // The member's devices in the current store as the page sees them, and the page Worker's own id.
 type ProgramPageDevices struct {
 	// The store, the member and the network's rows; its Daemon is the page host's own (see the file header).
@@ -162,6 +181,7 @@ type ProgramPageHostArgs struct {
 	// The standing approvals' review and filing (ProgramStanding.Review and File).
 	ScheduleReview func(ctx context.Context, request *ProgramStandingRequest) (*ProgramStandingReview, error)
 	ScheduleFile   func(ctx context.Context, review *ProgramStandingReview) (*ProgramStandingFiled, error)
+	Shares         func() (ProgramPageSharer, error)
 	// Read at each schedule review.
 	Devices func() (*ProgramPageDevices, error)
 	// Nil takes DefaultProgramSettings.
@@ -235,6 +255,13 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 			}
 			return standing.File(ctx, review)
 		},
+		Shares: func() (ProgramPageSharer, error) {
+			shares, err := self.ProgramShares()
+			if err != nil {
+				return nil, err
+			}
+			return shares, nil
+		},
 		Devices: self.programPageDevices,
 		Now:     self.settings.ClockOrReal().Now,
 	}
@@ -275,7 +302,8 @@ func ProgramPageOperation(op string) bool {
 	switch op {
 	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
-		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule:
+		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
+		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll:
 		return true
 	}
 	return false
@@ -296,6 +324,10 @@ var programPageFields = map[string][]string{
 	ProgramPageOpTrust:          {"program", "version"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
+	ProgramPageOpShareReview:    {"program", "history", "goal"},
+	ProgramPageOpShare:          {"review"},
+	ProgramPageOpUnshare:        {"share"},
+	ProgramPageOpUnshareAll:     {"program"},
 }
 
 // A request from the page. Every field is one an operation reads; any other is refused.
@@ -313,6 +345,8 @@ type programPageRequest struct {
 	Models    map[string]string           `json:"models,omitempty"`
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
+	Goal      string                      `json:"goal,omitempty"`
+	Share     string                      `json:"share,omitempty"`
 }
 
 // What the person picked on ur.io's schedule sheet (§29.10), which the standing review completes from the program's
@@ -577,6 +611,14 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramStandingInvalid, code: programPageCodeInvalid, reason: "standing_invalid"},
 		{err: ErrProgramScheduleLimit, code: programPageCodeRefused, reason: "schedule_limit"},
 		{err: errProgramPageScheduleReviewsFull, code: programPageCodeRefused, reason: "schedule_reviews_full"},
+		{err: ErrProgramShareReviewExpired, code: programPageCodeNotFound, reason: "share_review_expired"},
+		{err: ErrProgramShareGoalUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
+		{err: ErrProgramsShareOff, code: programPageCodeRefused, reason: ProgramsShareOffCode},
+		{err: ErrProgramShareNotFound, code: programPageCodeNotFound, reason: "share_not_found"},
+		{err: ErrProgramShareHistoryUnproved, code: programPageCodeRefused, reason: "share_history_unproved"},
+		{err: ErrProgramShareInvalid, code: programPageCodeInvalid, reason: "share_invalid"},
+		{err: ErrProgramShareNoLabel, code: programPageCodeUnavailable, reason: "share_no_label"},
+		{err: ErrProgramShareScope, code: programPageCodeRefused, reason: "share_scope"},
 		{err: errAgentxRefused, code: programPageCodeRefused, reason: ProgramPageReasonAgentxRefused},
 		{err: ErrProgramPageClosed, code: programPageCodeUnavailable},
 		{err: ErrProgramVaultUnavailable, code: programPageCodeUnavailable},
@@ -701,8 +743,55 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 		return self.scheduleReview(ctx, request)
 	case ProgramPageOpSchedule:
 		return self.schedule(ctx, request.Review)
+	case ProgramPageOpShareReview:
+		id, err := programPageId(request.Program)
+		if err != nil {
+			return nil, err
+		}
+		shares, err := self.sharer()
+		if err != nil {
+			return nil, err
+		}
+		// never ur daemon's review: the sheet's servers are the devices known to run one, never this page
+		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: request.Goal, History: request.History}, true)
+	case ProgramPageOpShare:
+		if request.Review == "" {
+			return nil, fmt.Errorf("%w: review is required", errProgramPageRequest)
+		}
+		shares, err := self.sharer()
+		if err != nil {
+			return nil, err
+		}
+		return shares.Share(ctx, request.Review, true)
+	case ProgramPageOpUnshare:
+		if request.Share == "" {
+			return nil, fmt.Errorf("%w: share is required", errProgramPageRequest)
+		}
+		shares, err := self.sharer()
+		if err != nil {
+			return nil, err
+		}
+		return shares.Unshare(ctx, request.Share, true)
+	case ProgramPageOpUnshareAll:
+		id, err := programPageId(request.Program)
+		if err != nil {
+			return nil, err
+		}
+		shares, err := self.sharer()
+		if err != nil {
+			return nil, err
+		}
+		return shares.UnshareAll(ctx, id, true)
 	}
 	return nil, errProgramPageRequest
+}
+
+// The sharer, unavailable where the page has none.
+func (self *ProgramPageHost) sharer() (ProgramPageSharer, error) {
+	if self.args.Shares == nil {
+		return nil, ErrProgramVaultUnavailable
+	}
+	return self.args.Shares()
 }
 
 // The program list, unavailable where the page has none.
