@@ -55,6 +55,32 @@ func checkClaudeGatewayDestination(args *HarnessInstallArgs, gateway *HarnessGat
 	return InspectClaudeGatewayOverlay(args.Home, args.UrPath, args.StateDirectory, args.Instance, args.Ingest)
 }
 
+// The environment variables Claude Code, started through the overlay by ur claude, does not inherit: every one the
+// overlay's env sets, so the sealed values hold whichever of its environment and its settings Claude Code prefers, and
+// those that would take its credential, provider or models from elsewhere (an API key or auth token before the
+// overlay's apiKeyHelper, a cloud provider's switch, a model no tier of the overlay names). A plain claude keeps them.
+func ClaudeGatewayLaunchEnvironmentNames() []string {
+	return []string{
+		"ANTHROPIC_BASE_URL",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL",
+		"ANTHROPIC_DEFAULT_SONNET_MODEL",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+		"CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+		"CLAUDE_CODE_ATTRIBUTION_HEADER",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+		"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+		"CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK",
+		"ANTHROPIC_API_KEY",
+		"ANTHROPIC_AUTH_TOKEN",
+		"ANTHROPIC_MODEL",
+		"ANTHROPIC_SMALL_FAST_MODEL",
+		"CLAUDE_CODE_SUBAGENT_MODEL",
+		"CLAUDE_CODE_USE_BEDROCK",
+		"CLAUDE_CODE_USE_VERTEX",
+		"CLAUDE_CODE_USE_FOUNDRY",
+	}
+}
+
 // The helper is a shell command. Use the same grant, network and instance
 // arguments as the Codex credential command, quoting each word separately.
 func claudeGatewayHelper(template *harnessTemplate) string {

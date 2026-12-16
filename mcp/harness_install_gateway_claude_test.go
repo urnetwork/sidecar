@@ -338,3 +338,29 @@ func TestClaudeGatewayRefusesChangedSealLayout(t *testing.T) {
 		}
 	}
 }
+
+// ur claude's launch drops every variable the overlay's env sets, so the list and the renderer stay in step, and the
+// credential and provider switches that would win over the overlay's apiKeyHelper and base URL.
+func TestClaudeLaunchEnvironmentCoversTheOverlay(t *testing.T) {
+	content, err := claudeGatewaySettings(testClaudeGatewayTemplate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Env map[string]string
+	}
+	if err := json.Unmarshal(content, &settings); err != nil {
+		t.Fatal(err)
+	}
+	names := ClaudeGatewayLaunchEnvironmentNames()
+	for name := range settings.Env {
+		if !slices.Contains(names, name) {
+			t.Errorf("the overlay sets %s, which a launch would still inherit", name)
+		}
+	}
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} {
+		if !slices.Contains(names, name) {
+			t.Errorf("a launch inherits %s", name)
+		}
+	}
+}
