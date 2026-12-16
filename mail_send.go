@@ -33,6 +33,10 @@
 //	          outcomes following in or/. A probation, suspended or unverified network queues nothing: its internet
 //	          recipients answer internet_refused (§21.7, D-SMTP-14). On the sidecar_http leg, which sends no mail, they
 //	          answer internet_waits
+//	community on Community, where another device holds the member's store, the sent copy and the o/ entry are written
+//	          through the outbox's store (mail_store.go's write row): while the holder is away they wait in this
+//	          device's write queue, in the order made, and every read-back compares against the cache's sealed copy
+//	          (D-SMTP-24; owner decision 816)
 //
 // A send is idempotent only under its gate's effect key: a member-only send keeps none, so sending again after a
 // failure deposits again to the repos that took it, and a caller sends only the recipients that failed. A draft's
@@ -633,7 +637,9 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	}
 	if mailboxId != (Id{}) {
 		if checkpoint == nil || !checkpoint.CopyKept {
-			if err := self.keepSentCopy(ctx, plan.parts.store(mailboxId), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
+			// on Community the sent copy waits in the write queue with the outbox's writes while the holder is away
+			// (D-SMTP-24), its read-back comparing against the cache's sealed copy
+			if err := self.keepSentCopy(ctx, mailOutboxStore(plan.parts.store(mailboxId)), result.SendId, message, sum, fromAddress, now, resuming); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrMailSendCopyFailed, err)
 			}
 			if checkpoint != nil {
