@@ -15,10 +15,10 @@ import (
 )
 
 func init() {
-	registerSupportLogCanaryDriver("mail", func(t *testing.T, log *SupportLog) {
+	registerSupportLogCanaryDriver("mail_enclave", func(t *testing.T, log *SupportLog) {
 		testEnclaveMailCalendarCanary(t, log, HarnessToolMailList, SupportLogCodeMailEnclaveAccessRefused)
 	})
-	registerSupportLogCanaryDriver("calendar", func(t *testing.T, log *SupportLog) {
+	registerSupportLogCanaryDriver("calendar_enclave", func(t *testing.T, log *SupportLog) {
 		testEnclaveMailCalendarCanary(t, log, CalendarToolList, SupportLogCodeCalendarEnclaveAccessRefused)
 	})
 }
