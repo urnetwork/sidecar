@@ -74,7 +74,7 @@ func TestSkillSurface(t *testing.T) {
 	settings.Skill.Installed = append(settings.Skill.Installed,
 		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
 		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
-		sidecar.SkillConnectionsName, sidecar.SupportSkillName,
+		sidecar.SkillConnectionsName, sidecar.SupportSkillName, sidecar.SkillEnclavesName,
 	)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
