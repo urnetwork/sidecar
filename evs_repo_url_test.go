@@ -18,8 +18,8 @@ func TestEvsRepoRemotesUseSignedMain(t *testing.T) {
 		mode protocol.EvsRefMode
 		want string
 	}{
-		{protocol.EvsRefMode_EVS_REF_GIT, "git"},
-		{protocol.EvsRefMode_EVS_REF_FILE, "file"},
+		{mode: protocol.EvsRefMode_EVS_REF_GIT, want: "git"},
+		{mode: protocol.EvsRefMode_EVS_REF_FILE, want: "file"},
 	} {
 		world := newEvsTestWorld(t)
 		world.mode = test.mode

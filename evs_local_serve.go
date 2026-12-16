@@ -261,6 +261,7 @@ type evsGitSender struct {
 	peerClosed bool
 }
 
+// Writes to the stream and remembers whether the write failed because the peer has stopped reading.
 func (self *evsGitSender) Write(p []byte) (int, error) {
 	n, err := self.stream.Write(p)
 	self.peerClosed = err != nil && evsGitPeerClosed(err)
