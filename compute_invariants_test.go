@@ -14,14 +14,15 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-39, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-40, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
 // its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
 // picker (CO-89 to CO-92; §40, folded in from its entry 12), IC-31 to IC-34 with program templates (CO-93, CO-94;
 // §41, folded in from its entry 13), IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
-// from its entry 14), and IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
-// entry 15), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// from its entry 14), IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
+// entry 15), and IC-40 with direct-call overruns (CO-103, CO-104; §44, folded in from its entry 16), while D-CTRUST-1
+// and the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
@@ -50,6 +51,10 @@
 // that runs nothing, `ur install`'s placement only in the container, the person's Update, the licence check, the
 // delisting's warning, and the approvals an import's messages, pull requests and writes outside its branches take; the
 // plan has no tasks for §43, and their tests come with them (INTEGRATION.md's IMP).
+// IC-40's rows are §44's, built in the second pass on M12b's direct path after entry 15's (§44.17) by track C's and the
+// apps' engineers (§19.4's effort): track C, the compute service's, owns the broker's five counters in computeservice
+// and their registration, the inference dashboard and the overrun signal in the server repo (§44.9 to §44.11); the
+// plan has no tasks for §44, and their tests come with them (INTEGRATION.md's OVR).
 
 package sidecar
 
@@ -132,12 +137,12 @@ const (
 
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
-// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, and §43's IMP, which
-// IC-37 to IC-39 name; no invariant names the sections between.
+// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, §43's IMP, which
+// IC-37 to IC-39 name, and §44's OVR, which IC-40 names; no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP", "OVR",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
@@ -145,11 +150,12 @@ var computeInvariantAreaCodes = []string{
 // Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
 // §39's files and `open`, §40's model picker and §41's program templates, track H's and the apps' engineers', and
 // §42's strong and weak harnesses, track H's; §43's import and Featured skills are track E's, track H's and the apps'
-// engineers'.
+// engineers'; §44's direct-call overruns are track C's, the compute service's, and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
 	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP"},
 	"E":             {"IMP"},
+	"C":             {"OVR"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1697,6 +1703,36 @@ var computeInvariantMatrix = []*computeInvariant{
 				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-40",
+		summary: "no direct-call overrun metric, dashboard query or monitor alert carries a network, member, sidecar, agent, account, request or charge id, hashed or not: each counts by provider and model alone, and the monitor counts networks inside PostgreSQL without naming them",
+		areas:   []string{"OVR"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "OVR",
+				point:     "the broker counts direct calls settled, mismatched and overrun, the amounts overrun and the questions' answers and pauses through Env.Metrics(), labelled by provider and model, or provider and answer, a model outside the catalog as other, never by an id",
+				pkg:       "computeservice",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
+			},
+			{
+				area:      "OVR",
+				point:     "the inference dashboard reads only the five counters, and no expression or description holds an id",
+				repo:      computeInvariantRepoServer,
+				pkg:       "grafana",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
+			},
+			{
+				area:      "OVR",
+				point:     "the inference-overruns probe counts networks inside PostgreSQL, and no alert, target or symptom carries an id planted in the charge rows",
+				repo:      computeInvariantRepoServer,
+				pkg:       "monitor",
+				milestone: computeMilestoneSecondPass,
+				task:      "C",
 			},
 		},
 	},

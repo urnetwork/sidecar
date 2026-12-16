@@ -31,6 +31,23 @@ func testUrHostedEnginesSettings() *enginenet.EnginesSettings {
 	return settings
 }
 
+// A daemon's settings for a world whose engines stand in for the hosted store: the storage component ur daemon
+// composes (runUrDaemon's urStorageEngines), which asks api for the network's limits at each generation as a daemon
+// does, so the device knows its tier. Use it with testUrHostedTier. A device that has no answer yet does not know
+// whether its store is hosted, and holds its history's bodies until it knows (D-CTXH-13; session_cap.go's
+// sessionStoreSelection), so without it a second device reads every history entry withheld.
+func testUrHostedDaemonSettings(settings *sidecar.SidecarSettings) *sidecar.SidecarSettings {
+	settings.Connect.StorageEngines = urStorageEngines
+	return settings
+}
+
+// Answers network's limits as api answers a Pro network's, so its devices know their store is hosted, as the engines
+// on the Net are: the Net's quota answers Community's tier, which history keeps in a holder's store, until told.
+// Call it before the network's first device starts.
+func testUrHostedTier(world *testUrFollowWorld, networkId sidecar.Id) {
+	world.net.Fakes().Quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
+}
+
 // A local search can name an observed file only on the network and ref that actually verified it.
 func TestDaemonSearchReadsVerifiedFilesOnlyInTheirHostedNetwork(t *testing.T) {
 	world := newTestUrFollowWorld(t, 2)

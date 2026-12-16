@@ -53,7 +53,7 @@ func (self *Sidecar) harnessInstructionsReadBinding(ctx context.Context) (*harne
 		return nil, ErrHarnessConfigUnavailable
 	}
 
-	readCtx, cancel := self.harnessInstructionsContext(ctx, replica, instanceChanged, followerChanged)
+	readCtx, cancel := self.harnessInstructionsContext(ctx, replica.ctx, instanceChanged, followerChanged)
 	checkCurrent := func() error {
 		select {
 		case <-instanceChanged:

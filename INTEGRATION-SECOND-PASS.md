@@ -451,16 +451,16 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [OVR-1](DESIGN-SECOND-PASS.md#ovr-1) | A direct call is charged past its budget, in full | **P0** | second pass, on M12b | stack |
-| [OVR-2](DESIGN-SECOND-PASS.md#ovr-2) | At most $5 passes a network's budgets at once | **P0** | second pass, on M12b | stack |
-| [OVR-3](DESIGN-SECOND-PASS.md#ovr-3) | The network's admins are asked whether to keep using the provider | **P0** | second pass, on M12b | stack |
-| [OVR-4](DESIGN-SECOND-PASS.md#ovr-4) | Stop using takes the provider off the direct path, and Use again brings it back | **P0** | second pass, on M12b | stack |
-| [OVR-5](DESIGN-SECOND-PASS.md#ovr-5) | With no answer, a second overrun pauses that provider alone | **P0** | second pass, on M12b | stack |
-| [OVR-6](DESIGN-SECOND-PASS.md#ovr-6) | After Keep using, a notice at most once a day | P1 | second pass, on M12b | stack |
-| [OVR-7](DESIGN-SECOND-PASS.md#ovr-7) | Overruns counted by provider and model, never by network | **P0** | second pass, on M12b | stack |
-| [OVR-8](DESIGN-SECOND-PASS.md#ovr-8) | The monitor raises overruns, WARN and PAGE, naming no network | **P0** | second pass, on M12b | stack |
-| [OVR-9](DESIGN-SECOND-PASS.md#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
-| [OVR-10](DESIGN-SECOND-PASS.md#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
+| [OVR-1](INTEGRATION.md#ovr-1) | A direct call is charged past its budget, in full | **P0** | second pass, on M12b | stack |
+| [OVR-2](INTEGRATION.md#ovr-2) | At most $5 passes a network's budgets at once | **P0** | second pass, on M12b | stack |
+| [OVR-3](INTEGRATION.md#ovr-3) | The network's admins are asked whether to keep using the provider | **P0** | second pass, on M12b | stack |
+| [OVR-4](INTEGRATION.md#ovr-4) | Stop using takes the provider off the direct path, and Use again brings it back | **P0** | second pass, on M12b | stack |
+| [OVR-5](INTEGRATION.md#ovr-5) | With no answer, a second overrun pauses that provider alone | **P0** | second pass, on M12b | stack |
+| [OVR-6](INTEGRATION.md#ovr-6) | After Keep using, a notice at most once a day | P1 | second pass, on M12b | stack |
+| [OVR-7](INTEGRATION.md#ovr-7) | Overruns counted by provider and model, never by network | **P0** | second pass, on M12b | stack |
+| [OVR-8](INTEGRATION.md#ovr-8) | The monitor raises overruns, WARN and PAGE, naming no network | **P0** | second pass, on M12b | stack |
+| [OVR-9](INTEGRATION.md#ovr-9) | `ur compute providers`, the sdk and the apps share one answer | P1 | second pass, on M12b | stack |
+| [OVR-10](INTEGRATION.md#ovr-10) | Who sees an overrun, and what the provider learns | P1 | second pass, on M12b | stack |
 
 ### Entry 17: Linux updates (CO-105, CO-107)
 
