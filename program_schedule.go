@@ -34,22 +34,37 @@ type programScheduleCatalog struct {
 	complete bool
 	head     RecordChainHead
 	revision uint64
+	// read while the store's holder was away, from what this device last verified (program_community.go)
+	cached bool
 }
 
 // Capture the journal before syncing so a concurrent push appears in at least one view.
 // Take the reader's entries, chain checks and completeness together, with a committed
 // disposition (including an erasure) taking precedence over the journal.
 func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId Id) (*programScheduleCatalog, error) {
+	return programScheduleVersionsAway(ctx, record, vaultId, false)
+}
+
+// programScheduleVersions, and where away is true and the store's holder cannot be reached, what this device last
+// verified of the vault, marked cached (programCommunitySync). Only a runner's read takes the cache: a write's limit
+// check never does.
+func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vaultId Id, away bool) (*programScheduleCatalog, error) {
 	journal := &programJournal{}
 	pending, err := programSchedulePending(record, vaultId, journal)
 	if err != nil {
 		return nil, err
 	}
 	reader := record.Reader()
-	if err := reader.Sync(ctx, vaultId); err != nil {
+	cached := false
+	if away {
+		cached, err = programCommunitySync(ctx, reader, vaultId)
+	} else {
+		err = reader.Sync(ctx, vaultId)
+	}
+	if err != nil {
 		return nil, err
 	}
-	catalog := &programScheduleCatalog{head: journal.head}
+	catalog := &programScheduleCatalog{head: journal.head, cached: cached}
 	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil {
 			return
@@ -86,6 +101,8 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 			}
 		}
 	})
+	// a cache proves nothing complete: the holder may hold more
+	catalog.complete = catalog.complete && !cached
 	return catalog, err
 }
 
