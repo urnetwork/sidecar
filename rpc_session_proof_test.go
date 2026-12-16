@@ -672,3 +672,43 @@ func TestRestrictedPeerShowsTheSessionProof(t *testing.T) {
 		t.Fatalf("b's view of a: %+v", peer)
 	}
 }
+
+// An open after a rekey (§6.4's Hello endings, D-PROTO-28): the peer's gate, which sees the session at its new epoch,
+// rejects the open INVALID and ends its proof, the reject's own epoch ends this side's, and the open meets that once
+// with a fresh Hello over the new epoch, so the listener accepts it; a stream opened before the rekey still carries
+// bytes, held to its C15 key.
+func TestOpenAfterARekeyMeetsTheGateWithAFreshHello(t *testing.T) {
+	pair, opener, listener := newTestStreamSides(t, nil)
+	countSent := func(side *testRpcSide, messageType protocol.MessageType) int {
+		return len(testSentMessages(side.sent(), messageType))
+	}
+	incomings := testStreamAccepting(t, listener, testStreamTarget)
+	before, beforeAccepted := testStreamOpen(t, opener, listener, incomings, nil)
+	defer before.Close()
+	defer beforeAccepted.Close()
+	hellos := countSent(opener, protocol.MessageType_HELLO)
+
+	pair.rekey(opener.clientId, listener.clientId)
+	rejects := countSent(listener, protocol.MessageType_STREAM_REJECT)
+	after, afterAccepted := testStreamOpen(t, opener, listener, incomings, nil)
+	defer after.Close()
+	defer afterAccepted.Close()
+	if got := countSent(listener, protocol.MessageType_STREAM_REJECT); got != rejects+1 {
+		t.Fatalf("the gate rejected %d opens, want the one under the old epoch", got-rejects)
+	}
+	if got := countSent(opener, protocol.MessageType_HELLO); got != hellos+1 {
+		t.Fatalf("the open after a rekey sent %d Hellos, want 1", got-hellos)
+	}
+	for _, c := range []struct {
+		from *SubprotocolStream
+		to   *SubprotocolStream
+		data string
+	}{{from: after, to: afterAccepted, data: "after the rekey"}, {from: before, to: beforeAccepted, data: "opened before it"}} {
+		if _, err := c.from.Write([]byte(c.data)); err != nil {
+			t.Fatal(err)
+		}
+		if got := testStreamReadFull(t, c.to, len(c.data)); string(got) != c.data {
+			t.Fatalf("read %q", got)
+		}
+	}
+}

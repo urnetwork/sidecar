@@ -15,7 +15,9 @@
 // session from its other end (SessionExporterForEpoch, at the Hello's epoch), so one exchange proves one session both
 // ways. The gate (rpc_peer.go) records each session a peer proved by this side's role in it, with the epoch it proved:
 // a frame passes only on a session the peer proved, at that epoch, and a frame at another epoch ends that session's
-// proof, which is §6.4's Hello ending with the epoch. A side's calls ride its own client-role session, so EnsureHello
+// proof, which is §6.4's Hello ending with the epoch. An open stream's frames read no proof: they are held to the C15
+// key the stream opened under, as before (stream_peer.go; QD-1864 holds them to the proven session in a later track),
+// and only a StreamReject, which answers an open, ends a proof. A side's calls ride its own client-role session, so EnsureHello
 // runs a Hello while the gate holds no proof of that session, whatever a Hello the peer sent proved of the other.
 //
 // The initiator's session must be established before its Hello can name it, and connect starts a session only on a

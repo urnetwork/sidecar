@@ -469,7 +469,7 @@ func (self *Subprotocol) endMovedSessionWithLock(sourceId connect.Id, session su
 	return identity, ok
 }
 
-// endMovedSessionWithLock for a frame the gate passes on other grounds: an open stream's, held to its key.
+// endMovedSessionWithLock for a frame the gate passes on other grounds: a StreamReject, held to its stream's key.
 func (self *Subprotocol) endMovedSession(sourceId connect.Id, session subprotocolSession) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

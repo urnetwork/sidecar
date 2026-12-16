@@ -649,9 +649,12 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 			// the listener, and step 4 kept the rest to its streams, keepalive and answers
 		case streamMessageType(envelope.Type) && protocol.MessageType(envelope.Type) != protocol.MessageType_STREAM_OPEN:
 			// a frame of a stream already open is held to the C15 key the stream opened under
-			// (stream_peer.go), so the stream outlives the Hello that opened it; the proof of the session it
-			// rode still ends with that session's epoch (rpc_peer.go)
-			self.endMovedSession(sourceId, session)
+			// (stream_peer.go), so the stream outlives the Hello that opened it. A StreamReject at another epoch of
+			// a proven session still ends that proof (rpc_peer.go), so an open the peer's gate refused when the
+			// epoch moved meets it with a fresh Hello (stream_open.go); the other stream frames read no proof
+			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_REJECT {
+				self.endMovedSession(sourceId, session)
+			}
 		case !self.identityAdmits(sourceId, envelope.Type, envelope.Flags, clientPublicKey, hasClientPublicKey, session):
 			self.stats.identityRefusedCount.Add(1)
 			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN {
