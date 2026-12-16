@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -135,12 +136,39 @@ func (self *testMemoryStore) Directory(name string, class string) (SidecarStore,
 // The pair's C15 reader: the key the Peer's Principal holds in hex, and none for an empty one.
 func testRpcClientPublicKeyOf(peer connect.Peer) ([ed25519.PublicKeySize]byte, bool) {
 	var key [ed25519.PublicKeySize]byte
-	decoded, err := hex.DecodeString(peer.Principal)
+	keyHex, _, _ := strings.Cut(peer.Principal, "/")
+	decoded, err := hex.DecodeString(keyHex)
 	if err != nil || len(decoded) != ed25519.PublicKeySize {
 		return key, false
 	}
 	copy(key[:], decoded)
 	return key, true
+}
+
+// The session a pair's frame rode, as its Peer names it after the C15 key (peerTo): one session between two sides,
+// at the epoch the pair holds for them, on the client role's slot, so a Hello either way proves the one session both
+// sides send on, as one connect session would (rpc_session_proof.go).
+func testRpcSessionOf(peer connect.Peer) subprotocolSession {
+	_, epochHex, found := strings.Cut(peer.Principal, "/")
+	decoded, err := hex.DecodeString(epochHex)
+	if !found || err != nil || len(decoded) != len(connect.Id{}) {
+		return subprotocolSession{slot: ownSessionSlot()}
+	}
+	return subprotocolSession{slot: ownSessionSlot(), epoch: connect.Id(decoded), ok: true}
+}
+
+// The exporter both ends of a pair's session at epoch compute: a hash of the two clients and the epoch, so another
+// pair or another epoch gives another. Synthetic.
+func testRpcExporter(a connect.Id, b connect.Id, epoch connect.Id) []byte {
+	if bytes.Compare(b[:], a[:]) < 0 {
+		a, b = b, a
+	}
+	digest := sha256.New()
+	digest.Write([]byte("urnetwork-sidecar-v1 test exporter\x00"))
+	digest.Write(a[:])
+	digest.Write(b[:])
+	digest.Write(epoch[:])
+	return digest.Sum(nil)
 }
 
 // Two or more dispatchers of one network, each delivering its sends to the side they name.
@@ -158,10 +186,81 @@ type testRpcPair struct {
 	authority *testAdmissionAuthority
 	// sides added from now on read real time, as net.Conn's deadlines do (stream_conn_test.go)
 	realClock bool
+	// each two sides' session epoch, by the lower client id first (epochOf)
+	epochs map[[2]connect.Id]connect.Id
+	// two sides each holding a session of its own with a party in the middle, as two sessions joined there are
+	// (joinInTheMiddle), and each side's epoch of its own, by the viewing side first (viewEpochOf)
+	middles    map[[2]connect.Id]bool
+	viewEpochs map[[2]connect.Id]connect.Id
 }
 
 func newTestRpcPair(t testing.TB) *testRpcPair {
-	return &testRpcPair{t: t, networkId: NewId(), sides: map[connect.Id]*testRpcSide{}}
+	return &testRpcPair{
+		t:          t,
+		networkId:  NewId(),
+		sides:      map[connect.Id]*testRpcSide{},
+		epochs:     map[[2]connect.Id]connect.Id{},
+		middles:    map[[2]connect.Id]bool{},
+		viewEpochs: map[[2]connect.Id]connect.Id{},
+	}
+}
+
+// The two sides' key in epochs.
+func testRpcPairKey(a connect.Id, b connect.Id) [2]connect.Id {
+	if bytes.Compare(b[:], a[:]) < 0 {
+		a, b = b, a
+	}
+	return [2]connect.Id{a, b}
+}
+
+// The epoch of a's and b's session, a fresh one at first use.
+func (self *testRpcPair) epochOf(a connect.Id, b connect.Id) connect.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := testRpcPairKey(a, b)
+	epoch, ok := self.epochs[key]
+	if !ok {
+		epoch = connect.NewId()
+		self.epochs[key] = epoch
+	}
+	return epoch
+}
+
+// Moves a's and b's session to a new epoch, as a rekey does, answering it.
+func (self *testRpcPair) rekey(a connect.Id, b connect.Id) connect.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	epoch := connect.NewId()
+	self.epochs[testRpcPairKey(a, b)] = epoch
+	return epoch
+}
+
+// The epoch of the session viewer holds for other: their one session's, or with a party in the middle the epoch of
+// viewer's own session with that party, which other's never shares.
+func (self *testRpcPair) viewEpochOf(viewer connect.Id, other connect.Id) connect.Id {
+	self.stateLock.Lock()
+	middle := self.middles[testRpcPairKey(viewer, other)]
+	if middle {
+		defer self.stateLock.Unlock()
+		key := [2]connect.Id{viewer, other}
+		epoch, ok := self.viewEpochs[key]
+		if !ok {
+			epoch = connect.NewId()
+			self.viewEpochs[key] = epoch
+		}
+		return epoch
+	}
+	self.stateLock.Unlock()
+	return self.epochOf(viewer, other)
+}
+
+// Puts a party in the middle of a and b, or takes it away: a and b each hold a session of its own with it, and it
+// carries each side's frames, binding and C15 key included, unchanged onto the other session, as a party holding both
+// ClientKeys' private halves could (§6.4's session proof, D-PROTO-28).
+func (self *testRpcPair) joinInTheMiddle(a connect.Id, b connect.Id, middle bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.middles[testRpcPairKey(a, b)] = middle
 }
 
 // One side: its dispatcher, identity, keys, store and clock, with what it sent and raised.
@@ -191,6 +290,8 @@ type testRpcSide struct {
 	presentedKey *[ed25519.PublicKeySize]byte
 	// frames carry no C15 key at all
 	presentsNoKey bool
+	// frames name no session epoch, as connect names none for a frame no verified session opened
+	presentsNoSession bool
 	// the class C13 sealed on the contract this side's frames ride; data unless a test sets another
 	contractClass connectprotocol.ContractClass
 	// an edge's side (stream_edge.go): its frames, and a sidecar's to it, ride Service contracts
@@ -386,11 +487,22 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 		Inbound:   SubprotocolInboundWithoutPolicy,
 		NetworkId: self.networkId,
 		Binding:   binding,
+		SignSessionProof: func(body []byte) ([]byte, error) {
+			return testRpcSigningKey(t, identity.identitySeed).Sign(SessionProofPurpose, bridge.SignedType_SIGNED_SESSION_PROOF, body)
+		},
 		Event: func(event SidecarEvent) {
 			side.events <- event
 		},
 		Admissions: self.admissionsFor(identity.sidecarId, clock),
-	}, &subprotocolSeams{clientPublicKeyOf: testRpcClientPublicKeyOf, send: side.send, clientId: clientId, peerSessionLost: side.subscribePeerSessionLost})
+	}, &subprotocolSeams{
+		clientPublicKeyOf: testRpcClientPublicKeyOf,
+		sessionOf:         testRpcSessionOf,
+		sessionExporter:   side.sessionExporter,
+		sessionReady:      testRpcSessionReady,
+		send:              side.send,
+		clientId:          clientId,
+		peerSessionLost:   side.subscribePeerSessionLost,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,6 +515,29 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 	defer self.stateLock.Unlock()
 	self.sides[clientId] = side
 	return side
+}
+
+// The double key of an identity seed, for a side's session proofs: the product's, hedged.
+func testRpcSigningKey(t testing.TB, identitySeed []byte) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(identitySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// The side's session exporters (subprotocolSessionExporterFunction): the pair's session with peerId at epoch, or at
+// its current epoch for a zero one.
+func (self *testRpcSide) sessionExporter(peerId connect.Id, epoch connect.Id) ([]byte, connect.Id, error) {
+	if epoch == (connect.Id{}) {
+		epoch = self.pair.viewEpochOf(self.clientId, peerId)
+	}
+	return testRpcExporter(self.clientId, peerId, epoch), epoch, nil
+}
+
+// A pair's sessions are established from the start, but for one a test holds (holdSession), whose sends wait.
+func testRpcSessionReady(ctx context.Context, clientId connect.Id, deadline time.Time) error {
+	return nil
 }
 
 // The dispatcher's subscription to connect's notice that a peer lost its session with this client, kept for a test
@@ -472,7 +607,14 @@ func (self *testRpcPair) addEdgeClient(clientId connect.Id, identity *testRpcIde
 		Inbound:              SubprotocolInboundWithoutPolicy,
 		Role:                 SubprotocolRoleEdge,
 		ReserveStreamIdRange: func(context.Context) (uint64, error) { return reserveStoredStreamIds(identity.store) },
-	}, &subprotocolSeams{clientPublicKeyOf: testRpcClientPublicKeyOf, send: side.send, clientId: clientId})
+	}, &subprotocolSeams{
+		clientPublicKeyOf: testRpcClientPublicKeyOf,
+		sessionOf:         testRpcSessionOf,
+		sessionExporter:   side.sessionExporter,
+		sessionReady:      testRpcSessionReady,
+		send:              side.send,
+		clientId:          clientId,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,6 +651,11 @@ func (self *testRpcSide) peerTo(to *testRpcSide) connect.Peer {
 	principal := hex.EncodeToString(key[:])
 	if self.presentsNoKey {
 		principal = ""
+	}
+	if to != nil && !self.presentsNoSession {
+		// the session the frame arrives on, as to holds it, after the key (testRpcSessionOf)
+		epoch := self.pair.viewEpochOf(to.clientId, self.clientId)
+		principal += "/" + hex.EncodeToString(epoch[:])
 	}
 	return connect.Peer{
 		ProvideMode:   provideMode,
@@ -1058,7 +1205,7 @@ func TestEnsureHelloRunsOneHelloAtATime(t *testing.T) {
 		if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) {
 			go func() {
 				<-release
-				to.subprotocol.receive(connect.SourceId(from.clientId), envelope, from.peer())
+				to.subprotocol.receive(connect.SourceId(from.clientId), envelope, from.peerTo(to))
 			}()
 			return nil
 		}
@@ -1369,10 +1516,7 @@ func TestUnaskedHelloResultsTogetherStartOneFreshHello(t *testing.T) {
 // A Hello from from, under requestId and timeoutMs, delivered to to's inline handler as from's send would deliver it.
 func testDeliverHello(t testing.TB, from *testRpcSide, to *testRpcSide, requestId uint64, timeoutMs uint32) {
 	t.Helper()
-	body, err := proto.Marshal(from.subprotocol.ownHelloFields(to.clientId).hello())
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := testHelloBody(t, from, to)
 	to.subprotocol.receive(connect.SourceId(from.clientId), &protocol.Envelope{
 		Version:   WireVersionMajor,
 		Type:      uint32(protocol.MessageType_HELLO),
@@ -1380,6 +1524,22 @@ func testDeliverHello(t testing.TB, from *testRpcSide, to *testRpcSide, requestI
 		TimeoutMs: timeoutMs,
 		Body:      body,
 	}, from.peerTo(to))
+}
+
+// from's Hello to to as its runHello would send it: its fields and its session proof over their session (D-PROTO-28).
+func testHelloBody(t testing.TB, from *testRpcSide, to *testRpcSide) []byte {
+	t.Helper()
+	fields := from.subprotocol.ownHelloFields(to.clientId)
+	sessionProof, _, err := from.subprotocol.sessionProofToward(to.clientId, connect.Id{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields.sessionProof = sessionProof
+	body, err := proto.Marshal(fields.hello())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 // Keeps side's HelloResults from the sides they name: those sides sent no Hello of their own to read them by, so each
