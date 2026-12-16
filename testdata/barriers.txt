@@ -806,6 +806,8 @@ barrier mail.ingest.consume.after mail_ingest.go
 barrier mail.ingest.consume.before mail_ingest.go
 barrier mail.ingest.push.after mail_ingest.go
 barrier mail.ingest.push.before mail_ingest.go
+barrier mail.outbox.claim.after mail_smtp_mailbox.go
+barrier mail.outbox.claim.before mail_smtp_mailbox.go
 barrier mail.outbox.dsn.after mail_smtp_mailbox.go
 barrier mail.outbox.dsn.before mail_smtp_mailbox.go
 barrier mail.outbox.lookup.wait mail_send_queue.go
