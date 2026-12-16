@@ -150,8 +150,11 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 	if repo == nil {
 		return nil, fmt.Errorf("%w: a repo the rows do not hold", ErrConfigRule)
 	}
-	if repo.kind == protocol.RepoKind_REPO_KIND_CONFIG {
+	switch repo.kind {
+	case protocol.RepoKind_REPO_KIND_CONFIG:
 		return nil, fmt.Errorf("%w: the config takes no access-log statement", ErrConfigRule)
+	case protocol.RepoKind_REPO_KIND_LISTENERS:
+		return nil, fmt.Errorf("%w: the listeners repo takes no access-log statement after creation", ErrConfigRule)
 	}
 	return repo, nil
 }
@@ -362,15 +365,11 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 			}
 		}
 	case protocol.RepoKind_REPO_KIND_LISTENERS:
-		// one a network, a config writer's, a second refused whether the first stands, is deleted or was shredded
-		// (DESIGN-COMPUTE §26.6), so of two filers exactly one lands; the feature's base is configAclListenersFeature's
 		if !signer.configWriter || signer.class != AclSubjectClassMemberDevice {
 			return nil, fmt.Errorf("%w: only a config writer creates the listeners repo", ErrConfigAuthority)
 		}
-		for _, repo := range self.repos {
-			if aclRepoKindListeners(repo.kind) {
-				return nil, fmt.Errorf("%w: a second listeners repo in one network", ErrConfigRule)
-			}
+		if aclListenersRepoStands(self.rows.GetRepos()) {
+			return nil, fmt.Errorf("%w: a second listeners repo in one network", ErrConfigRule)
 		}
 	case protocol.RepoKind_REPO_KIND_CONFIG:
 		return nil, fmt.Errorf("%w: the config repo comes from the network's bootstrap, never a RepoCreate", ErrConfigRule)

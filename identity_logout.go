@@ -37,6 +37,19 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	if err := self.instance.stateError(); err != nil {
 		return err
 	}
+	if retained, ok := self.instance.retainedStartOverNetwork(*networkId); ok {
+		if !retained.ReplacementCommitted {
+			return ErrSidecarStartOverPending
+		}
+		// The current keychain is the proof that authorizes deleting the archive. Finish that
+		// cleanup before signing this client out or wiping its local proof.
+		if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
+			return err
+		}
+		if _, ok := self.instance.retainedStartOverNetwork(*networkId); ok {
+			return ErrSidecarStartOverCleanupPending
+		}
+	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	record, err := loadSidecarIdentity(secrets)
 	switch {

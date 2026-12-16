@@ -268,11 +268,14 @@ func (self *testHeadStop) env() *HeadStopStateEnv {
 	return &HeadStopStateEnv{
 		SidecarId: device.sidecarId,
 		NetworkId: device.networkId,
-		Sources:   &HeadCheckSources{Auth: device, Gens: device, Groups: device, Refs: device, Peers: device},
-		Store:     self.store,
-		Settings:  DefaultSidecarProtocolSettings(),
-		Clock:     self.clock,
-		Log:       NewNoopLogger(),
+		Sources: &HeadCheckSources{
+			Auth: device, Gens: device, Groups: device, Refs: device, Peers: device,
+			SharesGen: testHeadShared, SharesRepo: testHeadShared,
+		},
+		Store:    self.store,
+		Settings: DefaultSidecarProtocolSettings(),
+		Clock:    self.clock,
+		Log:      NewNoopLogger(),
 		WitnessBoundHours: func() (uint32, bool) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -627,6 +630,8 @@ func TestHeadStopEnvIsRequiredWhole(t *testing.T) {
 		func(env *HeadStopStateEnv) { env.Alarm = nil },
 		func(env *HeadStopStateEnv) { env.RequestRound = nil },
 		func(env *HeadStopStateEnv) { env.Sources.Refs = nil },
+		func(env *HeadStopStateEnv) { env.Sources.SharesGen = nil },
+		func(env *HeadStopStateEnv) { env.Sources.SharesRepo = nil },
 	}
 	for i, adjust := range cases {
 		env := fixture.env()

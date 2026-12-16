@@ -229,7 +229,7 @@ func (self *testUrExitHost) NewBridgeLink(ctx context.Context, target connect.Id
 	return build.client, nil
 }
 
-// An Ed25519 key from a label.
+// An Ed25519 ClientKey from a label (identity keys come from bridge.TestSigningKey).
 func testUrExitKey(label string) ed25519.PrivateKey {
 	seed := sha256.Sum256([]byte(label))
 	return ed25519.NewKeyFromSeed(seed[:])
@@ -243,7 +243,7 @@ func TestUrFetchExitLinkRefusesWhatItCannotOpen(t *testing.T) {
 	exitId := sidecar.NewId()
 	exitLink := &bridge.BridgeRuleLink{
 		TargetClientId: sidecar.NewId().Bytes(), TargetSidecarId: exitId.Bytes(),
-		TargetIdentityPublicKey: testUrExitKey("refused exit").Public().(ed25519.PublicKey), Weight: 1,
+		TargetIdentityKeySha256: sidecartest.SigningKeyHashOf(bridge.TestSigningKey("refused exit").PublicKey()), Weight: 1,
 	}
 	selector := "sidecar:" + exitId.String()
 	enforcing := device.PostureDecision{State: device.PostureEnforcingDocument, NetworkId: sidecar.NewId().Bytes(), SidecarId: sidecar.NewId().Bytes()}

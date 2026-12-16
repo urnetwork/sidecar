@@ -9,7 +9,6 @@ package enginenet
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"io"
 	"net/http"
 	"testing"
@@ -123,7 +122,7 @@ func TestEnginesServeEvsAndGkmToEveryNetworkOpened(t *testing.T) {
 			return &bridge.Signed{
 				Body:      bytes.Clone(body),
 				SignerId:  owner.SidecarId.Bytes(),
-				Signature: ed25519.Sign(owner.Key, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: sidecartest.SigningKeyOf(owner.Key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		})

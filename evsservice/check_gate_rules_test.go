@@ -9,7 +9,6 @@
 package evsservice
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"strings"
 	"testing"
@@ -30,8 +29,8 @@ func (self *checkFixture) appendRepoState(repos ...*protocol.AclRepo) *sidecarte
 	self.auth = self.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			self.signerId: self.signingKey.Public().(ed25519.PublicKey),
-			self.otherId:  self.otherKey.Public().(ed25519.PublicKey),
+			self.signerId: checkTestPublicKey(self.signingKey),
+			self.otherId:  checkTestPublicKey(self.otherKey),
 		},
 		RepoReaders: map[sidecar.Id][]sidecar.Id{self.repoId: {self.signerId, self.otherId}},
 		RepoWriters: map[sidecar.Id][]sidecar.Id{self.repoId: {self.signerId, self.otherId}},

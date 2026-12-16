@@ -360,6 +360,17 @@ func (self *AgentSummaryClock) TurnStart(now time.Time) {
 // A turn ends at now: its time is counted, and a summary due asks for a reminder, or past SummaryReminderCount
 // reminders for a mechanical summary, which starts the cadence again.
 func (self *AgentSummaryClock) TurnEnd(now time.Time) AgentSummaryOutcome {
+	return self.turnEnd(now, true)
+}
+
+// TurnEnd for an agent that takes no reminders, a lean one (DESIGN-COMPUTE §7.4, Q-HARN-33): a summary due is the
+// Harness's mechanical one at once.
+func (self *AgentSummaryClock) TurnEndUnreminded(now time.Time) AgentSummaryOutcome {
+	return self.turnEnd(now, false)
+}
+
+// TurnEnd, putting in reminders only where remind.
+func (self *AgentSummaryClock) turnEnd(now time.Time, remind bool) AgentSummaryOutcome {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.turnStart.IsZero() && now.After(self.turnStart) {
@@ -372,7 +383,7 @@ func (self *AgentSummaryClock) TurnEnd(now time.Time) AgentSummaryOutcome {
 	if !self.due {
 		return AgentSummaryOutcome{}
 	}
-	if self.reminders < self.settings.SummaryReminderCount {
+	if remind && self.reminders < self.settings.SummaryReminderCount {
 		self.reminders += 1
 		return AgentSummaryOutcome{Remind: true}
 	}
@@ -441,11 +452,12 @@ func (self *agentWorkPlanReminder) reminded(settings *SkillSettings, count int) 
 	self.workedTurns = min(self.workedTurns, max(0, settings.WorkPlanReminderTurnCount-1))
 }
 
-// Whether reminders are enabled, the run has a slot left, and the model has the plan tool.
+// Whether reminders are enabled, the run has a slot left, and the model has the plan tool. A lean agent takes none
+// and counts no turns toward one (DESIGN-COMPUTE §7.4; DESIGN-UI Q-UI-101).
 func (self *harnessAgent) canRemindWorkPlan() bool {
 	settings := self.harness.skillSettings
 	reminder := &self.workPlanReminder
-	if reminder.toolNotDeclared || settings.WorkPlanReminderTurnCount <= 0 ||
+	if self.leanMode() || reminder.toolNotDeclared || settings.WorkPlanReminderTurnCount <= 0 ||
 		settings.WorkPlanReminderMaxCount <= reminder.reminderCount {
 		return false
 	}
@@ -531,8 +543,19 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 	var toolCalls []*HarnessPiToolCall
 	turnHasPlan := false
 	acceptedCallIds := map[string]bool{}
+	// a lean interval counts no worked turns, as a lean agent's loop counts none
+	lean := false
+	worked := func() {
+		if !lean {
+			reminder.worked(settings)
+		}
+	}
 	for _, node := range path {
 		if node.RunId != self.run.Id() {
+			continue
+		}
+		if node.Entry.Type() == HarnessPiEntryModelChange {
+			lean = harnessModelChangeMode(node.Entry) == HarnessModeLean
 			continue
 		}
 		if node.Entry.Type() == HarnessPiEntryCustomMessage && node.Entry.object.str("customType") == agentWorkPlanReminderType {
@@ -570,7 +593,7 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 			}
 			toolCalls = message.ToolCalls()
 			if len(toolCalls) == 0 {
-				reminder.worked(settings)
+				worked()
 			}
 		case HarnessPiRoleToolResult:
 			if len(toolCalls) == 0 || toolCalls[0].Id != message.ToolCallId() || toolCalls[0].Name != message.ToolName() {
@@ -592,7 +615,7 @@ func (self *harnessAgent) restoreWorkPlanReminder(path []*HarnessJournalNode, re
 				}
 			}
 			if len(toolCalls) == 0 && !reminder.setPlan(turnHasPlan) {
-				reminder.worked(settings)
+				worked()
 			}
 		}
 	}

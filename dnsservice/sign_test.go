@@ -18,24 +18,24 @@ import (
 	"github.com/miekg/dns"
 )
 
-// Visibly synthetic P-256 scalars, the test KSK's and ZSKs'. No key here signs anything outside tests.
+// Visibly synthetic P-384 scalars, the test KSK's and ZSKs'. No key here signs anything outside tests.
 const (
-	testKskScalarHex      = "1111111111111111111111111111111111111111111111111111111111111111"
-	testZskScalarHex      = "2222222222222222222222222222222222222222222222222222222222222222"
-	testOtherKeyScalarHex = "3333333333333333333333333333333333333333333333333333333333333333"
+	testKskScalarHex      = "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+	testZskScalarHex      = "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222"
+	testOtherKeyScalarHex = "333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333"
 )
 
 // Where the signing tests' clock stands: a fixed time, so windows and signatures read alike each run.
 var testSigningNow = time.Date(2026, time.November, 20, 12, 0, 0, 0, time.UTC)
 
-// A P-256 key from a fixed scalar.
-func testP256Key(t testing.TB, scalarHex string) *ecdsa.PrivateKey {
+// A P-384 key from a fixed scalar.
+func testP384Key(t testing.TB, scalarHex string) *ecdsa.PrivateKey {
 	t.Helper()
 	scalar, err := hex.DecodeString(scalarHex)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +45,9 @@ func testP256Key(t testing.TB, scalarHex string) *ecdsa.PrivateKey {
 // key's DNSKEY at root with flags.
 func testDnskey(t testing.TB, root string, flags uint16, key crypto.Signer) *dns.DNSKEY {
 	t.Helper()
-	publicText, ok := dnsP256PublicKeyText(key.Public())
+	publicText, ok := dnsP384PublicKeyText(key.Public())
 	if !ok {
-		t.Fatal("not a P-256 key")
+		t.Fatal("not a P-384 key")
 	}
 	return &dns.DNSKEY{
 		Hdr:       dns.RR_Header{Name: root, Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600},
@@ -99,7 +99,7 @@ func newTestWindow(t testing.TB, root string, notBefore time.Time, notAfter time
 // The test KSK and ZSK, with a 14-day window that started a day before testSigningNow.
 func newTestSigning(t testing.TB, root string) *testSigning {
 	t.Helper()
-	self := &testSigning{ksk: testP256Key(t, testKskScalarHex), zsk: testP256Key(t, testZskScalarHex)}
+	self := &testSigning{ksk: testP384Key(t, testKskScalarHex), zsk: testP384Key(t, testZskScalarHex)}
 	self.kskRecord = testDnskey(t, root, dns.ZONE|dns.SEP, self.ksk)
 	self.zskRecord = testDnskey(t, root, dns.ZONE, self.zsk)
 	self.window = newTestWindow(t, root, testSigningNow.Add(-24*time.Hour), testSigningNow.Add(13*24*time.Hour), self.ksk,

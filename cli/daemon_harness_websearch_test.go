@@ -47,7 +47,7 @@ func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
 	// yes to the diff
 	install, tty := newTestInstallHarnessCli(t, t.TempDir(), state, "y")
 	install.cwd = func() (string, error) { return project, nil }
-	if code := install.main(ctx, []string{"ur", "install-harness", kind, "--project"}); code != urExitOk {
+	if code := install.main(ctx, []string{"ur", "install", kind, "--project"}); code != urExitOk {
 		t.Fatalf("the project install exited %d: %s", code, tty.written.String())
 	}
 

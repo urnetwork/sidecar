@@ -14,10 +14,51 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A bound in the epoch millisecond stays local because the wire uses zero for no bound.
+func TestSearchRemoteAskKeepsEpochBoundsLocal(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	request := &SearchRequest{Text: "survey", Repos: []Id{team.danaVault}, Scope: SearchAll, Until: time.Unix(0, 0)}
+	if stream, err := fixture.client.Ask(t.Context(), request); stream != nil || err != nil {
+		if stream != nil {
+			stream.Close()
+		}
+		t.Fatalf("the requester would send an unbounded query: %v", err)
+	}
+	request.Until = time.UnixMilli(1)
+	stream, err := fixture.client.Ask(t.Context(), request)
+	if err != nil || stream == nil {
+		t.Fatalf("the requester refused a representable bound: %v", err)
+	}
+	stream.Close()
+}
+
+// The wire's millisecond bound still excludes a row before a fractional lower bound.
+func TestSearchRemoteAskRoundsFractionalSinceUp(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	const earlierMs, laterMs = 750, 751
+	documents := testSearchRemoteDocs("survey", laterMs, earlierMs)
+	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, documents...)
+	request := &SearchRequest{
+		Text: "survey", Repos: []Id{team.danaVault}, Scope: SearchAll, Since: time.UnixMilli(earlierMs).Add(time.Nanosecond),
+	}
+	stream, err := fixture.client.Ask(t.Context(), request)
+	if err != nil || stream == nil {
+		t.Fatalf("requesting a fractional lower bound: %v", err)
+	}
+	defer stream.Close()
+	page := testSearchRemoteNext(t, stream)
+	if len(page.hits) != 1 || page.hits[0].Time.UnixMilli() != laterMs {
+		t.Fatalf("the indexer returned hits outside the lower bound: %+v", page.hits)
+	}
+}
 
 // A completed local leg still invalidates an in-flight remote query when its device learns a cut.
 func TestRemoteSearchExpiresAfterItsCachedLegFinishes(t *testing.T) {

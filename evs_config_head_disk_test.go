@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,92 @@ func TestEvsConfigHeadKeepsEachFileInABlobOnDisk(t *testing.T) {
 	}
 	if 0 < len(chunks) {
 		t.Fatalf("%d blob chunks stay once nothing holds them", len(chunks))
+	}
+}
+
+// Lose the first scratch chunk opened at the selected side of a durable pin. A new pin store reads
+// the sealed pin file for the decision, so a value cached by the reader cannot arm this fault.
+type evsConfigLogFaultStore struct {
+	SidecarStore
+	armed func() bool
+	fired bool
+}
+
+func (self *evsConfigLogFaultStore) Open(name string) (io.ReadCloser, error) {
+	if !self.fired && strings.HasPrefix(name, blobDirectory) && self.armed() {
+		self.fired = true
+		if err := self.SidecarStore.Remove(name); err != nil {
+			return nil, err
+		}
+		return nil, ErrSidecarStoreFailed
+	}
+	return self.SidecarStore.Open(name)
+}
+
+// As with an unavailable payload after Pin, losing a transcript withholds the config head. Retry
+// reconstructs from the original server log, even after losing all scratch and the client itself.
+// A different log at the same version cannot replace the pinned history during recovery.
+func TestEvsConfigHeadTranscriptFailureAroundDurablePin(t *testing.T) {
+	ctx := t.Context()
+	genesis := newTestConfigNet(t).signedGenesis
+	names := []byte("pinned config names")
+	world := newEvsTestWorld(t)
+	version, chain := evsConfigHeadTestPush(t, world, genesis, map[string][]byte{ConfigHeadNamesPath: names})
+	for _, afterPin := range []bool{false, true} {
+		store := newEvsTestStore(t)
+		reopen := func(source *evsTestWorld) (*evsTestClient, *EvsConfigHeadReader) {
+			return evsConfigHeadTestReader(t, source, newEvsReadWorkingSetReplies(t, source), store)
+		}
+		durable := func() bool {
+			pin, held, err := NewEvsPinStore(store, DefaultEvsSettings()).Pin(world.repoId, world.refId)
+			if err != nil || held && (pin.Version != version || pin.Chain != chain) {
+				t.Fatalf("durable pin afterPin=%t, held %t, error %v", afterPin, held, err)
+			}
+			return held
+		}
+		initial, reader := reopen(world)
+		fault := &evsConfigLogFaultStore{SidecarStore: blobStoreOf(store), armed: func() bool { return durable() == afterPin }}
+		// The pin store keeps its original durable store. Only this read's blob path sees the fault.
+		initial.client.args.Store = fault
+		subscriber := initial.client.subscriber
+		id := evsTestId("config observer")
+		subscriber.subscriptions[id] = &evsSubscriptionState{id: id, repoId: world.repoId}
+		head, err := reader.ReadConfigHead(ctx, version, chain[:])
+		if !fault.fired || head != nil || !errors.Is(err, ErrSidecarStoreFailed) || !errors.Is(err, ErrConfigHeadUnavailable) {
+			t.Fatalf("afterPin=%t, lost scratch %t, got head %t, error %v", afterPin, fault.fired, head != nil, err)
+		}
+		if durable() != afterPin || reader.replay != nil || len(reader.cachedHeads) != 0 || len(evsConfigHeadTestBlobChunks(t, store)) != 0 {
+			t.Fatalf("afterPin=%t, wrong pin or retained a partial replay, cache or scratch", afterPin)
+		}
+		mark := subscriber.refMarks[evsRefKey{repoId: world.repoId, refId: world.refId}]
+		if !afterPin && mark != nil || afterPin && (mark == nil || !mark.owed || mark.versionStatements[version] == nil || mark.versionStatements[version].Chain != chain) {
+			t.Fatalf("afterPin=%t, subscription did not match the verified pin", afterPin)
+		}
+		initial.client.Close()
+
+		if afterPin {
+			other := newEvsTestWorld(t)
+			otherVersion, otherChain := evsConfigHeadTestPush(t, other, genesis, map[string][]byte{ConfigHeadNamesPath: []byte("another history")})
+			if otherVersion != version || otherChain == chain {
+				t.Fatal("the other log did not produce a fork at the same version")
+			}
+			fork, reject := reopen(other)
+			served, err := reject.ReadConfigHead(ctx, version, chain[:])
+			if served != nil || !errors.Is(err, ErrConfigHeadUnavailable) || len(fork.eventsOf(SidecarEventHeadAlarm)) == 0 || !durable() {
+				t.Fatalf("fork recovery, got head %t, error %v", served != nil, err)
+			}
+			fork.client.Close()
+		}
+
+		before := world.logPageCount
+		again, recovered := reopen(world)
+		head, err = recovered.ReadConfigHead(ctx, version, chain[:])
+		if err != nil || head == nil || world.logPageCount <= before || !durable() {
+			t.Fatalf("afterPin=%t, recovery from a fresh log, got head %t, error %v", afterPin, head != nil, err)
+		}
+		if data, err := head.ReadFile(ConfigHeadNamesPath); err != nil || !bytes.Equal(data, names) {
+			t.Fatalf("afterPin=%t, recovered another file, error %v", afterPin, err)
+		}
+		again.client.Close()
 	}
 }

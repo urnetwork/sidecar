@@ -182,14 +182,9 @@ func TestStreamOpenToAListenerRestartedUnderItsIdentity(t *testing.T) {
 	stream, accepted := testStreamOpen(t, opener, listener, testStreamAccepting(t, listener, testStreamTarget), nil)
 	stream.Close()
 	accepted.Close()
+	// messages, each once however many chunks it rode (a Hello rides two)
 	countSent := func(side *testRpcSide, messageType protocol.MessageType) int {
-		count := 0
-		for _, sentType := range testSentTypes(side) {
-			if sentType == messageType {
-				count += 1
-			}
-		}
-		return count
+		return len(testSentMessages(side.sent(), messageType))
 	}
 	talk := func(stream *SubprotocolStream, accepted *SubprotocolStream) {
 		t.Helper()

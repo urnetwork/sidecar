@@ -532,6 +532,8 @@ type Device struct {
 
 // What a device is made as.
 type DeviceSettings struct {
+	// The origin a fixture assigns this device, or https://evs.example. The world still handles every request in process.
+	EvsUrl string
 	// A repo admin, who may FORCE and DELETE a shared ref and sign an import.
 	Admin bool
 	// The client's evs settings beside the world's, nil for those.
@@ -589,9 +591,13 @@ func (self *World) Device(label string, settings *DeviceSettings) *Device {
 		clientSettings = sidecar.DefaultEvsSettings()
 	}
 	device.clientSettings = clientSettings
+	evsUrl := settings.EvsUrl
+	if evsUrl == "" {
+		evsUrl = "https://evs.example"
+	}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.networkId,
-		EvsUrl:    "https://evs.example",
+		EvsUrl:    evsUrl,
 		Transport: self,
 		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
 			connectSidecarId := connect.Id(sidecarId)

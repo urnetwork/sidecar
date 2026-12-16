@@ -12,11 +12,11 @@
 //
 // An unchanged config_version takes no push and names the previous base's head, so no base names another head at an
 // old version. Base 1 names a head, the first one, whose push precedes it. At most 4,096 pushes ride one base, each at
-// most an EvsPush statement's 1 KiB. api judges descent alone: who signed each push, its shape past what the walk
-// reads, and what the head holds are readers' checks, which they make on the config repo itself, as are records,
-// signer roles and the compile. main's ref id is HMAC'd under a config key api never holds, so base 1's ref is the one
-// its pushes name, every push of one base naming the same, and a later base's chain value already binds its ref. The
-// pushes are not stored, so the log's bytes are as before.
+// most an EvsPush statement's bound, StatementMaxByteCount's 4,334 B (owner decision 821). api judges descent alone:
+// who signed each push, its shape past what the walk reads, and what the head holds are readers' checks, which they
+// make on the config repo itself, as are records, signer roles and the compile. main's ref id is HMAC'd under a config
+// key api never holds, so base 1's ref is the one its pushes name, every push of one base naming the same, and a later
+// base's chain value already binds its ref. The pushes are not stored, so the log's bytes are as before.
 //
 // On every leg. Package-level functions are safe for concurrent use.
 

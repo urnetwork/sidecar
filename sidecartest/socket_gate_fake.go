@@ -120,6 +120,8 @@ type fakeSocketGateNetwork struct {
 	observed         []uint64
 	viewCount        int
 	spent            bool
+	// Held as a local store, Community's (SetCommunity): View answers the membership view.
+	community bool
 }
 
 // The gate. NewFakeSocketGate makes one.
@@ -299,6 +301,14 @@ func (self *FakeSocketGate) noteEvidenceWithLock(network *fakeSocketGateNetwork,
 	}
 }
 
+// Holds the network as Community's, its log in a local store, as the production gate does on AclGateLocalStore: View
+// answers socketsservice.NewSocketCommunityView whatever was loaded, and false returns it to its loaded rules.
+func (self *FakeSocketGate) SetCommunity(networkId connect.Id, community bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkWithLock(networkId).community = community
+}
+
 // Marks the network spent in §20.7's over-limit snapshot, or not.
 func (self *FakeSocketGate) SetSpent(networkId connect.Id, spent bool) {
 	self.stateLock.Lock()
@@ -335,7 +345,7 @@ func (self *FakeSocketGate) Ready() bool {
 		return *self.ready
 	}
 	for _, network := range self.networks {
-		if network.view != nil {
+		if network.view != nil || network.community {
 			return true
 		}
 	}
@@ -348,6 +358,9 @@ func (self *FakeSocketGate) View(networkId connect.Id) (socketsservice.SocketGat
 	defer self.stateLock.Unlock()
 	network := self.networkWithLock(networkId)
 	network.viewCount += 1
+	if network.community {
+		return socketsservice.NewSocketCommunityView(networkId, self.edgeNetworkId), nil
+	}
 	if network.view == nil {
 		return nil, socketsservice.ErrSocketGateUnloaded
 	}

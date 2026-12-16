@@ -410,7 +410,7 @@ func TestHarnessMeasuredProgressSurvivesCloseInDelayedEncryptedStatus(t *testing
 	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
 		Client:       func() (*AgentsClient, error) { return status.laptop, nil },
 		StatusWriter: func() (*AgentStatusWriter, error) { return status.writer, nil },
-		Harness:      "ur-harness test",
+		Harness:      "ur test",
 	})
 	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
 	answer := harnessTextCall("One step is still open.")
