@@ -60,6 +60,9 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "gateway run", owner: "GW-M12-08"},
 	{form: "install --gateway", owner: "GW-M12-07"},
 	{form: "uninstall --gateway", owner: "GW-M12-07"},
+	// the whole uninstall beside it (§15.1's `ur uninstall <binary>`; DESIGN §16.7; owner decision 819), the plan's
+	// harness-uninstall-command, which no ledger task names
+	{form: "uninstall", owner: "HARNESS-818-T20"},
 	// the compute balance (§9, §16.4, §21.9)
 	{form: "compute status", owner: "BAL-M12-18"},
 	{form: "compute buy", owner: "BAL-M12-18"},
