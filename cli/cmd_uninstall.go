@@ -129,6 +129,10 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 // Previews and confirms removal of the sealed gateway before trying to revoke the grant.
 func runUrUninstallGateway(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	harness := urOptionString(options, "<harness>")
+	// a harness with no gateway settings to take out, or no harness at all, is refused before any state is read
+	if err := mcp.HarnessGatewayRefusal(harness); err != nil {
+		return err
+	}
 	urPath, err := urHarnessExecutable()
 	if err != nil {
 		return fmt.Errorf("ur's own path: %w", err)
