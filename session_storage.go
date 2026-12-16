@@ -17,7 +17,10 @@
 //	expire    ExpireOldestBlobs, the warning's one tap: the person's act, confirmed in the app or on /dev/tty, never
 //	          through MCP or under a harness; the vault's oldest session_blob entries by push time erased, reason
 //	          person, until history is under ExpiryTargetFraction of the cap warned at; every node kept, so runs stay
-//	          readable and continuable, their oldest large parts reading [pruned: <size>, sha256 <8 hex>]
+//	          readable and continuable, their oldest large parts reading [pruned: <size>, sha256 <8 hex>]. On
+//	          Community the store's size the fraction takes is the holder's cap, or on an unbounded store its disk, so
+//	          there the tap expires until the disk is under ExpiryTargetFraction full or history holds no blob left to
+//	          expire (D-CTXH-13)
 //	switch    SetAutoExpire, the person's switch that expires so again at each cap, confirmed as the tap is, kept in
 //	          the session component's sealed store
 //	hold      LiveHold, what retention's expiry leaves: every node of a run open in this Harness, or live by its agent's
@@ -36,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 
@@ -79,7 +83,15 @@ type SessionRunSize struct {
 
 // The bytes a run's history holds in all.
 func (self *SessionRunSize) ByteCount() int64 {
-	return self.NodeByteCount + self.BlobByteCount
+	return sessionSizeSum(self.NodeByteCount, self.BlobByteCount)
+}
+
+// Add nonnegative listing sizes with the same ceiling as the vault totals used by the caps.
+func sessionSizeSum(total, size int64) int64 {
+	if 0 < size && math.MaxInt64-size < total {
+		return math.MaxInt64
+	}
+	return total + size
 }
 
 // History by one agent or one device.
@@ -228,7 +240,7 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 	}
 	sizes := &SessionSizes{LogId: vaultId, Runs: []*SessionRunSize{}, ByAgent: []*SessionSizeGroup{}, ByDevice: []*SessionSizeGroup{}}
 	if self.caps != nil {
-		if sizes.Caps, err = self.caps.Check(ctx); err != nil && sizes.Caps == nil {
+		if sizes.Caps, err = self.caps.Check(ctx); err != nil && (sizes.Caps == nil || sizes.Caps.StatusUnavailable) {
 			return nil, err
 		}
 	} else if err := self.record.reader.Sync(ctx, vaultId); err != nil {
@@ -262,7 +274,7 @@ func sessionSizeSnapshot(reader *RecordReader, sizes *SessionSizes, open map[Id]
 	for _, entry := range entries {
 		header := entry.Header.Header
 		size := sessionEntryByteCount(entry)
-		sizes.VaultByteCount += size
+		sizes.VaultByteCount = sessionSizeSum(sizes.VaultByteCount, size)
 		kind := entry.Kind()
 		if len(header.GetRunId()) != len(Id{}) || (kind != RecordKindSessionEntry && kind != RecordKindSessionBlob) {
 			continue
@@ -270,9 +282,9 @@ func sessionSizeSnapshot(reader *RecordReader, sizes *SessionSizes, open map[Id]
 		runId := recordIdOf(header.GetRunId())
 		runs[runId] = sessionRunSizeAdd(runs[runId], runId, open[runId], entry, size)
 		if kind == RecordKindSessionEntry {
-			sizes.NodeByteCount += size
+			sizes.NodeByteCount = sessionSizeSum(sizes.NodeByteCount, size)
 		} else {
-			sizes.BlobByteCount += size
+			sizes.BlobByteCount = sessionSizeSum(sizes.BlobByteCount, size)
 		}
 	}
 	for _, entry := range entries {
@@ -347,10 +359,10 @@ func sessionRunSizeAdd(run *SessionRunSize, runId Id, open bool, entry *RecordRe
 	}
 	if entry.Kind() == RecordKindSessionEntry {
 		run.NodeCount += 1
-		run.NodeByteCount += size
+		run.NodeByteCount = sessionSizeSum(run.NodeByteCount, size)
 	} else {
 		run.BlobCount += 1
-		run.BlobByteCount += size
+		run.BlobByteCount = sessionSizeSum(run.BlobByteCount, size)
 	}
 	return run
 }
@@ -396,15 +408,17 @@ func sessionSizeGroupAdd(groups map[Id]*SessionSizeGroup, id Id, run *SessionRun
 		groups[id] = group
 	}
 	group.RunCount += 1
-	group.NodeByteCount += run.NodeByteCount
-	group.BlobByteCount += run.BlobByteCount
+	group.NodeByteCount = sessionSizeSum(group.NodeByteCount, run.NodeByteCount)
+	group.BlobByteCount = sessionSizeSum(group.BlobByteCount, run.BlobByteCount)
 }
 
 // The groups, largest first.
 func sessionSizeGroups(groups map[Id]*SessionSizeGroup) []*SessionSizeGroup {
 	sorted := slices.Collect(maps.Values(groups))
 	slices.SortFunc(sorted, func(a *SessionSizeGroup, b *SessionSizeGroup) int {
-		if order := cmp.Compare(b.NodeByteCount+b.BlobByteCount, a.NodeByteCount+a.BlobByteCount); order != 0 {
+		aBytes := sessionSizeSum(a.NodeByteCount, a.BlobByteCount)
+		bBytes := sessionSizeSum(b.NodeByteCount, b.BlobByteCount)
+		if order := cmp.Compare(bBytes, aBytes); order != 0 {
 			return order
 		}
 		return a.Id.Cmp(b.Id)
@@ -503,45 +517,94 @@ func (self *SessionStorage) expireOldestBlobs(ctx context.Context, capName strin
 		return expired, nil
 	}
 	vaultId := self.caps.vaultIdNow()
-	blobs := []*RecordReadEntry{}
-	for _, entry := range self.record.reader.Entries(vaultId) {
-		if entry.Kind() == RecordKindSessionBlob && !entry.State.KeyGone() {
-			blobs = append(blobs, entry)
-		}
-	}
-	// the oldest first, by push time, which evs bounds
-	slices.SortStableFunc(blobs, func(a *RecordReadEntry, b *RecordReadEntry) int {
-		switch {
-		case a.PushTimeMillis < b.PushTimeMillis:
-			return -1
-		case b.PushTimeMillis < a.PushTimeMillis:
-			return 1
-		}
-		return a.EntryId.Cmp(b.EntryId)
-	})
-	chosen := []Id{}
-	for _, blob := range blobs {
-		if need <= expired.ByteCount {
-			break
-		}
-		chosen = append(chosen, blob.EntryId)
-		expired.ByteCount += sessionEntryByteCount(blob) - int64(len(blob.SignedBytes))
-		expired.BlobCount += 1
-	}
 	eraser := self.record.Eraser()
 	batch := max(eraser.settings.EntryCount, 1)
-	for start := 0; start < len(chosen); start += batch {
-		result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: vaultId, EntryIds: chosen[start:min(start+batch, len(chosen))],
+	window := sessionExpiryWindow{}
+	for expired.ByteCount < need {
+		if err := ctx.Err(); err != nil {
+			return expired, err
+		}
+		blobs := window.next(self.record.reader, vaultId, batch)
+		if len(blobs) == 0 {
+			break
+		}
+		chosen := make([]Id, 0, len(blobs))
+		total := expired.ByteCount
+		for _, blob := range blobs {
+			chosen = append(chosen, blob.entryId)
+			total += min(blob.size, math.MaxInt64-total)
+			if need <= total {
+				break
+			}
+		}
+		if !self.caps.active(state) {
+			return expired, ErrStorageMoveUnnamed
+		}
+		result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: vaultId, EntryIds: chosen,
 			Reason: RecordErasureReasonPerson, Confirmed: true})
 		if err != nil {
 			return expired, err
 		}
+		expired.ByteCount = total
+		expired.BlobCount += len(chosen)
 		expired.ErasureIds = append(expired.ErasureIds, result.ErasureId)
 	}
 	if _, err := self.caps.Check(ctx); err != nil {
 		return expired, err
 	}
 	return expired, nil
+}
+
+// The reader appends to ordered. Bound a confirmed expiry to the entries already present when
+// it began, even if the sync at each erasure discovers new blobs.
+type sessionExpiryWindow struct {
+	count int
+	after *sessionExpiryBlob
+}
+
+type sessionExpiryBlob struct {
+	entryId Id
+	pushed  int64
+	size    int64
+}
+
+func sessionExpiryOrder(a, b sessionExpiryBlob) int {
+	if order := cmp.Compare(a.pushed, b.pushed); order != 0 {
+		return order
+	}
+	return a.entryId.Cmp(b.entryId)
+}
+
+// Select the next oldest batch without copying the vault or retaining a row per blob. Compact
+// two batches into the oldest one as often as needed. No reader lock spans an erasure.
+func (self *sessionExpiryWindow) next(reader *RecordReader, vaultId Id, batch int) []sessionExpiryBlob {
+	var blobs []sessionExpiryBlob
+	sessionReadVault(reader, vaultId, func(entries []*RecordReadEntry) {
+		if self.after == nil {
+			self.count = len(entries)
+		}
+		for _, entry := range entries[:min(self.count, len(entries))] {
+			if entry.Kind() != RecordKindSessionBlob || entry.State.KeyGone() {
+				continue
+			}
+			blob := sessionExpiryBlob{entryId: entry.EntryId, pushed: entry.PushTimeMillis}
+			if self.after != nil && sessionExpiryOrder(blob, *self.after) <= 0 {
+				continue
+			}
+			blob.size = sessionEntryByteCount(entry) - int64(len(entry.SignedBytes))
+			blobs = append(blobs, blob)
+			if len(blobs)-batch == batch {
+				slices.SortFunc(blobs, sessionExpiryOrder)
+				blobs = blobs[:batch]
+			}
+		}
+	})
+	slices.SortFunc(blobs, sessionExpiryOrder)
+	blobs = blobs[:min(len(blobs), batch)]
+	if len(blobs) != 0 {
+		self.after = &blobs[len(blobs)-1]
+	}
+	return blobs
 }
 
 // The vault the caps last checked.
