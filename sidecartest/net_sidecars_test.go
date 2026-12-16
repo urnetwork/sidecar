@@ -173,7 +173,7 @@ func TestSidecarOnATierEnrollsThroughTheTier(t *testing.T) {
 }
 
 // A key minted through the Net goes through its tier, and a log routed through the Net reaches the tier's route and
-// ends there; on T2 the same calls reach the FakeApi.
+// ends there.
 func TestNetKeysAndLogRoutesGoThroughTheTier(t *testing.T) {
 	net := newTestTierNet(t)
 	networkId := sidecar.NewId()
@@ -199,8 +199,13 @@ func TestNetKeysAndLogRoutesGoThroughTheTier(t *testing.T) {
 	if events := stand.Events(); !slices.Equal(events, want) {
 		t.Errorf("the tier saw %v, want %v", events, want)
 	}
+}
 
-	// T2: the FakeApi mints the key and takes the route, sending what a client of the network posts to the api's log
+// On T2, with no tier, a key minted through the Net is the FakeApi's, of the network asked, and a log routed through
+// the Net is the FakeApi's route, which sends what a client of the network posts to the routed api, until it ends.
+func TestNetKeysAndLogRoutesReachTheFakeApiOnT2(t *testing.T) {
+	networkId := sidecar.NewId()
+	api := &testRouteAdmissionApi{}
 	t2 := newTestNet(t)
 	bearer, err := t2.NewAuthKey(t.Context(), &FakeApiAuthKeyArgs{NetworkId: networkId})
 	if err != nil || !strings.HasPrefix(bearer, "ur-authkey-") {
@@ -276,7 +281,6 @@ func TestATierThatCannotStartRefusesTheSidecar(t *testing.T) {
 		return nil, errors.New("no api answers")
 	}
 	net := NewNet(t.Context(), settings)
-	defer net.Close()
 	if _, err := net.StartSidecar("laptop", nil); err == nil || !strings.Contains(err.Error(), "no api answers") {
 		t.Errorf("a sidecar on a tier that did not start: %v", err)
 	}
@@ -286,6 +290,8 @@ func TestATierThatCannotStartRefusesTheSidecar(t *testing.T) {
 	if builds != 1 {
 		t.Errorf("the tier was built %d times", builds)
 	}
+	// one Net at a time, as the hooks require
+	net.Close()
 
 	closedSettings := DefaultNetSettings()
 	closedSettings.Sidecars = func(ctx context.Context, net *Net) (NetSidecarTier, error) {
