@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -544,9 +545,9 @@ func TestHarnessToolsLoadReopenCutsAnIncompletePatch(t *testing.T) {
 	}
 }
 
-// A compaction whose replaced context ends before the newest tools_load patch hangs its call from a system message of
-// its own, so the summary's call renders the system in force at that node and sends no tools; the run's next request
-// still declares the loaded tool.
+// A compaction after a tools_load patch: the summary's call is a fork of the agent's own request (entry 25 §50.4 rule 7,
+// D-CACHE-22), so it renders the system in force at the leaf and declares the same tools as the next request, the
+// loaded one among them; the compaction's branch carries the patch, so the run's next request still declares it.
 func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	report := &harnessTestTool{name: "report", description: "Reports."}
 	var onFetch func()
@@ -577,13 +578,16 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	}
 	sent := world.check.direct.called()
 	summary := sent[len(sent)-1].Request
-	if len(summary.Tools) != 0 || len(summary.Messages) == 0 || summary.Messages[0].Role != InferRoleSystem {
-		t.Fatalf("the summary's call carried %d tools", len(summary.Tools))
+	if harnessToolsLoadDeclared(summary, "report") == nil || len(summary.Messages) == 0 || summary.Messages[0].Role != InferRoleSystem {
+		t.Fatalf("the summary's call carried %d tools, report not among them", len(summary.Tools))
 	}
 	script.push("Reported.")
 	world.prompt(t, agent, "Go on.")
 	sent = world.check.direct.called()
-	if harnessToolsLoadDeclared(sent[len(sent)-1].Request, "report") == nil {
-		t.Fatal("the request after the compaction does not declare report")
+	next := sent[len(sent)-1].Request
+	if harnessToolsLoadDeclared(next, "report") == nil || !slices.EqualFunc(summary.Tools, next.Tools, func(a *InferTool, b *InferTool) bool {
+		return a.Name == b.Name && a.Description == b.Description && bytes.Equal(a.Schema, b.Schema)
+	}) || summary.Messages[0].Text() != next.Messages[0].Text() {
+		t.Fatal("the request after the compaction does not declare report, or declares other tools than the fork")
 	}
 }

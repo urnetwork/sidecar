@@ -52,6 +52,10 @@ type HarnessSettings struct {
 	// summary.
 	CompactionKeepTokenCount int64
 	CompactionKeepFraction   float64
+	// The share of the working budget (§7.4's threshold until the bench sets one, §31.8) past which a compaction merges
+	// the summaries the run has appended into one, a planned break of its own, where it otherwise appends its summary
+	// after the last (entry 25 §50.4 rule 7, D-CACHE-6): a quarter. Not negative; 0 merges at every compaction.
+	CompactionSummaryMergeFraction float64
 
 	// §7.4's tool budget: a request's tool schemas and the skill take at most this fraction of the model's window,
 	// where the catalog gives no tool budget of its own: a quarter, §6.3's. An agent whose spec names no tools gets
@@ -242,10 +246,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RetryBase:        2 * time.Second,
 		HeldRetryCount:   3,
 
-		CompactionReserveTokenCount: 16384,
-		CompactionReserveFraction:   0.25,
-		CompactionKeepTokenCount:    20000,
-		CompactionKeepFraction:      0.25,
+		CompactionReserveTokenCount:    16384,
+		CompactionReserveFraction:      0.25,
+		CompactionKeepTokenCount:       20000,
+		CompactionKeepFraction:         0.25,
+		CompactionSummaryMergeFraction: 0.25,
 
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
