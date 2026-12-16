@@ -7,8 +7,9 @@
 // so a read creates no agent for the session.
 //
 //	program.list      {favorites: true}: the saved Favorites, read from one verified definition view and rechecked
-//	                  against the daemon's binding before it answers ([]ProgramFavoriteRow); else {part?, search?}:
-//	                  the list's parts (ProgramListView)
+//	                  against the daemon's binding before it answers ([]ProgramFavoriteRow), read again where it
+//	                  crossed other work (a state lock held for a moment, a sync of the vault) rather than answered
+//	                  unavailable; else {part?, search?}: the list's parts (ProgramListView)
 //	program.show      {program}: the program's page (ProgramPage)
 //	program.favorite  {program, favorite}: the person's act
 //	program.stop      {program}: the person's act; aborts this device's agents of the program (ProgramStopResult)
@@ -30,6 +31,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -300,8 +302,28 @@ func programPersonAct(ctx context.Context, call *DaemonCall, source *programDaem
 	return nil
 }
 
-// Lists the selected member's saved favorites from one verified definition view.
+// Lists the selected member's saved favorites from one verified definition view. A read that crossed other work (a
+// state lock it held for a moment, or a sync that moved the view) is no answer: wait that work out with nothing held
+// and read again, under the request's bound (Daemon.runBounded). An enrollment or instance operation in progress, or
+// a binding, member or consent that changed, is ErrProgramVaultUnavailable.
 func (self *Daemon) listProgramFavorites(ctx context.Context, call *DaemonCall, network string) (any, error) {
+	for {
+		rows, err := self.readProgramFavorites(ctx, call, network)
+		var crossed *programReadCrossed
+		if !errors.As(err, &crossed) {
+			return rows, err
+		}
+		if crossed.lock != nil {
+			if err := recordLockContext(ctx, crossed.lock); err != nil {
+				return nil, err
+			}
+			crossed.lock.Unlock()
+		}
+	}
+}
+
+// One read of the saved favorites: their rows, or why not, a *programReadCrossed where it crossed other work.
+func (self *Daemon) readProgramFavorites(ctx context.Context, call *DaemonCall, network string) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -314,9 +336,9 @@ func (self *Daemon) listProgramFavorites(ctx context.Context, call *DaemonCall, 
 	if err != nil {
 		return nil, err
 	}
-	host, ok := self.programFavoriteHost(networkId)
-	if !ok {
-		return nil, ErrProgramVaultUnavailable
+	host, err := self.programFavoriteHost(networkId)
+	if err != nil {
+		return nil, err
 	}
 	store, err := NewProgramStore(host.record, host.sidecar.settings.Program)
 	if err != nil {
@@ -328,6 +350,10 @@ func (self *Daemon) listProgramFavorites(ctx context.Context, call *DaemonCall, 
 	}
 	snapshot, err := store.DefinitionSnapshot(ctx)
 	if err != nil {
+		var crossed *programReadCrossed
+		if errors.As(err, &crossed) {
+			return nil, err
+		}
 		return nil, ErrProgramVaultUnavailable
 	}
 	if snapshot.Cursor.scope != memberVault {
@@ -342,8 +368,8 @@ func (self *Daemon) listProgramFavorites(ctx context.Context, call *DaemonCall, 
 		return nil, context.Canceled
 	default:
 	}
-	if !self.programFavoritesCurrent(networkId, host, store, snapshot.Cursor) {
-		return nil, ErrProgramVaultUnavailable
+	if err := self.programFavoritesCurrent(networkId, host, store, snapshot.Cursor); err != nil {
+		return nil, err
 	}
 	return rows, nil
 }
@@ -357,34 +383,36 @@ type programFavoriteHost struct {
 	record          *SidecarRecord
 }
 
-// Samples one daemon-owned binding without opening a store or waiting on an enrollment operation.
-func (self *Daemon) programFavoriteHost(networkId Id) (programFavoriteHost, bool) {
+// Samples one daemon-owned binding without opening a store or waiting on an enrollment operation: an enrollment or an
+// operation on the instance in progress is ErrProgramVaultUnavailable, as is a binding not live, while a state lock
+// other work holds for a moment is a *programReadCrossed naming it, to wait out with nothing held.
+func (self *Daemon) programFavoriteHost(networkId Id) (programFavoriteHost, error) {
 	if !self.stateLock.TryLock() {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, &programReadCrossed{lock: &self.stateLock}
 	}
 	defer self.stateLock.Unlock()
 	hosted := self.networkIdSidecars[networkId]
 	if self.closed || self.ctx.Err() != nil || hosted == nil || hosted.instance == nil || !hosted.enrollLock.TryLock() {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, ErrProgramVaultUnavailable
 	}
 	defer hosted.enrollLock.Unlock()
 	instance := hosted.instance
 	if !instance.operationLock.TryLock() {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, ErrProgramVaultUnavailable
 	}
 	defer instance.operationLock.Unlock()
 	state, changed := instance.State()
 	row, recorded := hosted.networkRecordOf(networkId)
 	if state != SidecarInstanceOpen || instance.ctx.Err() != nil || !recorded || row.ReplaceRequired {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, ErrProgramVaultUnavailable
 	}
 	// An existing record's store can acquire the Core state lock. Take the records lock first.
 	if !hosted.records.stateLock.TryLock() {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, &programReadCrossed{lock: &hosted.records.stateLock}
 	}
 	defer hosted.records.stateLock.Unlock()
 	if !hosted.stateLock.TryLock() {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, &programReadCrossed{lock: &hosted.stateLock}
 	}
 	defer hosted.stateLock.Unlock()
 	generation, identity := hosted.generation, hosted.identity
@@ -394,49 +422,67 @@ func (self *Daemon) programFavoriteHost(networkId Id) (programFavoriteHost, bool
 		(hosted.lifecycle.state != SidecarStateOnline && hosted.lifecycle.state != SidecarStateOffline) ||
 		generation == nil || generation.sidecar != hosted || generation.ctx.Err() != nil || generation.networkId != networkId ||
 		generation.generation != identity.Generation || !connectionStatusIdentityMatches(generation.identity, identity) {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, ErrProgramVaultUnavailable
 	}
 	if row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId || row.ConnectInstanceId != generation.connectInstanceId ||
 		(row.Generation != 0 && row.Generation != identity.Generation) {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, ErrProgramVaultUnavailable
 	}
 	record := hosted.records.record
 	if hosted.records.networkId == nil || *hosted.records.networkId != networkId || record == nil ||
 		record.writer.sidecarId != identity.SidecarId || !bytes.Equal(record.writer.identityPublicKey, identity.IdentityPublicKey) {
-		return programFavoriteHost{}, false
+		return programFavoriteHost{}, ErrProgramVaultUnavailable
 	}
-	return programFavoriteHost{sidecar: hosted, generation: generation, enrollment: row, instanceChanged: changed, record: record}, true
+	return programFavoriteHost{sidecar: hosted, generation: generation, enrollment: row, instanceChanged: changed, record: record}, nil
 }
 
-// Rechecks the member, reader revision, and daemon binding before making the rows available to the control reply.
-func (self *Daemon) programFavoritesCurrent(networkId Id, host programFavoriteHost, store *ProgramStore, cursor ProgramDefinitionCursor) bool {
+// Rechecks the member, reader revision, and daemon binding before making the rows available to the control reply: nil
+// where they all stand; a *programReadCrossed where a sync marked the log incomplete as it read or moved its revision,
+// or other work held a lock this check samples, so the rows are read again; else ErrProgramVaultUnavailable.
+func (self *Daemon) programFavoritesCurrent(networkId Id, host programFavoriteHost, store *ProgramStore, cursor ProgramDefinitionCursor) error {
 	if store.record != host.record || cursor.storeId != store.definitionStoreId {
-		return false
+		return ErrProgramVaultUnavailable
 	}
 	reader := host.record.Reader()
-	revisionMatchesWithLock := func() bool {
+	// a read taken again syncs once the sync now reading the log ends, and judges the log as that left it
+	revisionMatchesWithLock := func() error {
 		log := reader.logs[cursor.scope.vaultId]
-		return log != nil && log.complete && log.searchRevision == cursor.revision
+		if log != nil && log.complete && log.searchRevision == cursor.revision {
+			return nil
+		}
+		return &programReadCrossed{}
 	}
-	hostMatches := func() bool {
-		current, ok := self.programFavoriteHost(networkId)
-		return ok && current == host
+	hostMatches := func() error {
+		current, err := self.programFavoriteHost(networkId)
+		if err != nil {
+			return err
+		}
+		if current != host {
+			return ErrProgramVaultUnavailable
+		}
+		return nil
 	}
 	if !reader.stateLock.TryLock() {
-		return false
+		return &programReadCrossed{lock: &reader.stateLock}
 	}
-	revisionMatches := revisionMatchesWithLock()
+	err := revisionMatchesWithLock()
 	reader.stateLock.Unlock()
-	if !revisionMatches || !hostMatches() {
-		return false
+	if err != nil {
+		return err
+	}
+	if err := hostMatches(); err != nil {
+		return err
 	}
 	// Consent can change with no reader revision. Sample it after proving that view and outside the owner locks.
 	if scope, err := store.readableVaultScope(); err != nil || scope != cursor.scope {
-		return false
+		return ErrProgramVaultUnavailable
 	}
 	if !reader.stateLock.TryLock() {
-		return false
+		return &programReadCrossed{lock: &reader.stateLock}
 	}
 	defer reader.stateLock.Unlock()
-	return revisionMatchesWithLock() && hostMatches()
+	if err := revisionMatchesWithLock(); err != nil {
+		return err
+	}
+	return hostMatches()
 }

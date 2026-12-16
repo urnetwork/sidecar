@@ -17,7 +17,6 @@ package sidecartest
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/urnetwork/sidecar"
@@ -95,19 +94,34 @@ func (self *FakeProcessTable) Exit(pid int) {
 // What hands a hook's payload to the daemon: its hook.event, in process.
 type FakeHookSink func(hello *sidecar.DaemonHello, payload []byte) error
 
-// The harnesses `ur hook` names.
-const (
-	FakeHarnessClaudeCode = "claude"
-	FakeHarnessCodex      = "codex"
-	FakeHarnessGrok       = "grok"
-)
+// One kind of FakeHarness, how its payloads, sessions and tool calls read, which each kind registers from its own file's
+// init (fake_harness_<kind>.go), so each new harness adds a file. Its process is named as `ur hook` names it.
+type fakeHarnessKind struct {
+	// Sets a payload's common fields, its event's name among them.
+	payload func(payload map[string]any, sessionId string, cwd string, event string)
+	// A session's start of source: its event and the fields beside the common ones.
+	sessionStart func(source string) (string, map[string]any)
+	// A session's end of reason: its event and the fields beside the common ones.
+	sessionEnd func(reason string) (string, map[string]any)
+	// A tool call's hook before (pre) or after the tool runs: its event and the fields beside the common ones.
+	toolPayload func(sessionId string, pre bool, toolName string, toolInput map[string]any) (string, map[string]any)
+}
 
-// The delegated ingest fixture still uses this source name for Grok Build.
-const FakeHarnessCursor = FakeHarnessGrok
+// The kinds, keyed by `ur hook`'s argument, populated during package initialization.
+var fakeHarnessKinds = map[string]*fakeHarnessKind{}
+
+// Registers one kind from its file's init.
+func registerFakeHarnessKind(harness string, kind *fakeHarnessKind) {
+	if _, exists := fakeHarnessKinds[harness]; exists {
+		panic("duplicate fake harness kind " + harness)
+	}
+	fakeHarnessKinds[harness] = kind
+}
 
 // One harness process and the hooks and sessions it runs.
 type FakeHarness struct {
 	harness string
+	kind    *fakeHarnessKind
 	table   *FakeProcessTable
 	cwd     string
 	sink    FakeHookSink
@@ -115,17 +129,15 @@ type FakeHarness struct {
 }
 
 // A harness of kind harness, its process spawned under parentPid (a terminal's shell, say), working in cwd, its hooks
-// handed to sink.
+// handed to sink. A kind no file registers runs nameless, its payloads in Claude Code's shape.
 func NewFakeHarness(table *FakeProcessTable, parentPid int, harness string, cwd string, sink FakeHookSink) *FakeHarness {
-	name := map[string]string{
-		FakeHarnessClaudeCode: "claude",
-		FakeHarnessCodex:      "codex",
-		FakeHarnessGrok:       "grok",
-		FakeHarnessGemini:     "gemini",
-		FakeHarnessAgy:        "agy",
-		FakeHarnessCopilot:    "copilot",
-	}[harness]
-	return &FakeHarness{harness: harness, table: table, cwd: cwd, sink: sink, process: table.Spawn(parentPid, name)}
+	kind, ok := fakeHarnessKinds[harness]
+	name := harness
+	if !ok {
+		kind = fakeHarnessKinds[FakeHarnessClaudeCode]
+		name = ""
+	}
+	return &FakeHarness{harness: harness, kind: kind, table: table, cwd: cwd, sink: sink, process: table.Spawn(parentPid, name)}
 }
 
 // The harness process.
@@ -187,38 +199,13 @@ func (self *FakeHarness) hookHello(process *sidecar.ProcessInfo) *sidecar.Daemon
 	}
 }
 
-// The harness's payload for an event of sessionId, with fields beside its common ones. Claude Code and Codex share a
-// shape; Cursor's names its session conversation_id and its directory workspace_roots; Antigravity's is camelCase,
-// its event hookEventName (fake_harness_agy.go); Copilot CLI's spells its session sessionId and its event
-// hookEventName.
+// The harness's payload for an event of sessionId, with fields beside its common ones, in its kind's shape: Claude
+// Code and Codex share one (fake_harness_claude.go); Cursor's names its session conversation_id and its directory
+// workspace_roots (fake_harness_grok.go); Antigravity's is camelCase, its event hookEventName (fake_harness_agy.go);
+// Copilot CLI's spells its session sessionId and its event hookEventName (fake_harness_copilot.go).
 func (self *FakeHarness) Payload(sessionId string, event string, fields map[string]any) []byte {
 	payload := map[string]any{}
-	switch self.harness {
-	case FakeHarnessGrok:
-		payload["conversation_id"] = sessionId
-		payload["generation_id"] = "generation-" + sessionId
-		payload["workspace_roots"] = []string{self.cwd}
-		payload["transcript_path"] = nil
-	case FakeHarnessGemini:
-		fakeGeminiPayload(payload, sessionId, self.cwd)
-	case FakeHarnessAgy:
-		fakeAgyPayload(payload, sessionId, self.cwd, event)
-	case FakeHarnessCopilot:
-		fakeCopilotPayload(payload, sessionId, self.cwd)
-	default:
-		payload["session_id"] = sessionId
-		payload["cwd"] = self.cwd
-		payload["transcript_path"] = self.cwd + "/.transcripts/" + sessionId + ".jsonl"
-		payload["permission_mode"] = "default"
-	}
-	switch self.harness {
-	case FakeHarnessAgy:
-		// its event is fakeAgyPayload's hookEventName
-	case FakeHarnessCopilot:
-		payload["hookEventName"] = event
-	default:
-		payload["hook_event_name"] = event
-	}
+	self.kind.payload(payload, sessionId, self.cwd, event)
 	for name, value := range fields {
 		payload[name] = value
 	}
@@ -229,27 +216,17 @@ func (self *FakeHarness) Payload(sessionId string, event string, fields map[stri
 	return encoded
 }
 
-// A SessionStart of source: startup, resume, clear or compact. Claude Code's, Gemini CLI's and Copilot CLI's
-// sessionStart, which name no model, and Antigravity's, whose model is in every payload; the others report none.
+// A SessionStart of source: startup, resume, clear or compact, in the kind's own event. Claude Code's, Codex's and
+// Cursor's name a model; Gemini CLI's and Copilot CLI's name none, and Antigravity's model is in every payload.
 func (self *FakeHarness) SessionStart(sessionId string, source string) error {
-	if self.harness == FakeHarnessGemini || self.harness == FakeHarnessAgy {
-		return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source}))
-	}
-	if self.harness == FakeHarnessCopilot {
-		return self.Hook(self.Payload(sessionId, "sessionStart", map[string]any{"source": source}))
-	}
-	return self.Hook(self.Payload(sessionId, "SessionStart", map[string]any{"source": source, "model": "test-model"}))
+	event, fields := self.kind.sessionStart(source)
+	return self.Hook(self.Payload(sessionId, event, fields))
 }
 
-// A SessionEnd of reason.
+// A SessionEnd of reason, in the kind's own event: Cursor's stop, Copilot CLI's sessionEnd, the others' SessionEnd.
 func (self *FakeHarness) SessionEnd(sessionId string, reason string) error {
-	if self.harness == FakeHarnessGrok {
-		return self.Hook(self.Payload(sessionId, "stop", map[string]any{"status": reason}))
-	}
-	if self.harness == FakeHarnessCopilot {
-		return self.Hook(self.Payload(sessionId, "sessionEnd", map[string]any{"reason": reason}))
-	}
-	return self.Hook(self.Payload(sessionId, "SessionEnd", map[string]any{"reason": reason}))
+	event, fields := self.kind.sessionEnd(reason)
+	return self.Hook(self.Payload(sessionId, event, fields))
 }
 
 // A tool call's hook before (pre) or after the tool runs, in the harness's own events: Claude Code's and Codex's
@@ -260,47 +237,6 @@ func (self *FakeHarness) ToolCall(sessionId string, pre bool, toolName string, t
 
 // ToolCall's payload.
 func (self *FakeHarness) ToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) []byte {
-	if self.harness == FakeHarnessGemini {
-		event, fields := fakeGeminiToolPayload(pre, toolName, toolInput)
-		return self.Payload(sessionId, event, fields)
-	}
-	if self.harness == FakeHarnessAgy {
-		event, fields := fakeAgyToolPayload(pre, toolName, toolInput)
-		return self.Payload(sessionId, event, fields)
-	}
-	if self.harness == FakeHarnessCopilot {
-		event, fields := fakeCopilotToolPayload(pre, toolName, toolInput)
-		return self.Payload(sessionId, event, fields)
-	}
-	if self.harness != FakeHarnessGrok {
-		event := "PostToolUse"
-		if pre {
-			event = "PreToolUse"
-		}
-		return self.Payload(sessionId, event, map[string]any{
-			"tool_name":   toolName,
-			"tool_input":  toolInput,
-			"tool_use_id": "toolu_" + sessionId,
-		})
-	}
-	if tool, ok := strings.CutPrefix(toolName, "mcp__ur__"); ok {
-		event := "afterMCPExecution"
-		if pre {
-			event = "beforeMCPExecution"
-		}
-		encodedInput, _ := json.Marshal(toolInput)
-		return self.Payload(sessionId, event, map[string]any{
-			"tool_name":  tool,
-			"tool_input": string(encodedInput),
-			"command":    "/tmp/sidecartest/bin/ur mcp",
-		})
-	}
-	if toolName == "Bash" {
-		event := "afterShellExecution"
-		if pre {
-			event = "beforeShellExecution"
-		}
-		return self.Payload(sessionId, event, map[string]any{"command": toolInput["command"]})
-	}
-	return self.Payload(sessionId, "afterFileEdit", map[string]any{"file_path": toolInput["file_path"]})
+	event, fields := self.kind.toolPayload(sessionId, pre, toolName, toolInput)
+	return self.Payload(sessionId, event, fields)
 }
