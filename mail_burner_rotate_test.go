@@ -303,7 +303,7 @@ func TestMailRotateTheCategoryListsEveryAddressItHad(t *testing.T) {
 		t.Fatal(err)
 	}
 	// another name, so another use under the test gate, which keys a use by the action's bytes
-	other, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "news.sample.net"})
+	other, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "news.sample.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
