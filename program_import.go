@@ -1,4 +1,4 @@
-//go:build !js && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // Import (DESIGN-COMPUTE §29.9; R-PROG-4, R-PROG-11, D-PROG-5; PROG-M13-10 as the owner's simplification of 2026-12-02
 // left it, QD-1642 and QD-1645, and second-pass entry 27's item 15): the person's acts on their own device, never an
@@ -152,7 +152,7 @@ func newProgramImport(host *Sidecar) (*ProgramImport, error) {
 			}
 			return component.harness, nil
 		},
-		ceilings: host.programRunCeilings,
+		ceilings: host.programCeilingsSource(),
 		vault: func() (programVaultScope, error) {
 			programs, err := store()
 			if err != nil {

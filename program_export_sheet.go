@@ -1,4 +1,4 @@
-//go:build !js && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // Export verbatim's review sheet and its write (DESIGN-COMPUTE §29.7; R-PROG-3, D-PROG-2, D-PROG-3; PROG-M13-08), the
 // person's acts on their own device, never an agent's (§29.6), for the daemon's program.export.review and

@@ -1,4 +1,4 @@
-//go:build !js && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // The import's review sheet (DESIGN-COMPUTE §29.9, DESIGN-UI.md's T17; PROG-M13-10), made from a file every reader check
 // has passed (program_import.go). The sheet is display alone: the file's own text as it wrote it, which the app and ur
