@@ -126,6 +126,20 @@ type CloudVmDeleter interface {
 	DeleteVm(ctx context.Context, stack *CloudStackResources) error
 }
 
+// A place the setup sign-in lets a stack go: a GCP project, and whether billing is on there, nil where it was not read.
+type CloudProject struct {
+	Id             string `json:"id"`
+	Name           string `json:"name,omitempty"`
+	BillingEnabled *bool  `json:"billing_enabled,omitempty"`
+}
+
+// An adapter whose setup sign-in has the person pick the place the stack goes (GCP's project, DESIGN-UI CL2; question
+// cloud-gcp-setup-sign-in-new-stack, QD-1857): the places start's token reaches once the sign-in came back
+// (redirectUrl, or "" where the device's loopback took it), which leaves the sign-in open for EndSignIn to name one.
+type CloudProjectLister interface {
+	SignInProjects(ctx context.Context, start *CloudSignInStart, redirectUrl string) ([]*CloudProject, error)
+}
+
 // An adapter's setup sign-in (§11.3's row): GCP's sign-in by §25.5's flow, AWS's quick-create link. Begin answers
 // what the person opens; End takes what came back and keeps this device's credential (cloud_credential.go).
 type CloudSignInAdapter interface {

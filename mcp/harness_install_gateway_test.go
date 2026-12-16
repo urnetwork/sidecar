@@ -341,8 +341,8 @@ func TestWideningEditReadsChanged(t *testing.T) {
 	}
 }
 
-// Cursor's gateway is refused, saying Cursor calls custom endpoints from its cloud (Q-GW-2); Claude Code's waits for the
-// Messages front; a project install, a tier with no model the catalog gave and a model that calls no tools are refused;
+// Cursor's gateway is refused because its cloud calls custom endpoints (Q-GW-2).
+// A project install, a tier with no model the catalog gave and a model that calls no tools are refused;
 // and a gateway install without --default after one with it is refused rather than leaving the default unsealed.
 func TestCursorGatewayRefused(t *testing.T) {
 	err := HarnessGatewayRefusal(cursorHookHarness)
@@ -356,7 +356,7 @@ func TestCursorGatewayRefused(t *testing.T) {
 	}()); !errors.Is(err, ErrHarnessGatewayRefused) {
 		t.Errorf("cursor's install: %v", err)
 	}
-	if err := HarnessGatewayRefusal(claudeHookHarness); !errors.Is(err, ErrHarnessGatewayRefused) {
+	if err := HarnessGatewayRefusal(claudeHookHarness); err != nil {
 		t.Errorf("claude code: %v", err)
 	}
 	if err := HarnessGatewayRefusal(codexHookHarness); err != nil {

@@ -35,15 +35,16 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 288 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 311 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
   DUE-1 to DUE-30, added the same day for deadlines, the critical first pass and every host's resources (CO-69,
   CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), SCRUB-1 to SCRUB-18 and
   HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), INST-1 to INST-27,
-  added the same day for getting started and `ur doctor` (CO-77, CO-81), and FILE-1 to FILE-11 and OPEN-1 to
-  OPEN-11, added the same day for files and `open` (CO-78), which gate the second pass instead (section 10.7).
+  added the same day for getting started and `ur doctor` (CO-77, CO-81), FILE-1 to FILE-11 and OPEN-1 to OPEN-11,
+  added the same day for files and `open` (CO-78), and MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner
+  mail's email-security records (CO-86, CO-88), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -568,7 +569,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **288 tests** in 30 areas: 100 P0, 173 P1 and 15 P2. It assumes the first version is all of
+This section plans **311 tests** in 31 areas: 111 P0, 185 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -612,7 +613,10 @@ joined later that day for CO-78 and UI-48, files: names indexed, mentions linked
 OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
 CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
 since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
-GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold.
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests.
 
 ### 10.1 What a test is, and is not
 
@@ -709,6 +713,7 @@ roll back, forge) that counts where it acted. Every seed is printed, and replays
 | a SCIM client, an audit webhook sink, a reports feed, a SIEM | small fakes | to build |
 | a shop's sign-up form, a site that mails a code | fixture sites | to build |
 | the model itself | `NewScriptedModel`, so an agent does what the script says; the fake engine for local models | exists |
+| a DNS host, with and without Domain Connect, serving a Team's domain | the fake DNS host, which checks a Domain Connect template's signature against its public key, logs every query and apply, and can refuse NS at underscore names | to build (second pass) |
 
 **Legs.** A test lists the legs it runs on. A leg that does not exist is reported `not run` and never counts as a
 pass:
@@ -1189,6 +1194,34 @@ parentheses.
 | [TEEP-10](#teep-10) | No codename reaches a person | P0 | M12b | stack (FakeInferenceProvider's TEE half) |
 | [TEEP-11](#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
 
+**MAILDNS.** Mail records: set, checked, and fixed with a tap (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [MAILDNS-1](#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
+| [MAILDNS-2](#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | P0 | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
+| [MAILDNS-3](#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | P0 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-4](#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
+| [MAILDNS-5](#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-6](#maildns-6) | Drift is found, and nothing prompts while records propagate | P0 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-7](#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-8](#maildns-8) | The prompt's states in Burner settings | P0 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-9](#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | P0 | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-10](#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | P0 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-11](#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-12](#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
+| [MAILDNS-13](#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-14](#maildns-14) | A Team's DMARC is never weakened | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-15](#maildns-15) | No fix points a name at another network | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-16](#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-17](#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
+| [MAILDNS-18](#maildns-18) | Nothing reads mail, and no burner label reaches a third party | P0 | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-19](#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-20](#maildns-20) | Clean reports step a managed policy up on schedule, with no input | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-21](#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | P0 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-22](#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-23](#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1202,12 +1235,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | F2 | Write a file and notify subscribers | [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [WEB-3](#web-3), [REC-4](#rec-4), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DAY-1](#day-1), [DAY-4](#day-4) |
 | F3 | Add a member to a repo | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [TEAM-1](#team-1), [TEAM-5](#team-5), [LIFE-5](#life-5), [DAY-2](#day-2) |
 | F4 | Publish a local HTTPS service | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [LIFE-1](#life-1), [DAY-1](#day-1) |
-| F5 | Send mail | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [LIFE-2](#life-2), [DAY-1](#day-1) |
-| F6 | Receive mail, online and offline | [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [LIFE-2](#life-2), [LIFE-7](#life-7), [DAY-4](#day-4) |
+| F5 | Send mail | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [LIFE-2](#life-2), [DAY-1](#day-1), [MAILDNS-5](#maildns-5), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11) |
+| F6 | Receive mail, online and offline | [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [LIFE-2](#life-2), [LIFE-7](#life-7), [DAY-4](#day-4), [MAILDNS-2](#maildns-2), [MAILDNS-11](#maildns-11) |
 | F7 | Reach a subnet behind another client | [HOME-2](#home-2), [TEAM-4](#team-4), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | F8 | A harness recording work through MCP | [START-7](#start-7), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-7](#life-7), [DAY-1](#day-1), [INST-8](#inst-8), [INST-13](#inst-13), [INST-22](#inst-22) |
 | F9 | Remove a member | [START-4](#start-4), [START-6](#start-6), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-9](#team-9), [LIFE-4](#life-4), [DAY-2](#day-2) |
-| F10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [SITE-6](#site-6) |
+| F10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [SITE-6](#site-6), [MAILDNS-3](#maildns-3) |
 | F11 | Search, and find agents working on a task | [FIND-1](#find-1), [FIND-4](#find-4) |
 | F12 | A phone's "search more" answered by an indexer | [FIND-2](#find-2), [ENC-4](#enc-4) |
 | F13 | Announce, find and request | [TEAM-6](#team-6), [DAY-2](#day-2) |
@@ -1228,7 +1261,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | S7 | Receive mail | [HOME-9](#home-9), [MAIL-1](#mail-1) |
 | S8 | Subnets, port maps and discovery | [TEAM-4](#team-4), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5) |
 | S9 | Work through MCP | [REC-1](#rec-1), [REC-2](#rec-2), [REC-7](#rec-7) |
-| S10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3) |
+| S10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9) |
 | S11 | Search and agents | [FIND-1](#find-1), [FIND-4](#find-4) |
 | S12 | Remote search | [FIND-2](#find-2) |
 | S13 | Announce, find and request | [TEAM-6](#team-6) |
@@ -1359,15 +1392,18 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-83 | The owner's answers on Partner P and Chutes: a codename until Partner P agrees to be named, and none of its models reaches a person before then; its models at launch, at AP if its evidence proves only its base image, not held for the external audit, the disclosure saying it is pending; Chutes' adapter built now, and Chutes under its public terms with no signed agreement; entry 10 built before the merge, its tests gating version 0, and launch holding until Partner P or Chutes passes | [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | CO-84 | Chutes for launch too, joining once its gate passes | [MODEL-4](#model-4), [TEEP-11](#teep-11) |
 | CO-85 | Chutes paid in USDC, the fallback to gamma since CO-97 | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| CO-86 | Burner mail's email-security records set right, checked regularly, and fixed with a tap | [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-23](#maildns-23) |
+| CO-87 | The owner's answers on burner mail's records: Team custom domains too; URnetwork's own records fixed at once and noted in Burner settings' history; the prompt in Burner settings with a line on Burner's home; a Team domain with no DMARC record stepped up from `p=none` with an admin's approval; the check's results kept, and a Team domain's DKIM delegated only under `ur._domainkey` | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14) |
+| CO-88 | Manage for me: a Team's DMARC policy run by URnetwork on schedule, with no input | [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | CO-97 | Chutes paid in gamma from the compute balance, as every Bittensor provider, with USDC its fallback once Chutes confirms it in writing | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 
 **DESIGN-UI, the owner's statements.**
 
 | Case | What it is | Tests |
 |---|---|---|
-| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3) |
+| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8) |
 | UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3), [INST-20](#inst-20) |
-| UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
+| UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6), [MAILDNS-4](#maildns-4), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13) |
 | UI-4 | Each agent shows its harness, addresses, endpoints | [BOT-3](#bot-3), [BOT-5](#bot-5) |
 | UI-5 | The owner's answers (umbrella) | *not a test: the owner's answers, each taken by the test of its screen* |
 | UI-6 | Categories with an inbox and rotating addresses | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [DAY-3](#day-3) |
@@ -1400,7 +1436,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
-| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
 | UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
 | UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
@@ -1413,6 +1449,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-46 | The CLI page says "No work left behind" | [SITE-7](#site-7) |
 | UI-47 | The CLI page says "Secrets stay secret" | [SITE-7](#site-7) |
 | UI-48 | A built-in `open` shows a card in the session, and a tap opens a plain-text editor | [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| UI-49 | A regular check of the mail records, and a prompt in Burner settings to tap to fix | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1464,8 +1501,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | sockets | Abstract sockets | [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | net | Addresses, port forwards and subnets (bridge) | [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | tls | The TLS edge | [WEB-1](#web-1), [WEB-2](#web-2), [LIFE-1](#life-1) |
-| dns | DNS | [TEAM-7](#team-7), [WEB-6](#web-6) |
-| email | Email, local and through the edges | [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| dns | DNS | [TEAM-7](#team-7), [WEB-6](#web-6), [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-12](#maildns-12), [MAILDNS-15](#maildns-15) |
+| email | Email, local and through the edges | [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-5](#maildns-5) |
 | record | The record, MCP and agents | [START-7](#start-7), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [FIND-1](#find-1), [LIFE-3](#life-3), [DAY-1](#day-1) |
 | team | Teams and access control | [START-1](#start-1), [START-3](#start-3), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [TEAM-9](#team-9), [SITE-5](#site-5), [LIFE-4](#life-4), [DAY-2](#day-2) |
 | tiers | Tiers and quotas | [PAY-6](#pay-6) |
@@ -1523,10 +1560,10 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | Accessor | Tests | Which |
 |---|---|---|
 | `NewHarness` | 117 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11) |
-| `GetApprovals` | 80 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19) |
+| `GetApprovals` | 82 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14) |
+| `GetMail` | 45 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
 | `Models` | 34 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
-| `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | `Compute` | 20 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | `Threads` | 20 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
@@ -1607,7 +1644,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `directory_request` | 1 | [TEAM-6](#team-6) |
 | `directory_requests` | 1 | [TEAM-6](#team-6) |
 | `dns_delete` | 1 | [WEB-6](#web-6) |
-| `dns_records` | 2 | [TEAM-7](#team-7), [WEB-6](#web-6) |
+| `dns_records` | 3 | [TEAM-7](#team-7), [WEB-6](#web-6), [MAILDNS-17](#maildns-17) |
 | `dns_set` | 2 | [TEAM-7](#team-7), [WEB-6](#web-6) |
 | `enclave_create` | 1 | [ENC-1](#enc-1) |
 | `enclave_delete` | 1 | [ENC-1](#enc-1) |
@@ -1759,7 +1796,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur directory` | 1 | [TEAM-6](#team-6) |
 | `ur disclosures` | 6 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
-| `ur doctor` | 8 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
+| `ur doctor` | 9 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
 | `ur enclave` | 4 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19) |
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
@@ -1780,7 +1817,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur lock` | 1 | [START-6](#start-6) |
 | `ur login` | 8 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10) |
 | `ur logout` | 1 | [START-7](#start-7) |
-| `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
+| `ur mail` | 8 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
 | `ur models` | 23 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
@@ -1800,7 +1837,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
-| `ur status` | 9 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27) |
+| `ur status` | 10 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
 | `ur storage` | 7 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `ur support` | 1 | [HELP-1](#help-1) |
 | `ur threads` | 14 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6) |
@@ -1822,22 +1859,22 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 253 |
+| api | 276 |
 | evs | 221 |
 | compute | 94 |
 | connect | 82 |
 | gkm | 56 |
-| push | 33 |
-| sockets | 32 |
-| mxedge | 19 |
-| taskworker | 17 |
-| tlsedge | 13 |
-| dns | 11 |
+| push | 36 |
+| dns | 34 |
+| sockets | 34 |
+| taskworker | 32 |
+| mxedge | 31 |
+| dnsedge | 26 |
+| tlsedge | 16 |
+| smtpedge | 15 |
 | quota | 11 |
 | auth | 9 |
-| smtpedge | 7 |
-| dnsedge | 6 |
-| certs | 3 |
+| certs | 5 |
 | lb | 3 |
 | searchsigner | 3 |
 
@@ -1862,7 +1899,7 @@ Names of `ur` in the designs that no test uses, and why:
 | Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27) |
 | NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
-| Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
+| Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12) |
 | ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
@@ -1880,12 +1917,12 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17) |
 | a reports feed | [LIFE-1](#life-1) |
-| a retrying MTA | [HOME-9](#home-9) |
+| a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
-| a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
+| a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-18](#maildns-18) |
 | a venue and price recordings | [PAY-5](#pay-5) |
 | a webhook sink | [TEAM-8](#team-8), [HUMAN-8](#human-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
@@ -1896,13 +1933,14 @@ Names of `ur` in the designs that no test uses, and why:
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
-| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
+| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
 | the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
 | the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
+| the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | the legal tool | [LIFE-3](#life-3) |
 | the mail and CalDAV fakes | [SAFE-4](#safe-4) |
 | the platform mailbox | [LIFE-1](#life-1) |
@@ -1913,7 +1951,7 @@ itself (10.1).
 | Group | Screen | Tests |
 |---|---|---|
 | Connect | C1 | [NET-1](#net-1) |
-| Burner | B1 | [HOME-9](#home-9), [MAIL-1](#mail-1), [MAIL-2](#mail-2) |
+| Burner | B1 | [HOME-9](#home-9), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAILDNS-8](#maildns-8) |
 | Burner | B2 | [START-1](#start-1) |
 | Burner | B3 | [MAIL-1](#mail-1), [MAIL-5](#mail-5) |
 | Burner | B4 | [MAIL-1](#mail-1) |
@@ -1933,6 +1971,8 @@ itself (10.1).
 | Burner | B18 | [MAIL-6](#mail-6) |
 | Burner | B19 | [MAIL-6](#mail-6) |
 | Burner | B20 | [MAIL-6](#mail-6) |
+| Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
+| Burner | B22 | [MAILDNS-9](#maildns-9) |
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17) |
 | Bot | T3 | [ENC-1](#enc-1) |
@@ -1995,7 +2035,9 @@ itself (10.1).
 | Team | TM6 | [TEAM-2](#team-2), [TEAM-4](#team-4) |
 | Team | TM7 | [TEAM-4](#team-4) |
 | Team | TM8 | [TEAM-2](#team-2) |
-| Team | TM9 | [TEAM-7](#team-7) |
+| Team | TM9 | [TEAM-7](#team-7), [MAILDNS-12](#maildns-12) |
+| Team | TM10 | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+| Team | TM11 | [MAILDNS-13](#maildns-13), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22) |
 | Bridge and menu bar | BR1 | [NET-1](#net-1), [NET-2](#net-2) |
 | Bridge and menu bar | BR2 | [NET-1](#net-1), [NET-2](#net-2) |
 | Bridge and menu bar | BR3 | [NET-6](#net-6) |
@@ -2058,8 +2100,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 100 |
-| P1 | every other use case, at its milestone | 173 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 111 |
+| P1 | every other use case, at its milestone | 185 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2074,7 +2116,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §39), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §39 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2089,8 +2131,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 437 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 39 shards a night and 44 a week at the bounds,
+All 481 `stack` leg-runs take at most 65 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 43 shards a night and 49 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2099,9 +2141,9 @@ and fewer once the first runs measure real times.
 - Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11 and OPEN-1 to OPEN-11 gate the second pass alone, by the same rule: neither version 0 nor a
-  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
-  orders them.
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11 and MAILDNS-1 to MAILDNS-23 gate the second pass alone, by the same rule:
+  neither version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it
+  builds on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -2157,7 +2199,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -11828,6 +11870,824 @@ FakeGammaChain, NewFakeBase, a fake provider account.
 
 *In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-2,
 D-TEEP-5, D-TEEP-9, D-TEEP-10), §10.4, §10.10, §5.6, Q-TEEP-4, Q-TEEP-12, Q-TEEP-13, Q-TEEP-14.
+
+#### MAILDNS. Mail records: set, checked, and fixed with a tap (second pass)
+
+<a id="maildns-1"></a>
+
+##### MAILDNS-1. A new label's zone holds its mail-off set from its draw
+
+*P1 · second pass, on M5 · stack (hosted, store) · from CO-86, PLAN-dns*
+
+A label's draw writes its zone's mail-off set in the draw's own transaction: null MX at `@` and `*`, `v=spf1 -all` at
+both, and the strict `_dmarc` with `psd=n`; a one-time job adds the new rows to zones drawn before; the check reads
+the set as complete, at both name servers and through the validating resolvers.
+
+**Who:** dana (laptop) on Pro, whose network's label `k7q2m9abcd` is drawn when her laptop first reads it; sam's
+Community network, drawn before the second pass without the new rows; a validating resolver.
+
+1. Dana's laptop reads `GET /sidecar/label`: in the draw's transaction the zone gains `MX 0 .` and TXT `v=spf1 -all`
+   at `@` and `*`, and `_dmarc`
+   `v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s; aspf=s; rua=mailto:<token>@rpt.bringyour.com`, one
+   string of 121 bytes.
+2. The check runs after the draw and again at its daily time: ns1 and ns2, over UDP on IPv4 and IPv6 and over TCP, and
+   both validating resolvers answer the set; `GET /mail/records` reads every record `ok` and the domain's prompt
+   hidden.
+3. The one-time job reaches sam's zone: it gains `*`'s TXT and `psd=n` in one journal write, batched with other zones,
+   and the check then reads them `ok`.
+4. A TXT query for `_dmarc.otter-4821.k7q2m9abcd.ur.network` answers the wildcard's `v=spf1 -all`; the test's RFC 7489
+   and RFC 9989 evaluators each discard it and find the root's or the network's strict policy.
+
+**Holds**
+
+- A draw that fails writes no row of the set, and a draw never takes two serials.
+- With mail off no DKIM key, `_mta-sts`, `_smtp._tls` or TLSA exists, and the check reads their absence as by design.
+
+**Also:** A user TXT write at `@` that would take its set past 1,000 bytes is refused with its reason.
+
+*Uses* sdk: `GetMail.GetMailRecords`; CLI: `ur mail records`; services: dns, dnsedge, api, taskworker; outside: a
+validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns1`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2, Q-MAILDNS-6,
+Q-MAILDNS-8), §12.5, §12.7.
+
+<a id="maildns-2"></a>
+
+##### MAILDNS-2. Turning mail on writes the whole set, and the check reads it as a sender would
+
+*P0 · second pass, on M7; MTA-STS on M8 · stack (hosted, store) · from CO-86, F6, PLAN-email*
+
+`POST /mail/enable` turns the zone's set to mail on: the MX, `mx`'s addresses and SPF, the receivers' TLSA, `b`'s MX
+and SPF ending `~all`, and `_smtp._tls`, and for a verified network `_mta-sts` and the policy its receivers serve; the
+check reads each record at both name servers and the resolvers, fetches the policy and makes a STARTTLS handshake to
+the MX, and finds the set complete.
+
+**Who:** dana (laptop as her mail indexer, phone), her network verified by a payment, the MX world, a validating
+resolver.
+
+1. Dana turns mail on in B21: her laptop becomes the receiver and posts its key's TLSA; `POST /mail/enable` writes MX
+   10 `mx.k7q2m9abcd.ur.network` at `@` and `*`, `mx` TXT `v=spf1 -all`, `b` MX and TXT
+   `v=spf1 include:_spf.ur.network ~all`, `_smtp._tls` TXT `v=TLSRPTv1; rua=mailto:<token>@rpt.bringyour.com`, and
+   `_mta-sts` TXT `v=STSv1; id=<UTC time>`.
+2. The check runs once the writes' grace window has passed: each record reads `ok`; the policy, fetched over HTTPS as
+   `text/plain`, is `version: STSv1`, `mode: enforce`, `mx: mx.k7q2m9abcd.ur.network`, `max_age: 1209600`; the
+   STARTTLS handshake through the router meets the key the TLSA names, and the session closes before MAIL.
+3. Dana's laptop rotates its receiver key: the new TLSA is published, the check reads it 2 TTLs later, before the
+   swap, and the old one is retired.
+4. Dana turns mail off: the null MX returns at `@` and `*`, `_smtp._tls` and `_mta-sts` go, and the check reads their
+   absence as by design.
+
+**Holds**
+
+- Every answer at a selector, `_dmarc` and an SPF name fits in 512 bytes without EDNS and carries no authority
+  section.
+- The check reads no message and writes nothing in the receiver's mailbox.
+
+**Also:** Dana's laptop is off: the handshake closes at the router, which the check reads as coverage, not a fault,
+and no prompt shows. Dana's network isn't verified: `_mta-sts` reads by design, and B21 offers Verify.
+
+*Uses* sdk: `GetMail.SetReceiverEnabled`, `GetMail.GetMailRecords`; CLI: `ur mail records`; services: dns, dnsedge,
+api, taskworker, mxedge, sockets, certs, tlsedge; outside: the MX world, a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns2`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2, D-MAILDNS-6,
+Q-MAILDNS-7), §12.7, §15.5.
+
+<a id="maildns-3"></a>
+
+##### MAILDNS-3. Burner names: the wildcard's records, a replying burner's own, and one strict policy
+
+*P0 · second pass, on M9 · stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) · from CO-86, S10, F10,
+PLAN-email*
+
+A receive-only burner owns no record and takes the wildcard's MX and SPF `-all`; a replying burner's first selector
+writes its label's copy of `*`'s MX, TXT, A and AAAA with the selector, and its last removes them; burner mail meets
+the same strict policy at a receiver that follows RFC 7489 and at one that follows RFC 9989; the check reads every one
+of these records.
+
+**Who:** sam (laptop as receiver and sender, phone) on Community, burners `otter-4821` and `heron-1207`, a forger
+sending from the internet, and the MX world with an RFC 7489 receiver and an RFC 9989 one.
+
+1. `otter-4821` takes mail: no record names it; a TXT query for `otter-4821.<net>` answers `v=spf1 -all` from the
+   wildcard; the forger's mail with envelope `x@otter-4821.<net>` fails SPF at both receivers.
+2. Sam replies from `heron-1207`: before its first send the laptop posts its selector under
+   `_domainkey.heron-1207.<net>`, and the label gains the copy of `*`'s MX, TXT, A and AAAA in the same journal write;
+   the check reads the selector, `v=DKIM1; k=rsa; p=…`, one record, and the copy.
+3. The reply reaches both receivers and passes DMARC under the burner's selector at each, the RFC 7489 receiver taking
+   `_dmarc.ur.network`'s strict policy and the RFC 9989 one walking to `_dmarc.<net>` and its `psd=n`; the forger's
+   mail From `heron-1207.<net>` is rejected at both.
+4. The day's aggregates arrive: the RFC 7489 receiver's at `root@rpt.bringyour.com`, counted for sam's network with no
+   sealed copy, and the RFC 9989 receiver's at the network's token, sealed to it.
+5. Sam burns `heron-1207`: its selector goes with the label's copy when the selector retires, and the check stops
+   expecting them.
+
+**Holds**
+
+- No receive-only burner's label is in any row, the check's included, and none reaches a public resolver.
+- Alignment stays strict at both receivers: another network's selector never aligns with sam's burner.
+
+**Also:** The live leg sends the reply to Gmail, Outlook.com and Yahoo test accounts, whose reports show DMARC passes
+for the burner's domain.
+
+*Uses* sdk: `GetMail.Send`, `GetMail` (burner, vault and one-time-code methods), `GetMail.GetMailRecords`; services:
+dns, dnsedge, smtpedge, mxedge, sockets, api, taskworker; outside: the MX world, a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns3`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2, D-MAILDNS-3), §12.7
+(D-DNS-11), §14.6, §14.8; S10.
+
+<a id="maildns-4"></a>
+
+##### MAILDNS-4. Aliases, Team scopes and Community: each zone's own set
+
+*P1 · second pass, on M8; aliases and scopes on M6 · stack (hosted, store) · from CO-86, UI-3, PLAN-dns*
+
+An alias zone repeats the label's set with its own `mx`, TLSA and policy and `psd=n`; a Team scope repeats it with its
+own `mx.<scope>`, TLSA and `_smtp._tls`, no `_mta-sts`, and a `_dmarc` with no `psd` tag; a Community network's zones
+hold the same set; the check reads each as a domain of its own.
+
+**Who:** sam's Community network with the alias `ravenwood`; acme, a Team, with a member scope for cleo; ana (Owner).
+
+1. Sam claims `ravenwood`: the alias zone takes the label's records, `_dmarc` with `psd=n` and the same token, and
+   `mx.ravenwood.ur.network` with its TLSA, and its receivers serve a policy whose `mx` names it.
+2. Ana gives cleo a scope: its zone holds `mx` under the scope with its TLSA, `_smtp._tls`, a `_dmarc` with no `psd`
+   tag, and no `_mta-sts`.
+3. `GET /mail/records` lists sam's two domains and acme's label and scope, each `ok`; an RFC 9989 walk from cleo's
+   scope ends at acme's `_dmarc`.
+4. Sam turns mail off on Community: both of sam's zones go to the mail-off set, read by design.
+
+**Holds**
+
+- Every domain of a network uses one report token.
+- On Community the routes take any client of the network, and no grant is read.
+
+**Also:** Cleo's scope is removed: its records leave, and the check stops checking it.
+
+*Uses* sdk: `GetMail.GetMailRecords`; CLI: `ur mail records`; services: dns, dnsedge, api, taskworker, mxedge;
+outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns4`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-2), §12.5, §12.7.
+
+<a id="maildns-5"></a>
+
+##### MAILDNS-5. The shared names are the operators', checked hourly, never a person's prompt
+
+*P1 · second pass, on M9 · stack (hosted) · from CO-86, F5, PLAN-email*
+
+The monitor checks the root's and the platform's mail names every hour, `_spf.<root>`, `_dmarc.<root>`, the report
+authorization, each HELO name's A and its new SPF, each sending address's PTR and the DS, and pages the rota when one
+fails twice an hour apart; a person sees only "We're fixing a problem on our side."
+
+**Who:** the monitor at the site and on the outside host, the rota's pager, dana with mail on, and a validating
+resolver.
+
+1. The check reads every shared name `ok`: `_spf.ur.network` lists the sending addresses alone, each HELO name answers
+   its A and `v=spf1 a -all`, each PTR round-trips, and `*._report._dmarc.rpt.bringyour.com` answers `v=DMARC1`.
+2. The test removes one HELO name's SPF and sets `_dmarc.ur.network` to `p=none`: one check later nothing pages; an
+   hour later both fail again past their TTLs, and the rota is paged once.
+3. Dana opens B21: her domain reads "We're fixing a problem on our side. Nothing for you to do.", with no action.
+4. The rota writes both again: the next check passes, the page resolves, and Dana's prompt hides.
+
+**Holds**
+
+- No shared name's fault becomes a network's repair or a person's fix.
+- A bogus DNSSEC answer for the root pages at once, and no person's prompt shows it.
+
+**Also:** A sending address's PTR stops round-tripping: the rota is paged, and no network's prompt shows it.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker, smtpedge; outside: a validating
+resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns5`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-4), §14.6, §19.8.
+
+<a id="maildns-6"></a>
+
+##### MAILDNS-6. Drift is found, and nothing prompts while records propagate
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-86, UI-49*
+
+The check judges a record set at the authoritative servers and visible after the caches: a changed record reads
+propagating for the longer of its old TTL and the negative TTL; name servers that disagree, one lagging resolver and
+timeouts never prompt; a real fault prompts only after two failures at least an hour apart, both past the window, and
+one passing check clears it.
+
+**Who:** sam (laptop, phone) with mail on, a validating resolver that the test makes keep old answers, and the world's
+clock.
+
+1. The test changes `_smtp._tls`'s row outside the writers, giving it another rua: the next check reads it wrong at
+   both name servers, the resolvers' old answers read propagating for its 3600 s TTL, and no prompt shows.
+2. The test holds ns2 a serial behind: records it lacks read propagating until the window ends; ns2 then answers
+   SERVFAIL for 5 hours, which reads unreachable, and no prompt shows.
+3. Past the window, after two failing checks an hour apart, the domain's prompt shows; URnetwork's repair (MAILDNS-7)
+   clears it with one passing check.
+4. A sticky resolver keeps an old answer 6 hours past its TTL while both name servers and the other resolver agree: no
+   prompt.
+
+**Holds**
+
+- Every check's result is kept, so a record that fails and passes in turn shows in B21's history.
+- A prompt, once shown, is updated in place and never repeated as a reminder.
+
+**Also:** The world's clock moves a day with a resolver capping TTLs at 21,599 s: the 24-hour cap holds the window.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker; outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns6`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-7, D-MAILDNS-8,
+Q-MAILDNS-17).
+
+<a id="maildns-7"></a>
+
+##### MAILDNS-7. URnetwork repairs its own records, and the breaker stops a repair at scale
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-86, UI-49*
+
+A record URnetwork writes that a zone lacks or holds wrong is written again at once, an admin event shown in Burner
+settings' history; a record present but unserved is the edges' fault, never rewritten; when more than 50 networks need
+the same repair in one pass, the pass makes none of that kind and pages.
+
+**Who:** sam, dana and 60 test networks with mail on, and the rota's pager.
+
+1. The test deletes `*`'s TXT row in sam's zone: the next check writes it again in one journal write, and B21's
+   history reads "Fixed by URnetwork today: SPF for every burner name", with no prompt shown (CO-87).
+2. The test makes an edge drop `b`'s TXT while its row stays: the check reads it unserved at that edge, raises the
+   edges' alarm, and rewrites nothing.
+3. The test removes `_smtp._tls` from all 60 networks' rows: the pass repairs none of them and pages the rota with the
+   record and the count.
+4. The rota clears the breaker once the fault is found; the next pass repairs the 60 zones in batches.
+
+**Holds**
+
+- Every repair writes only the repaired network's zone, from its own state.
+- Every repair is an admin event with the record, its value before and after, and the time.
+
+**Also:** A repair that fails twice shows sam "We're fixing a problem on our side. Nothing for you to do.", and the
+rota gets a warning.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker; outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns7`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11, Q-MAILDNS-2,
+Q-MAILDNS-12), §19.8.
+
+<a id="maildns-8"></a>
+
+##### MAILDNS-8. The prompt's states in Burner settings
+
+*P0 · second pass, on M8 · stack (hosted, store) · from UI-49, CO-86, UI-1, UI-36, UI-3*
+
+B21 shows the network's mail records and, when a fix needs the person, its prompt in one of six states, hidden, fix,
+another device, ask an admin, checking and ours, each a headline, a few points and at most one action; Burner's home
+shows one line while a fix needs this person; a Team's members who may not fix see who can.
+
+**Who:** sam (laptop, phone) on a personal network; acme with ana (Owner), ben (Admin) and cleo (Member).
+
+1. With every record set, B21 reads "Your mail records are set · Checked 2 hours ago" with Check now, and B1's top
+   shows no line.
+2. The test removes sam-laptop's selector while it sleeps: on sam's phone B21 reads "Open sidecar on sam-laptop", that
+   only sam-laptop holds the key and that mail still arrives, with no action, and B1's top shows the line.
+3. Sam's laptop wakes and posts its key again by itself: B21 reads "Checking your mail records…", then hides the
+   prompt.
+4. The test plants another key at sam-laptop's selector: on the laptop B21 reads "1 mail record needs a fix" with Fix,
+   which opens B22.
+5. In acme's zone a fault shows cleo "Ana or Ben can fix this", with no action, and shows ana Fix.
+6. A shared name fails: every network's B21 reads "We're fixing a problem on our side. Nothing for you to do."
+
+**Holds**
+
+- Each state shows one primary action at most, and no key does two things.
+- Opening B21 runs a check if the last is over 10 minutes old, answering within 10 s or showing the last result while
+  it runs.
+
+**Also:** B1's line and B21's prompt are one: a fix made from either clears both, on every device of sam's.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: dns, dnsedge, api, taskworker, push;
+outside: a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns8`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-14, Q-MAILDNS-3,
+Q-MAILDNS-15); DESIGN-UI.md B1, B21, B22.
+
+<a id="maildns-9"></a>
+
+##### MAILDNS-9. Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval
+
+*P0 · second pass, on M9 · stack (hosted, store) · from CO-86, UI-49, S10*
+
+A sending device whose selector DNS lacks posts it again before it signs and holds its sends as deferred until it is
+served; the server, holding no key, sends `MailHint{RECORDS}` to the network's devices; a key that isn't the device's
+at its own selector is replaced only after the person approves in B22, with a preview.
+
+**Who:** sam (laptop as sender and receiver, phone), a reply queued on the phone, and faults the test injects.
+
+1. The test deletes sam-laptop's selector row: the check finds it missing and sends `MailHint{RECORDS}`; sam-laptop
+   checks its selectors at ns1 and ns2 directly and posts it again, and no prompt shows.
+2. Sam's phone queues a reply from `otter-4821` while the laptop's selector for it is missing: the laptop posts it
+   before it signs and holds the send as deferred until both name servers serve it, then sends, and the reply passes
+   DMARC.
+3. The test writes another key at sam-laptop's network selector: the laptop raises `mail_records` and the zone watch's
+   alarm; B21 shows Fix, and B22 shows the record before and after and "A key that isn't sam-laptop's is in your
+   network's DNS. Fixing puts sam-laptop's back."; sam approves on the laptop, and the key is replaced.
+4. On sam's phone the same fault reads "Open sidecar on sam-laptop", and nothing the phone does posts a key.
+
+**Holds**
+
+- No send is signed under a selector the name servers don't answer with the device's key.
+- The server never posts a key; only the device that holds it does.
+
+**Also:** `ur mail records fix` at the laptop's terminal shows the same preview and asks "Apply this fix? [y/N]".
+
+*Uses* sdk: `GetMail.FixMailRecords`, `GetMail.Send`, `GetMail.GetSendResult`, `GetApprovals`; CLI:
+`ur mail records fix`; services: dns, dnsedge, smtpedge, api, push; outside: the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns9`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11), §14.6; DESIGN-UI.md
+B21, B22.
+
+<a id="maildns-10"></a>
+
+##### MAILDNS-10. After a Postgres restore, selectors posted after the dump return before any mail fails
+
+*P0 · second pass, on M9 · stack (hosted) · from CO-86, F5*
+
+Postgres comes back at the dump's age, losing a selector posted after the dump from `smtp_dkim_key` and the zone; the
+restore's listing names it, api sends `MailHint{RECORDS}`, and the sender posts it again before it signs, so no reply
+fails DMARC.
+
+**Who:** dana (laptop as sender), her burner `wren-3310`, the platform's restore, and the MX world.
+
+1. The dump is taken; then dana's laptop rotates its network selector and posts a new selector for `wren-3310`.
+2. Postgres is lost and restored from the dump: §12.6's restore step lists the two `_domainkey` owners in dana's
+   network's posted diff.
+3. Once the restore ends, api sends `MailHint{RECORDS}` to dana's network; her laptop checks its selectors at both
+   name servers, finds both missing, and posts them again.
+4. Dana replies from `wren-3310` and from her network's address: both pass DMARC at the MX world, and the day's
+   aggregates count no DKIM failure.
+
+**Holds**
+
+- Between the restore and the posts, no send from dana's laptop is signed under a missing selector.
+- A selector retired after the dump, back in the restored zone, is retired again within 7 days of its sender's next
+  post.
+
+**Also:** Dana's laptop is off through the restore: at its next start its refresh answers `restore_required`, and it
+posts its selectors with its mail host keys before it sends.
+
+*Uses* sdk: `GetMail.Send`, `GetMail.GetMailRecords`; services: dns, dnsedge, smtpedge, api, taskworker, push;
+outside: the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns10`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-12), §19.10, §22.8 (FS-42,
+FS-151).
+
+<a id="maildns-11"></a>
+
+##### MAILDNS-11. Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail
+
+*P1 · second pass, on M9 · stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) · from CO-86, F5, F6*
+
+A day's DMARC aggregates with DKIM failures for a network's own domain, TLS reports with failures, and the bounce
+codes 5.7.26, 4.7.27, 5.7.27 and 5.7.515 each trigger a check of the domain they name; URnetwork's own canary network
+sends daily through every sending address and reads Authentication-Results in its own test mailboxes; none of these
+prompts by itself or reads a person's mail.
+
+**Who:** sam with mail on; the MX world, sending aggregates and TLS reports and returning bounces; URnetwork's canary
+network with its test mailboxes; a validating resolver.
+
+1. An aggregate report for sam's domain counts DKIM failures from URnetwork's sending addresses: the network's records
+   are checked within a minute, every record reads `ok`, and no prompt shows.
+2. A TLS report names `sts-policy-fetch-error` for sam's domain: the policy host and its certificates are checked, and
+   they pass.
+3. A send from sam's laptop meets 5.7.26: the laptop checks its selectors at once and asks the server for a check.
+4. The canary network sends through each sending address: each message's Authentication-Results shows `spf=pass`,
+   `dkim=pass` with its own `header.d`, and `dmarc=pass`; when the test makes one provider show `dkim=fail`, the rota
+   gets a warning.
+
+**Holds**
+
+- The intake keeps only counts for URnetwork's sending addresses, and the privacy scan finds no message, subject or
+  body of sam's on any server.
+- The canary reads only messages its own network sent.
+
+**Also:** A flood of aggregate reports naming sam's domain stays within the intake's bounds, and the checks it
+triggers stay at one a minute.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: mxedge, smtpedge, dns, dnsedge, api, taskworker; outside: the MX
+world, a validating resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns11`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-9, Q-MAILDNS-14), §14.8.
+
+<a id="maildns-12"></a>
+
+##### MAILDNS-12. A Team domain set up once through Domain Connect, then kept by URnetwork
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after
+K-114) · from CO-86, UI-49, UI-3, PLAN-dns*
+
+Ana sets up acme.example's mail in TM10: api signs a Domain Connect apply URL from its own rows; the DNS host's
+consent screen names every record, underscore names included; the check verifies at the domain's authoritative
+servers, never by the redirect; afterwards a new selector, a policy change and TLS reporting change in URnetwork's
+zone alone.
+
+**Who:** ana (Owner, phone and laptop), acme's receivers, acme.example verified at the fake DNS host with Domain
+Connect and NS at underscore names, another sender's selector `s1._domainkey.acme.example` already there, Pebble, and
+a validating resolver.
+
+1. Ana opens TM10, "Set up mail for acme.example", with Set up with Example DNS; `POST /network/dns/connect` answers a
+   URL signed with the template's key, its variables acme's label, token and acme token.
+2. Ana approves at the fake host's consent screen, which lists the `ur._domainkey` NS, the `_mta-sts`, `_smtp._tls`,
+   `mta-sts` and `_acme-challenge.mta-sts` CNAMEs and the MX; TM10 reads "Checking…" while the check asks the host's
+   servers every 30 s and marks each record as it appears, then asks the resolvers past the window.
+3. acme's receivers order `mta-sts.acme.example`'s certificate through its challenge CNAME on Pebble and serve its
+   policy, `mx` acme's own MX and `max_age: 86400`, which the check fetches.
+4. Ana's laptop rotates its selector: the new two-label selector is served at once by URnetwork's name servers under
+   `ur._domainkey.acme.example`, and the Team does nothing.
+5. Mail From acme.example passes DKIM and DMARC at the MX world, and `s1._domainkey.acme.example` still answers from
+   the host.
+
+**Holds**
+
+- No DNS-host credential, token or session reaches any URnetwork service.
+- The redirect's return marks nothing set; only the authoritative servers' answers do.
+
+**Also:** The host refuses NS at `ur._domainkey`: the template applies the rest, and each selector's CNAME is owed 7
+days before it signs, its own prompt in TM10. The live leg replies from the test domain to Gmail, Outlook.com and
+Yahoo under a two-label selector, and each passes DKIM.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge, certs, tlsedge, mxedge,
+smtpedge; outside: the fake DNS host, Pebble, a validating resolver, the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns12`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13,
+Q-MAILDNS-9, Q-MAILDNS-10, Q-MAILDNS-13), §12.8, §14.6; DESIGN-UI.md TM10.
+
+<a id="maildns-13"></a>
+
+##### MAILDNS-13. A Team domain set up by records to copy, at a host without Domain Connect
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86, UI-49, UI-3*
+
+Where the domain's DNS host offers no Domain Connect, TM11 lists the records to copy, and Check now asks the host's
+own servers; the records the Team keeps stay its own, each with its own prompt; in strict mode the policy host's
+addresses, `b.<domain>` and the MX hosts' TLSA are the Team's too.
+
+**Who:** ben (Admin, laptop), acme's second domain acme-labs.example at the fake DNS host with no Domain Connect, and
+a validating resolver.
+
+1. Ben opens TM10: with no `_domainconnect` record, its one action is Copy records; TM11 says "Your DNS is at
+   examplehost.example" and lists each record with Copy.
+2. Ben adds the records by hand, the MX last; Check now asks the host's servers every 30 s and marks each as it
+   appears; after 10 minutes the MX is still missing, and TM11 says a record can take up to an hour to show
+   everywhere.
+3. Two checks an hour apart past the window, the MX still missing: TM10 shows its prompt with the MX's value and Copy,
+   and acme's admins get one admin event.
+4. Ben adds the MX: the next check passes, and the prompt hides.
+5. Ana maps a strict-mode MX host: the policy host's A and AAAA, `b.acme-labs.example` and the MX host's TLSA become
+   the Team's rows, each receiver key's TLSA owed before that key serves.
+
+**Holds**
+
+- A copied record's value names only acme's own network.
+- Members who may not fix see the states and who can fix them.
+
+**Also:** Ben adds a second SPF record at the apex: TM10 notes it as advice, since URnetwork's mail doesn't use it,
+and never prompts.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge; outside: the fake DNS host, a validating
+resolver.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns13`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13), §12.8;
+DESIGN-UI.md TM10, TM11.
+
+<a id="maildns-14"></a>
+
+##### MAILDNS-14. A Team's DMARC is never weakened
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86, UI-49*
+
+The Team's own `_dmarc` stays the Team's: a fix adds only `adkim=s`, keeps every tag and destination, and Domain
+Connect never applies over an existing record; a domain with none gets `p=none` with reports, then steps up only with
+an admin's approval; the check notes a policy later made weaker.
+
+**Who:** ana (Owner, laptop); acme.example with `_dmarc`
+`v=DMARC1; p=quarantine; rua=mailto:dmarc@acme.example; ruf=mailto:f@acme.example`; acme-labs.example with no
+`_dmarc`; the fake DNS host with Domain Connect.
+
+1. The check reads acme.example's `_dmarc` without `adkim=s`: TM10 proposes the same record with `adkim=s` added, "We
+   only add adkim=s. Your policy stays as it is.", as a record to copy, and the template's dmarc group isn't offered.
+2. For acme-labs.example the dmarc group applies `v=DMARC1; p=none; adkim=s; rua=mailto:<token>@rpt.bringyour.com`; 30
+   days on, ana's laptop reads the sealed aggregates, every source aligned, and suggests `p=quarantine`, which ana
+   approves; 30 days later it suggests `p=reject`, approved again.
+3. Someone at acme sets acme.example back to `p=none`: the check tells the admins "Your DMARC policy got weaker on Dec
+   9", and no fix writes it back.
+
+**Holds**
+
+- No proposal or template lowers `p`, `sp` or `np`, drops a tag or a destination the Team set, or adds URnetwork's
+  `rua` unless the admin chooses it.
+- A step up happens only after an admin approves it.
+
+**Also:** The same card offers Manage for me beside the steps an admin approves (MAILDNS-19).
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`, `GetApprovals`; services: api, dns, mxedge, smtpedge;
+outside: the fake DNS host, the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns14`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-13, Q-MAILDNS-4).
+
+<a id="maildns-15"></a>
+
+##### MAILDNS-15. No fix points a name at another network
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86, PLAN-dns*
+
+A repair writes only its network's own zone, from its own state; a device posts only its own key; Domain Connect's
+variables and the records to copy come from api's rows for a domain verified to the caller's network; a domain whose
+records name another network reads wrong; a name whose mail is another network's keeps mail off.
+
+**Who:** ana (acme's Owner); dee (Owner of rival, another team); acme.example verified to acme; a forged apply URL;
+and the alias `ravenwood` released to a claimant under DESIGN-NAMES.md's S6.
+
+1. Dee asks `POST /network/dns/connect` for acme.example: refused, since the domain isn't rival's, and no call of
+   rival's can set a variable.
+2. A URL signed for acme, its variables changed to rival's names, is refused by the fake host's signature check, and
+   no template with rival's names reaches a consent screen.
+3. acme.example moves to rival after acme drops it, its `_mta-sts` CNAME still naming acme's label: rival's check
+   reads it wrong, "points at another network", and offers rival's own names only once rival has verified the domain.
+4. The claimant of `ravenwood` turns mail on: refused; the alias zone keeps the mail-off set, read by design.
+
+**Holds**
+
+- No repair, post, apply URL or record to copy names a label other than the caller's own network's.
+- Every delegated target sits under a label never reassigned.
+
+**Also:** A sidecar of acme posts a DKIM key under rival's zone: refused.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge; outside: the fake DNS
+host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns15`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16), §12.5, §12.8;
+DESIGN-NAMES.md S6.
+
+<a id="maildns-16"></a>
+
+##### MAILDNS-16. A custom domain leaves cleanly
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-86*
+
+A Team domain that is removed or dropped keeps safe answers at URnetwork's names, no selector under `ur._domainkey`
+and its policy at `mode: none` for a day, then nothing; the check watches the domain for 90 days and tells the admins
+which records to remove.
+
+**Who:** ana (Owner), acme-labs.example delegated by copy, a retrying MTA that cached its MTA-STS policy, and the fake
+DNS host.
+
+1. Ana removes acme-labs.example: `ur._domainkey.acme-labs.example` answers no selector, the policy host serves
+   `mode: none` with a new id, and TM10 lists "Remove these records from Example DNS".
+2. A day later the policy host stops serving, and the MTA that cached the old policy delivers to the domain's new MX.
+3. Ana removes two of the records: the check, still watching, lists the rest until they're gone, and stops at 90 days.
+
+**Holds**
+
+- No name of the departed domain answers for any network but acme until its records are gone.
+- After the 90 days no row of the domain's check is kept.
+
+**Also:** The domain is dropped by §7.6's daily recheck after 7 failed days instead: the same safe answers follow.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge, tlsedge; outside: the fake DNS host, a
+retrying MTA.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns16`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16, Q-MAILDNS-16).
+
+<a id="maildns-17"></a>
+
+##### MAILDNS-17. `ur mail records` at a terminal, and phones that only show
+
+*P1 · second pass, on M8 · stack (hosted, store, a pseudo-terminal) · from CO-86, UI-49, UI-36*
+
+`ur mail records` prints each domain's records and states; `ur mail records fix` gathers the fixes into one preview
+and one approval on /dev/tty, No by default; `--dry-run` changes nothing; without a terminal nothing changes unless
+`--yes`, which is refused to a caller with a harness process among its ancestors; `ur status` names a fix the person
+owes and `ur doctor` names it as data; a phone shows everything and posts no key it doesn't hold.
+
+**Who:** sam (laptop's terminal, phone), an agent in Claude Code on the laptop, and a fault the test injects.
+
+1. `ur mail records` lists sam's label and alias with each record's state, and `ur status` ends "Mail records: 1 fix ·
+   ur mail records fix" while the fault needs sam.
+2. `ur mail records fix` prints the preview, "sam-laptop's key posted again", and asks "Apply this fix? [y/N]": Enter
+   alone changes nothing, and `y` applies it.
+3. `ur mail records fix --dry-run` prints the same preview and changes nothing.
+4. The agent runs `ur mail records fix --yes`: refused, a harness among its ancestors.
+5. `ur doctor` lists the fault as "data, not doctor's: ur mail records fix".
+6. On sam's phone B21 shows the same states, and the phone runs no DNS query of its own.
+
+**Holds**
+
+- No MCP tool changes a mail record.
+- Every fix is approved on the device that applies it.
+
+**Also:** With no terminal and no `--yes`, `ur mail records fix` prints the preview and exits 1.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; CLI: `ur mail records`, `ur status`, `ur doctor`; MCP:
+`dns_records`; services: dns, api, taskworker; outside: a pseudo-terminal.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns17`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-15); DESIGN-COMPUTE §38.16.
+
+<a id="maildns-18"></a>
+
+##### MAILDNS-18. Nothing reads mail, and no burner label reaches a third party
+
+*P0 · second pass, on M9 · stack (hosted, store) · from CO-86, UI-49, CO-88*
+
+The check, its repairs, its signals and its fixes read DNS and the counts the servers already keep, never mail; no
+burner label reaches a public resolver or a DNS host; the stored state holds only public DNS facts; a Team domain's
+DNS host sees only its own names and the template.
+
+**Who:** sam (laptop, phone) with burners and mail flowing, acme.example at the fake DNS host under Manage for me, a
+public DoH resolver the devices use, and 10.3's privacy scan.
+
+1. A day of sam's mail and replies runs with every check, signal and the canary: the privacy scan finds none of the
+   canaries planted in sam's mail in any server's store, log or wire capture.
+2. The public DoH resolver's log holds sam's network's own mail names from the zone watch and no burner label; the
+   laptop's selector checks went to ns1 and ns2 directly.
+3. `mail_dns_check` holds only records the zone already publishes, a replying burner's label only where its copy is
+   public; for acme.example, under Manage for me, `smtp_dmarc_source` holds its senders' /24s with their counts and
+   results, and no recipient, subject or body.
+4. The fake DNS host's log for acme.example holds URnetwork's queries for its mail names and the template's apply, and
+   no credential of the Team's crossed to URnetwork.
+
+**Holds**
+
+- The metadata guard finds `mail_dns_check`, `smtp_dmarc_source` and ext-16 in the list (I-18).
+- No URnetwork component reads a message, a subject or a body for any check.
+
+**Also:** A compelled-operator fault fakes the check's result as `ok` while a forged record is served: sam's laptop's
+zone watch, through the public resolvers, raises the alarm.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker, mxedge, smtpedge; outside: a validating
+resolver, the fake DNS host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns18`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-6, Q-MAILDNS-5), §2.8 (EX2,
+dns-1, ext-3, ext-16), §2.14 (D-TRUST-9).
+
+<a id="maildns-19"></a>
+
+##### MAILDNS-19. "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88, CO-86, UI-49*
+
+At TM10's DMARC card an admin picks Manage for me over the default, step up with approval; api first writes the
+managed record under the network's label, starting at the Team's own policy or at `p=none`, and then the Team's
+`_dmarc` becomes a CNAME to it, through Domain Connect where the host offers it, else copied, the check confirming it
+at the domain's authoritative servers.
+
+**Who:** ana (Owner, laptop); ben (Admin); cleo (Member); acme.example with `_dmarc`
+`v=DMARC1; p=quarantine; rua=mailto:dmarc@acme.example` at the fake DNS host with Domain Connect; acme-labs.example
+with no `_dmarc` at a host without it; the MX world.
+
+1. Ana opens acme.example's DMARC card in TM10: two choices, Step up with my approval, selected, and Manage for me;
+   she picks Manage for me and Continue.
+2. `POST /network/dns/dmarc-manage` writes `<acme_token>._dmarc.<acme>.ur.network` TXT
+   `v=DMARC1; p=quarantine; sp=quarantine; adkim=s; rua=mailto:<token>@rpt.bringyour.com,mailto:dmarc@acme.example`,
+   its floor quarantine, before the host changes; the fake host's consent screen shows the `_dmarc` TXT replaced by
+   the CNAME; the check finds the CNAME at the host's servers and the managed record behind it.
+3. For acme-labs.example TM11 lists the CNAME to copy; Ben adds it, Check now finds it, and the managed record starts
+   at `p=none` with the network's token.
+4. A receiver's DMARC lookup for acme.example follows the CNAME and applies `p=quarantine`, and its aggregate report
+   reaches both the network's token and dmarc@acme.example.
+
+**Holds**
+
+- The domain is never without a DMARC record, and never under a weaker policy than before, between the tap and the
+  CNAME.
+- TM10's history reads "Managed by URnetwork from today, at quarantine", and an admin event records it.
+
+**Also:** Cleo opens the card: she sees the state and "Ana or Ben can change this", and no choice.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge, mxedge; outside: the fake
+DNS host, the MX world.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns19`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-18), §12.8;
+DESIGN-UI.md TM10, TM11.
+
+<a id="maildns-20"></a>
+
+##### MAILDNS-20. Clean reports step a managed policy up on schedule, with no input
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88*
+
+Each day the ramp reads the last 30 days of the domain's aggregate reports; with enough reports and no failing source
+it steps up after 30 days at a step, none to quarantine and then to reject, writing a history line and an admin event
+and asking no one.
+
+**Who:** ana (Owner); acme-labs.example managed from `p=none`; the MX world's reporters sending daily aggregates,
+every source aligned; the world's clock.
+
+1. 10 days pass with reports from 2 reporters: the ramp holds, "Waiting for enough reports".
+2. At 30 days, with reports on 30 days from 3 reporters covering 4,000 messages, all aligned: the managed record
+   becomes `p=quarantine`, `sp` with it; TM10's history reads "Stepped up to quarantine: 30 days of reports, all
+   signed", and an admin event records it; nothing asks, prompts or notifies.
+3. 30 clean days later: `p=reject`.
+4. Reports stop for 20 days: the policy stays at reject, and nothing steps it down.
+
+**Holds**
+
+- Each step is one write of the managed record, which the check reads at the authoritative servers.
+- No step asks anyone anything.
+
+**Also:** A domain that started at `p=reject` stays there, the ramp keeping its record and its reports right.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge, taskworker; outside: the MX world, the fake
+DNS host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns20`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19), §14.8.
+
+<a id="maildns-21"></a>
+
+##### MAILDNS-21. A failing source holds the ramp, and a managed policy never falls below where it started
+
+*P0 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88*
+
+A source that fails DMARC with real volume holds the step, before a step and after one, and the ramp never steps back;
+forwarded or mailing-list failures its reporter marks don't hold it; no write ever sets the policy below the floor.
+
+**Who:** ana (Owner); acme.example managed from its own `p=quarantine`; a newsletter service sending as acme.example
+from 203.0.113.0/24 without DKIM; a mailing list; the MX world's reporters.
+
+1. The newsletter's 210 unsigned messages a month fail DMARC, 3% of the domain's mail: the ramp holds at quarantine,
+   and the history reads "Holding at quarantine: 210 unsigned messages last month from 203.0.113.0/24".
+2. The mailing list's 40 failures, which their reporter marks mailing_list, don't hold it; once the newsletter signs
+   its mail, 30 clean days step the policy to reject.
+3. A new source starts failing after the step: the ramp holds at reject, never stepping back, and the history names
+   the source.
+4. The test drives the ramp's inputs over every combination: no write ever sets `p`, `sp` or `np` below quarantine,
+   the floor.
+
+**Holds**
+
+- The floor is the Team's policy at the moment it chose Manage for me.
+- A hold asks nothing and raises no prompt; it is a history line and an admin event.
+
+**Also:** 8 failing messages, under 10, and failures at 0.4% of the domain's mail never hold the ramp.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, mxedge, taskworker; outside: the MX world, the fake DNS
+host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns21`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19,
+Q-MAILDNS-20).
+
+<a id="maildns-22"></a>
+
+##### MAILDNS-22. Leaving "Manage for me" keeps the policy the ramp reached
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88*
+
+An admin's Stop managing freezes the step and shows the policy as a plain record to host in the CNAME's place; the
+managed record keeps answering, frozen, until the check finds the Team's own record, then a day for caches.
+
+**Who:** ana (Owner); acme.example managed at reject; the fake DNS host.
+
+1. Ana taps Stop managing in TM10: the step freezes, and TM11 lists `_dmarc` TXT
+   `v=DMARC1; p=reject; sp=reject; adkim=s; rua=…`, "Replace the CNAME at _dmarc with this record", with Check now.
+2. For two days nothing changes at the host: the managed record keeps answering at reject, frozen, and no step
+   happens.
+3. Ana replaces the CNAME with the TXT: the check finds it at the host's servers, a day later the managed record goes,
+   and TM10 reads "DMARC: yours".
+
+**Holds**
+
+- The domain's policy never drops while it leaves.
+- After leaving, no step or write touches the Team's record.
+
+**Also:** Ana writes `p=none` instead: the check notes "Your DMARC policy got weaker", and nothing writes it back.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge; outside: the fake DNS
+host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns22`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18).
+
+<a id="maildns-23"></a>
+
+##### MAILDNS-23. A managed CNAME removed without leaving
+
+*P1 · second pass, on M9 · stack (hosted, the fake DNS host) · from CO-88, CO-86*
+
+When the managed CNAME goes without Stop managing, the check waits for two failures an hour apart past the TTL; the
+Team's own record or another CNAME there ends Manage for me as leaving does; no record at all brings TM10's DMARC card
+back, with both choices, while the managed record answers its last step for 90 days, and a CNAME put back resumes the
+ramp.
+
+**Who:** ben (Admin); acme.example and acme-labs.example, both managed; the fake DNS host.
+
+1. Someone deletes acme.example's `_dmarc` CNAME: one check later nothing changes; after two failures an hour apart
+   past the TTL, TM10 shows "Your DMARC record is gone" with both choices.
+2. Ben puts the CNAME back within the week: the check finds it, and the ramp resumes at its step, with its history.
+3. At acme-labs.example someone points `_dmarc` at another DMARC service: Manage for me ends as leaving does, the
+   history saying so, and the managed record goes a day later.
+4. acme.example's CNAME is removed again and stays gone: after 90 days the managed record is deleted.
+
+**Holds**
+
+- Between the removal and the card, no policy is written.
+- No managed record answers for a domain verified to another network.
+
+**Also:** The domain leaves acme altogether: the managed record answers its last step for 90 days, and TM10's list
+names the CNAME to remove.
+
+*Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, taskworker; outside: the fake DNS host.
+
+*In* `user_maildns_test.go`, `TestE2eUserMaildns23`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18, Q-MAILDNS-21).
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
