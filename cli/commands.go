@@ -141,6 +141,9 @@ type urSettings struct {
 	// moves: the daemon's own cap, SidecarLocalSettings.EventWaitTimeout's 25 s, under CallTimeout
 	// (cmd_storage_migrate.go). Non-positive polls without waiting.
 	StorageEventsWait time.Duration
+	// A cloud VM's first start under ur daemon --cloud-boot: its metadata read's bounds and the serial port its boot
+	// record goes to (cloud_boot.go).
+	CloudBoot *cloudBootSettings
 }
 
 // The defaults, a fresh value each call.
@@ -169,6 +172,7 @@ func defaultUrSettings() *urSettings {
 		StorageExportPollInterval: 1 * time.Second,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
+		CloudBoot:         defaultCloudBootSettings(),
 	}
 }
 
