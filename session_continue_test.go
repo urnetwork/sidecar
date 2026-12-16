@@ -106,7 +106,7 @@ func (self *testSessionRouter) made() []*sidecar.InferRequest {
 	return slices.Clone(self.requests)
 }
 
-// The recURd skill as these tests fix it.
+// The sidecar skill as these tests fix it.
 type testSessionSkill struct{}
 
 func (testSessionSkill) Text(profile sidecar.HarnessProfile) (string, error) {
@@ -279,14 +279,19 @@ func testSessionContinueSource(t *testing.T, world *testSessionJournalWorld, pro
 	return recorder, tip
 }
 
-// The texts of request's messages after its system message.
+// The texts of request's messages after its system message, a prompt's situation note (harness_situation_prompt.go)
+// as "situation".
 func testSessionContinueTexts(request *sidecar.InferRequest) []string {
 	texts := []string{}
 	for _, message := range request.Messages {
 		if message.Role == sidecar.InferRoleSystem {
 			continue
 		}
-		texts = append(texts, message.Text())
+		text := message.Text()
+		if strings.HasPrefix(text, "Situation\n") {
+			text = "situation"
+		}
+		texts = append(texts, text)
 	}
 	return texts
 }
@@ -335,7 +340,7 @@ func TestSessionContinueOnSecondDevice(t *testing.T) {
 	if len(requests) != 1 {
 		t.Fatalf("%d requests", len(requests))
 	}
-	if texts := testSessionContinueTexts(requests[0]); !slices.Equal(texts, []string{"Which venue fits forty people?", "The loft on Fifth Street.", "Book it for Friday."}) {
+	if texts := testSessionContinueTexts(requests[0]); !slices.Equal(texts, []string{"Which venue fits forty people?", "The loft on Fifth Street.", "situation", "Book it for Friday."}) {
 		t.Fatalf("the continued request: %q", texts)
 	}
 	if err := desktop.record.Flush(t.Context()); err != nil {
@@ -510,7 +515,7 @@ func TestSessionForkNotRefusedWhileLive(t *testing.T) {
 	}
 	agent, _ := desktop.harness.Agent(forked.AgentId)
 	desktop.prompt(agent, "And their prices?")
-	if texts := testSessionContinueTexts(desktop.router.made()[0]); !slices.Equal(texts, []string{"List the caterers.", "And their prices?"}) {
+	if texts := testSessionContinueTexts(desktop.router.made()[0]); !slices.Equal(texts, []string{"List the caterers.", "situation", "And their prices?"}) {
 		t.Fatalf("the fork's request: %q", texts)
 	}
 	cloned, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Act: sidecar.SessionContinueActClone})

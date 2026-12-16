@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -33,13 +34,14 @@ func TestAgentxWorkPreviewArchivedVectors(t *testing.T) {
 		if got := fmt.Sprintf("%x", sha256.Sum256(compressed)); got != test.sourceSha {
 			t.Fatalf("%s original archive: %s", test.name, got)
 		}
+		// Import reads a declaration into the definition only when the execution manifest can bind it.
 		legacy, legacyErr := readAgentxArchive(bytes.NewReader(compressed), nil)
-		if test.done != 0 {
-			if legacy != nil || !errors.Is(legacyErr, agentxRefusal("archive manifest")) {
-				t.Fatalf("%s ordinary reader admitted work: %+v, %v", test.name, legacy, legacyErr)
+		if test.refused {
+			if legacy != nil || !errors.Is(legacyErr, agentxRefusal("archive execution manifest")) {
+				t.Fatalf("%s ordinary reader admitted unbound work: %+v, %v", test.name, legacy, legacyErr)
 			}
 		} else if legacyErr != nil || legacy == nil {
-			t.Fatalf("%s ordinary reader refused a legacy archive: %v", test.name, legacyErr)
+			t.Fatalf("%s ordinary reader refused the archive: %v", test.name, legacyErr)
 		}
 		preview, err := readAgentxWorkPreview(bytes.NewReader(compressed), nil)
 		if test.refused {
@@ -98,6 +100,12 @@ func TestAgentxWorkPreviewArchivedVectors(t *testing.T) {
 				work.Steps[0].Count == nil || work.Steps[0].Count.Done != test.done {
 				t.Fatalf("%s declared work changed: %+v", test.name, work)
 			}
+			if !reflect.DeepEqual(legacy.definition.DeclaredWork, work) {
+				t.Fatalf("%s import and preview read different declarations", test.name)
+			}
+			if imported, err := ProgramManifestSha256(legacy.definition); err != nil || fmt.Sprintf("%x", imported) != test.executionSha {
+				t.Fatalf("%s imported execution hash: %x, %v", test.name, imported, err)
+			}
 		}
 		if test.executionSha == "" {
 			if preview.executionSha256 != nil {
@@ -122,6 +130,7 @@ func testAgentxAppendManifestFields(manifest []byte, fields string) []byte {
 	return append(extended, manifest[end:]...)
 }
 
+// Import refuses for the same reason: it reads the declaration with the same rules.
 func requireAgentxWorkPreviewRefused(t *testing.T, label string, compressed []byte, rule error) {
 	t.Helper()
 	preview, err := readAgentxWorkPreview(bytes.NewReader(compressed), nil)
@@ -131,9 +140,11 @@ func requireAgentxWorkPreviewRefused(t *testing.T, label string, compressed []by
 	if strings.Contains(err.Error(), "synthetic-private-preview-value") {
 		t.Fatal("refusal exposed archive text")
 	}
+	requireAgentxRefused(t, label+" on import", compressed, nil, rule)
 }
 
 func TestAgentxWorkPreviewBoundsWorkAtTheSelectedValue(t *testing.T) {
+	programWorkByteCount := DefaultProgramSettings().DeclaredWorkMaxByteCount
 	const start = `{"goal":"Review","steps":[`
 	const end = "]}"
 	makeWork := func(size int) string {
@@ -178,7 +189,7 @@ func TestAgentxWorkPreviewRefusesAmbiguousManifest(t *testing.T) {
 	const work = `"work":{"goal":"Review"}`
 	var steps strings.Builder
 	steps.WriteString(`"work":{"goal":"Review","steps":[`)
-	for i := range programWorkFormatLimits().StepCount + 1 {
+	for i := range DefaultProgramSettings().DeclaredWorkStepMaxCount + 1 {
 		if i != 0 {
 			steps.WriteByte(',')
 		}

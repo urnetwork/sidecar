@@ -247,12 +247,22 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 	if self.spec.Budget != nil {
 		rendered.Budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
+	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
+	// (harness_run_budget.go)
+	hold, refused := self.admitRunBudget(selection)
+	if refused != nil {
+		return "", refused
+	}
 	text := strings.Builder{}
 	var failure *InferError
 	var usage *InferUsage
+	started := false
 	err = self.inferWithWork(ctx, rendered, selection, "compacting context", func(event *InferEvent) {
 		switch event.Kind {
+		case InferEventStart:
+			started = true
 		case InferEventText:
+			started = true
 			text.WriteString(event.Text)
 		case InferEventUsage:
 			usage = event.Usage
@@ -260,6 +270,11 @@ func (self *harnessAgent) summarize(ctx context.Context, last *harnessContextNod
 			failure = event.Error
 		}
 	})
+	if err != nil {
+		hold.release()
+	} else {
+		hold.end(usage, failure, started)
+	}
 	if usage != nil {
 		self.countUsage(usage, false)
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),

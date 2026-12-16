@@ -1,107 +1,68 @@
 //go:build !ios_extension && !sidecar_http
 
-// Previews a starting plan from the same unsigned archive as its execution definition.
+// Previews a program's declared starting plan from the same unsigned archive as its execution definition.
 
 package sidecar
 
 import (
-	"bytes"
+	"context"
 	"crypto/sha256"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
-	"errors"
 	"io"
 )
 
-// An untrusted archive review with any declared work and its available execution digest.
+// An untrusted archive review: the checked definition, its declared starting plan if any, and the execution digest a
+// standing approval of that definition would cover, when the definition can have one.
 type agentxWorkPreview struct {
 	archive         *agentxArchive
 	declaredWork    *AgentWorkPlan
 	executionSha256 *[sha256.Size]byte
 }
 
-// Stages a supplied work field against the original owned manifest.
-type agentxWorkValue struct {
-	manifest []byte
-	raw      []byte
-}
-
-// Bounds the work object before the manifest decoder can allocate for all of its names.
-func (self *agentxWorkValue) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
-	const jsonWhitespace = " \t\r\n"
-	nameEnd := decoder.InputOffset()
-	if nameEnd < 0 || int64(len(self.manifest)) <= nameEnd {
-		return agentxRefusal("archive declared work")
-	}
-	afterName := bytes.TrimLeft(self.manifest[nameEnd:], jsonWhitespace)
-	if len(afterName) == 0 || afterName[0] != ':' {
-		return agentxRefusal("archive declared work")
-	}
-	value := bytes.TrimLeft(afterName[1:], jsonWhitespace)
-	if len(value) == 0 || value[0] != '{' {
-		return agentxRefusal("archive declared work")
-	}
-	window := value[:min(len(value), programWorkByteCount+1)]
-	probe := jsontext.NewDecoder(bytes.NewReader(window))
-	bounded, err := probe.ReadValue()
-	if programWorkByteCount < len(bounded) ||
-		(programWorkByteCount < len(value) && errors.Is(err, io.ErrUnexpectedEOF)) {
-		return agentxRefusal("archive declared work bytes")
-	}
-	if err != nil {
-		return agentxRefusal("archive declared work")
-	}
-	original, err := decoder.ReadValue()
-	if err != nil || !bytes.Equal(original, bounded) {
-		return agentxRefusal("archive declared work")
-	}
-	self.raw = bytes.Clone(original)
-	return nil
-}
-
-// Verifies the entire archive before handing off its untrusted work and definition.
-func readAgentxWorkPreview(input io.Reader, settings *ProgramSettings) (*agentxWorkPreview, error) {
-	if settings == nil {
-		settings = DefaultProgramSettings()
-	}
-	members, digest, err := readAgentxMembersAndDigest(input, settings)
+// Reads an untrusted archive for an export or import review sheet (PROG-M13-08, PROG-M13-10) through the device's
+// bounded staging, as readProgramAgentx does, and answers the declared plan with the digest that binds it. Nothing is
+// written to the workspace, the vault or a review, and a preview is handed on only once the staging is removed.
+func (self *Sidecar) previewProgramAgentx(ctx context.Context, input io.Reader) (*agentxWorkPreview, error) {
+	var preview *agentxWorkPreview
+	err := self.withProgramAgentxStaging(ctx, func(ctx context.Context, stage *agentxStaging, settings *ProgramSettings) error {
+		var err error
+		preview, err = stage.preview(ctx, input, settings)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	original := members["agentx.json"].data
-	manifest := struct {
-		agentxManifest
-		Work agentxWorkValue `json:"work"`
-	}{
-		agentxManifest: newAgentxManifest(members, settings),
-		Work:           agentxWorkValue{manifest: original},
-	}
-	if err := jsonv2.Unmarshal(original, &manifest, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return nil, agentxReadError(err, "archive manifest")
-	}
-	archive, err := agentxCheckedDefinition(&manifest.agentxManifest, members, settings)
-	if err != nil {
+	return preview, nil
+}
+
+// Reads a private preview and disposes of all staged files before releasing it.
+func (self *agentxStaging) preview(ctx context.Context, input io.Reader, settings *ProgramSettings) (preview *agentxWorkPreview, err error) {
+	if err := self.begin(ctx); err != nil {
 		return nil, err
 	}
-	limits := programWorkFormatLimits()
-	plan, err := decodeProgramDeclaredWork(manifest.Work.raw, limits)
-	if err != nil {
-		return nil, agentxRefusal("archive declared work")
-	}
-	var work []byte
-	if plan != nil {
-		work, err = canonicalProgramDeclaredWork(plan, limits.ToolArgumentByteCount)
+	defer func() {
+		err = self.finish(err)
 		if err != nil {
-			return nil, agentxRefusal("archive declared work")
+			preview = nil
 		}
+	}()
+	return readAgentxStagedWorkPreview(input, settings, self)
+}
+
+// Reads an unsigned archive for review in memory.
+func readAgentxWorkPreview(input io.Reader, settings *ProgramSettings) (*agentxWorkPreview, error) {
+	return readAgentxStagedWorkPreview(input, settings, nil)
+}
+
+// Verifies the entire archive as import does before handing off its untrusted definition and declared plan. A legacy
+// archive whose budget the execution manifest cannot represent previews without a digest; one with a declaration was
+// refused by the reader.
+func readAgentxStagedWorkPreview(input io.Reader, settings *ProgramSettings, stage *agentxStaging) (*agentxWorkPreview, error) {
+	archive, err := readAgentxStagedArchive(input, settings, stage)
+	if err != nil {
+		return nil, err
 	}
-	execution, err := programManifestSha256WithWork(archive.definition, work)
-	if err != nil && plan != nil {
-		return nil, agentxRefusal("archive execution manifest")
-	}
-	archive.sourceSha256 = digest
-	preview := &agentxWorkPreview{archive: archive, declaredWork: plan}
-	if err == nil {
+	preview := &agentxWorkPreview{archive: archive, declaredWork: archive.definition.DeclaredWork}
+	if execution, err := programManifestSha256WithWork(archive.definition, archive.work); err == nil {
 		preview.executionSha256 = &execution
 	}
 	return preview, nil

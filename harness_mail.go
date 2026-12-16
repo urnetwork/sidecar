@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// Mail in the local Harness (DESIGN-COMPUTE §23.4, §23.11; R-MAILCAL-1, R-MAILCAL-2, R-MAILCAL-8, D-MAILCAL-1,
-// D-MAILCAL-8, I-9, D-MAIL-8; MAILCAL-M13-08): DESIGN §16.5's mail_list and mail_read as Harness tools run in process,
+// Mail in the native Harness (DESIGN-COMPUTE §23.4, §23.8, §23.11; R-MAILCAL-1, R-MAILCAL-2, R-MAILCAL-8,
+// D-MAILCAL-1, D-MAILCAL-8, I-9, D-MAIL-8; MAILCAL-M13-08 and MAILCAL-M14-01): mail_list and mail_read run in process,
 // as §7.5 runs the evs tools, at tier R, over the network's MailClient (HarnessMailTools, a compute component):
 //
 //	mail_list    mail_list(alias?, unread?, cursor?): the member's mailbox and the group inboxes it reads, newest first,
@@ -167,8 +167,8 @@ func NewHarnessMailTools(args *HarnessMailToolsArgs) (*HarnessMailTools, error) 
 // Registers the component and the two Harness tools.
 func init() {
 	registerComputeComponent(harnessMailComponentName, newSidecarHarnessMailTools, nil)
-	RegisterHarnessTool(&HarnessToolSpec{Name: HarnessToolMailList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newHarnessMailListTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: HarnessToolMailRead, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newHarnessMailReadTool})
+	RegisterHarnessTool(&HarnessToolSpec{Name: HarnessToolMailList, Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}, BuiltIn: true, New: newHarnessMailListTool})
+	RegisterHarnessTool(&HarnessToolSpec{Name: HarnessToolMailRead, Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}, BuiltIn: true, New: newHarnessMailReadTool})
 }
 
 // The tools over sidecar's mail and the person's models key.
@@ -742,39 +742,29 @@ type harnessMailTool struct {
 	description string
 	schema      []byte
 	tools       func() (*HarnessMailTools, error)
+	hosted      *Sidecar
 	// what the run's hits are opened through
 	network harnessDesignNetwork
 }
 
-// The component of the Sidecar harness runs on; off on a Harness no Sidecar hosts.
-func harnessMailToolsOf(harness *Harness) (func() (*HarnessMailTools, error), error) {
-	if harness == nil {
-		return nil, ErrHarnessToolOff
-	}
-	network, ok := harness.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil {
-		return nil, ErrHarnessToolOff
-	}
-	return network.sidecar.HarnessMailTools, nil
-}
-
 // mail_list for harness.
 func newHarnessMailListTool(harness *Harness) (HarnessTool, error) {
-	tools, err := harnessMailToolsOf(harness)
+	hosted, err := harnessMailCalendarSidecar(harness)
 	if err != nil {
 		return nil, err
 	}
-	return &harnessMailTool{name: HarnessToolMailList, description: harnessMailListDescription, schema: harnessMailListSchema, tools: tools}, nil
+	return &harnessMailTool{name: HarnessToolMailList, description: harnessMailListDescription, schema: harnessMailListSchema,
+		tools: hosted.HarnessMailTools, hosted: hosted}, nil
 }
 
 // mail_read for harness.
 func newHarnessMailReadTool(harness *Harness) (HarnessTool, error) {
-	tools, err := harnessMailToolsOf(harness)
+	hosted, err := harnessMailCalendarSidecar(harness)
 	if err != nil {
 		return nil, err
 	}
-	return &harnessMailTool{name: HarnessToolMailRead, description: harnessMailReadDescription, schema: harnessMailReadSchema, tools: tools,
-		network: harness.network}, nil
+	return &harnessMailTool{name: HarnessToolMailRead, description: harnessMailReadDescription, schema: harnessMailReadSchema,
+		tools: hosted.HarnessMailTools, hosted: hosted, network: harness.network}, nil
 }
 
 // See HarnessTool.
@@ -807,6 +797,13 @@ func (self *harnessMailTool) Execute(ctx context.Context, callId string, args []
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {
 		return nil, errHarnessMailNoRun
+	}
+	if err := harnessMailCalendarUse(ctx, call, self.hosted); err != nil {
+		if (call.Profile() == HarnessProfileEnclave || errors.Is(err, errHarnessMailCalendarEnclaveProfile)) &&
+			self.hosted != nil && self.hosted.settings != nil {
+			SupportLogOrNone(self.hosted.settings.SupportLog).Event(SupportLogCodeMailEnclaveAccessRefused)
+		}
+		return nil, err
 	}
 	tools, err := self.tools()
 	if err != nil {

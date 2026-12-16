@@ -102,7 +102,7 @@ func TestSupportSendActionRefusesABrokenField80(t *testing.T) {
 		name   string
 		change func(action *protocol.CanonicalAction)
 	}{
-		{name: "another product", change: func(action *protocol.CanonicalAction) { action.Support.Product = "recurd" }},
+		{name: "another product", change: func(action *protocol.CanonicalAction) { action.Support.Product = supportProductSidecar }},
 		{name: "an entry not FB's", change: func(action *protocol.CanonicalAction) { action.Support.Entry = "R-204" }},
 		{name: "a kind FB does not name", change: func(action *protocol.CanonicalAction) { action.Support.Kind = 7 }},
 		{name: "no text", change: func(action *protocol.CanonicalAction) { action.Support.Text = "" }},

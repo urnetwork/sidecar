@@ -117,10 +117,14 @@ func TestStoreObjectsListAndServeTheStoreAsStored(t *testing.T) {
 	}
 	requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/store/object/no/such/key", token, nil), http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	// a key out of form, which the mux's own cleaning sends elsewhere before the route sees it
-	for _, key := range []string{"", "repo/../place", "./repo", "repo//x", "/repo", strings.Repeat("k", evsStoreObjectKeyMaxByteCount+1)} {
-		if evsStoreObjectKeyValid(key) {
+	keyMaxByteCount := DefaultEvsSettings().StoreObjectKeyMaxByteCount
+	for _, key := range []string{"", "repo/../place", "./repo", "repo//x", "/repo", strings.Repeat("k", keyMaxByteCount+1)} {
+		if evsStoreObjectKeyValid(key, keyMaxByteCount) {
 			t.Errorf("key %q taken", key)
 		}
+	}
+	if !evsStoreObjectKeyValid(strings.Repeat("k", keyMaxByteCount), keyMaxByteCount) {
+		t.Error("a key at the backends' bound refused")
 	}
 	// any other device is refused
 	requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/store/objects", fixture.token(admin, repoScope(repoId, "admin")), nil), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)

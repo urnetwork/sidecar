@@ -51,22 +51,22 @@ func encodeProgramDeclaredWork(plan *AgentWorkPlan, settings *AgentWorkSettings)
 	return canonicalProgramDeclaredWork(checked, settings.ToolArgumentByteCount)
 }
 
-// Decodes a single bounded declaration to a fresh plan. Nil input represents an absent member.
-func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*AgentWorkPlan, error) {
+// Decodes a single bounded declaration to a fresh plan and its canonical bytes. Nil input represents an absent member.
+func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*AgentWorkPlan, []byte, error) {
 	if data == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if settings == nil {
 		settings = DefaultAgentWorkSettings()
 	}
 	if settings.ToolArgumentByteCount < len(data) {
-		return nil, fmt.Errorf("%w: declared work exceeds its byte limit", ErrProgramInvalid)
+		return nil, nil, fmt.Errorf("%w: declared work exceeds its byte limit", ErrProgramInvalid)
 	}
 
 	// Null can otherwise become the zero value of a typed field, even for a supplied text member.
 	decoder := jsontext.NewDecoder(bytes.NewReader(data))
 	if decoder.PeekKind() != jsontext.KindBeginObject {
-		return nil, fmt.Errorf("%w: declared work must be an object", ErrProgramInvalid)
+		return nil, nil, fmt.Errorf("%w: declared work must be an object", ErrProgramInvalid)
 	}
 	for {
 		token, err := decoder.ReadToken()
@@ -74,7 +74,7 @@ func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*Agent
 			break
 		}
 		if err != nil || token.Kind() == jsontext.KindNull {
-			return nil, fmt.Errorf("%w: invalid declared work JSON", ErrProgramInvalid)
+			return nil, nil, fmt.Errorf("%w: invalid declared work JSON", ErrProgramInvalid)
 		}
 	}
 
@@ -85,14 +85,14 @@ func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*Agent
 	}
 	// The whole object must decode before its raw array can reach the bounded step reader.
 	if err := jsonv2.Unmarshal(data, &input, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return nil, fmt.Errorf("%w: invalid declared work members", ErrProgramInvalid)
+		return nil, nil, fmt.Errorf("%w: invalid declared work members", ErrProgramInvalid)
 	}
 	var steps []programDeclaredWorkStep
 	if len(input.Steps) != 0 {
 		var err error
 		steps, err = decodeAgentWorkArray[programDeclaredWorkStep](input.Steps, settings.StepCount, "steps")
 		if err != nil {
-			return nil, fmt.Errorf("%w: invalid declared work steps: %v", ErrProgramInvalid, err)
+			return nil, nil, fmt.Errorf("%w: invalid declared work steps: %v", ErrProgramInvalid, err)
 		}
 	}
 
@@ -103,19 +103,20 @@ func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*Agent
 			done, doneOk := parseProgramDeclaredWorkCount(count.Done)
 			total, totalOk := parseProgramDeclaredWorkCount(count.Total)
 			if !doneOk || !totalOk {
-				return nil, fmt.Errorf("%w: declared counts need canonical nonnegative int64 strings", ErrProgramInvalid)
+				return nil, nil, fmt.Errorf("%w: declared counts need canonical nonnegative int64 strings", ErrProgramInvalid)
 			}
 			plan.Steps[i].Count = &AgentWorkCount{Done: done, Total: total, Unit: count.Unit}
 		}
 	}
 	checked, err := ValidateAgentWorkPlan(plan, settings)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid declared work: %v", ErrProgramInvalid, err)
+		return nil, nil, fmt.Errorf("%w: invalid declared work: %v", ErrProgramInvalid, err)
 	}
-	if _, err := canonicalProgramDeclaredWork(checked, settings.ToolArgumentByteCount); err != nil {
-		return nil, err
+	canonical, err := canonicalProgramDeclaredWork(checked, settings.ToolArgumentByteCount)
+	if err != nil {
+		return nil, nil, err
 	}
-	return checked, nil
+	return checked, canonical, nil
 }
 
 // Accepts only the unique unsigned spelling of a nonnegative int64.

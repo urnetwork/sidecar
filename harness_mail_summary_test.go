@@ -22,6 +22,9 @@ import (
 func newTestHarnessMailSummaryWorld(t *testing.T, mail *testHarnessMail) *harnessTestWorld {
 	t.Helper()
 	host := &Sidecar{log: NewNoopLogger()}
+	// the local profile reads mail only on a host whose verified admission is a member device's (MAILCAL-M14-01)
+	net := newTestConfigNet(t)
+	installTestMailCalendarAuthority(host, net, net.owner)
 	registration := newSidecarComputeRegistration(harnessMailComponentName, func(_ *Sidecar) (*HarnessMailTools, error) {
 		return mail.tools, nil
 	}, nil)

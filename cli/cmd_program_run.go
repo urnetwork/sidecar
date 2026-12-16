@@ -1,0 +1,167 @@
+// ur program run (DESIGN-COMPUTE §29.4, §29.6, §15.1; PROG-M13-05): Run again, the person's act, through the daemon's
+// program.run, which starts a run from the program's manifest on the daemon's Harness and opens its entry agent's view.
+//
+//	ur program run <program> [--input=<name>=<value>...] [--enclave=<name>] [--json] [--network=<net>]
+//
+// Each input the program asks for (its page's inputs, read first through program.show) is the person's: given with
+// --input, or, where it is not and a terminal is there, asked on /dev/tty with the program's prompt for it. A file
+// input's value is a path, whose text ur reads, at most ProgramSettings.RunInputMaxByteCount bytes; a date is
+// YYYY-MM-DD, which the daemon checks. An input not given with no terminal to ask fails here, naming what the program
+// asks; the daemon refuses the rest, a missing, unknown or invalid input and an agent a check refuses, naming it.
+// --enclave is refused not_built until PROG-M14-01. Under a harness process the daemon refuses the act unconfirmed,
+// and ur then asks on /dev/tty before calling again confirmed, as ur program's other acts do. The program's own words
+// (its prompts, its agents' names) print sanitized, and --json prints terminal-safe JSON.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// Registers ur program run.
+func init() {
+	registerUrProgramSubcommand(&urProgramSubcommand{
+		words: []string{"run"},
+		usage: "  ur program run <program> [--input=<input>...] [--enclave=<name>] [--json] [--network=<net>]",
+		run:   runUrProgramRun,
+	})
+}
+
+// ur program run: the person's act.
+func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	id, err := urProgramId(options)
+	if err != nil {
+		return err
+	}
+	network := urOptionString(options, "--network")
+	inputs := map[string]string{}
+	for _, raw := range urOptionStrings(options, "--input") {
+		name, value, ok := strings.Cut(raw, "=")
+		if !ok || strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%w: --input takes <name>=<value>", sidecar.ErrProgramInvalid)
+		}
+		if _, repeated := inputs[name]; repeated {
+			return fmt.Errorf("%w: input %s is given twice", sidecar.ErrProgramInvalid, sidecar.HarnessSanitizeLine(name))
+		}
+		inputs[name] = value
+	}
+	enclave := urOptionString(options, "--enclave")
+	if enclave == "" {
+		// the inputs the program asks for, from its page; a run in an enclave is refused before any is read
+		page := &sidecar.ProgramPage{}
+		params := &sidecar.DaemonProgramParams{Network: network, Program: id.String()}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramShow, params, false, page); err != nil {
+			return err
+		}
+		if inputs, err = urProgramRunInputs(cli, page.Inputs, inputs); err != nil {
+			return err
+		}
+	}
+	params := &sidecar.DaemonProgramRunParams{Network: network, Program: id.String(), Inputs: inputs, Enclave: enclave}
+	result := &sidecar.ProgramRunResult{}
+	done, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramRun, params, fmt.Sprintf("Run program %s?", id), result)
+	if err != nil {
+		return err
+	}
+	if !done {
+		cli.printf("Nothing started.\n")
+		return nil
+	}
+	if urOptionBool(options, "--json") {
+		return printUrProgramJson(cli, result)
+	}
+	name := sidecar.HarnessSanitizeLine(result.Name)
+	cli.printf("Started program %s: agent %s on %s, run %s.\n", result.Program, name,
+		sidecar.HarnessSanitizeLine(result.Model), result.Run)
+	if result.Tainted {
+		cli.printf("The program is not trusted, so its run started tainted: every outward action asks you first.\n")
+	}
+	cli.printf("Follow it with ur harness --agent=%s\n", name)
+	return nil
+}
+
+// The inputs to send: each the program asks for, given or asked on the terminal, a file input's path replaced by the
+// text read from it; those it does not ask for pass as given, for the daemon to refuse.
+func urProgramRunInputs(cli *urCli, asked []sidecar.ProgramInput, given map[string]string) (map[string]string, error) {
+	settings := sidecar.DefaultProgramSettings()
+	inputs := map[string]string{}
+	for name, value := range given {
+		inputs[name] = value
+	}
+	for _, input := range asked {
+		value, ok := inputs[input.Name]
+		if !ok {
+			var err error
+			if value, err = urProgramAskInput(cli, input); err != nil {
+				return nil, err
+			}
+		}
+		if input.Kind == sidecar.ProgramInputFile {
+			text, err := urProgramReadInputFile(value, settings.RunInputMaxByteCount)
+			if err != nil {
+				return nil, fmt.Errorf("%w: input %s: %w", sidecar.ErrProgramInvalid, sidecar.HarnessSanitizeLine(input.Name), err)
+			}
+			value = text
+		}
+		inputs[input.Name] = value
+	}
+	return inputs, nil
+}
+
+// One input the person did not give, asked on /dev/tty with the program's prompt for it.
+func urProgramAskInput(cli *urCli, input sidecar.ProgramInput) (string, error) {
+	name := sidecar.HarnessSanitizeLine(input.Name)
+	tty, err := cli.openTty()
+	if err != nil {
+		return "", fmt.Errorf("%w: input %s is missing (%s): give it with --input=%s=<value>", sidecar.ErrProgramInvalid, name,
+			sidecar.HarnessSanitizeLine(input.Prompt), name)
+	}
+	defer tty.Close()
+	hint := ""
+	switch input.Kind {
+	case sidecar.ProgramInputDate:
+		hint = ", YYYY-MM-DD"
+	case sidecar.ProgramInputFile:
+		hint = ", a file's path"
+	}
+	fmt.Fprintf(tty, "%s (%s%s): ", sidecar.HarnessSanitizeLine(input.Prompt), name, hint)
+	return tty.readLine()
+}
+
+// A file input's text, read from path: at most maxByteCount bytes of UTF-8.
+func urProgramReadInputFile(path string, maxByteCount int) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("no file named")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.Open(absolute)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(max(maxByteCount, 0))+1))
+	if err != nil {
+		return "", err
+	}
+	if maxByteCount < len(data) {
+		return "", fmt.Errorf("the file is longer than %d bytes", max(maxByteCount, 0))
+	}
+	if !utf8.Valid(data) {
+		return "", errors.New("the file is not text")
+	}
+	return string(data), nil
+}

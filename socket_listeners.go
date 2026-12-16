@@ -269,6 +269,11 @@ func verifySocketListenersEntry(entry *SocketListenersEntry, query *socketListen
 	if entry == nil || entry.ListenerClientId == nil || entry.SidecarId == nil || entry.ListenId == nil || len(entry.Claim) == 0 || record == nil {
 		return nil, false
 	}
+	// A caller of VerifySocketListenersEntry supplies the record itself, so it needs what sidecarIdentityRecordOf
+	// requires of api's reply: an identity key, of the size a binding's must match exactly, an algorithm and a status.
+	if len(record.IdentityPublicKey) != bridge.SigningPublicKeyByteCount || record.IdentityAlg == "" || record.Status == "" {
+		return nil, false
+	}
 	listenerClientId := Id(*entry.ListenerClientId)
 	sidecarId := Id(*entry.SidecarId)
 	listenId := Id(*entry.ListenId)
@@ -311,7 +316,8 @@ func socketListenerBindingKey(record *SidecarIdentityRecord, networkId Id, sidec
 	return nil, false
 }
 
-// Resolves an original signed binding under the network, sidecar and key the identity reply named.
+// Resolves an original signed binding under the network, sidecar and key the identity reply named. The binding's key
+// must equal identityPublicKey, so an empty identityPublicKey resolves nothing.
 func socketListenerBinding(signedBinding []byte, networkId, sidecarId Id, identityPublicKey []byte) *SidecarIdentityBinding {
 	if len(signedBinding) == 0 {
 		return nil
@@ -319,7 +325,7 @@ func socketListenerBinding(signedBinding []byte, networkId, sidecarId Id, identi
 	binding, err := VerifySidecarIdentityBinding(signedBinding)
 	if err != nil || binding.NetworkId != networkId || binding.SidecarId != sidecarId ||
 		len(binding.IdentityPublicKey) != bridge.SigningPublicKeyByteCount ||
-		(len(identityPublicKey) != 0 && !bytes.Equal(identityPublicKey, binding.IdentityPublicKey)) {
+		!bytes.Equal(identityPublicKey, binding.IdentityPublicKey) {
 		return nil
 	}
 	return binding
