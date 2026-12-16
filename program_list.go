@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The program list (DESIGN-COMPUTE §29.6, §29.12; PROG-M13-04): ProgramList builds the Harness screen's parts, a
 // program's page (T14), Favorite and Stop from the member's program records and the live state of their harnesses,
@@ -1023,7 +1023,7 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		Definitions: store.List,
 		Agents:      self.programListAgents,
 		LocalAgents: self.programLocalAgents,
-		Spend:       self.programAgentSpend,
+		Spend:       self.programListSpend(),
 		Put:         store.Put,
 		Tagged:      func() bool { return listenersSidecarTagged(self) },
 		SidecarId:   identity.SidecarId,
@@ -1079,39 +1079,4 @@ func (self *Sidecar) programLocalAgents() ([]*ProgramLocalAgent, error) {
 		return nil, ErrProgramVaultUnavailable
 	}
 	return programLocalAgentsOf(component.harness, identity.SidecarId), nil
-}
-
-// Charges by agent from §9.13's spend view by agent: its last day today's, all its days the window's.
-func (self *Sidecar) programAgentSpend(ctx context.Context) (map[Id]ProgramAgentSpend, error) {
-	client, err := self.ComputeClient()
-	if err != nil {
-		return nil, err
-	}
-	view, err := client.Spend(ctx, ComputeSpendByAgent)
-	if err != nil {
-		return nil, err
-	}
-	spends := map[Id]ProgramAgentSpend{}
-	for _, line := range view.Lines {
-		if line == nil {
-			continue
-		}
-		for _, named := range line.Rows {
-			if named == nil || named.Row == nil || named.Row.AgentId == nil {
-				continue
-			}
-			spend := spends[*named.Row.AgentId]
-			for i, day := range named.Row.Days {
-				if day == nil {
-					continue
-				}
-				spend.WindowNanoUsd += day.AmountNanoUsd
-				if i == len(named.Row.Days)-1 {
-					spend.TodayNanoUsd += day.AmountNanoUsd
-				}
-			}
-			spends[*named.Row.AgentId] = spend
-		}
-	}
-	return spends, nil
 }

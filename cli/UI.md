@@ -206,6 +206,7 @@ ur mail status [--network=<net>]    the network's mail status, this device's rec
                                     prompt
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
+ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
@@ -217,6 +218,10 @@ ur mail recipients rm <alias> <recipient> [--network=<net>]
   composition answered. A daemon from before the line prints none.
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
+- `place` prints one line: this device's own store; the receiver it is paired with, read through it, or offline since
+  a time while it is away; or a receiver it is not paired with, with `ur pair add` or a store indexer to read the
+  mail. The receiver shows as a short sidecar id, since the CLI has no api session to resolve its name. The design
+  names no command for it (D-MAIL-19 asks only that the place be shown), so the command is this file's.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 

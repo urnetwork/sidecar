@@ -423,29 +423,29 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [IMP-1](DESIGN-SECOND-PASS.md#imp-1) | Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-2](DESIGN-SECOND-PASS.md#imp-2) | A link import's review: sources and formats in their order, what carries over, and nothing run | **P0** | second pass, on M14 | stack (a fake git host, a fake site, fixture archives) |
-| [IMP-3](DESIGN-SECOND-PASS.md#imp-3) | Sharing an import shares a reference, which the receiver checks by its digest | P1 | second pass, on M14 | stack (a fake git host, a pseudo-terminal) |
-| [IMP-4](DESIGN-SECOND-PASS.md#imp-4) | Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy) |
-| [IMP-5](DESIGN-SECOND-PASS.md#imp-5) | An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test clock) |
-| [IMP-6](DESIGN-SECOND-PASS.md#imp-6) | Any harness that passes its conformance run, on gateway models alone | **P0** | second pass, on M14; grok, copilot and agy as each passes its conformance run | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release) |
-| [IMP-7](DESIGN-SECOND-PASS.md#imp-7) | Talking to an import: a remote harness by its name, with its commands, questions and prompts | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, stand-in harnesses) |
-| [IMP-8](DESIGN-SECOND-PASS.md#imp-8) | An import's messages reach other agents only by the person's approval | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
-| [IMP-9](DESIGN-SECOND-PASS.md#imp-9) | The repo named comes through the local tier's git pipe, and a pull request waits for one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) |
-| [IMP-10](DESIGN-SECOND-PASS.md#imp-10) | Writes outside an import's own branches, and its sends, wait for the person | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
-| [IMP-11](DESIGN-SECOND-PASS.md#imp-11) | What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) |
-| [IMP-12](DESIGN-SECOND-PASS.md#imp-12) | An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-13](DESIGN-SECOND-PASS.md#imp-13) | A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a test policy, a request recorder) |
-| [IMP-14](DESIGN-SECOND-PASS.md#imp-14) | Remove deletes the enclave and its snapshot, and keeps the record | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
-| [IMP-15](DESIGN-SECOND-PASS.md#imp-15) | Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-16](DESIGN-SECOND-PASS.md#imp-16) | Telemetry off by env presets, and env refuses names that could take over the harness | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) |
-| [IMP-17](DESIGN-SECOND-PASS.md#imp-17) | Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
-| [IMP-18](DESIGN-SECOND-PASS.md#imp-18) | `ur install`'s checklist offers featured skills, in one preview with one question | P1 | second pass, on M14 | stack (fixture homes, a pseudo-terminal, a test release) |
-| [IMP-19](DESIGN-SECOND-PASS.md#imp-19) | The CLI's `ur import`, always the person's own act | P1 | second pass, on M14 | stack (a pseudo-terminal, a fake git host, a test release) |
-| [IMP-20](DESIGN-SECOND-PASS.md#imp-20) | Nothing of an import reaches a URnetwork server | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a request recorder) |
-| [IMP-21](DESIGN-SECOND-PASS.md#imp-21) | An imported pack runs only in its import's container | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, fixture homes) |
-| [IMP-22](DESIGN-SECOND-PASS.md#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
-| [IMP-23](DESIGN-SECOND-PASS.md#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
+| [IMP-1](INTEGRATION.md#imp-1) | Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-2](INTEGRATION.md#imp-2) | A link import's review: sources and formats in their order, what carries over, and nothing run | **P0** | second pass, on M14 | stack (a fake git host, a fake site, fixture archives) |
+| [IMP-3](INTEGRATION.md#imp-3) | Sharing an import shares a reference, which the receiver checks by its digest | P1 | second pass, on M14 | stack (a fake git host, a pseudo-terminal) |
+| [IMP-4](INTEGRATION.md#imp-4) | Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy) |
+| [IMP-5](INTEGRATION.md#imp-5) | An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test clock) |
+| [IMP-6](INTEGRATION.md#imp-6) | Any harness that passes its conformance run, on gateway models alone | **P0** | second pass, on M14; grok, copilot and agy as each passes its conformance run | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release) |
+| [IMP-7](INTEGRATION.md#imp-7) | Talking to an import: a remote harness by its name, with its commands, questions and prompts | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, stand-in harnesses) |
+| [IMP-8](INTEGRATION.md#imp-8) | An import's messages reach other agents only by the person's approval | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-9](INTEGRATION.md#imp-9) | The repo named comes through the local tier's git pipe, and a pull request waits for one tap | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) |
+| [IMP-10](INTEGRATION.md#imp-10) | Writes outside an import's own branches, and its sends, wait for the person | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-11](INTEGRATION.md#imp-11) | What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) |
+| [IMP-12](INTEGRATION.md#imp-12) | An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-13](INTEGRATION.md#imp-13) | A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a test policy, a request recorder) |
+| [IMP-14](INTEGRATION.md#imp-14) | Remove deletes the enclave and its snapshot, and keeps the record | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [IMP-15](INTEGRATION.md#imp-15) | Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-16](INTEGRATION.md#imp-16) | Telemetry off by env presets, and env refuses names that could take over the harness | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) |
+| [IMP-17](INTEGRATION.md#imp-17) | Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-18](INTEGRATION.md#imp-18) | `ur install`'s checklist offers featured skills, in one preview with one question | P1 | second pass, on M14 | stack (fixture homes, a pseudo-terminal, a test release) |
+| [IMP-19](INTEGRATION.md#imp-19) | The CLI's `ur import`, always the person's own act | P1 | second pass, on M14 | stack (a pseudo-terminal, a fake git host, a test release) |
+| [IMP-20](INTEGRATION.md#imp-20) | Nothing of an import reaches a URnetwork server | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a request recorder) |
+| [IMP-21](INTEGRATION.md#imp-21) | An imported pack runs only in its import's container | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, fixture homes) |
+| [IMP-22](INTEGRATION.md#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
+| [IMP-23](INTEGRATION.md#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
 
 ### Entry 16: Direct-call overruns (CO-103, CO-104, UI-52, CO-106)
 

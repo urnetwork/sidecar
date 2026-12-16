@@ -1,4 +1,4 @@
-//go:build !js && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // Definition-only export (§29.7). The Programs controller supplies the selected vault's verified
 // definition and its original creation time. It owns person confirmation, the lifetime of each

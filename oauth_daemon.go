@@ -438,65 +438,6 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 	return install, nil
 }
 
-// The local enrollment and the owner of its verified reads. The transport is relevant only without a member
-// replica. The identity's public fields are immutable.
-type connectionStatusOwner struct {
-	identity   *SidecarIdentity
-	replica    *MemberReplica
-	generation *sidecarGeneration
-}
-
-// Compares owners across a read. An unchanged enrollment can have a fresh in-memory identity copy.
-func (self connectionStatusOwner) matches(other connectionStatusOwner) bool {
-	return self.replica == other.replica && self.generation == other.generation &&
-		connectionStatusIdentityMatches(self.identity, other.identity)
-}
-
-// Compares the actual committed binding, including both public keys.
-func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
-	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
-		a.ClientId == b.ClientId && a.Generation == b.Generation &&
-		bytes.Equal(a.IdentityPublicKey, b.IdentityPublicKey) && bytes.Equal(a.ClientPublicKey, b.ClientPublicKey)
-}
-
-// Samples the owner without waiting or calling getters under either lock. Replica registration takes
-// memberReplicaLock before stateLock, including when it installs a fresh replica.
-func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
-	if !self.memberReplicaLock.TryLock() {
-		return connectionStatusOwner{}, ErrConnectionRefused
-	}
-	defer self.memberReplicaLock.Unlock()
-	if !self.stateLock.TryLock() {
-		return connectionStatusOwner{}, ErrConnectionRefused
-	}
-	defer self.stateLock.Unlock()
-	if self.closed || (self.ctx != nil && self.ctx.Err() != nil) {
-		return connectionStatusOwner{}, ErrConnectionRefused
-	}
-	identity := self.identity
-	if identity == nil {
-		return connectionStatusOwner{}, ErrSidecarNoIdentity
-	}
-	if self.networkId == nil || *self.networkId != identity.NetworkId || identity.Generation <= self.endedGeneration {
-		return connectionStatusOwner{}, ErrConnectionRefused
-	}
-
-	replica, _ := self.memberReplica.(*MemberReplica)
-	owner := connectionStatusOwner{identity: identity, replica: replica}
-	if replica != nil {
-		if replica.ctx.Err() != nil {
-			return connectionStatusOwner{}, ErrConnectionRefused
-		}
-	} else if generation := self.generation; generation != nil {
-		if generation.ctx.Err() != nil || generation.generation != identity.Generation ||
-			!connectionStatusIdentityMatches(generation.identity, identity) {
-			return connectionStatusOwner{}, ErrConnectionRefused
-		}
-		owner.generation = generation
-	}
-	return owner, nil
-}
-
 // The member, platform and live instance owning a metadata read.
 type connectionStatusScope struct {
 	owner            connectionStatusOwner
