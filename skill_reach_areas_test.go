@@ -4,13 +4,13 @@
 // sidecar-network, sidecar-sharing and sidecar-publish rows; DESIGN §16.6, §16.8, §17, §9, §13; DESIGN-COMPUTE §26):
 // each in the set only where the settings carry it and a tier allows it, listed in the core's inventory only then, its
 // text byte for byte its golden in every profile and within its bounds, and read by the native skill reader as the
-// trusted release body. The tools each names are checked against the daemon's MCP catalog in the cli package
-// (TestSkillReachToolsMatchTheMcpCatalog), which this package cannot import.
+// trusted release body (TestHarnessReadsSelectedReachSkills, off the js leg with the dispatch helper it uses). The tools
+// each names are checked against the daemon's MCP catalog in the cli package (TestSkillReachToolsMatchTheMcpCatalog),
+// which this package cannot import.
 
 package sidecar
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -113,51 +113,6 @@ func TestSkillReachAreaTextsMatchTheirGoldens(t *testing.T) {
 			body, err := SkillRead(set, area.name, profile)
 			if err != nil || body != testSkillReadFixture(t, path) {
 				t.Errorf("reading %s for %s did not answer the body of %s, error %v", area.name, profile, path, err)
-			}
-		}
-	}
-}
-
-// The native dispatcher serves each area's trusted body only where the release selects it and a tier allows it, in
-// the local and enclave profiles alike.
-func TestHarnessReadsSelectedReachSkills(t *testing.T) {
-	for _, area := range testSkillReachAreas {
-		request := `{"name":"` + area.name + `"}`
-		want := testSkillReadFixture(t, "testdata/skill/"+area.name+".md")
-		selected := DefaultSkillSettings()
-		selected.Installed = append(selected.Installed, area.name)
-		withheld := DefaultSkillSettings()
-		withheld.Installed = append(withheld.Installed, area.name)
-		withheld.NetworkTiers = []string{"free"}
-		withheld.Tiers[area.name] = []string{"team"}
-		for _, profile := range []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave} {
-			for _, test := range []struct {
-				name      string
-				settings  *SkillSettings
-				available bool
-			}{
-				{name: "default selection"},
-				{name: "explicit selection", settings: selected, available: true},
-				{name: "tier withholds", settings: withheld},
-			} {
-				read := testDispatchSkillRead(t, &HarnessArgs{SkillSettings: test.settings}, profile)
-				got, err := read(request)
-				if !test.available {
-					if got != nil || !errors.Is(err, ErrSkillReadUnknown) {
-						t.Errorf("%s in %s, %s: want an unknown skill error, got result %t and error %v", area.name,
-							profile, test.name, got != nil, err)
-					}
-					continue
-				}
-				if err != nil || got == nil || got.result == nil {
-					t.Errorf("%s in %s, %s: skill_read did not return the release body, error %v", area.name, profile,
-						test.name, err)
-					continue
-				}
-				if got.result.Text != want || got.result.Trust != HarnessToolTrusted || !got.keep {
-					t.Errorf("%s in %s, %s: want the trusted release body kept in the journal", area.name, profile,
-						test.name)
-				}
 			}
 		}
 	}
