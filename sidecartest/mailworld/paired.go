@@ -550,13 +550,32 @@ func (self *MailPairedWorld) Post(from *MailPairedDevice, call string, body stri
 	return response.StatusCode, answer
 }
 
+// How many timers due exactly after from now stand on the shared clock: what a step counts before it starts a loop
+// whose wait it then awaits (AwaitTimers).
+func (self *MailPairedWorld) TimersAfter(after time.Duration) int {
+	due := self.Net.Clock().Now().Add(after)
+	count := 0
+	for _, at := range self.Net.Clock().PendingTimers() {
+		if at.Equal(due) {
+			count += 1
+		}
+	}
+	return count
+}
+
 // Waits until a timer due exactly after from now stands on the shared clock: the barrier a loop parks at.
 func (self *MailPairedWorld) AwaitTimer(after time.Duration) {
 	self.t.Helper()
+	self.AwaitTimers(after, 1)
+}
+
+// Waits until count timers due exactly after from now stand on the shared clock.
+func (self *MailPairedWorld) AwaitTimers(after time.Duration, count int) {
+	self.t.Helper()
 	ctx, cancel := context.WithTimeout(self.ctx, self.M8.Mail.Settings().StepTimeout)
 	defer cancel()
-	if err := self.Pairing.AwaitTimer(ctx, after); err != nil {
-		self.t.Fatalf("no wait of %s was armed: %v", after, err)
+	if err := self.Pairing.AwaitTimers(ctx, after, count); err != nil {
+		self.t.Fatalf("%d waits of %s were never armed: %v", count, after, err)
 	}
 }
 

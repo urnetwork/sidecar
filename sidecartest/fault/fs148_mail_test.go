@@ -178,6 +178,8 @@ func TestFs148MailPairedReadsTheReceiver(t *testing.T) {
 	}
 
 	// the poll: asked at once when E's mail view opens, again only once 30 s pass, a change D served waking the view
+	poll := sidecar.DefaultMailRemoteSettings().PollInterval
+	waits := world.TimersAfter(poll)
 	viewCtx, closeView := context.WithCancel(ctx)
 	woken := make(chan struct{}, 1)
 	watched := make(chan struct{})
@@ -190,8 +192,8 @@ func TestFs148MailPairedReadsTheReceiver(t *testing.T) {
 			}
 		})
 	}()
-	poll := sidecar.DefaultMailRemoteSettings().PollInterval
-	world.AwaitTimer(poll)
+	// the view's first ask answered, its next waits 30 s
+	world.AwaitTimers(poll, waits+1)
 	if count := world.RouteCallCount(e, sidecar.MailRemoteCallChanges); count != 1 {
 		t.Fatalf("E's open view asked D's changes %d times before 30 s", count)
 	}
@@ -204,12 +206,14 @@ func TestFs148MailPairedReadsTheReceiver(t *testing.T) {
 		t.Fatalf("the flag at D %+v: %v", atReceiver, err)
 	}
 	world.Advance(poll)
+	stepCtx, cancelStep := context.WithTimeout(ctx, world.M8.Mail.Settings().StepTimeout)
+	defer cancelStep()
 	select {
 	case <-woken:
-	case <-ctx.Done():
+	case <-stepCtx.Done():
 		t.Fatal("the poll never woke E's view")
 	}
-	world.AwaitTimer(poll)
+	// the wake follows the second ask's answer
 	if count := world.RouteCallCount(e, sidecar.MailRemoteCallChanges); count != 2 {
 		t.Fatalf("E's open view asked D's changes %d times in 30 s", count)
 	}
