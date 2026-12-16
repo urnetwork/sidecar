@@ -308,6 +308,9 @@ type MailClient struct {
 	// the send watch, which raises mail_send from the member's or/, on the legs that run a component
 	// (mail_send_result.go)
 	sendWatch any
+	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
+	// closed with the client (mail_remote_wake.go)
+	pairedWake any
 }
 
 // A client over args, bound to nothing yet.

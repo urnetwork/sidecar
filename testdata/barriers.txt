@@ -821,6 +821,8 @@ barrier mail.vault.reverse_alias_key.after mail_vault.go
 barrier mail.vault.reverse_alias_key.before mail_vault.go
 barrier mail.vault.write.after mail_vault.go
 barrier mail.vault.write.before mail_vault.go
+barrier mail_remote_wake.send.after mail_remote_wake.go
+barrier mail_remote_wake.send.before mail_remote_wake.go
 barrier mxedge.closed_handshake_read.after mxedgeservice/closed_handshake.go
 barrier mxedge.closed_handshake_read.before mxedgeservice/closed_handshake.go
 barrier mxedge.closed_handshake_write.after mxedgeservice/closed_handshake.go
