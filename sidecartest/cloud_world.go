@@ -685,6 +685,7 @@ type cloudWorldMinter struct {
 	world *CloudWorld
 }
 
+// Mints the invite's key and keeps its handle and lapse.
 func (self *cloudWorldMinter) MintCloudInvite(ctx context.Context, lifetime time.Duration) (*sidecar.AuthKey, error) {
 	api, err := self.world.net.Api()
 	if err != nil {
@@ -820,10 +821,12 @@ func (self *CloudWorldAdapter) do(op string, stackId sidecar.Id, call func() err
 	return err
 }
 
+// The cloud's name.
 func (self *CloudWorldAdapter) Cloud() string {
 	return self.cloud
 }
 
+// The fake's plan.
 func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanArgs) (*sidecar.CloudPlan, error) {
 	var plan *sidecar.CloudPlan
 	err := self.do("plan", sidecar.Id{}, func() error {
@@ -834,6 +837,7 @@ func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlan
 	return plan, err
 }
 
+// Makes the stack under the kept credential the person's sign-in binds to it, and boots its VM where AutoBoot holds.
 func (self *CloudWorldAdapter) CreateStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
 	if err := self.bind(args.StackId); err != nil {
 		return nil, err
@@ -862,6 +866,7 @@ func (self *CloudWorldAdapter) CreateStack(ctx context.Context, args *sidecar.Cl
 	return resources, nil
 }
 
+// The stack by its label, under the kept credential the person's sign-in binds to it.
 func (self *CloudWorldAdapter) FindStack(ctx context.Context, stackId sidecar.Id) (*sidecar.CloudStackResources, error) {
 	if err := self.bind(stackId); err != nil {
 		return nil, err
@@ -875,6 +880,7 @@ func (self *CloudWorldAdapter) FindStack(ctx context.Context, stackId sidecar.Id
 	return resources, err
 }
 
+// The VM's serial console.
 func (self *CloudWorldAdapter) ReadConsole(ctx context.Context, stack *sidecar.CloudStackResources, maxByteCount int64) ([]byte, error) {
 	var output []byte
 	err := self.do("console", stack.StackId, func() error {
@@ -885,42 +891,49 @@ func (self *CloudWorldAdapter) ReadConsole(ctx context.Context, stack *sidecar.C
 	return output, err
 }
 
+// Starts the VM.
 func (self *CloudWorldAdapter) Start(ctx context.Context, stack *sidecar.CloudStackResources) error {
 	return self.do("start", stack.StackId, func() error {
 		return self.inner.Start(ctx, stack)
 	})
 }
 
+// Stops the VM.
 func (self *CloudWorldAdapter) Stop(ctx context.Context, stack *sidecar.CloudStackResources) error {
 	return self.do("stop", stack.StackId, func() error {
 		return self.inner.Stop(ctx, stack)
 	})
 }
 
+// Resizes the stopped VM and grows its disk.
 func (self *CloudWorldAdapter) Resize(ctx context.Context, stack *sidecar.CloudStackResources, machineType string, dataDiskGiB int64) error {
 	return self.do("resize", stack.StackId, func() error {
 		return self.inner.Resize(ctx, stack, machineType, dataDiskGiB)
 	})
 }
 
+// Deletes the VM and its disk.
 func (self *CloudWorldAdapter) Delete(ctx context.Context, stack *sidecar.CloudStackResources) error {
 	return self.do("delete", stack.StackId, func() error {
 		return self.inner.Delete(ctx, stack)
 	})
 }
 
+// Adds a device's identity to the stack's trusted list.
 func (self *CloudWorldAdapter) AddIdentity(ctx context.Context, stack *sidecar.CloudStackResources, identity *sidecar.CloudDeviceIdentity) error {
 	return self.do("add_identity", stack.StackId, func() error {
 		return self.inner.AddIdentity(ctx, stack, identity)
 	})
 }
 
+// Removes a device's identity from the stack's trusted list.
 func (self *CloudWorldAdapter) RemoveIdentity(ctx context.Context, stack *sidecar.CloudStackResources, certificateSha256 string) error {
 	return self.do("remove_identity", stack.StackId, func() error {
 		return self.inner.RemoveIdentity(ctx, stack, certificateSha256)
 	})
 }
 
+// The VM's state.
 func (self *CloudWorldAdapter) Status(ctx context.Context, stack *sidecar.CloudStackResources) (*sidecar.CloudVmStatus, error) {
 	var status *sidecar.CloudVmStatus
 	err := self.do("status", stack.StackId, func() error {
@@ -931,6 +944,7 @@ func (self *CloudWorldAdapter) Status(ctx context.Context, stack *sidecar.CloudS
 	return status, err
 }
 
+// Replaces the invite in the VM's metadata, waking AwaitInvite.
 func (self *CloudWorldAdapter) ReplaceInvite(ctx context.Context, stack *sidecar.CloudStackResources, invite string) error {
 	replacer, ok := self.inner.(sidecar.CloudInviteReplacer)
 	if !ok {
@@ -974,6 +988,7 @@ func (self *CloudWorldAdapter) AwaitInvite(ctx context.Context, stackId sidecar.
 	}
 }
 
+// Deletes the VM alone, its disk kept.
 func (self *CloudWorldAdapter) DeleteVm(ctx context.Context, stack *sidecar.CloudStackResources) error {
 	deleter, ok := self.inner.(sidecar.CloudVmDeleter)
 	if !ok {
@@ -990,6 +1005,7 @@ type cloudWorldSecrets struct {
 	values    map[string][]byte
 }
 
+// A copy of the value under name.
 func (self *cloudWorldSecrets) Get(name string) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1000,6 +1016,7 @@ func (self *cloudWorldSecrets) Get(name string) ([]byte, error) {
 	return slices.Clone(value), nil
 }
 
+// Keeps a copy of value under name.
 func (self *cloudWorldSecrets) Put(name string, value []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1007,6 +1024,7 @@ func (self *cloudWorldSecrets) Put(name string, value []byte) error {
 	return nil
 }
 
+// Takes name away.
 func (self *cloudWorldSecrets) Delete(name string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1014,6 +1032,7 @@ func (self *cloudWorldSecrets) Delete(name string) error {
 	return nil
 }
 
+// The names starting with prefix, sorted.
 func (self *cloudWorldSecrets) List(prefix string) ([]string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1038,6 +1057,7 @@ type CloudWorldStacks struct {
 	written []*sidecar.CloudStackRecord
 }
 
+// An empty store.
 func newCloudWorldStacks() *CloudWorldStacks {
 	return &CloudWorldStacks{records: map[sidecar.Id][]byte{}, versions: map[sidecar.Id]uint64{}, reads: map[*sidecar.CloudStackRead]uint64{}}
 }
@@ -1054,6 +1074,7 @@ func cloudWorldRecord(data []byte) (*sidecar.CloudStackRecord, error) {
 	return record, nil
 }
 
+// The stack's newest record, and the version a write on it must find.
 func (self *CloudWorldStacks) Read(ctx context.Context, stackId sidecar.Id) (*sidecar.CloudStackRead, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1066,6 +1087,7 @@ func (self *CloudWorldStacks) Read(ctx context.Context, stackId sidecar.Id) (*si
 	return read, nil
 }
 
+// Writes record on the version read saw, CLOUD_CONFLICT where another write landed after it; nil removes it.
 func (self *CloudWorldStacks) Write(ctx context.Context, read *sidecar.CloudStackRead, record *sidecar.CloudStackRecord) (*sidecar.CloudStackRead, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
