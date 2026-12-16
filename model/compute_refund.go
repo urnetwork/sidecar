@@ -76,6 +76,10 @@ func ComputeChargeGetInTx(env operator.Env, ctx context.Context, tx operator.DbT
 		sql += ` AND network_id = $3`
 		args = append(args, *networkId)
 	}
+	return computeChargeQueryOne(ctx, tx, sql, args...)
+}
+
+func computeChargeQueryOne(ctx context.Context, tx operator.DbTx, sql string, args ...any) (*ComputeCharge, error) {
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

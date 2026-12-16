@@ -39,7 +39,7 @@
 // (PROG-M13-17). On the listener step 6, and each live stream's re-check, ask the share server whether this device
 // still holds an active share naming the host under a programs.share that is not off (socketProgramShareListen's
 // held), so a revocation or off ends the streams. Its registration is Sidecar.ListenProgramSharePublish's alone: every
-// other listen refuses a programs- host label, reserved to that path (second pass entry 24 item 16).
+// other listen refuses a programs- host label, reserved to that path (second pass entry 27 item 16).
 //
 // The store socket, evs/store (§9.9, §11.13.1's socket and caller rows; D-SOCK-17, D-PROTO-25), is the one namespace a
 // restricted Hello reaches: every other refuses a restricted peer at step 3, denied. Its step 6 reads no config and no
@@ -373,7 +373,7 @@ func socketSystemPublishListenable(generation *socketGeneration, policy SocketPo
 }
 
 // A program share host's label prefix (DESIGN-COMPUTE §29.11): every host label it begins is reserved to the share
-// hosts' system publish (second pass entry 24 item 16). The same prefix program_community.go makes a host with.
+// hosts' system publish (second pass entry 27 item 16). The same prefix program_community.go makes a host with.
 const socketProgramShareHostPrefix = "programs-"
 
 // Whether host, a tls/ name's host segment, is reserved to the share hosts' system publish: a first label beginning

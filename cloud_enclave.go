@@ -11,7 +11,7 @@
 //	           while current, in place of a freshness ticket (QD-1666), and attaches skip per-attach evidence
 //	           (QD-1668); the enclaves feature is on from a network's creation (QD-1672), which the admission checks
 //	evidence   the VM's serial console, which the kept credential reads (CloudEnclaveVm), carries the incarnation's
-//	           evidence answer framed as ur-cloud-v1 evidence lines (QD-1537; cloud_enclave_evidence.go): each read is
+//	           evidence answer framed as ur-cloud-v1 evidence lines (QD-1537; enclave_cloud_evidence.go): each read is
 //	           one fresh snapshot, never joined to another, read every EvidencePollInterval until EvidenceWaitTimeout
 //	           after the wait began; the answer is one deterministic EnclaveEvidenceAnswer, unknown fields refused
 //	verify     ENC-M14-07's EnclaveVerifier under the provider B names, so the report data binds the nonce the device
@@ -104,16 +104,8 @@ type CloudEnclaveSettings struct {
 // The provider's defaults, the only place one is set.
 func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 	return &CloudEnclaveSettings{
-		GcpEvidence: CloudEnclaveEvidenceSettings{
-			ConsoleMaxByteCount:  1024 * 1024,
-			EvidenceMaxByteCount: 32 * 1024,
-			PartByteCount:        768,
-		},
-		AwsEvidence: CloudEnclaveEvidenceSettings{
-			ConsoleMaxByteCount:  64 * 1024,
-			EvidenceMaxByteCount: 32 * 1024,
-			PartByteCount:        768,
-		},
+		GcpEvidence:          defaultGcpCloudEnclaveEvidenceSettings(),
+		AwsEvidence:          defaultAwsCloudEnclaveEvidenceSettings(),
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
 		Formats:              DefaultEnclaveFormatSettings(),
