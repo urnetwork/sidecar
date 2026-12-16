@@ -18,8 +18,6 @@ const (
 	harnessInstructionsKey = "instructions"
 	// The renderer puts the skill first and the agent's spec instructions last.
 	harnessPersonInstructionsSection = "person_instructions"
-	// §33.7's format boundary, even where a device sets a smaller input limit.
-	harnessInstructionsFormatMaxByteCount = 8 * 1024
 )
 
 var (
@@ -37,12 +35,12 @@ type HarnessInstructions struct {
 	MaxByteCount int    `json:"max_byte_count"`
 }
 
-// The device can narrow the format limit. An unset limit takes the default.
+// The byte limit settings sets (§33.7's 8 KiB by default). An unset limit takes the default.
 func harnessInstructionsMaxByteCount(settings *ModelsKeySettings) int {
 	if settings == nil || settings.InstructionsMaxByteCount <= 0 {
-		return harnessInstructionsFormatMaxByteCount
+		return DefaultModelsKeySettings().InstructionsMaxByteCount
 	}
-	return min(settings.InstructionsMaxByteCount, harnessInstructionsFormatMaxByteCount)
+	return settings.InstructionsMaxByteCount
 }
 
 // The read stays on one verified member replica, config state and EVS client.

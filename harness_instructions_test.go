@@ -73,10 +73,10 @@ func TestHarnessStandingInstructionsVault(t *testing.T) {
 		store *MemberHarnessConfig
 		args  *MemberHarnessConfigUpdateArgs
 	}{
-		{laptop, nil},
-		{laptop, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, HarnessAncestor: true}},
-		{readOnly, testMemberConfigConfirmed},
-		{world.storeOf(t, world.enclave), testMemberConfigConfirmed},
+		{store: laptop, args: nil},
+		{store: laptop, args: &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, HarnessAncestor: true}},
+		{store: readOnly, args: testMemberConfigConfirmed},
+		{store: world.storeOf(t, world.enclave), args: testMemberConfigConfirmed},
 	} {
 		if err := setHarnessInstructions(t.Context(), writer.store, limit, writer.args, world.vaultId, text, "other"); !errors.Is(err, ErrHarnessConfigRefused) {
 			t.Fatalf("unauthorized writer: %v", err)
@@ -87,13 +87,23 @@ func TestHarnessStandingInstructionsVault(t *testing.T) {
 	if err != nil || read.Text != text || world.vault.writeCount != 1 {
 		t.Fatalf("an unauthorized version replaced the person's text: %v, %d writes", err, world.vault.writeCount)
 	}
-	if narrow := harnessInstructionsMaxByteCount(&ModelsKeySettings{InstructionsMaxByteCount: 7}); narrow != 7 {
-		t.Fatalf("a narrower cap became %d", narrow)
+	// the limit is the settings field's, and an unset one takes the default
+	for _, configured := range []int{7, limit + 1} {
+		if got := harnessInstructionsMaxByteCount(&ModelsKeySettings{InstructionsMaxByteCount: configured}); got != configured {
+			t.Fatalf("configuration %d produced cap %d", configured, got)
+		}
 	}
-	for _, configured := range []int{-1, 0, limit + 1} {
+	for _, configured := range []int{-1, 0} {
 		if got := harnessInstructionsMaxByteCount(&ModelsKeySettings{InstructionsMaxByteCount: configured}); got != limit {
 			t.Fatalf("configuration %d produced cap %d", configured, got)
 		}
+	}
+	if got := harnessInstructionsMaxByteCount(nil); got != limit {
+		t.Fatalf("no settings produced cap %d", got)
+	}
+	// a device with a smaller limit refuses the stored text rather than read part of it
+	if read, err := readHarnessInstructions(t.Context(), laptop, 7); !errors.Is(err, ErrHarnessInstructionsInvalid) || read != nil {
+		t.Fatalf("a text past the reader's limit was read: %+v, %v", read, err)
 	}
 }
 
@@ -522,7 +532,7 @@ type testHarnessInstructionsNetwork struct {
 
 // The instructions as the fixture's vault reads now.
 func (self *testHarnessInstructionsNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return readHarnessInstructions(ctx, self.store, harnessInstructionsFormatMaxByteCount)
+	return readHarnessInstructions(ctx, self.store, harnessInstructionsMaxByteCount(nil))
 }
 
 // Edits affect new runs. The existing run keeps its journaled text, and a
