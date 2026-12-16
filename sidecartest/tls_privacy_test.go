@@ -346,6 +346,8 @@ func tlsPrivacyPlant(t *testing.T, edge *tlsSuiteEdge) *tlsPrivacyCanaries {
 	if err := capture.Declare("tls-2", "tls_visitor_fleet_daily", sidecartest.PrivacyClassRedis); err != nil {
 		t.Fatal(err)
 	}
+	// the tls/ listener's lease ticket_key, in its registration answer and sock-1's lease (D-SOCK-23)
+	socketPrivacyDeclareLeaseTicketKeys(t, capture)
 	capture.AddSource(edge.socketSuiteWorld.store.PrivacyItems)
 	capture.AddSource(func() []*sidecartest.PrivacyItem {
 		items := []*sidecartest.PrivacyItem{}
