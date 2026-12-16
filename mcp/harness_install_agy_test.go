@@ -693,7 +693,7 @@ func TestAgyHooksStayUnderTheDefaultTimeout(t *testing.T) {
 }
 
 // What the install and `ur status` say of Antigravity: the one install for its CLI, App and IDE, the models Google
-// serves it, the fail-closed form's limit as for Codex, no exporter, and no gateway, which ur uninstall-harness agy
+// serves it, the fail-closed form's limit as for Codex, no exporter, and no gateway, which ur uninstall agy --gateway
 // answers too.
 func TestAgyInstallSays(t *testing.T) {
 	if note := HarnessInstallNote(agyHookHarness); !strings.Contains(note, "CLI, App and IDE") || !strings.HasSuffix(note, "\n") {

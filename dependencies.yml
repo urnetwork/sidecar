@@ -151,7 +151,7 @@ modules:
     leg: [cli]
   - module: github.com/google/logger
     spdx: Apache-2.0
-    reason: through go-tdx-guest's and go-sev-guest's verifiers (DESIGN-COMPUTE §5.3), at v1.1.2 since the 2026-12-01 upgrade, above the v1.1.1 both require; read from its LICENSE (CARCH-M11-02)
+    reason: through go-tdx-guest's and go-sev-guest's verifiers (DESIGN-COMPUTE §5.3), at v1.1.2, replaced by the silent compatibility shim in third_party/logger (QD-1526). The shim supports browser WASM and keeps standard output available for MCP. Its license is third_party/logger/LICENSE.
     leg: [client, engine, cli, test]
   - module: github.com/google/pprof
     spdx: Apache-2.0

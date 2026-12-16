@@ -208,7 +208,7 @@ func TestTelemetryListenerServesNothingAndSaysWhy(t *testing.T) {
 	env, state, pair := newTelemetryEnv(t)
 
 	none := testTelemetryListener(t, env, t.TempDir())
-	if status := none.Status(); status.Serving || status.Port != 0 || !strings.Contains(status.Reason, "ur install-harness") {
+	if status := none.Status(); status.Serving || status.Port != 0 || !strings.Contains(status.Reason, "ur install writes them") {
 		t.Errorf("no pair: %+v", status)
 	}
 

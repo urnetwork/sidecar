@@ -31,8 +31,8 @@ As of 2026-12-15, the twenty-seven entries add 420 tests, 211 of them P0, 202 P1
 | [1](DESIGN-SECOND-PASS.md#1-parallel-by-default-no-bottlenecks-no-blockers-co-67) | Parallel by default (CO-67) | PAR-1 to PAR-17 (17) | 3 | second pass, wave 8 | [BOT-6](INTEGRATION.md#bot-6) and [PROG-3](INTEGRATION.md#prog-3), one step each | `patch14_par.py` |
 | [2](DESIGN-SECOND-PASS.md#2-uriocli-zero-waits-ui-44) | /cli "Zero waits" (UI-44) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by hand at its fold, so entry 4's patch adds entry 5's alone | — |
 | [3](DESIGN-SECOND-PASS.md#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | Deadlines and hosts (CO-69, CO-70) | DUE-1 to DUE-30 (30) | 7 | second pass, wave 8 | none | `patch15_due.py` |
-| [4](DESIGN-SECOND-PASS.md#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | No work left behind (CO-72, UI-45) | THR-1 to THR-17 (17) | 8 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entries 2 and 5 | `patch16_thr.py` |
-| [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 4's patch | — |
+| [4](DESIGN-SECOND-PASS.md#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | No work left behind (CO-72, UI-45) | THR-1 to THR-17 (17) | 8 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 5, made at its fold (entry 2's was made by hand at that fold) | `patch16_thr.py` |
+| [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 4's fold | — |
 | [6](DESIGN-SECOND-PASS.md#6-redaction-and-human-only-input-co-74-co-76) | Redaction and human-only input (CO-74, CO-76) | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 (28) | 11 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 7 | `patch17_scrub.py` |
 | [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 6's patch | — |
 | [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup` | `patch18_inst.py` |
@@ -183,23 +183,23 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [THR-1](DESIGN-SECOND-PASS.md#thr-1) | A question left open stays open | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-2](DESIGN-SECOND-PASS.md#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [THR-3](DESIGN-SECOND-PASS.md#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
-| [THR-4](DESIGN-SECOND-PASS.md#thr-4) | Every kind of unmerged work is found | **P0** | second pass, on M11 | stack (recorded harnesses, a fake git host) |
-| [THR-5](DESIGN-SECOND-PASS.md#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [THR-6](DESIGN-SECOND-PASS.md#thr-6) | An attached session's work and questions | P1 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
-| [THR-7](DESIGN-SECOND-PASS.md#thr-7) | Closed only on evidence, never silently | **P0** | second pass, on M11; pull requests on M13b | stack (ScriptedModel, a fake git host) |
-| [THR-8](DESIGN-SECOND-PASS.md#thr-8) | The indicator, on every surface, at all times | **P0** | second pass, on M11; ur.io on M13a | stack (a pseudo-terminal, ScriptedModel) |
-| [THR-9](DESIGN-SECOND-PASS.md#thr-9) | The review and its keys | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
-| [THR-10](DESIGN-SECOND-PASS.md#thr-10) | Finish a question, and finish work | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
-| [THR-11](DESIGN-SECOND-PASS.md#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
-| [THR-12](DESIGN-SECOND-PASS.md#thr-12) | Drop archives first, and restores for 30 days | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-13](DESIGN-SECOND-PASS.md#thr-13) | A guided run files what it leaves, and never pushes for it | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-14](DESIGN-SECOND-PASS.md#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
-| [THR-15](DESIGN-SECOND-PASS.md#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [THR-16](DESIGN-SECOND-PASS.md#thr-16) | Nothing leaves the person's devices in the clear | **P0** | second pass, on M11 | stack (ScriptedModel, a fake git host) |
-| [THR-17](DESIGN-SECOND-PASS.md#thr-17) | The bench measures what's left behind | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [THR-1](INTEGRATION.md#thr-1) | A question left open stays open | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-2](INTEGRATION.md#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-3](INTEGRATION.md#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [THR-4](INTEGRATION.md#thr-4) | Every kind of unmerged work is found | **P0** | second pass, on M11 | stack (recorded harnesses, a fake git host) |
+| [THR-5](INTEGRATION.md#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-6](INTEGRATION.md#thr-6) | An attached session's work and questions | P1 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
+| [THR-7](INTEGRATION.md#thr-7) | Closed only on evidence, never silently | **P0** | second pass, on M11; pull requests on M13b | stack (ScriptedModel, a fake git host) |
+| [THR-8](INTEGRATION.md#thr-8) | The indicator, on every surface, at all times | **P0** | second pass, on M11; ur.io on M13a | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-9](INTEGRATION.md#thr-9) | The review and its keys | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-10](INTEGRATION.md#thr-10) | Finish a question, and finish work | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
+| [THR-11](INTEGRATION.md#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
+| [THR-12](INTEGRATION.md#thr-12) | Drop archives first, and restores for 30 days | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](INTEGRATION.md#thr-13) | A guided run files what it leaves, and never pushes for it | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-14](INTEGRATION.md#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-15](INTEGRATION.md#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [THR-16](INTEGRATION.md#thr-16) | Nothing leaves the person's devices in the clear | **P0** | second pass, on M11 | stack (ScriptedModel, a fake git host) |
+| [THR-17](INTEGRATION.md#thr-17) | The bench measures what's left behind | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
 
 ### Entry 6: Redaction and human-only input (CO-74, CO-76)
 

@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The skills ur install-harness writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
+// The skills ur install writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
 // SKILL-M11-06): each selected release skill as a SKILL.md in the skills directory the harness reads, a person's
 // or a project's (§16.7). The separate plain install record names the files this instance wrote (QD-1643).
 //
@@ -603,7 +603,7 @@ func (self *HarnessInstallPlan) checkSkillFile(file *HarnessFilePlan) error {
 		return err
 	}
 	if exists != file.Existed || exists && mode != file.Mode || !bytes.Equal(now, file.Before) {
-		return fmt.Errorf("%s changed since the preview: run ur install-harness again", file.Path)
+		return fmt.Errorf("%s changed since the preview: run ur install again", file.Path)
 	}
 	if file.Remove {
 		others, err := self.otherSkillRecords()
@@ -611,7 +611,7 @@ func (self *HarnessInstallPlan) checkSkillFile(file *HarnessFilePlan) error {
 			return err
 		}
 		if harnessSkillShared(others, file.file.kind.(*harnessSkillFile).skill) {
-			return fmt.Errorf("%s is now shared: run ur install-harness again", file.Path)
+			return fmt.Errorf("%s is now shared: run ur install again", file.Path)
 		}
 	}
 	return nil
@@ -624,7 +624,7 @@ func (self *HarnessInstallPlan) checkSkillPreview() error {
 		return err
 	}
 	if !bytes.Equal(before, self.skillRecord.before) {
-		return errors.New("the skill inventory changed since the preview: run ur install-harness again")
+		return errors.New("the skill inventory changed since the preview: run ur install again")
 	}
 	for _, file := range self.Files {
 		if file.file == nil {
@@ -644,7 +644,7 @@ func (self *HarnessInstallPlan) checkSkillPreview() error {
 		// observed stage and recovered ownership too, even for a name the new selection no longer includes.
 		current := self.skillRecord.current
 		if record.unconsumed != current.unconsumed || !slices.Equal(record.Skills, current.Skills) {
-			return errors.New("skill recovery changed since the preview: run ur install-harness again")
+			return errors.New("skill recovery changed since the preview: run ur install again")
 		}
 		if record.unconsumed != "" {
 			// Cancel before clearing. Losing the staged name must not imply that a rename took place.

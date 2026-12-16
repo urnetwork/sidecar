@@ -90,19 +90,25 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 			}
 			return sidecar.ProgramList()
 		},
-		underHarness: func(ctx context.Context, call *DaemonCall) bool {
-			if call.Hello == nil || call.Hello.PeerPid <= 0 {
+		underHarness: programDaemonUnderHarness(daemon),
+	})
+}
+
+// Whether a call's process runs under a harness of any of daemon's hosted networks, the closed reading where the caller
+// cannot be named.
+func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *DaemonCall) bool {
+	return func(ctx context.Context, call *DaemonCall) bool {
+		if call.Hello == nil || call.Hello.PeerPid <= 0 {
+			return true
+		}
+		// a harness of any hosted network's runs counts, wherever the call acts
+		for _, network := range daemon.Sidecars() {
+			if network.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
 				return true
 			}
-			// a harness of any hosted network's runs counts, wherever the call acts
-			for _, network := range daemon.Sidecars() {
-				if network.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
-					return true
-				}
-			}
-			return false
-		},
-	})
+		}
+		return false
+	}
 }
 
 // What the program methods are built on outside ur daemon, as an app's tests and another host build them: the list a
