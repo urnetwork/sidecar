@@ -46,6 +46,10 @@ func init() {
 		install:     &geminiInstallAdapter{},
 		ownModels:   "Google's models",
 		installNote: "Gemini CLI connects an MCP server only in a folder you trust: trust the folder you work in for ur's tools to load there\n",
+		// no evidence event until §16.6 names one (harness-plan-evidence-events)
+		telemetryNone:  "§16.7 names no OpenTelemetry exporter setting of Gemini CLI's, so its model calls are not recorded",
+		gatewayRefusal: "a gateway front for Gemini CLI waits for demand (Q-GW-3, Later), so Gemini CLI keeps its own models",
+		failClosedNote: "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting",
 	})
 }
 

@@ -1,6 +1,6 @@
-// ur install-harness <harness> --gateway [--default] (DESIGN-COMPUTE §8.8, §8.4, §8.6, §2.8, §21.7; R-GW-2, R-CCTX-10,
+// ur install <harness> --gateway [--default] (DESIGN-COMPUTE §8.8, §8.4, §8.6, §2.8, §21.7; R-GW-2, R-CCTX-10,
 // D-GW-6, R-MCP-2; Q-GW-2; GW-M12-07): the gateway's settings in the harness's own files, beside ur's MCP entry, hooks
-// and skill, which the plain install writes as always (cmd_install_harness.go hands off here for the gateway's part).
+// and skill, which the plain install writes as always (cmd_install.go hands off here for the gateway's part).
 //
 //	models       the person sets models once, in the models key (§16.4): each of the harness's tiers takes the
 //	             canonical name models.harness maps it to. Where the key maps none, the install asks on /dev/tty,
@@ -154,7 +154,7 @@ func (self *urGatewayInstall) doneLines(harness string, gateway *mcp.HarnessGate
 	}
 	switch {
 	case gateway.Default:
-		lines = append(lines, fmt.Sprintf("gateway:    %s now uses the gateway by default; ur uninstall-harness %s restores its own settings", harness, harness))
+		lines = append(lines, fmt.Sprintf("gateway:    %s now uses the gateway by default; ur uninstall %s --gateway restores its own settings", harness, harness))
 	case harness == sidecar.HarnessModelsCodex:
 		lines = append(lines, fmt.Sprintf("gateway:    run codex --profile %s to use the gateway; Codex's own default is unchanged", mcp.CodexGatewayProfileName))
 	}

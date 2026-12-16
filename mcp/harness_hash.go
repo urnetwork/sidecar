@@ -463,22 +463,14 @@ func ReadHarnessSeals(stateDirectory string, byteCount int64) ([]*HarnessSeal, i
 	return seals, unreadable, nil
 }
 
-// What the fail-closed form does for a seal naming a supported harness.
+// What the fail-closed form does for a seal naming a supported harness: its descriptor's failClosedNote, such as
+// Claude Code's "fail-closed: the harness stops while the daemon cannot take its events" or, for a harness that
+// documents no fail-closed setting, "fail-closed only while each hook runs".
 func HarnessFailClosedNote(seal *HarnessSeal) string {
 	if _, known := harnessInstallAdapters[seal.Harness]; !known || !seal.RecordRequired {
 		return ""
 	}
-	switch seal.Harness {
-	case codexHookHarness:
-		return "fail-closed only while each hook runs: Codex documents no fail-closed setting"
-	case geminiHookHarness:
-		return "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting"
-	case agyHookHarness:
-		return "fail-closed only while each hook runs: Antigravity documents no fail-closed setting"
-	case copilotHookHarness:
-		return "fail-closed only while each hook runs: Copilot CLI documents no fail-closed setting"
-	}
-	return "fail-closed: the harness stops while the daemon cannot take its events"
+	return mcpHarnesses[seal.Harness].failClosedNote
 }
 
 // Whether one seal's files no longer hold what it sealed: see the file header.
