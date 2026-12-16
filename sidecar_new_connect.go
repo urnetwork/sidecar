@@ -465,7 +465,9 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Inbound:   SubprotocolInboundWithoutPolicy,
 		NetworkId: generation.networkId,
 		Binding:   generation.binding,
-		Event:     self.sidecar.emitEvent,
+		// the identity key's proof of each session a Hello rides (§6.4, D-PROTO-28)
+		SignSessionProof: self.sidecar.signSessionProof,
+		Event:            self.sidecar.emitEvent,
 		// M2's admission check: a peer's identity key is its SidecarAdmit's, and until the installed
 		// state admits this sidecar it gets no peer (§5.6, §6.4)
 		Admissions: sidecarSubprotocolAdmissions{sidecar: self.sidecar},

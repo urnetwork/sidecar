@@ -14,6 +14,8 @@
 //	         never held whole (R-EVS-14, owner decision 815): it is read into a blob (mailStore.ReadBlob) and
 //	         parsed from there, its header fields read only as far as the parse reads a header section
 //	address  the entries of one address, for ur://mail/{alias}, reading at most AddressScanMaxCount entries a page
+//	remote   on a Community device whose store holds no mail repos, each is the receiver's answer through remote
+//	         mail where this device is paired with it, or MAIL_ON_RECEIVER where it is not (mail_remote.go)
 //
 // A header value is one line, its encoded words decoded, held to ReadHeaderValueMaxByteCount, since a header is a
 // sender's text. Nothing here names a credential (I-7) or logs an address (I-13).
@@ -119,8 +121,15 @@ func (self *MailClient) view() (*MailView, error) {
 	return view, nil
 }
 
-// One page of the member's mail (mail_list), newest first.
+// One page of the member's mail (mail_list), newest first. On a device paired with the Community receiver it is the
+// receiver's page (mail_remote.go).
 func (self *MailClient) List(ctx context.Context, args *MailListArgs) (*MailListPage, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.list(ctx, MailRemoteCallList, "", args)
+	}
 	view, err := self.view()
 	if err != nil {
 		return nil, err
@@ -136,6 +145,12 @@ func (self *MailClient) ListAddress(ctx context.Context, address string, args *M
 		return nil, fmt.Errorf("%w: no address", ErrMailClientInvalid)
 	}
 	address = strings.ToLower(address)
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.list(ctx, MailRemoteCallListAddress, address, args)
+	}
 	view, err := self.view()
 	if err != nil {
 		return nil, err
@@ -184,6 +199,12 @@ func mailEntryId(entry *protocol.IndexEntry) Id {
 func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailReadResult, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no message", ErrMailClientInvalid)
+	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.readMessage(ctx, args)
 	}
 	view, err := self.view()
 	if err != nil {

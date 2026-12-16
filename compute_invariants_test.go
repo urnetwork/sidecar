@@ -14,13 +14,14 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-36, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-39, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
 // its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
 // picker (CO-89 to CO-92; §40, folded in from its entry 12), IC-31 to IC-34 with program templates (CO-93, CO-94;
-// §41, folded in from its entry 13), and IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
-// from its entry 14), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// §41, folded in from its entry 13), IC-35 and IC-36 with strong and weak harnesses (CO-95, CO-96; §42, folded in
+// from its entry 14), and IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
+// entry 15), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
@@ -43,6 +44,12 @@
 // IC-35's and IC-36's rows are §42's, built in the second pass after entry 13's (§42.26) by track H's engineers (§19.4's
 // effort), so H owns them, the meter's limits, the prompts' text and `ur`'s commands in the root package beside the
 // Harness; the plan has no tasks for §42, and their tests come with them (INTEGRATION.md's HSTR).
+// IC-37 to IC-39's rows are §43's, built in the second pass after entry 14's (§43.25) by track E's, track H's and the
+// apps' engineers (§19.4's effort): track E owns the import's enclave, setup's closed network and the digests it checks
+// before setup and at each start, and track H the rest in the root package beside the Harness and programs, detection
+// that runs nothing, `ur install`'s placement only in the container, the person's Update, the licence check, the
+// delisting's warning, and the approvals an import's messages, pull requests and writes outside its branches take; the
+// plan has no tasks for §43, and their tests come with them (INTEGRATION.md's IMP).
 
 package sidecar
 
@@ -125,22 +132,24 @@ const (
 
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
 // IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
-// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, and §42's HSTR, which IC-35 and IC-36 name; no invariant names
-// the sections between.
+// IC-30 names, §41's TMPL, which IC-31 to IC-34 name, §42's HSTR, which IC-35 and IC-36 name, and §43's IMP, which
+// IC-37 to IC-39 name; no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
 // design by its own track (support_skill_notes.md), §37's redaction and human-only input are §19.4's track H's, the
 // Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
 // §39's files and `open`, §40's model picker and §41's program templates, track H's and the apps' engineers', and
-// §42's strong and weak harnesses, track H's.
+// §42's strong and weak harnesses, track H's; §43's import and Featured skills are track E's, track H's and the apps'
+// engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL", "HSTR", "IMP"},
+	"E":             {"IMP"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1622,6 +1631,69 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "HSTR",
 				point:     "each ur command passes every check its typed tool makes, its tier and approval kind, the taint its reads give, its outward actions' rules and the stand-ins only the person's dialog fills, since it calls the same handler",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-37",
+		summary: "an imported pack's code runs only in its import's container, never on a device, in a Harness's prompt or in another enclave; its setup reaches only the hosts its approval named, with no socket, token or secret; after setup the network's default egress, so §7.8's private-data rule binds it",
+		areas:   []string{"IMP"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "IMP",
+				point:     "setup's second phase runs in the import's container with no container socket, gateway token or secret, its network only the setup hosts through the daemon's resolver, on TCP 443; then the network's default egress, unless the person narrowed it",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "E",
+			},
+			{
+				area:      "IMP",
+				point:     "detection on the device reads a pack's files as data and runs nothing, and ur install places a pack and trusts its folder and hooks only in the import's container, never on a person's device or in a Harness's prompt",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-38",
+		summary: "an import runs only the commit, tree and values its approval named: the tree digest checked before setup and the snapshot's at each start; anything new only through the person's Update, as a diff; its licence checked at install and each update, never after; a delisting a warning that reports nothing",
+		areas:   []string{"IMP"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "IMP",
+				point:     "the enclave checks the pinned commit's tree digest and each folder's licence against the expected one before anything is placed, and the snapshot's digest at each start, a mismatch failing the import or the start",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "E",
+			},
+			{
+				area:      "IMP",
+				point:     "an upstream change, a re-pin or a share reaches an import only through the person's Update, a diff with one approval; a licence is checked only at install and each update; a delisting is matched on each device as a warning, nothing reported back",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-39",
+		summary: "an import's messages reach only the person without an approval: its sends to other agents are kind 24, its pull requests kind 26, and its writes outside its own branches park for the person",
+		areas:   []string{"IMP"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "IMP",
+				point:     "an import's agent_send, agent_prompt, agent_launch and agent_broadcast are kind 24 whatever the receiver, and its pull requests kind 26, which the Harness, never the import, pushes and opens after the tap",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "IMP",
+				point:     "in the first version an import's writes outside its own branches, an EVS write, a mail send, a calendar or service write, park for the person whatever their tier",
 				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",

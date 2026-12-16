@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Each program's status (DESIGN-UI.md "Program progress and activity", UI-27, UI-28; DESIGN-COMPUTE §29.6, §15.3):
 // the v1 object the sdk's Programs() gives and its Subscribe sends again, ur program ls and show print, and the apps

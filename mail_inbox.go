@@ -31,6 +31,10 @@
 //	         that one. This device's running ingestor scores with the s/model it read until it is made again, as after
 //	         another device's teach
 //
+// On a Community device whose store holds no mail repos, read, unread and flags are the receiver's through remote
+// mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go); a selection through
+// remote mail is storage-mail-remote-apps', refused until then.
+//
 // No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
 // a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
 // or a code (I-13), and no credential leaves (I-7). On the legs that run the mail component.
@@ -454,6 +458,13 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
 // and limit, the page's next cursor resuming where the scan stopped.
 func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the apps' selections through remote mail are storage-mail-remote-apps'; until then, refused unread
+		return nil, fmt.Errorf("%w: a selection through remote mail", ErrMailRemoteRefused)
+	}
 	if selection == nil {
 		selection = &MailInboxSelect{}
 	}
@@ -568,6 +579,12 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 
 // One message as the apps read it (the file header's read row).
 func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*MailInboxRead, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.readInboxMessage(ctx, ref)
+	}
 	read, err := self.Read(ctx, &MailReadArgs{Month: ref.Month, Id: ref.Id})
 	if err != nil {
 		return nil, err
@@ -632,6 +649,12 @@ func (self *MailClient) inboxView(hlc *MailHlc) (*MailView, Id, mailClientParts,
 
 // The unread messages of the Inbox folder (the file header's unread row).
 func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.unread(ctx)
+	}
 	view, _, _, err := self.inboxView(nil)
 	if err != nil {
 		return nil, err
@@ -711,6 +734,12 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	settings := self.inboxSettings()
 	if flags == nil || (flags.Seen == nil && flags.Flagged == nil && flags.Trash == nil && flags.Archive == nil && flags.Verdict == "") {
 		return nil, fmt.Errorf("%w: no flag to change", ErrMailClientInvalid)
+	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.setFlags(ctx, refs, flags)
 	}
 	// the spam class the verdict sets: none for none, and for "", which keeps the verdict
 	after := MailSpamClassNone
@@ -818,6 +847,67 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 			continue
 		}
 		result.Taught += 1
+	}
+	return result, nil
+}
+
+// One message as ReadMessage answers it, through the receiver: its JSON, the text from the body.
+func (self *mailRemoteCall) readInboxMessage(ctx context.Context, ref MailMessageRef) (*MailInboxRead, error) {
+	reply, err := self.read(ctx, MailRemoteCallReadMessage, &mailRemoteMessageRequest{Month: ref.Month, Id: ref.Id}, ref.String())
+	if err != nil {
+		return nil, err
+	}
+	defer reply.Close()
+	read := &MailInboxRead{}
+	if err := mailRemoteUnjsonReply(reply.Json, read); err != nil {
+		return nil, err
+	}
+	text, err := mailRemoteBodyText(reply, self.client.settings.ReadMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	read.Text = text
+	return read, nil
+}
+
+// The Inbox folder's unread counts, through the receiver.
+func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error) {
+	reply, err := self.read(ctx, MailRemoteCallUnread, struct{}{}, "")
+	if err != nil {
+		return nil, err
+	}
+	unread := &MailInboxUnread{}
+	if err := mailRemoteReplyInto(reply, unread); err != nil {
+		return nil, err
+	}
+	return unread, nil
+}
+
+// Remote mail's flags request (mail_remote_wire.go), here beside MailInboxFlags, which the page Worker's leg lacks.
+type mailRemoteFlagsRequest struct {
+	Refs  []*mailRemoteMessageRequest `json:"refs"`
+	Flags *MailInboxFlags             `json:"flags"`
+}
+
+// A person's flag changes, through the receiver: an act, never cached or queued, after which the cache drops those
+// messages' reads beside its views.
+func (self *mailRemoteCall) setFlags(ctx context.Context, refs []MailMessageRef, flags *MailInboxFlags) (*MailInboxFlagsResult, error) {
+	request := &mailRemoteFlagsRequest{Refs: []*mailRemoteMessageRequest{}, Flags: flags}
+	messages := []string{}
+	for _, ref := range refs {
+		request.Refs = append(request.Refs, &mailRemoteMessageRequest{Month: ref.Month, Id: ref.Id})
+		messages = append(messages, ref.String())
+	}
+	reply, err := self.act(ctx, MailRemoteCallFlags, request)
+	if cache := self.client.remoteCache(); cache != nil && err == nil {
+		cache.DropMessages(messages)
+	}
+	if err != nil {
+		return nil, err
+	}
+	result := &MailInboxFlagsResult{}
+	if err := mailRemoteReplyInto(reply, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
