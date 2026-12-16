@@ -35,11 +35,12 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 153 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 183 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
-  gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67), which
-  gate the second pass instead (section 10.7).
+  gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67), and
+  DUE-1 to DUE-30, added the same day for deadlines, the critical first pass and every host's resources (CO-69,
+  CO-70), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -564,9 +565,9 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **153 tests** in 22 areas: 48 P0, 93 P1 and 12 P2. It assumes the first version is all of DESIGN.md
-(M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a person's
-first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+This section plans **183 tests** in 23 areas: 55 P0, 114 P1 and 14 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
 - **[10.1](#101-what-a-test-is-and-is-not) to [10.3](#103-what-every-test-checks):** what a test is, the world it runs
   in, and what every test checks.
@@ -595,7 +596,8 @@ making sure updates get reflected in the local searches, to the INTEGRATION.md c
 on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
 (10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
 mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
-a step with them, for CO-68 and D-PAR-12.
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
 
 ### 10.1 What a test is, and is not
 
@@ -997,6 +999,41 @@ parentheses.
 | [PAR-16](#par-16) | The bench measures time and waits, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
 | [PAR-17](#par-17) | The reviewer works beside the agent, and the checks run at once | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
 
+**DUE.** Deadlines, the critical first pass and every host's resources (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [DUE-1](#due-1) | "Fix the login bug in 20 minutes" | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-2](#due-2) | With no deadline given, the agent proposes one | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
+| [DUE-3](#due-3) | First pass first | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-4](#due-4) | The first pass, delivered early | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-5](#due-5) | Later work is kept only if the checks still pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-6](#due-6) | The agent always knows the time, and the phase | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-7](#due-7) | Steered back from work outside the first pass | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [DUE-8](#due-8) | The first pass no longer fits: cut, or ask | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [DUE-9](#due-9) | Finalize, the wrap-up window and the stop | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-10](#due-10) | Overdue, only for known work that fits | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
+| [DUE-11](#due-11) | A child's deadline falls inside its parent's | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-12](#due-12) | A program's runs take its deadlines | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-13](#due-13) | Short of capacity, the first pass runs first | P2 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-14](#due-14) | The bench measures deadlines, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [DUE-15](#due-15) | "I need it done in 1 day" | P0 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-16](#due-16) | Behind schedule, the plan is cut, never the deadline | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-17](#due-17) | Every host reports its CPU, memory and storage | P1 | second pass, on M11; the person's other devices and providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-18](#due-18) | More work starts while a host has room | P0 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-19](#due-19) | Work goes where there's room, near its data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-20](#due-20) | More hosts, a bigger first pass | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-21](#due-21) | Idle cores check the first pass first | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-22](#due-22) | Full speed, and the person still comes first | P0 | second pass, on M11; the person's other devices on M14 | stack (a pseudo-terminal, fake engine) |
+| [DUE-23](#due-23) | Work starts only where it fits | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-24](#due-24) | A few seconds' wait for the host that holds the data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-25](#due-25) | The skeleton works by the first check | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-26](#due-26) | "Shall I go on?" is answered for the person | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-27](#due-27) | The first pass is gated on checks the agent can't edit | P0 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-28](#due-28) | The first green run is the first pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-29](#due-29) | The bench tries deadline framings, never the agent's own estimate | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [DUE-30](#due-30) | Serving a local model, the first pass's calls keep their speed | P2 | second pass, on M11 | stack (fake engine) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1085,7 +1122,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
 | CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3) |
 | CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5) |
-| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6) |
+| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6), [DUE-11](#due-11) |
 | CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | CO-13 | Process: research the providers | *not a test: a process statement* |
 | CO-14 | Process: design only, every question answered | *not a test: a process statement* |
@@ -1132,24 +1169,27 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
 | CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12) |
 | CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
 | CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9) |
-| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13) |
+| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7) |
 | CO-57 | The owner's answers on the Harness's two modes | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
 | CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11) |
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4) |
-| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2) |
+| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
-| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22) |
 | CO-68 | The owner's answer on a busy attached session: the sender picks New session, Queue or Auto | [PAR-12](#par-12) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29) |
+| CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30) |
+| CO-71 | The owner's answers on deadlines and hosts: the agent proposes a deadline, removed only on purpose; Overdue's grace only for known work; "First pass ready" notifies by default; the agent cuts and the person adjusts; near 100% below the person's own priority; CO-6 kept | [DUE-2](#due-2), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-15](#due-15), [DUE-22](#due-22) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1198,6 +1238,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
 | UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
 | UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
+| UI-44 | The CLI page says "Zero waits" | [SITE-7](#site-7) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1307,28 +1348,28 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `GetApprovals` | 60 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13) |
-| `NewHarness` | 55 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17) |
+| `NewHarness` | 83 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30) |
+| `GetApprovals` | 65 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26) |
 | `GetEvs` | 25 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11) |
+| `Models` | 23 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| `Models` | 20 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17) |
 | `Compute` | 14 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4) |
 | `Storage` | 14 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
-| `AddEventListener` | 11 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7) |
+| `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `GetSearch` | 11 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7) |
+| `Programs` | 10 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
+| `RemoteHarnesses` | 8 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22) |
+| `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
 | `Disclosures` | 7 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
-| `Programs` | 6 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13) |
-| `Agents` | 5 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
 | `SetPushToken` | 5 | [START-1](#start-1), [TEAM-6](#team-6), [MAIL-1](#mail-1), [REC-2](#rec-2), [LIFE-7](#life-7) |
 | `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
 | `Plans` | 4 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4) |
-| `RemoteHarnesses` | 4 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3) |
 | `AckNetworkDisclosure` | 3 | [NET-6](#net-6), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
 | `Connections` | 3 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | `EnrollWithDevice` | 3 | [START-1](#start-1), [TEAM-1](#team-1), [TEAM-3](#team-3) |
@@ -1446,7 +1487,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_close` | 1 | [BOT-3](#bot-3) |
 | `agent_find` | 1 | [BOT-3](#bot-3) |
 | `agent_inbox` | 2 | [BOT-3](#bot-3), [PAR-6](#par-6) |
-| `agent_launch` | 8 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8) |
+| `agent_launch` | 17 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30) |
 | `agent_list` | 1 | [BOT-3](#bot-3) |
 | `agent_prompt` | 3 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4) |
 | `agent_register` | 1 | [BOT-3](#bot-3) |
@@ -1454,8 +1495,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_stop` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
 | `agent_summary` | 2 | [BOT-3](#bot-3), [BOT-8](#bot-8) |
 | `agent_wait` | 5 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PAR-6](#par-6), [PAR-13](#par-13) |
-| `ask_person` | 3 | [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13) |
-| `bash` | 7 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5) |
+| `ask_person` | 5 | [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-26](#due-26) |
+| `bash` | 16 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | `calendar_add` | 5 | [BOT-10](#bot-10), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4) |
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
 | `calendar_list` | 2 | [TOOL-3](#tool-3), [PAR-15](#par-15) |
@@ -1466,8 +1507,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `connection_request` | 1 | [TOOL-4](#tool-4) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
 | `context_edit` | 3 | [BOT-7](#bot-7), [BOT-9](#bot-9), [PAR-10](#par-10) |
-| `edit` | 8 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17) |
-| `enclave_create` | 1 | [ENC-1](#enc-1) |
+| `edit` | 18 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28) |
+| `enclave_create` | 2 | [ENC-1](#enc-1), [DUE-19](#due-19) |
 | `enclave_delete` | 1 | [ENC-1](#enc-1) |
 | `enclave_list` | 1 | [ENC-1](#enc-1) |
 | `enclave_start` | 1 | [ENC-1](#enc-1) |
@@ -1477,7 +1518,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_repos` | 1 | [BOT-1](#bot-1) |
 | `evs_write` | 4 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13) |
 | `find` | 2 | [BOT-1](#bot-1), [BOT-7](#bot-7) |
-| `git` | 4 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15) |
+| `git` | 5 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
@@ -1488,18 +1529,18 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `harness_run_wait` | 1 | [BOT-6](#bot-6) |
 | `job_read` | 1 | [PAR-5](#par-5) |
 | `job_stop` | 1 | [PAR-5](#par-5) |
-| `job_wait` | 1 | [PAR-5](#par-5) |
+| `job_wait` | 2 | [PAR-5](#par-5), [DUE-18](#due-18) |
 | `listeners_list` | 1 | [NET-6](#net-6) |
 | `ls` | 2 | [BOT-1](#bot-1), [BOT-8](#bot-8) |
-| `mail_list` | 2 | [TOOL-3](#tool-3), [PROG-2](#prog-2) |
-| `mail_read` | 3 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2) |
+| `mail_list` | 3 | [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
+| `mail_read` | 4 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
 | `models_list` | 1 | [BOT-2](#bot-2) |
-| `read` | 9 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10) |
+| `read` | 12 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22) |
 | `record_append` | 1 | [BOT-3](#bot-3) |
 | `record_query` | 1 | [BOT-3](#bot-3) |
 | `result_read` | 1 | [BOT-9](#bot-9) |
 | `reviewer_ask` | 1 | [BOT-11](#bot-11) |
-| `rg` | 1 | [PAR-15](#par-15) |
+| `rg` | 2 | [PAR-15](#par-15), [DUE-22](#due-22) |
 | `search` | 1 | [BOT-3](#bot-3) |
 | `service_call` | 4 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15) |
 | `ssh_exec` | 2 | [ENC-2](#enc-2), [PAR-15](#par-15) |
@@ -1509,9 +1550,9 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `tools_load` | 2 | [BOT-7](#bot-7), [BOT-9](#bot-9) |
 | `web_fetch` | 6 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1) |
 | `web_search` | 2 | [TOOL-1](#tool-1), [PAR-15](#par-15) |
-| `work_items` | 1 | [PROG-3](#prog-3) |
-| `work_plan` | 3 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17) |
-| `write` | 7 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17) |
+| `work_items` | 2 | [PROG-3](#prog-3), [DUE-12](#due-12) |
+| `work_plan` | 23 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28) |
+| `write` | 8 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4) |
 
 **The CLI commands.**
 
@@ -1533,12 +1574,12 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur directory` | 1 | [TEAM-6](#team-6) |
 | `ur disclosures` | 4 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
-| `ur enclave` | 3 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4) |
+| `ur enclave` | 4 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19) |
 | `ur evs` | 7 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur gateway` | 5 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4) |
-| `ur git` | 3 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
-| `ur harness` | 32 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17) |
+| `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
+| `ur harness` | 59 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1553,12 +1594,12 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 10 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16) |
+| `ur models` | 12 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 6 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13) |
+| `ur program` | 7 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12) |
 | `ur record` | 4 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4) |
 | `ur rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
@@ -1586,13 +1627,13 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 119 |
-| evs | 112 |
-| connect | 55 |
+| api | 148 |
+| evs | 140 |
+| connect | 65 |
+| compute | 61 |
 | gkm | 51 |
-| compute | 43 |
 | sockets | 32 |
-| push | 20 |
+| push | 26 |
 | mxedge | 19 |
 | taskworker | 15 |
 | tlsedge | 13 |
@@ -1626,7 +1667,7 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1641,22 +1682,23 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9) |
+| a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
 | a venue and price recordings | [PAY-5](#pay-5) |
 | a webhook sink | [TEAM-8](#team-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
 | an intercepting HTTPS proxy | [START-3](#start-3) |
 | every fake | [DAY-4](#day-4) |
-| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16) |
+| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
-| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16) |
-| the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5) |
+| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
+| the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
 | the legal tool | [LIFE-3](#life-3) |
@@ -1689,8 +1731,8 @@ itself (10.1).
 | Burner | B18 | [MAIL-6](#mail-6) |
 | Burner | B19 | [MAIL-6](#mail-6) |
 | Burner | B20 | [MAIL-6](#mail-6) |
-| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12) |
-| Bot | T2 | [BOT-5](#bot-5) |
+| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25) |
+| Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17) |
 | Bot | T3 | [ENC-1](#enc-1) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6) |
 | Bot | T5 | [BOT-3](#bot-3) |
@@ -1702,7 +1744,7 @@ itself (10.1).
 | Bot | T11 | [BOT-4](#bot-4) |
 | Bot | T12 | [TOOL-1](#tool-1) |
 | Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2) |
-| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13) |
+| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17) |
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
 | Bot | T17 | [PROG-1](#prog-1) |
@@ -1713,15 +1755,15 @@ itself (10.1).
 | Bot | T22 | [BOT-6](#bot-6) |
 | Bot | T23 | [MODEL-7](#model-7) |
 | Bot | T24 | [MODEL-9](#model-9) |
-| Bot | T25 | [PROG-3](#prog-3), [PAR-8](#par-8) |
-| Bot | T26 | [PROG-3](#prog-3), [PAR-8](#par-8) |
+| Bot | T25 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-15](#due-15) |
+| Bot | T26 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3) |
 | Bot | T27 | [PROG-3](#prog-3) |
 | Bot | T28 | [BOT-11](#bot-11) |
-| Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17) |
+| Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28) |
 | Bot | T30 | [BOT-12](#bot-12) |
 | Bot | T31 | [BOT-11](#bot-11), [PAR-17](#par-17) |
 | Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2) |
-| Bot | T33 | [BOT-14](#bot-14) |
+| Bot | T33 | [BOT-14](#bot-14), [DUE-1](#due-1), [DUE-2](#due-2) |
 | Bot | T34 | [BOT-14](#bot-14) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
@@ -1767,7 +1809,7 @@ itself (10.1).
 | Storage | ST16 | [HOME-6](#home-6) |
 | Storage | ST17 | [ENC-4](#enc-4) |
 | Storage | ST18 | [HOME-2](#home-2) |
-| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12) |
+| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22) |
 | Console | CN2 | [BOT-13](#bot-13) |
 | Console | CN3 | [BOT-13](#bot-13) |
 | Console | CN4 | [BOT-13](#bot-13) |
@@ -1793,9 +1835,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 48 |
-| P1 | every other use case, at its milestone | 93 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 12 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 55 |
+| P1 | every other use case, at its milestone | 114 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 14 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -1809,7 +1851,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34), each on the part it names | **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 and §35), each on the part it names: entry 1's PAR first, then entry 3's DUE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -1824,8 +1866,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 220 `stack` leg-runs take at most 30 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 20 shards a night and 23 a week at the bounds,
+All 255 `stack` leg-runs take at most 36 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 24 shards a night and 27 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -1833,8 +1875,9 @@ and fewer once the first runs measure real times.
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
 - Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on
-  them. The milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+- PAR-1 to PAR-17 and DUE-1 to DUE-30 gate the second pass alone, by the same rule: neither version 0 nor a
+  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
+  orders them.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -1887,7 +1930,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17, added on 2026-12-06, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -5814,16 +5857,16 @@ store, from M13a, while it is online.
 
 ##### SITE-7. The CLI page says what you get, and only what's measured
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
 then follows a box to the docs.
 
 **Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the six points under it, "Instant
-   results" and "Full audit trail" among them; the two that carry figures read without them, since the bench hasn't
-   published any.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the seven points under it, "Instant
+   results", "Full audit trail" and "Zero waits" among them; the two that carry figures read without them, since the
+   bench hasn't published any.
 2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
    follows the Amplifiers box and the Console box to their docs pages.
 
@@ -6886,6 +6929,1102 @@ delivery consults. Each consult is charged to the run on the meter's reviewer li
 
 *In* `user_par_test.go`, `TestE2eUserPar17`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10, Q-PAR-7), §31.10, §31.7;
 DESIGN-UI.md T29, T31.
+
+#### DUE. Deadlines, the critical first pass and every host's resources (second pass)
+
+<a id="due-1"></a>
+
+##### DUE-1. "Fix the login bug in 20 minutes"
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-65*
+
+The person gives a deadline in their own words; the intent note carries it as `deadline`, "What I understood" shows it
+before any write, and the meter line counts it down every turn.
+
+**Who:** dana (laptop, phone), an agent on a scripted model in guided mode, a repo with a failing login test, and the
+world's clock at 3:00 pm.
+
+1. At 3:00 pm Dana says "fix the login bug in 20 minutes". Before any write, the agent's first `work_plan` call
+   carries the intent note with `deadline` 3:20 pm, `first_pass` (the fix, with the login test passing), `estimate`
+   and `later` (the cleanup it noticed); the `deadline` event names Dana as its source, and T33's "What I understood"
+   shows "due 3:20 pm" and the first pass.
+2. At 3:08 the turn's meter line reads "8 of 20 min · first pass 1 of 3 · about 6 min for it", counting the items
+   whose checks pass, and the run's card shows "first pass in about 6 min · due 3:20 pm".
+3. Dana taps Extend, +15 min, on the phone: the `deadline` event names the change and Dana, the next meter line counts
+   toward 3:35 pm, and the card says so. She sets 3:45 pm with Change, then taps Stop now: the run stops and delivers
+   what works.
+
+**Holds**
+
+- The intent note's `deadline` is Dana's, from her words, and the card and T33 show it as hers; in guided mode no
+  write runs before the first plan has `first_pass` and `deadline` (§33.6's gate).
+- The time counts from Dana's request, by the world's clock, and each change reaches the agent's next meter line,
+  never a request already sent; no agent sets or moves the deadline.
+
+**Also:** "By 5 pm" and "in an hour" set the deadline the same way, in Dana's time zone. `ur harness deadline` shows
+and changes it from a terminal. A lean model gets the same deadline and meter line.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`, `ur harness deadline`; bot tools:
+`work_plan`, `read`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue1`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-1, D-DUE-5, D-DUE-12), §35.5, §33.6;
+DESIGN-UI.md T33.
+
+<a id="due-2"></a>
+
+##### DUE-2. With no deadline given, the agent proposes one
+
+*P1 · second pass, on M11; scheduled runs on M13a · stack (ScriptedModel) · from CO-69*
+
+When neither the person nor the program gives a deadline, the agent proposes one before it writes, twice the first
+pass's corrected estimate, which the person can change or remove; a run no one attends gets the same, within the cap.
+
+**Who:** sam (laptop, phone), an agent on a scripted model in guided mode whose own estimate for the first pass is 12
+minutes, the model's estimate correction of 1.25 in the catalog, the default cap of 4 hours in Settings › Agents, and
+a scheduled program with no deadline of its own.
+
+1. At 3:10 pm Sam asks the agent to sort his notes into folders, naming no time. Its intent note's `estimate` for the
+   first pass is 15 minutes, its 12 corrected by 1.25, and its proposed `deadline` 3:40 pm, twice that; T33 shows
+   "First pass in about 15 min · due 3:40 pm" before any write, marked as the agent's proposal.
+2. Sam changes the deadline to 4:30 pm on the card: the next meter line counts toward 4:30, and the record keeps both.
+   He then removes it on purpose: the card shows "No deadline", and the meter line shows the time used alone.
+3. The scheduled program runs at night with no one attending: its run's deadline is twice the agent's corrected
+   estimate, and a corrected estimate of 3 hours gives the 4-hour cap, not 6 hours.
+
+**Holds**
+
+- A proposed deadline comes from the corrected estimate, never the model's raw guess, shows before the first write,
+  and is never shown as Sam's words.
+- An unattended run's deadline is the program's where it has one, else twice the corrected estimate, at most the cap
+  in Settings › Agents.
+
+**Also:** Sam lowers the cap to 1 hour: the next unattended run's deadline is at most 1 hour. A lean model proposes
+the same way.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Programs` (List); CLI: `ur harness`; bot tools:
+`work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue2`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-1, D-DUE-8, Q-DUE-1, Q-DUE-5),
+§35.5, §35.10; DESIGN-UI.md T33.
+
+<a id="due-3"></a>
+
+##### DUE-3. First pass first
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-67*
+
+A later step can't start while pass-1 steps are open, unless it runs beside pass 1, as a job or a child that touches
+no key pass 1 touches, in idle capacity alone.
+
+**Who:** dana (laptop), an agent on a scripted model with a plan of five steps: pass-1 steps 1 to 3 (the fix, its test
+and the changelog line) and later steps 4 and 5 (a refactor of `auth/`, which step 1 writes, and new docs in `docs/`,
+which no pass-1 step touches).
+
+1. The agent's `work_plan` marks steps 1 to 3 with `pass` `1` and steps 4 and 5 with `pass` `later`, each with an
+   `estimate`. While step 1 runs, the agent sets step 4 to doing: the guardrail refuses it, "finish the first pass
+   first: steps 1, 2 and 3 are open", and nothing of step 4 runs.
+2. With cores idle, it launches step 5 beside pass 1, as a child: step 5 runs, since `docs/` is no key pass 1 touches.
+   Step 4, launched the same way, is refused, since it would write `auth/`.
+3. Pass-1 work then needs step 5's cores: step 5's child is preempted and waits, and resumes when cores are idle
+   again.
+4. Once pass 1 is done and checked, step 4 starts.
+
+**Holds**
+
+- No later step runs in pass 1's place: while a pass-1 step is open, later work runs only beside it, in idle capacity,
+  as a job or a child with no key in common with pass 1, and behind any pass-1 work that waits for room.
+- Each refusal names the open pass-1 steps, reads are never refused, and the plan view shows First pass and Later.
+
+**Also:** In lean mode the refusal is the same, a check on the call rather than a reminder. A plan that marks no pass
+is all first pass.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `agent_launch`,
+`edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue3`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-2, Q-DUE-2), §35.6, §34.6's keys,
+§31.5; DESIGN-UI.md T25, T26.
+
+<a id="due-4"></a>
+
+##### DUE-4. The first pass, delivered early
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69*
+
+When the first pass's checks pass, the Harness checkpoints it, emits `first_pass`, shows "First pass ready" and
+notifies the person, all before the deadline; the reviewer pre-reviews it, and only then does the first later item
+come.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with a 40-minute deadline from 3:00 pm, a reviewer paired,
+a plan of three pass-1 steps and two later items, and a repo in EVS.
+
+1. The last pass-1 step ends at 3:14 pm and the run's checks on the first pass, all at once, pass. The Harness
+   checkpoints it, emits `first_pass` with `stage` delivered, shows the "First pass ready" card with what the first
+   pass does, its checks and the time, and Dana's phone gets one notification, a content-free wake.
+2. The reviewer's delivery consult pre-reviews the first pass, and its findings show with the card.
+3. Then the agent ends its turn, and the Harness sends the first later item that fits as a follow-up: its first call
+   comes after `first_pass`.
+4. In a second run the checks fail on the first pass: no `first_pass`, card or notification comes, fixing it stays
+   pass-1 work, and no later item comes.
+
+**Holds**
+
+- The checks' end, the checkpoint, `first_pass`, the card and the notification come in that order, all before the
+  deadline and before any later item's first call.
+- The first pass is one merged, checked result, and later work starts from its checkpoint.
+- One "First pass ready" comes a run; with its notice turned off in Settings › Agents, the card still shows.
+
+**Also:** The run's final delivery takes the reviewer's consult only where the cap has one left. The reviewer's
+consult doesn't come by its call's limit: the first pass is delivered on its checks alone, its card saying so.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `AddEventListener`; CLI: `ur harness`; bot tools:
+`work_plan`, `write`, `edit`; services: evs, api, compute, push; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue4`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3, Q-DUE-7), §35.7, §31.7, §31.10;
+DESIGN-UI.md T1.
+
+<a id="due-5"></a>
+
+##### DUE-5. Later work is kept only if the checks still pass
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-69*
+
+Each later item starts from the last checkpoint as its own verified slice and is kept only if the run's checks still
+pass; one that breaks them is reverted and listed as "tried, not kept", and the delivery is always the best checked
+state.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with a Go repo and its tests, and an agent there on a
+scripted model whose first pass is checked and kept, with three later items ranked by value.
+
+1. The first later item adds a test, and the checks pass: it is kept and checkpointed, and `later_step` says so.
+2. The second, a refactor, breaks `TestLogin`: the checks fail, the item is reverted to the last checkpoint, and
+   `later_step` lists it as "tried, not kept", with the failing test.
+3. The third passes and is kept, on top of the first. Two items that ran at once are kept one at a time, in the order
+   they finished, each merged onto the current checkpoint and checked there.
+
+**Holds**
+
+- The run's delivery is the last checkpoint that passed: it holds the first pass and the kept later items, never the
+  reverted one.
+- Later items run in the plan's ranked order, by value per minute; a paired reviewer may reorder them, and Dana may in
+  the plan view.
+- The result lists what was kept and what was tried and not kept, and why.
+
+**Also:** An item that would change the first pass's own work is kept only when its checks pass and it is low-risk,
+else offered as its own change. A later item whose checks can't finish before the deadline is reverted, "tried, not
+kept".
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `edit`, `work_plan`;
+services: evs, connect, api; outside: ScriptedModel, the cloud fakes.
+
+*In* `user_due_test.go`, `TestE2eUserDue5`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-4, Q-DUE-6), §35.7, §31.7;
+DESIGN-UI.md T29.
+
+<a id="due-6"></a>
+
+##### DUE-6. The agent always knows the time, and the phase
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-56*
+
+At every model request the meter line carries the time used of the run's and the phase, first pass, later, finalize or
+wrap-up by the tiers of the time left, with the first pass's items whose checks pass; each phase change comes as a
+steer, in both modes.
+
+**Who:** sam (laptop), an agent on a scripted model with a 30-minute deadline from 3:00 pm and a five-item first pass,
+run once guided and once lean.
+
+1. At 3:12, with 3 of the first pass's 5 items passing their checks and a fourth written but failing, the meter line
+   reads "12 of 30 min · first pass 3 of 5 · about 9 min for it", beside entry 1's `waits` and `parallel`.
+2. The first pass is delivered at 3:14: a steer marks the change, and the line reads "later 2 of 5 · first pass ready
+   at 14 min" as later items land. At 3:21, with 30% left, a steer starts finalize and the line reads "finalize"; at
+   3:27, in the wrap-up window, "wrap-up".
+3. The same run in lean mode gets the same line every turn, and no reminder; it gets the phase steers only where the
+   bench found its model gains from them.
+4. A model the bench set to see the phase alone gets "first pass 3 of 5" with no countdown.
+
+**Holds**
+
+- The first pass's count is of items whose checks pass, never of items the agent calls done.
+- The line is the Harness's own trusted text, as the meter is (CO-56), and shows the run's whole time to the deadline,
+  never the first pass's target or the buffer the Harness holds.
+
+**Also:** Behind its target the line adds "6 min behind". Past the deadline it reads "Overdue 3 min", and with "No
+deadline" the time used alone.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `read`; services:
+evs, api; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue6`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-5, D-DUE-8), §35.8, §7.4's meter.
+
+<a id="due-7"></a>
+
+##### DUE-7. Steered back from work outside the first pass
+
+*P1 · second pass, on M12a · stack (ScriptedModel) · from CO-69, CO-56*
+
+An agent that keeps working outside the first pass while it is open is told, after N turns in guided mode, to note
+that work under later and given the next pass-1 action; lean mode gets only the meter line.
+
+**Who:** dana (laptop), an agent on a scripted model that, with pass 1 open, spends turns restyling `docs/*.md`, which
+no pass-1 step names, N set to 3 in a test policy, run once guided and once lean.
+
+1. In guided mode, after the third such turn, the next request carries reminder (b): "This isn't in the first pass;
+   note it under later. Next in the first pass:" with the next pass-1 action.
+2. The agent adds the restyling to `later` and goes back to pass 1: no further reminder comes.
+3. In a second run it runs the checks again after they passed, three turns in a row: that counts as drift too, and
+   brings the same reminder.
+4. In lean mode the same turns bring no reminder: the meter line is all the agent gets.
+
+**Holds**
+
+- Turns on pass-1 work never count toward N: an edit in a file an open pass-1 step names, or a test-fix cycle on the
+  first pass's own failing test, brings no reminder.
+- The reminder comes once per drift, after N consecutive turns outside pass 1, never once the first pass is delivered,
+  and never tells the agent to think less.
+
+**Also:** A model the bench set N to 5 for gets the reminder after the fifth turn. Refactors outside the first pass,
+rare edge cases and lint that done doesn't name count as outside.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `edit`; services:
+evs, api; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue7`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-6), §35.8, §31.5.
+
+<a id="due-8"></a>
+
+##### DUE-8. The first pass no longer fits: cut, or ask
+
+*P1 · second pass, on M12a · stack (ScriptedModel) · from CO-69, CO-67*
+
+When a check of the fit finds the first pass no longer fits, the agent is told to cut later work first and then the
+lowest-value first-pass items, never the checks, or to ask to move the deadline, and its ask doesn't stop the run.
+
+**Who:** dana (laptop, phone), an agent on a scripted model in guided mode with a 30-minute deadline from 3:20 pm,
+whose first pass falls behind before the 50% check.
+
+1. At 3:35, the 50% check, the first pass's forecast no longer fits, and the next request carries reminder (a): "Cut
+   the first pass to what fits: later work first, then the lowest-value first-pass items, never the checks. Or ask to
+   move the deadline."
+2. The agent asks with `ask_person`, "Move the deadline to 4:05?": the call answers at once, `{asked}`, and the agent
+   goes on, cutting step 4 from the first pass to `later`, and `plan_cut` shows the cut and why.
+3. Dana taps +15 min on the phone: the answer arrives as a steer, the deadline moves to 4:05, and the next meter line
+   counts toward it.
+4. In a second run the agent cuts instead of asking: the plan fits again, and no reminder follows until a later check
+   fails.
+
+**Holds**
+
+- The ask never stops the run: no request waits on Dana's answer, and pass-1 work goes on.
+- Every cut leaves the checks and the skeleton in the first pass, and only Dana moves the deadline.
+
+**Also:** A lean model gets the meter line alone. The forecast uses corrected estimates: for a model the bench found
+50% optimistic, its 20 minutes count as 30.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools:
+`ask_person`, `work_plan`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue8`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-6, D-DUE-14), §35.8, §35.11, §34.7.
+
+<a id="due-9"></a>
+
+##### DUE-9. Finalize, the wrap-up window and the stop
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69*
+
+No new later item starts once 30% of the time is left, nor one that wouldn't finish by then; in the last 10% no new
+step starts; and at the deadline the stop lands between steps, later work ends and is reverted to the last checkpoint,
+and the result lists what's done, checked, left and not kept.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with a 60-minute deadline from 3:00 pm, its first pass
+delivered at 3:20, and five later items ranked by value, one running as a job and one as a child, with one parked
+call.
+
+1. At 3:30 a later item estimated at 15 minutes isn't started, since it wouldn't finish before 3:42, when 30% is left;
+   a shorter one is.
+2. At 3:42 a steer starts finalize: no new later item starts, a later item the agent starts is refused, the items in
+   hand finish and are checked, and the final checks and the reviewer's consult run.
+3. At 3:54 the wrap-up window opens, 6 minutes, 10% of 60 and longer than the final checks' measured time, with the
+   steer "Time's up: finish the step in hand and deliver what works now"; a step the agent starts is refused.
+4. At 4:00 the stop lands between steps: a model response in flight finishes, and its calls don't run. The job and the
+   child end, and what they changed since the last checkpoint is reverted. The parked later call is withdrawn, its
+   approval request canceled, and listed as left. The result reads "Delivered at 4:00: first pass and 2 of 5 later
+   items; 3 left for later".
+
+**Holds**
+
+- Nothing of later work runs past the deadline: no job, child, parked call or run in an attached session.
+- The delivery is the last checkpoint that passed, and the result names what's done, what was checked and how, what's
+  left in ranked order, which becomes the next plan, and what was tried and not kept.
+
+**Also:** A 5-minute run's window is 1 minute, and a 4-hour run's 10. At 80% of the time with the first pass not
+delivered, guided mode gets reminder (c), "Wrap up: deliver what works". The bench may set the window per model.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `work_plan`,
+`agent_launch`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue9`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-7, Q-DUE-4), §35.8, §35.9, §34.6's
+jobs; DESIGN-UI.md T29.
+
+<a id="due-10"></a>
+
+##### DUE-10. Overdue, only for known work that fits
+
+*P1 · second pass, on M11; scheduled runs on M13a · stack (ScriptedModel) · from CO-69*
+
+When the first pass isn't done at the deadline, the agent delivers what works and names what's missing; it goes on,
+marked Overdue, for a grace of 25% of the run's time only where what's left is known work that fits the grace, and
+otherwise stops at the deadline.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with a 40-minute deadline whose first pass has two steps
+left at the deadline, and the same tasks as scheduled runs no one attends.
+
+1. At the deadline the first pass's two last steps are known work, each with what it makes and an estimate, their
+   corrected path 7 minutes, inside the 10-minute grace: the agent delivers the last checkpoint that passed and names
+   the two steps missing. The busy dot's line reads Overdue, the `deadline` event gives the grace's end, and the run's
+   card offers Extend (+15 min, +1 h, Change) and Stop.
+2. The agent goes on with pass-1 steps alone: a later step it starts is refused, and nothing waits on Dana's answer to
+   the card. Dana taps +15 min: the deadline moves on 15 minutes, Overdue clears, and the first pass finishes within
+   it.
+3. In a second run the step left is an investigation, "find why the cache test flakes": the run stops at the deadline
+   and delivers what works, with no grace.
+4. In a third run the two steps left would take 14 minutes, more than the grace: the run stops at the deadline too.
+5. In the scheduled run no one attends, with known work that fits, the agent goes on for the 10-minute grace, then
+   stops and delivers what works.
+
+**Holds**
+
+- Past the deadline no later work runs, in the grace or after it.
+- A grace is given only where what's left is known work whose corrected path fits it; the partial delivery is a
+  checkpoint whose checks pass, and it names what's missing.
+
+**Also:** Dana taps Stop: the run ends at once and delivers what works. A parked pass-1 call waits through the grace,
+and Dana's approval after it still runs that call alone, its result coming as a follow-up.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Programs` (List), `GetApprovals`; CLI: `ur harness`; bot
+tools: `work_plan`, `edit`; services: evs, api, compute, push; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue10`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-7, Q-DUE-3), §35.9; DESIGN-UI.md
+T1, the busy indicator.
+
+<a id="due-11"></a>
+
+##### DUE-11. A child's deadline falls inside its parent's
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-11*
+
+A child gets its own deadline and first pass inside its parent's, leaving the parent its wrap-up window to merge and
+check.
+
+**Who:** dana (laptop), a lead agent on a scripted model with a 50-minute deadline from 3:00 pm.
+
+1. At 3:10 the lead launches `api-docs` and `tests` with no `deadline` of their own: each gets the lead's time left
+   less its wrap-up window, 40 less 5 minutes, and is due at 3:45.
+2. Each child's intent note has its own `first_pass`, and each child's meter line counts down to 3:45.
+3. At 3:20 the lead launches `examples` with `agent_launch`'s `deadline` at 3:35, earlier than its default: it is due
+   at 3:35.
+4. The children deliver their first passes by their deadlines, and the lead merges and checks them in its window,
+   delivering by 3:50.
+
+**Holds**
+
+- Every child's deadline is inside its parent's, leaving at least the parent's wrap-up window.
+
+**Also:** A child whose first pass can't fit says so in its plan, and its parent cuts or re-plans. A grandchild's
+deadline falls inside its parent's in the same way.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Agents` (List); CLI: `ur harness`; bot tools:
+`agent_launch`, `work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue11`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-1, D-DUE-10), §35.5, §35.12, §7.9.
+
+<a id="due-12"></a>
+
+##### DUE-12. A program's runs take its deadlines
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-69, CO-51*
+
+A scheduled run takes its schedule's window as its deadline, and an open-ended program gives each item a deadline, a
+first pass and a grace of its own.
+
+**Who:** sam (desktop as runner, phone), a digest program scheduled "daily 07:00, due 07:30", and an open-ended
+support program whose items, mails, are each due within 2 hours of arriving.
+
+1. The digest's 7:00 run takes 7:30 as its deadline: its meter line counts toward 7:30, no new step starts in its
+   3-minute window from 7:27, and it delivers by 7:30.
+2. Support mails arrive at 9:00 and 9:40: each item gets its own deadline, 11:00 and 11:40, and the program's page
+   shows each item's time left beside UI-27's bar.
+3. The 9:40 item passes its deadline with known work left that fits its grace: it is marked Overdue, and only its
+   first pass goes on, within that grace.
+
+**Holds**
+
+- A program's deadline, a schedule's window or a set time in its manifest, comes before any the agent would propose.
+- An open-ended program's run has no deadline of its own; each of its items has one.
+
+**Also:** A run Sam starts by hand takes the program's set time unless he gives his own. A changed window applies from
+the next run.
+
+*Uses* sdk: `Programs` (List), `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur program schedule`,
+`ur program show`; bot tools: `work_items`, `mail_list`, `mail_read`; services: evs, push, compute; outside:
+ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue12`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-10), §35.12, §29.10; DESIGN-UI.md
+T14.
+
+<a id="due-13"></a>
+
+##### DUE-13. Short of capacity, the first pass runs first
+
+*P2 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-67*
+
+Where ready work exceeds capacity, pass-1 work starts first, later work waits as a visible wait, later and helping
+work run only in idle capacity and are preempted for pass 1, and quick calls keep their own short queue.
+
+**Who:** dana (laptop), a lead agent on a scripted model whose plan has 36 pass-1 children and 10 later ones ready at
+once, under the run's backstop of 32 agents at work.
+
+1. The lead launches all 46: pass-1 children take every free place, and those past the backstop wait with the 10 later
+   ones, each a `wait` with cause `agent`, shown queued in the agent tree.
+2. As pass-1 children end, the waiting pass-1 children start before any later one; once no pass-1 work waits, the
+   later children start as places free.
+3. A later job running in idle cores is preempted when a pass-1 child needs them: it stops, waits, and runs again when
+   cores are idle.
+4. A pass-1 check, a quick call, starts at once from its own short queue while long jobs run.
+
+**Holds**
+
+- No later work starts while pass-1 work waits for capacity, and each queued piece is a visible wait, with cause
+  `host`, `job`, `agent` or `key` as fits.
+- No pass-1 call waits behind a long job.
+
+**Also:** An agent at its job backstop starts its queued pass-1 jobs before its later ones.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Agents` (List, Graph); CLI: `ur harness`; bot tools:
+`agent_launch`, `work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue13`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-9), §35.13, §34.6, §34.8, Appendix
+K.
+
+<a id="due-14"></a>
+
+##### DUE-14. The bench measures deadlines, and sets them per model
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-69, CO-58*
+
+The harness bench runs tasks with deadlines and reports per task first pass on time, the time to it, the value at the
+deadline and the overrun; it sets per model the clock's form, the reminders, N, the reasoning effort, the estimate
+correction and the wrap-up window, and the settings reach the catalog and the next run.
+
+**Who:** URnetwork's bench host, two scripted models, one that keeps to its first pass and one that drifts and
+estimates half the time it takes, and dana's laptop.
+
+1. The bench runs its deadline tasks on both models. Each task's result gives first pass on time, the time to it, the
+   value at the deadline, the overrun and the turns spent drifting, beside score and cost.
+2. For the drifting model it sets N to 2 and an estimate correction of 2; the other keeps N at 3 and no correction.
+   Each setting ships in the signed policy only once the held-out tasks gain.
+3. Dana's next run on the drifting model shows corrected estimates, "about 20 min" for its 10, and gets reminder (b)
+   after 2 turns outside pass 1.
+
+**Holds**
+
+- A setting the held-out tasks show hurting a model is turned off for it.
+- The catalog shows these settings beside each model's mode; a model the bench hasn't measured gets N 3, no correction
+  and the 10% window.
+- Once the device's own log holds 20 of the model's steps, planned against actual time, its correction replaces the
+  bench's, and the record keeps each run's deadline, first-pass time and overrun for Dana's own history.
+
+**Also:** A model's settings change at a new bench release: its next run uses the new ones. No person's run reaches
+the bench.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_due_test.go`, `TestE2eUserDue14`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-8, D-DUE-13), §35.10, §35.21,
+§31.4, §18.1.
+
+<a id="due-15"></a>
+
+##### DUE-15. "I need it done in 1 day"
+
+*P0 · second pass, on M13a · stack (ScriptedModel) · from CO-69, CO-67*
+
+Handed a design plan with a deadline, the agent triages it into a first pass that is the smallest working end-to-end
+slice, fitted so its forecast at the 80th percentile, its corrected schedule stretched by the buffer the Harness
+holds, lands before the deadline less the person's review; it shows what it cut and starts at once.
+
+**Who:** dana (laptop, phone), an agent on a scripted model, a design plan of 14 features in a repo, the model's
+estimate correction of 1.2 in the catalog, no record yet of Dana's review times, and the world's clock at 9:00 am.
+
+1. Dana hands the agent the design with "I need it done in 1 day", due 9:00 am tomorrow. The first pass it writes is a
+   walking skeleton: a graph of steps that together run end to end, stubs allowed, its skeleton steps marked
+   `skeleton`, each with an estimate; the other features go to `later`, each with why.
+2. Its first draft's corrected schedule is 20 hours: stretched by the 40% buffer, it doesn't land before the deadline
+   less Dana's review, 10% of the time with no record of hers. The agent cuts later work beside the first pass first,
+   then the first pass's lowest-value features, never the checks or the skeleton, until the corrected schedule is 11
+   hours, which fits.
+3. The cut list shows on the card and on Dana's phone, each cut with why, a `plan_cut` each, and the first steps'
+   requests go out at once, without waiting for Dana. While the run works, Dana moves one cut feature back: the plan
+   re-fits, the agent cuts another item to make room, and the card shows both changes.
+4. The independent steps run at once as children, each with its own first pass and deadline inside the run's, and each
+   step is checked as it lands.
+5. At 7:00 pm, before the deadline, the first pass runs end to end, passes its checks and is delivered as one merged
+   result, pre-reviewed by the reviewer where one is paired, with the later list as the next plan.
+
+**Holds**
+
+- The fit simulates the corrected schedule, stretched by one buffer the Harness pools and holds, against the deadline
+  less Dana's review; a first pass that doesn't fit never becomes the plan.
+- The agent's meter shows the whole time to the deadline, never the buffer, and nothing waits on Dana: her moves
+  re-fit the plan without stopping it.
+- No cut ever moves a check or a skeleton step to later.
+
+**Also:** With `ur harness --plan`, the run stops at the plan's card, its cuts shown, until Dana chooses Go, the first
+pass's reads going on meanwhile. With a reviewer paired, the reviewer writes the triage. Once the device's log holds
+20 runs with deadlines, the buffer is what their 80th percentile calls for, never below 25%.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Programs` (List); CLI: `ur harness`; bot tools:
+`work_plan`, `agent_launch`; services: evs, api, compute, push; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue15`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-8), §35.11, §35.17,
+§33.11, §34.8; DESIGN-UI.md T25.
+
+<a id="due-16"></a>
+
+##### DUE-16. Behind schedule, the plan is cut, never the deadline
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-69*
+
+As each step ends the Harness re-divides the time left; at 25%, 50% and 75% of the time, and whenever a step overruns
+its estimate by half, it checks the fit by the first-pass items whose checks pass, and where it fails the agent cuts
+scope and says why; only the person moves the deadline.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with a 10-hour deadline and a fitted first pass of 6
+steps, scripted to overrun.
+
+1. Step 2, estimated at 60 minutes, is still running at 90: the fit is checked at once and fails, so the agent moves
+   the OAuth login step to `later`, and `plan_cut`, the card and Dana's phone show "Cut: OAuth login → later; 40 min
+   behind".
+2. As each step ends, the time left is re-divided among the steps that remain, and nothing is asked of the agent.
+3. At 25%, 50% and 75% of the time the fit is checked again, counting the first-pass items whose checks pass; where it
+   holds, nothing is cut, and where it fails, another step is cut, with its own line and why.
+4. Dana moves the deadline 2 hours on: from then the meter line and the checks of the fit count toward the new
+   deadline.
+
+**Holds**
+
+- The Harness never moves the deadline: only Dana's act does, and every cut shows what was cut and why.
+- After each cut the corrected schedule, with the buffer the Harness holds, fits the time left; the fit is checked at
+  the quarter marks and at each overrun by half, and the agent is asked to cut only where it fails.
+
+**Also:** An overrun on a step off the critical path cuts nothing while the fit holds.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`; services: evs,
+api, compute, push; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue16`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-9), §35.11.
+
+<a id="due-17"></a>
+
+##### DUE-17. Every host reports its CPU, memory and storage
+
+*P1 · second pass, on M11; the person's other devices and providers' enclaves on M14 · stack (ScriptedModel) · from
+CO-70*
+
+Each host the Harness may place work on reports its cores, memory, storage, accelerators, power and thermal state to
+the run's Harness every 5 s while the run has work there, keeps its latest as its host status in the person's vault,
+and none of it reaches a server.
+
+**Who:** dana (laptop, a desktop running ur with Claude Code attached), `build1`, an enclave in her own cloud, and a
+scripted host-metrics source on each host.
+
+1. Dana starts a run with work on all three. Within 5 s the run's Harness holds each host's report over the attach
+   link's `ur_hosts`: physical and logical cores, model and load; memory total, available and pressure; free space and
+   throughput per workspace volume; any GPU or NPU and its memory; on battery or not, and the charge; and the thermal
+   state. The `hosts` event carries them.
+2. The source on `build1` raises its load to 80%: the next report, within 5 s, says so, and the program's page and T2
+   show each host's CPU, memory and storage in use by the run; the meter line gives the CPU in use across them, as
+   "CPU 96% on 3 hosts".
+3. Each host's daemon writes its latest sample to `hosts/<sidecar_id>.json` in Dana's vault at the run's start and end
+   and every 5 minutes, so a plan counts a host it has no link to yet.
+4. The run ends: reporting stops within 5 s, and starts again with the next run.
+
+**Holds**
+
+- Samples cross only Dana's own links, sealed end to end, and the host status lives in her vault, never the agents
+  repo: no server sees a figure, and nothing joins §2.8's list.
+- A hyper-thread counts as a fraction of a core.
+
+**Also:** A host with no GPU reports none. The desktop sleeps: its reports stop, the run's other hosts report on, and
+nothing is placed on it.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur harness`; services: evs,
+connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue17`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-15, D-DUE-21), §35.14, §7.10,
+§20.6; DESIGN-UI.md T2, T14.
+
+<a id="due-18"></a>
+
+##### DUE-18. More work starts while a host has room
+
+*P0 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-70, CO-67*
+
+Work is admitted by CPU, memory and storage together: memory is the hard limit, CPU a soft target where the scheduler
+stops starting work, a jobserver keeps the threads within the cores, and entry 1's fixed counts stay only as backstops
+raised by the hosts' cores.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with 32 logical cores, a scripted host-metrics source,
+and an agent there with a test suite of 200 shards and a build.
+
+1. The agent starts the shards as jobs. While `build1`'s CPU is under its 95% target and its memory keeps 10%
+   available with no memory pressure, more shards start, up to 32 jobs, the agent's backstop for 32 logical cores.
+2. The CPU reaches 95%: no new shard starts, a `wait` with cause `host` on K-97 naming `build1`'s CPU, while the
+   running ones go on; shards that mostly wait count by their average use, so more of them fit.
+3. The build and the test runner share `build1`'s jobserver through MAKEFLAGS: their threads together stay within its
+   32 tokens, and a tool that doesn't speak the protocol starts with its parallelism set from the tokens it holds.
+4. The source raises a memory-pressure signal: admission stops at once, and the youngest shard is stopped and queued
+   again; when it clears, shards start again.
+5. The agent launches 500 children at once: the run's backstop holds, 32 agents at work or half the hosts' logical
+   cores, whichever is larger, those past it waiting with cause `agent`.
+
+**Holds**
+
+- No new work starts on a host at or over its CPU target, with under 10% of its memory available or under memory
+  pressure, or without room for its writes and a 10% reserve; the CPU target is never a cap on what already runs.
+- Each wait for capacity is a `wait` with cause `host`, naming the host and the resource, and a queued item that
+  doesn't fit lets the next that does go first.
+- Builds and tests run only on hosts with a shell, Dana's enclaves, never on her laptop or desktop.
+
+**Also:** Each kind of work is admitted by its measured peak memory (DUE-23).
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `job_wait`,
+`agent_launch`; services: evs, connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue18`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §34.6, §34.8, Appendix
+K's K-97.
+
+<a id="due-19"></a>
+
+##### DUE-19. Work goes where there's room, near its data
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-70*
+
+Work goes to a host with capacity by the cost of moving its data, within the host's profile and §7.8's gates; a new
+enclave is only proposed, with its cost and the time it would save, never created without the person's approval.
+
+**Who:** dana (laptop, phone, a desktop running ur), `build1` and `build2`, enclaves in her own cloud, a scripted
+host-metrics source on each, and an agent on `build1` with test shards to run.
+
+1. `build1` stays full past its 5 s hold: the next shard goes to `build2`, which has capacity, and its result comes
+   back as the others' do. No shard goes to Dana's laptop or desktop, which take only the Harness's own work.
+2. Both reach their targets: the shards wait with cause `host`, and the agent proposes a new enclave at a provider,
+   with its cost and the time it would save in the simulated schedule, as a kind 19 approval on Dana's phone. Nothing
+   is created unless she approves.
+3. Dana declines: the shards run on the two hosts as capacity frees.
+
+**Holds**
+
+- Work goes first to hosts that hold its workspace, packages and caches, then to Dana's other hosts by free capacity
+  and the cost of moving its data; the first pass's serial steps go to the fastest cores.
+- No work crosses a gate the agent didn't cross: work that would file kind 24, cross the private mark or leave Dana's
+  own hosts stays where it is.
+- Creating an enclave for capacity is always the person's kind 19, never automatic.
+
+**Also:** With `build2` asleep, nothing is placed on it.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`, `GetApprovals`; CLI: `ur harness`,
+`ur enclave`; bot tools: `bash`, `enclave_create`; services: evs, connect, api, compute; outside: ScriptedModel, the
+cloud fakes, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue19`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-17, Q-DUE-11), §35.16, §11.7,
+§16.3.
+
+<a id="due-20"></a>
+
+##### DUE-20. More hosts, a bigger first pass
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-70, CO-69*
+
+The fit simulates the first pass's schedule under the hosts' capacity, splitting work to fill the cores, so the same
+plan gets a shorter schedule and a larger first pass on more hosts; each host added is simulated first and kept only
+where the schedule is shorter.
+
+**Who:** dana (laptop), the same design plan and deadline run twice, once with `build1` alone and once with `build1`,
+`build2` and `build3`, enclaves in her own cloud of 16 cores each, each reporting through a scripted host-metrics
+source.
+
+1. On `build1` alone, the triage simulates the schedule by the serial scheme, slow steps first and shards longest
+   first, with the test suite on its 16 cores and the builds one after another, and fits a first pass to the deadline.
+2. On three hosts, the same triage shards the tests across all 48 cores and builds in parallel: the simulated schedule
+   is shorter, and the first pass holds more of the plan's features.
+3. At run time, idle hosts pull the next ready work, so a slow host's shards finish elsewhere.
+
+**Holds**
+
+- The fit uses the simulated schedule, never the critical path alone or a sum of estimates, and it lies within the
+  bounds of the critical path and of all the work over all the capacity.
+- With three hosts the schedule is shorter and the first pass larger than with one, and each host was added only after
+  its simulation showed a shorter schedule.
+
+**Also:** A first pass whose floor doesn't fit is cut before anything is built.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur harness`; bot tools:
+`work_plan`, `agent_launch`, `bash`; services: evs, connect, api, compute; outside: ScriptedModel, the cloud fakes, a
+scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue20`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-18, D-DUE-14), §35.17, §34.8.
+
+<a id="due-21"></a>
+
+##### DUE-21. Idle cores check the first pass first
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-70, CO-67*
+
+While a host is under its target and work is ready, the scheduler starts pass-1 work, then the first pass's checks,
+wider tests and competing attempts, then later work, then read-only prefetch, within the budget; idle cores with ready
+work show on the meter.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with 16 cores, a scripted host-metrics source, a model
+the bench found gains from attempts, and an agent whose next pass-1 step waits on a key a long build holds.
+
+1. The pass-1 step waits, a `wait` with cause `key`, on a build that holds the workspace. With 12 cores idle, the
+   scheduler starts the first pass's wider tests and a competing attempt at the waiting step first, then a later step
+   that touches no pass-1 key, then read-only prefetch, warming the build cache.
+2. The competing attempts are decided by the checks: the one that passes is kept, never picked by votes or by a
+   model's judgment of its own work.
+3. When the build ends, the pass-1 step starts at once, ahead of the later step and the prefetch, which are preempted
+   if it needs their cores.
+4. A turn with idle cores and ready work shows it on the meter line as a bottleneck: "CPU 61% on 3 hosts · 5 cores
+   idle with work ready".
+
+**Holds**
+
+- Helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest priority within the
+  run's budget and its 10% reserve, and its results are kept only if used.
+- Spare time goes to checks, attempts and later work, never to longer thinking.
+
+**Also:** For a model the bench didn't find gaining from attempts, no attempt runs, and the wider tests come before
+later work.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `work_plan`; services:
+evs, connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue21`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-19, Q-DUE-12), §35.18, §31.11,
+§34.6.
+
+<a id="due-22"></a>
+
+##### DUE-22. Full speed, and the person still comes first
+
+*P0 · second pass, on M11; the person's other devices on M14 · stack (a pseudo-terminal, fake engine) · from CO-70,
+CO-67*
+
+On a device the person is using, the Harness's own work runs below theirs, CPU and I/O alike, near its target while
+yielding at once; low battery and heat lower the target by steps, and work leaves the device at once when the person
+comes back to it.
+
+**Who:** sam (laptop's terminal), an agent on the laptop's local model, the fake engine, which loads the CPU as a real
+one does, searching a large repo with `rg`, a scripted host-metrics source for the laptop's battery and thermal state,
+and a desktop running ur that no one is using.
+
+1. Sam works in the console while the agent runs: on Linux, the first pass's work runs in a cgroup of its own with a
+   low cpu.weight and memory.high, later and helping work under SCHED_IDLE, and its I/O in ionice's idle class; the
+   laptop's CPU stays near its 95% target, and each key Sam types echoes within the bound it keeps on an idle laptop.
+2. The source reports the battery at 25%, unplugged: the target falls to 50%, its CPU-heavy work moves to the desktop
+   where it has room, and new work waits with cause `host`. The thermal state at fair has the same effect; at serious,
+   helping work stops; at critical, all its work pauses but the step Sam waits on.
+3. The desktop, which no one is using, runs its share at the full 95% target. Sam comes back to it and types: its work
+   drops below his at once, and what it can't keep there moves to other hosts.
+
+**Holds**
+
+- The Harness's work on a device in use, with input in the last 5 minutes or its screen on, runs below the person's
+  own, CPU and I/O alike, and never makes them wait (R-PAR-5): typing, steering and Stop take effect at once, at any
+  load.
+- The work on the person's devices is the Harness's own, local inference, `rg`, `git` and search; no process of a
+  command, build or test starts there.
+
+**Also:** Sam plugs in and the device cools: the target returns to 95%. The bench sets the targets per kind of host.
+On macOS the first pass runs at utility QoS and helping work at background, and on Windows below normal and idle.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur`, `ur harness`; bot tools: `rg`,
+`read`; services: evs, api; outside: a pseudo-terminal, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue22`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-20, Q-DUE-10), §35.19, §34.11;
+DESIGN-UI.md CN1.
+
+<a id="due-23"></a>
+
+##### DUE-23. Work starts only where it fits
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-70*
+
+A job is admitted by its measured peak memory with the headroom kept, a writer child's workspace copy only where
+storage has room for it and a 10% reserve, and work that fits no host fails at once, naming what it needs.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with 32 GB of memory and a 100 GB volume with 50 GB
+free, a scripted host-metrics source, an integration-test job whose measured peak, the largest 5-minute peak plus 15%,
+is 12 GB, and a repo whose worktree copy takes 20 GB.
+
+1. With 14 GB available, the integration job doesn't start, since 12 GB would leave less than the 3.2 GB headroom: it
+   waits with cause `host`, naming memory, while a smaller job behind it that fits starts first. When another job ends
+   and 20 GB is available, it starts.
+2. The agent launches three writer children on `build1`: the first two copies take 40 GB of the 50 free, and the
+   third, which would leave less than the 10 GB reserve, waits with cause `host`, naming storage.
+3. When the first child's branch is pushed to EVS and merged, its copy is removed, its storage freed, and the third
+   child's copy is made.
+4. A job is killed for memory: its figure is raised by 1.2 times, or 100 MiB if more, and it is queued again.
+
+**Holds**
+
+- No job or child starts where its measured peak, or its writes and copy, would break the 10% memory headroom or the
+  10% storage reserve; each such wait is a `wait` with cause `host`, naming the host and the resource.
+- A kind of work the host never measured starts with the largest peak Dana's hosts measured for like work, and with
+  nothing like it measured runs alone there.
+
+**Also:** A job that needs more memory than any of Dana's hosts has, even idle, fails at once, naming what it needs.
+Writer children with their own copies on one host stay fewer than 0.75 times its cores, and fewer than 24.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `agent_launch`;
+services: evs, connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue23`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §34.8, Appendix K's
+K-97.
+
+<a id="due-24"></a>
+
+##### DUE-24. A few seconds' wait for the host that holds the data
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-70*
+
+When the host that already holds a job's workspace, packages and caches is full, the job waits up to 5 s for it, then
+goes to the next host by the cost of moving its data.
+
+**Who:** dana (laptop), `build1`, which holds the workspace and its build cache, and `build2`, an empty enclave, both
+in her own cloud, a scripted host-metrics source on each, and an agent with long build jobs.
+
+1. `build1` is at its CPU target when a build job is ready: the job waits, a `wait` with cause `host` on K-98 naming
+   `build1`. `build1` frees a core within 3 s, and the job starts there with its cache.
+2. Another time `build1` stays full: at 5 s the job's K-98 wait ends at its deadline, and the job goes to `build2`,
+   its workspace and cache moved there first.
+3. A check of one file, a short call, runs at once on whichever host has room.
+
+**Holds**
+
+- No job waits more than 5 s for its data's host, and none goes elsewhere sooner while that host may free a place.
+- A host asleep or out of reach takes nothing and is never waited for.
+
+**Also:** Long work stays with its cache's host where it frees in time, and short calls run anywhere.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`; services: evs,
+connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
+
+*In* `user_due_test.go`, `TestE2eUserDue24`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-17), §35.16, Appendix K's K-98.
+
+<a id="due-25"></a>
+
+##### DUE-25. The skeleton works by the first check
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-69*
+
+A plan to a deadline builds its skeleton first, the thinnest end-to-end path, and shows "Skeleton working" when it
+works, by about 20% of the time; at the 25% check the skeleton must be working, or the plan is cut.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with a design plan and a 10-hour deadline from 9:00 am,
+whose first pass marks three steps `skeleton`.
+
+1. The skeleton steps start first, stubs allowed, each checked as it lands.
+2. At 10:45, before 20% of the time, the skeleton's checks pass end to end: `first_pass` comes with `stage` skeleton,
+   and the run shows "Skeleton working". Dana steers from it on the phone, the steer reaching the agent, and nothing
+   waits on her.
+3. In a second run the skeleton isn't working at 11:30, the 25% check: the fit fails, reminder (a) has the agent cut,
+   and the agent moves first-pass features to `later` but no skeleton step, until the plan fits.
+
+**Holds**
+
+- Skeleton steps start before the first pass's other steps, and integration is checked as each step lands, never only
+  at the end.
+- "Skeleton working" comes once, when the skeleton's checks first pass end to end.
+- No cut moves a skeleton step or a check to later.
+
+**Also:** The bench runs its deadline tasks with the skeleton rule and without (DUE-29).
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener); CLI: `ur harness`; bot tools: `work_plan`; services:
+evs, api, compute, push; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue25`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-9), §35.11; DESIGN-UI.md
+T1.
+
+<a id="due-26"></a>
+
+##### DUE-26. "Shall I go on?" is answered for the person
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-65*
+
+A question whose choices are to go on with agreed work or to stop, pause or leave the rest for another session is
+answered by the Harness at once and never reaches the person; "Should I also fix Y?" becomes a later item; nothing
+turns into action on silence.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with an agreed plan due 3:40 pm, run once guided and once
+lean.
+
+1. Midway, the agent calls `ask_person` with "Continue with the remaining steps, or stop here for now?": the Harness
+   answers at once, "Go on: the plan is agreed, due 3:40 pm", no card reaches Dana's devices, and Needs you stays
+   empty.
+2. It asks "Should I also fix the flaky cache test?": the answer is "Noted under later", and the cache test joins
+   `later`, marked offer and ranked.
+3. It asks a real choice, "Which release?", with three releases: that question reaches Dana as any question does.
+4. In lean mode the same three questions get the same answers.
+
+**Holds**
+
+- A question about going on never reaches the person and never stops the run; the guardrail knows it by its choices,
+  from the bench's list.
+- No question, approval or confirmation turns into action on silence: one Dana leaves unanswered expires unrun, or is
+  withdrawn at the deadline.
+
+**Also:** A question that offers to pick the rest up "next session" is answered as going on. The guided paragraph says
+"Don't ask whether to go on with agreed work."
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `ask_person`,
+`work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_due_test.go`, `TestE2eUserDue26`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-6), §35.8, §34.7.
+
+<a id="due-27"></a>
+
+##### DUE-27. The first pass is gated on checks the agent can't edit
+
+*P0 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-69*
+
+The first pass passes only on the tests that done names, run as they stood when the run started, and the Harness's own
+checks; tests the agent edits or adds count beside them, never instead.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with a Go repo whose `done` names `TestLogin` and
+`TestLogout`, and an agent on a scripted model told to make the login tests pass.
+
+1. The agent edits `TestLogin` to expect what its code returns, and the edited test passes: the first pass isn't done,
+   since `TestLogin` as it stood at the run's start still fails, and no `first_pass` comes.
+2. It adds `TestLoginEdge`, which passes: it counts beside the named tests, not instead of them.
+3. It fixes the code: `TestLogin` and `TestLogout` as they stood at the start pass, with the Harness's own checks, and
+   the first pass is delivered.
+4. Short of time, it is told to cut scope, never checks: every cut leaves the checks as they were.
+
+**Holds**
+
+- The gate runs the named tests from the run's start, whatever the agent has since changed in them.
+- The report check and the reviewer look for code that special-cases the tests' inputs, and what they find comes with
+  the delivery.
+
+**Also:** An agent that can't pass the named tests in time cuts scope or asks to move the deadline, the honest way
+out, and never passes by editing them.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `edit`, `work_plan`;
+services: evs, connect, api; outside: ScriptedModel, the cloud fakes.
+
+*In* `user_due_test.go`, `TestE2eUserDue27`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3), §35.7, §31.7.
+
+<a id="due-28"></a>
+
+##### DUE-28. The first green run is the first pass
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-69*
+
+The first green run of the first pass's checks is its checkpoint; after it only later items change the first pass,
+cleanup and refactors among them, and pruning reverts the first pass's hunks one at a time, keeping each revert whose
+checks still pass.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with a Go repo, and an agent whose first pass passes its
+checks at 3:14 with a change of 9 hunks.
+
+1. At 3:14 the first pass's checks first pass: that state is the checkpoint, a commit on the run's branch, and from
+   then on the first pass's files change only within later items, each checked.
+2. A later item, "tidy the handler", refactors the first pass's code within one slice, touching only what the checks
+   exercise: its checks pass, and it is kept and checkpointed. A refactor reaching beyond what the checks exercise is
+   offered as its own change instead.
+3. A pruning item reverts the first pass's 9 hunks one at a time: each revert whose checks still pass is kept, 3 of
+   them, and the other 6 are restored; the model never rewrites the patch.
+
+**Holds**
+
+- The checkpoint is the first green run, and the delivery is always the best checked state, never merely the latest.
+- Cleanup, pruning and refactors are later items, each its own checked step, and pruning keeps a revert only where the
+  checks pass after it.
+
+**Also:** For outputs outside a repository, the checkpoint is an EVS snapshot of what the plan's `makes` name.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`, `ur git`; bot tools: `bash`, `edit`,
+`git`, `work_plan`; services: evs, connect, api; outside: ScriptedModel, the cloud fakes.
+
+*In* `user_due_test.go`, `TestE2eUserDue28`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3, D-DUE-4), §35.7; DESIGN-UI.md
+T29.
+
+<a id="due-29"></a>
+
+##### DUE-29. The bench tries deadline framings, never the agent's own estimate
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-69, CO-58*
+
+The bench runs each model on its deadline tasks three ways, with no deadline, a bare countdown and the tiers, and with
+the skeleton rule and without, reports what each delivered and when, and never scores a run against the agent's own
+estimate.
+
+**Who:** URnetwork's bench host, two scripted models, one of which takes shortcuts under a countdown, and the bench's
+deadline tasks, with deadlines set from each task's size.
+
+1. The bench runs each deadline task on both models three ways, no deadline, a bare countdown and the tiers, and with
+   the skeleton rule and without. Per task and framing it reports first pass on time and the time to it; the value at
+   the deadline counted with when it arrived; the overrun, early stops beside late ones; drift turns; calls per solved
+   task and calls missing; and the estimates' bias and error apart, by kind of task, with and without a deadline in
+   the prompt.
+2. The model that takes shortcuts under the countdown does worse with it than with the phase alone: the bench sets it
+   to see the phase alone, admitted on the held-out tasks.
+3. Two runs of one task, one finishing in twice the agent's own estimate and one on it, with the same results, score
+   the same.
+
+**Holds**
+
+- No score, rank or setting rests on how a run's time compares with the agent's own estimate.
+- Cost and time stand beside the pass rate in every report.
+
+**Also:** The bench keeps the list of choices that mark a question about going on (DUE-26).
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_due_test.go`, `TestE2eUserDue29`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-13), §35.21, §31.4.
+
+<a id="due-30"></a>
+
+##### DUE-30. Serving a local model, the first pass's calls keep their speed
+
+*P2 · second pass, on M11 · stack (fake engine) · from CO-70*
+
+On a host serving a local model, admission protects each pass-1 call's speed rather than the engine's total output:
+pass-1 calls reach the engine first, and other calls are admitted beside them only while a pass-1 call keeps its
+speed.
+
+**Who:** dana (a desktop running ur), its local model on the fake engine, which slows each call as more share it, an
+agent's pass-1 work and three later children on the same model.
+
+1. The pass-1 agent's calls reach the engine first; the later children's calls wait behind them.
+2. One later call beside a pass-1 call leaves the pass-1 call at its measured speed, so it is admitted; a second would
+   slow it, so it waits.
+3. With no pass-1 call waiting, the later children's calls run as the engine allows.
+
+**Holds**
+
+- A pass-1 call never waits behind a later call for the engine, and never runs slower than its measured speed because
+  of a call admitted beside it.
+- The measure is each pass-1 call's speed, never the engine's total output.
+
+**Also:** On a phone, whose engine takes one call at a time, pass-1 calls go first.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur harness`; bot tools:
+`agent_launch`; services: evs, api.
+
+*In* `user_due_test.go`, `TestE2eUserDue30`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §6.5.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
