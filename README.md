@@ -24,7 +24,7 @@ The design is in [DESIGN.md](DESIGN.md) for the system, [DESIGN-COMPUTE.md](DESI
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/readme/services-dark.svg">
-  <img alt="sidecar services: amplifiers, which get more from every model; models, each pick tagged with its value and your device's own model free; the console, the Harness full screen in a terminal; encrypted storage (evs), storage on your own devices, keys and access, agent record (MCP), Bot, enclaves in your own cloud, email and burners, public HTTPS (tlsedge), private network (bridge), sockets and sharing, teams, encrypted search" src="design/readme/services-light.svg" width="100%">
+  <img alt="sidecar services: amplifiers, which get more from every model; models, each pick tagged with its value and your device's own model free; the console, the Harness full screen in a terminal; encrypted storage (evs), storage on your own devices, keys and access, agent record (MCP), Bot, enclaves for your agents and the skill packs you import, in your own cloud, email and burners, public HTTPS (tlsedge), private network (bridge), sockets and sharing, teams, encrypted search" src="design/readme/services-light.svg" width="100%">
 </picture>
 
 ---

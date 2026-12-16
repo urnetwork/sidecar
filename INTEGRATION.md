@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 367 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 390 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -45,9 +45,9 @@ This document refers to it rather than repeating it.
   added the same day for getting started and `ur doctor` (CO-77, CO-81), FILE-1 to FILE-11 and OPEN-1 to OPEN-11,
   added the same day for files and `open` (CO-78), MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner mail's
   email-security records (CO-86, CO-88), PICK-1 to PICK-18, added the same day for the model picker (CO-89,
-  CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), and HSTR-1 to
-  HSTR-19, added the same day for strong and weak harnesses (CO-95, CO-96), which gate the second pass instead
-  (section 10.7).
+  CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), HSTR-1 to HSTR-19,
+  added the same day for strong and weak harnesses (CO-95, CO-96), and IMP-1 to IMP-23, added on 2026-12-09 for
+  import and Featured skills (CO-98 to CO-102), which gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -572,7 +572,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **367 tests** in 34 areas: 138 P0, 214 P1 and 15 P2. It assumes the first version is all of
+This section plans **390 tests** in 35 areas: 150 P0, 225 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -630,6 +630,9 @@ test already in INTEGRATION.md changed with them. Nineteen more joined that day 
 with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
 PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
 reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
+Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
+Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
+to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them.
 
 ### 10.1 What a test is, and is not
 
@@ -1306,6 +1309,34 @@ parentheses.
 | [HSTR-18](#hstr-18) | No shell on a device: `ur` runs built-in commands only, in process | P0 | second pass, on M13a | stack (ScriptedModel, a process monitor) |
 | [HSTR-19](#hstr-19) | A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | second pass, on M12a | stack (the bench's runner, scripted models, fake providers) |
 
+**IMP.** Import: skill repos in their own enclave, and Featured skills (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [IMP-1](#imp-1) | Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-2](#imp-2) | A link import's review: sources and formats in their order, what carries over, and nothing run | P0 | second pass, on M14 | stack (a fake git host, a fake site, fixture archives) |
+| [IMP-3](#imp-3) | Sharing an import shares a reference, which the receiver checks by its digest | P1 | second pass, on M14 | stack (a fake git host, a pseudo-terminal) |
+| [IMP-4](#imp-4) | Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy) |
+| [IMP-5](#imp-5) | An import stops when idle, costs nothing stopped, and wakes on the person's message | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test clock) |
+| [IMP-6](#imp-6) | Any harness that passes its conformance run, on gateway models alone | P0 | second pass, on M14; grok, copilot and agy as each passes its conformance run | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release) |
+| [IMP-7](#imp-7) | Talking to an import: a remote harness by its name, with its commands, questions and prompts | P0 | second pass, on M14 | stack (FakeEnclaveProvider, stand-in harnesses) |
+| [IMP-8](#imp-8) | An import's messages reach other agents only by the person's approval | P0 | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-9](#imp-9) | The repo named comes through the local tier's git pipe, and a pull request waits for one tap | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) |
+| [IMP-10](#imp-10) | Writes outside an import's own branches, and its sends, wait for the person | P0 | second pass, on M14 | stack (FakeEnclaveProvider, ScriptedModel) |
+| [IMP-11](#imp-11) | What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) |
+| [IMP-12](#imp-12) | An update shows the upstream diff, checks the licence against the expected one, and takes one approval | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-13](#imp-13) | A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a test policy, a request recorder) |
+| [IMP-14](#imp-14) | Remove deletes the enclave and its snapshot, and keeps the record | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [IMP-15](#imp-15) | Licences by folder, checked against the expected licence at install and never after, and a repo with no licence | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-16](#imp-16) | Telemetry off by env presets, and env refuses names that could take over the harness | P0 | second pass, on M14 | stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) |
+| [IMP-17](#imp-17) | Featured names are reserved, near names warned, and no two skills of one name are placed | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a test release) |
+| [IMP-18](#imp-18) | `ur install`'s checklist offers featured skills, in one preview with one question | P1 | second pass, on M14 | stack (fixture homes, a pseudo-terminal, a test release) |
+| [IMP-19](#imp-19) | The CLI's `ur import`, always the person's own act | P1 | second pass, on M14 | stack (a pseudo-terminal, a fake git host, a test release) |
+| [IMP-20](#imp-20) | Nothing of an import reaches a URnetwork server | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a request recorder) |
+| [IMP-21](#imp-21) | An imported pack runs only in its import's container | P0 | second pass, on M14 | stack (FakeEnclaveProvider, fixture homes) |
+| [IMP-22](#imp-22) | An import's price on Get, and its monthly budget | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a test catalog) |
+| [IMP-23](#imp-23) | A release features a skill only if it passes every gate, and scans each pinned commit daily | P1 | second pass, on M14 | stack (a fake git host, a test release, fixture scanners) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1388,9 +1419,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9), [PICK-5](#pick-5), [PICK-6](#pick-6) |
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5) |
 | CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
-| CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1), [TMPL-19](#tmpl-19) |
-| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
-| CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
+| CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1), [TMPL-19](#tmpl-19), [IMP-5](#imp-5), [IMP-22](#imp-22) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18), [IMP-2](#imp-2), [IMP-21](#imp-21) |
+| CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1), [IMP-4](#imp-4), [IMP-16](#imp-16) |
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
 | CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3), [PICK-7](#pick-7) |
 | CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
@@ -1421,28 +1452,28 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
 | CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
 | CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6) |
 | CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5) |
-| CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4) |
+| CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4), [IMP-9](#imp-9) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
 | CO-39 | Every use case supported whole | every test |
-| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8) |
 | CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4) |
 | CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
 | CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3) |
-| CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3), [TMPL-7](#tmpl-7) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20) |
 | CO-44 | Process: the remaining recommendations stand | *not a test: a process statement* |
 | CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1) |
 | CO-46 | The owner's answers on support | [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3), [PICK-17](#pick-17) |
-| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17) |
+| CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [IMP-7](#imp-7) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14) |
 | CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
-| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7) |
+| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12) |
 | CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9), [PICK-12](#pick-12) |
@@ -1457,17 +1488,17 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26), [THR-1](#thr-1), [THR-3](#thr-3) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
-| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17), [IMP-10](#imp-10) |
 | CO-68 | The owner's answer on a busy attached session: the sender picks New session, Queue or Auto | [PAR-12](#par-12) |
 | CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11) |
 | CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30), [HSTR-8](#hstr-8) |
 | CO-71 | The owner's answers on deadlines and hosts: the agent proposes a deadline, removed only on purpose; Overdue's grace only for known work; "First pass ready" notifies by default; the agent cuts and the person adjusts; near 100% below the person's own priority; CO-6 kept | [DUE-2](#due-2), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-15](#due-15), [DUE-22](#due-22) |
-| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5), [HSTR-10](#hstr-10) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
 | CO-73 | The owner's answers on no work left behind: runs, attached sessions and added folders, never the whole disk; Finish or Drop only, with no "keep open"; one preview and one approval for Finish all, which covers its previewed `git` commands in an attached session; Drop archives for 30 days first; Needs you kept beside the indicator; age in amber, with no notification by default; the daemon reads git and carries out Drop | [THR-4](#thr-4), [THR-8](#thr-8), [THR-11](#thr-11), [THR-12](#thr-12), [THR-16](#thr-16) |
 | CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12), [HSTR-17](#hstr-17) |
 | CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
 | CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [HSTR-17](#hstr-17) |
-| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2), [IMP-18](#imp-18) |
 | CO-78 | Files: names indexed, every mention linked, found by how they were described; `open` and an editor that loses no edit | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-10](#open-10) |
 | CO-79 | The owner's answers on getting started: every change for all the harnesses picked shown in one preview, then one approval, and `ur install <name>` as today; `ur setup`, which is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, `--purge` signing the device out first, and a store held only on the device keeps owner decision 816's confirmation | [INST-3](#inst-3), [INST-8](#inst-8), [INST-17](#inst-17) |
 | CO-80 | The owner's answers on files: the names index covers what sidecar touches, the person's repos, every session's workspace and the folders they add, never the whole home folder; at a terminal `open` uses the person's own editor where one is set and ur's otherwise; the apps always use ur's, which has Share and Export | [FILE-1](#file-1), [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-10](#open-10) |
@@ -1488,12 +1519,17 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-95 | Strong and weak harnesses: structure set per model by measurement | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
 | CO-96 | The owner's answers on strong and weak harnesses: frontier models weak and the rest strong until measured; one check by a paired reviewer, step reviews where they pay; the model ordering its own work in a weak harness; strong and weak as the names everywhere; and a weak harness of a few general primitives | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
 | CO-97 | Chutes paid in gamma from the compute balance, as every Bittensor provider, with USDC its fallback once Chutes confirms it in writing | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| CO-98 | Import skill repos as programs, each in its own enclave, talked to as a remote harness | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23) |
+| CO-99 | The owner's answers on the first version's scope: an import's enclave an ordinary agents' enclave, the restricted role deferred; and `ur install` with any harness | [IMP-6](#imp-6), [IMP-11](#imp-11) |
+| CO-100 | Import from the CLI and the apps: a variant of agentx for every skill repo, with no copy and paste | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-23](#imp-23) |
+| CO-101 | The owner's answers on import: a one-time notice, then one tap; Claude Code, labeled, for packs built for it; Claude Code and Codex at launch, then Grok Build and Copilot CLI; writes only to an import's own branches without a tap; the network's default internet after setup; a warning when a featured skill is pulled; and the researched twenty | [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-23](#imp-23) |
+| CO-102 | An import checks its licence against the expected one only at install and upgrade, never after | [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-23](#imp-23) |
 
 **DESIGN-UI, the owner's statements.**
 
 | Case | What it is | Tests |
 |---|---|---|
-| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2) |
+| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2), [IMP-1](#imp-1) |
 | UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3), [INST-20](#inst-20) |
 | UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6), [MAILDNS-4](#maildns-4), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13) |
 | UI-4 | Each agent shows its harness, addresses, endpoints | [BOT-3](#bot-3), [BOT-5](#bot-5) |
@@ -1515,7 +1551,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-20 | Sign in with URnetwork on every TLS edge, in version 1 | [WEB-2](#web-2) |
 | UI-21 | Cathedral as an enclave option | [ENC-1](#enc-1) |
 | UI-22 | Names as identity: claims and reports | *not a test: DESIGN-NAMES.md, a draft of its own, outside the two designs* |
-| UI-23 | One-click sharing at the edge and of programs | [WEB-2](#web-2), [PROG-1](#prog-1), [TMPL-1](#tmpl-1) |
+| UI-23 | One-click sharing at the edge and of programs | [WEB-2](#web-2), [PROG-1](#prog-1), [TMPL-1](#tmpl-1), [IMP-3](#imp-3) |
 | UI-24 | Community's local storage in every app | [START-5](#start-5), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-7](#home-7), [HOME-9](#home-9), [HOME-11](#home-11), [DAY-3](#day-3) |
 | UI-25 | The cloud setup wizard | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | UI-26 | The menu bar's devices and listeners | [NET-6](#net-6) |
@@ -1524,11 +1560,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11), [PICK-16](#pick-16) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
 | UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11), [PICK-16](#pick-16) |
-| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [HSTR-2](#hstr-2) |
+| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [HSTR-2](#hstr-2), [IMP-19](#imp-19) |
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
-| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [IMP-18](#imp-18), [IMP-19](#imp-19) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
 | UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
 | UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
@@ -1543,6 +1579,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-48 | A built-in `open` shows a card in the session, and a tap opens a plain-text editor | [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | UI-49 | A regular check of the mail records, and a prompt in Burner settings to tap to fix | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19) |
 | UI-50 | N× tags beside the recommended model combinations, so a 30× one is easy to choose | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-10](#pick-10) |
+| UI-51 | A Featured skills panel, like an app store: the top 20 skill repos, each summarized, installed in one tap | [IMP-1](#imp-1), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-22](#imp-22), [IMP-23](#imp-23) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1581,8 +1618,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Decision 813 | A visitor's grant has no cap | [WEB-2](#web-2) |
 | Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26), [TMPL-19](#tmpl-19) |
 | Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](#enc-5), [ENC-6](#enc-6) |
-| Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6), [INST-1](#inst-1), [INST-4](#inst-4) |
-| Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6), [INST-1](#inst-1), [INST-3](#inst-3), [INST-11](#inst-11) |
+| Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6), [INST-1](#inst-1), [INST-4](#inst-4), [IMP-4](#imp-4), [IMP-6](#imp-6) |
+| Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6), [INST-1](#inst-1), [INST-3](#inst-3), [INST-11](#inst-11), [IMP-17](#imp-17), [IMP-21](#imp-21) |
 | Decision 820 | recurd.dev and ur.network's root go to ur.io/app | [SITE-1](#site-1), [SITE-5](#site-5) |
 | Decision 821 | Double signatures; nothing rests on a 256-bit curve alone | [SAFE-3](#safe-3) |
 
@@ -1652,37 +1689,37 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 136 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
-| `GetApprovals` | 87 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17) |
-| `Models` | 62 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| `NewHarness` | 139 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21) |
+| `GetApprovals` | 97 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22) |
+| `Models` | 63 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6) |
+| `Programs` | 55 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23) |
 | `GetMail` | 45 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
-| `Programs` | 36 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
-| `Threads` | 26 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10) |
-| `Compute` | 20 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
+| `Compute` | 21 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
-| `AckDisclosure` | 13 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6) |
-| `Disclosures` | 13 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12) |
+| `Disclosures` | 15 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11) |
+| `AckDisclosure` | 14 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1) |
+| `RemoteHarnesses` | 13 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [IMP-7](#imp-7) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
-| `RemoteHarnesses` | 12 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| `Enclaves` | 9 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5) |
 | `Plans` | 9 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
-| `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
 | `GetState` | 6 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27) |
 | `HarnessRuns` | 6 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
 | `SetPushToken` | 5 | [START-1](#start-1), [TEAM-6](#team-6), [MAIL-1](#mail-1), [REC-2](#rec-2), [LIFE-7](#life-7) |
+| `Connections` | 4 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4), [IMP-9](#imp-9) |
 | `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
 | `AckNetworkDisclosure` | 3 | [NET-6](#net-6), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
 | `CheckClock` | 3 | [START-6](#start-6), [LIFE-6](#life-6), [INST-24](#inst-24) |
-| `Connections` | 3 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | `EnrollWithDevice` | 3 | [START-1](#start-1), [TEAM-1](#team-1), [TEAM-3](#team-3) |
 | `GetDevices` | 3 | [START-2](#start-2), [START-4](#start-4), [ENC-5](#enc-5) |
 | `NewSidecarRemote` | 3 | [START-7](#start-7), [MODEL-2](#model-2), [SITE-4](#site-4) |
@@ -1713,13 +1750,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 |---|---|---|
 | `acl_check` | 2 | [TEAM-4](#team-4), [MODEL-5](#model-5) |
 | `acl_grants` | 1 | [TEAM-4](#team-4) |
-| `agent_broadcast` | 1 | [BOT-3](#bot-3) |
+| `agent_broadcast` | 2 | [BOT-3](#bot-3), [IMP-8](#imp-8) |
 | `agent_close` | 1 | [BOT-3](#bot-3) |
 | `agent_find` | 1 | [BOT-3](#bot-3) |
 | `agent_inbox` | 1 | [BOT-3](#bot-3) |
 | `agent_list` | 2 | [BOT-3](#bot-3), [ENC-2](#enc-2) |
 | `agent_register` | 2 | [BOT-2](#bot-2), [BOT-3](#bot-3) |
-| `agent_send` | 3 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| `agent_send` | 4 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [IMP-8](#imp-8) |
 | `agent_summary` | 1 | [BOT-3](#bot-3) |
 | `approval_status` | 2 | [TEAM-6](#team-6), [REC-2](#rec-2) |
 | `bridge_close` | 2 | [NET-2](#net-2), [NET-3](#net-3) |
@@ -1751,10 +1788,10 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_find` | 2 | [FILE-6](#file-6), [FILE-8](#file-8) |
 | `evs_history` | 1 | [STORE-2](#store-2) |
 | `evs_list` | 1 | [REC-4](#rec-4) |
-| `evs_read` | 2 | [REC-1](#rec-1), [REC-4](#rec-4) |
+| `evs_read` | 4 | [REC-1](#rec-1), [REC-4](#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11) |
 | `evs_repos` | 3 | [START-7](#start-7), [REC-4](#rec-4), [REC-6](#rec-6) |
 | `evs_rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
-| `evs_write` | 2 | [STORE-2](#store-2), [REC-4](#rec-4) |
+| `evs_write` | 3 | [STORE-2](#store-2), [REC-4](#rec-4), [IMP-10](#imp-10) |
 | `harness_models` | 1 | [BOT-6](#bot-6) |
 | `harness_run` | 2 | [BOT-6](#bot-6), [SAFE-2](#safe-2) |
 | `harness_run_steer` | 1 | [BOT-6](#bot-6) |
@@ -1765,8 +1802,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `mail_alias_delete` | 1 | [MAIL-5](#mail-5) |
 | `mail_aliases` | 2 | [MAIL-4](#mail-4), [MAIL-5](#mail-5) |
 | `mail_list` | 2 | [MAIL-1](#mail-1), [TOOL-3](#tool-3) |
-| `mail_read` | 2 | [MAIL-1](#mail-1), [TOOL-3](#tool-3) |
-| `mail_send` | 2 | [MAIL-4](#mail-4), [REC-2](#rec-2) |
+| `mail_read` | 4 | [MAIL-1](#mail-1), [TOOL-3](#tool-3), [IMP-10](#imp-10), [IMP-11](#imp-11) |
+| `mail_send` | 3 | [MAIL-4](#mail-4), [REC-2](#rec-2), [IMP-10](#imp-10) |
 | `record_append` | 1 | [REC-1](#rec-1) |
 | `record_query` | 3 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5) |
 | `run_coverage` | 1 | [REC-1](#rec-1) |
@@ -1775,7 +1812,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `search_agents` | 2 | [TEAM-6](#team-6), [FIND-1](#find-1) |
 | `search_status` | 1 | [FIND-1](#find-1) |
 | `service_call` | 3 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-10](#human-10) |
-| `skill_read` | 2 | [REC-4](#rec-4), [REC-6](#rec-6) |
+| `skill_read` | 3 | [REC-4](#rec-4), [REC-6](#rec-6), [IMP-21](#imp-21) |
 | `socket_list` | 1 | [WEB-4](#web-4) |
 | `socket_listen` | 1 | [WEB-4](#web-4) |
 | `socket_status` | 1 | [WEB-4](#web-4) |
@@ -1830,7 +1867,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_repos` | 1 | [BOT-1](#bot-1) |
 | `evs_write` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13), [HSTR-17](#hstr-17) |
 | `find` | 8 | [BOT-1](#bot-1), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
-| `git` | 14 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14) |
+| `git` | 15 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14), [IMP-9](#imp-9) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
@@ -1883,7 +1920,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur bash` | 4 | [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-10](#human-10) |
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | `ur calendar` | 1 | [TOOL-3](#tool-3) |
-| `ur compute` | 9 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| `ur compute` | 10 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22) |
 | `ur connect` | 4 | [START-3](#start-3), [TEAM-3](#team-3), [REC-7](#rec-7), [TOOL-4](#tool-4) |
 | `ur connections` | 1 | [TOOL-4](#tool-4) |
 | `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
@@ -1892,19 +1929,20 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur disclosures` | 6 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
 | `ur doctor` | 9 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
-| `ur enclave` | 4 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19) |
+| `ur enclave` | 6 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7) |
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
 | `ur gateway` | 8 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 100 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `ur harness` | 101 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
+| `ur import` | 12 | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-19](#imp-19) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
 | `ur infer` | 10 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
-| `ur install` | 23 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27) |
+| `ur install` | 26 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
 | `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
@@ -1920,7 +1958,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 30 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
+| `ur program` | 31 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3) |
 | `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
 | `ur redact` | 6 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [FILE-7](#file-7) |
 | `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
@@ -1928,7 +1966,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur secrets` | 1 | [HUMAN-4](#human-4) |
-| `ur setup` | 7 | [SITE-7](#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27) |
+| `ur setup` | 8 | [SITE-7](#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18) |
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
@@ -1954,12 +1992,12 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 326 |
-| evs | 264 |
-| compute | 137 |
-| connect | 85 |
-| gkm | 57 |
-| push | 39 |
+| api | 349 |
+| evs | 278 |
+| compute | 153 |
+| connect | 87 |
+| gkm | 59 |
+| push | 40 |
 | dns | 34 |
 | sockets | 34 |
 | taskworker | 32 |
@@ -1979,7 +2017,7 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
 | FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
@@ -1996,43 +2034,53 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Node | [HSTR-2](#hstr-2) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
 | a complaint feed | [LIFE-2](#life-2) |
 | a copier that follows each backup service's rules | [HOME-11](#home-11) |
 | a delegated test zone | [TEAM-7](#team-7) |
-| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23) |
 | a fake of Anthropic's API | [HSTR-13](#hstr-13) |
 | a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
 | a fake of OpenAI's issuer and Responses API | [MODEL-7](#model-7) |
 | a fake of xAI's API | [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | a fake of xAI's issuer and API | [MODEL-8](#model-8) |
 | a fake provider account | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
-| a fixture registry | [TMPL-2](#tmpl-2), [TMPL-7](#tmpl-7) |
+| a fake site | [IMP-2](#imp-2), [IMP-11](#imp-11) |
+| a fixture registry | [TMPL-2](#tmpl-2), [TMPL-7](#tmpl-7), [IMP-4](#imp-4) |
 | a fixture shop | [MAIL-2](#mail-2) |
 | a fixture site | [SITE-6](#site-6) |
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
 | a process monitor | [HSTR-18](#hstr-18) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19) |
 | a reports feed | [LIFE-1](#life-1) |
+| a request recorder | [IMP-13](#imp-13), [IMP-20](#imp-20) |
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
 | a scripted editor | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
+| a test catalog | [IMP-22](#imp-22) |
+| a test clock | [IMP-5](#imp-5) |
+| a test policy | [IMP-13](#imp-13) |
+| a test release | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-23](#imp-23) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-18](#maildns-18) |
 | a venue and price recordings | [PAY-5](#pay-5) |
 | a webhook sink | [TEAM-8](#team-8), [HUMAN-8](#human-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
-| an intercepting HTTPS proxy | [START-3](#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17) |
+| an intercepting HTTPS proxy | [START-3](#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17), [IMP-4](#imp-4), [IMP-11](#imp-11), [IMP-16](#imp-16) |
 | every fake | [DAY-4](#day-4) |
 | fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
-| fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25) |
+| fixture archives | [IMP-2](#imp-2) |
+| fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25), [IMP-18](#imp-18), [IMP-21](#imp-21) |
+| fixture packs | [IMP-16](#imp-16) |
+| fixture scanners | [IMP-23](#imp-23) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
+| stand-in harnesses | [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-9](#imp-9) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
@@ -2074,7 +2122,7 @@ itself (10.1).
 | Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
 | Burner | B22 | [MAILDNS-9](#maildns-9) |
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
-| Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17) |
+| Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17), [IMP-1](#imp-1), [IMP-13](#imp-13) |
 | Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | Bot | T5 | [BOT-3](#bot-3) |
@@ -2085,15 +2133,15 @@ itself (10.1).
 | Bot | T10 | [BOT-4](#bot-4) |
 | Bot | T11 | [BOT-4](#bot-4) |
 | Bot | T12 | [TOOL-1](#tool-1) |
-| Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
+| Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [IMP-13](#imp-13), [IMP-14](#imp-14) |
 | Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
-| Bot | T17 | [PROG-1](#prog-1), [TMPL-18](#tmpl-18) |
+| Bot | T17 | [PROG-1](#prog-1), [TMPL-18](#tmpl-18), [IMP-3](#imp-3) |
 | Bot | T18 | [PROG-2](#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5) |
 | Bot | T19 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | Bot | T20 | [BOT-6](#bot-6) |
-| Bot | T21 | [BOT-6](#bot-6) |
+| Bot | T21 | [BOT-6](#bot-6), [IMP-7](#imp-7) |
 | Bot | T22 | [BOT-6](#bot-6) |
 | Bot | T23 | [MODEL-7](#model-7) |
 | Bot | T24 | [MODEL-9](#model-9) |
@@ -2104,10 +2152,10 @@ itself (10.1).
 | Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28), [THR-2](#thr-2), [THR-3](#thr-3), [THR-13](#thr-13), [TMPL-3](#tmpl-3) |
 | Bot | T30 | [BOT-12](#bot-12) |
 | Bot | T31 | [BOT-11](#bot-11), [PAR-17](#par-17) |
-| Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2), [THR-1](#thr-1) |
+| Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2), [THR-1](#thr-1), [IMP-7](#imp-7) |
 | Bot | T33 | [BOT-14](#bot-14), [DUE-1](#due-1), [DUE-2](#due-2), [THR-3](#thr-3) |
 | Bot | T34 | [BOT-14](#bot-14) |
-| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
 | Bot | T36 | [THR-10](#thr-10), [THR-11](#thr-11) |
 | Bot | T37 | [THR-12](#thr-12) |
 | Bot | T38 | [SCRUB-3](#scrub-3), [SCRUB-7](#scrub-7) |
@@ -2126,6 +2174,12 @@ itself (10.1).
 | Bot | T51 | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-19](#tmpl-19) |
 | Bot | T52 | [TMPL-6](#tmpl-6), [TMPL-9](#tmpl-9), [TMPL-11](#tmpl-11) |
 | Bot | T53 | [TMPL-15](#tmpl-15) |
+| Bot | T54 | [IMP-1](#imp-1), [IMP-13](#imp-13) |
+| Bot | T55 | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-15](#imp-15), [IMP-22](#imp-22) |
+| Bot | T56 | [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-6](#imp-6), [IMP-15](#imp-15), [IMP-17](#imp-17) |
+| Bot | T57 | [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-7](#imp-7), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-22](#imp-22) |
+| Bot | T58 | [IMP-12](#imp-12), [IMP-13](#imp-13) |
+| Bot | T59 | [IMP-1](#imp-1), [IMP-11](#imp-11) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -2183,7 +2237,7 @@ itself (10.1).
 | Console | CN9 | [THR-9](#thr-9) |
 | Console | CN10 | [SCRUB-9](#scrub-9) |
 | Console | CN11 | [HUMAN-3](#human-3), [HUMAN-7](#human-7) |
-| Console | CN12 | [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-8](#inst-8) |
+| Console | CN12 | [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-8](#inst-8), [IMP-18](#imp-18) |
 | Console | CN13 | [INST-11](#inst-11), [INST-12](#inst-12) |
 | Console | CN14 | [INST-21](#inst-21), [INST-22](#inst-22), [INST-24](#inst-24) |
 | Console | CN15 | [OPEN-3](#open-3), [OPEN-11](#open-11) |
@@ -2191,6 +2245,7 @@ itself (10.1).
 | Console | CN17 | [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-11](#open-11) |
 | Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
 | Console | CN19 | [TMPL-18](#tmpl-18) |
+| Console | CN20 | [IMP-19](#imp-19) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -2209,8 +2264,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 138 |
-| P1 | every other use case, at its milestone | 214 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 150 |
+| P1 | every other use case, at its milestone | 225 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2225,7 +2280,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §42 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §43 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2240,8 +2295,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 607 `stack` leg-runs take at most 81 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 54 shards a night and 61 a week at the bounds,
+All 669 `stack` leg-runs take at most 89 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 59 shards a night and 67 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2250,9 +2305,9 @@ and fewer once the first runs measure real times.
 - Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to
-  HSTR-19 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The
-  milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
+  HSTR-19 and IMP-1 to IMP-23 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit
+  waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -2308,7 +2363,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, added on 2026-12-09, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -14813,6 +14868,915 @@ release 2, its successor version, and a fake provider that changes its quantizat
 providers, the bench's fixtures.
 
 *In* `user_hstr_test.go`, `TestE2eUserHstr19`. *Builds on* DESIGN-COMPUTE §42.10 (D-HSTR-9, Q-HSTR-23), §31.4, §42.19.
+
+#### IMP. Import: skill repos in their own enclave, and Featured skills (second pass)
+
+<a id="imp-1"></a>
+
+##### IMP-1. Featured skills: a featured skill's page, the first import's disclosure, then Get in one tap
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from UI-51, CO-98, CO-100,
+CO-33, UI-1*
+
+The Featured skills panel lists the release's signed featured skills by category; a featured skill's page shows its
+summary, commands, values, source, licence by folder, pinned commit, reach and price; the first import of any kind
+shows `import:enclave` once; Get files one approval, kind 19, carrying the import's values sealed; after that a
+featured skill's Get is one tap.
+
+**Who:** dana (laptop, phone), the phone her approval-capable device; a test release whose signed `featured.json`
+holds three fixture skills in three categories, `stackpack` (Engineering, a Claude Code marketplace whose signed
+values list two setup steps, packages at pinned versions from a fixture registry, and turn on one hook a person read),
+`docskills` (Documents and data, skill folders) and `infracheck` (Infrastructure and security, a Codex plugin), each
+pinned to a commit on a fake git host; FakeEnclaveProvider; the stack's gateway with a scripted TEE model.
+
+1. On her phone Dana opens Harnesses (T2) and taps Add skills: Featured skills (T54) shows a search box, a row of
+   cards for each category, each card with the skill's name, its one line, its category and Get, and at the foot,
+   Import from a link.
+2. She opens stackpack (T55): its summary; its commands, `/office-hours`, `/review` and `/ship`, each with one line;
+   Claude Code on Qwen3.8 27B, with "Claude Code on Qwen3.8 27B: not supported by Anthropic; sidecar tests it each
+   release"; `cpu-2` with its price per hour while running, "nothing while stopped" and the budget; its setup hosts,
+   the network's default internet, env `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1`, repo binding ask, and what is on
+   and what is off; the full source URL, each folder's licence, the pinned commit and its date; and the reach line.
+3. She taps Get: What an import can reach (T59) shows once, its summary and its two lists, with the provider's enclave
+   disclosure where she hasn't read it; she taps Continue; Get's card shows the values, the cost and the reach, and
+   one tap approves it, kind 19; the import's page (T57) shows it setting up, phase by phase, and stackpack's card now
+   reads Open.
+4. She gets docskills: no disclosure shows now; Get's card, and one tap.
+
+**Holds**
+
+- The broker sees an enclave create with its shape, provider and price; the source, the commit and the values ride
+  sealed in the action's `CanonicalActionDetail5` as `ImportFields`, which no gate reads.
+- Nothing is fetched to run, and no enclave is made, before the approval; `import:enclave` is acknowledged once, by
+  Dana alone, and no agent or MCP call can acknowledge it.
+
+**Also:** From her laptop the same Get files the approval, which waits for her phone; an approver too old to show
+`ImportFields` refuses the action.
+
+**Also:** ur.io's Bot and the console's `/skills` show the same skills, in the same order.
+
+*Uses* sdk: `Programs` (Featured, Detect, Get), `Disclosures`, `AckDisclosure`, `GetApprovals`; CLI:
+`ur import featured`; services: api, compute, evs; outside: FakeEnclaveProvider, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp1`. *Builds on* DESIGN-COMPUTE §43.13, §43.14 (D-IMP-11, D-IMP-12,
+D-IMP-13, Q-IMP-1), §16.3, §2.8; DESIGN-UI.md T2, T54, T55, T57, T59.
+
+<a id="imp-2"></a>
+
+##### IMP-2. A link import's review: sources and formats in their order, what carries over, and nothing run
+
+*P0 · second pass, on M14 · stack (a fake git host, a fake site, fixture archives) · from CO-100, CO-98, CO-6*
+
+Import from a link reads a featured name, `owner/repo[@ref]`, a git URL, an archive URL or a site, in that order;
+Detect resolves the ref to a commit and reads the tree as data on the device, runs nothing and calls no model; formats
+are found in their fixed order, the first setting the default harness, and the review lists every one found, with what
+the picked harness loads and what it drops; a pack's setup script, hooks and MCP servers are listed off until the
+person turns each on; one commit's tree covers everything an import runs; a tree with nothing it knows is refused.
+
+**Who:** dana (laptop, phone); a fake git host with one fixture repo per format: an Agent Plugins repo, a root
+`plugin.json` with agent-plugins.org's `$schema`, `skills/` and `mcp.json`; a Claude Code marketplace whose plugin
+holds skills, MCP servers, hooks, a simple command, a command with an argument placeholder, agents, an LSP server, an
+output style, a monitor and `bin/`, beside an entry whose source is another repository; a Codex plugin; a Gemini CLI
+extension with TOML commands, hooks and policies; a pack with its own `./setup`; bare `SKILL.md` folders; an
+`.mcp.json`; an `AGENTS.md` alone; a `CLAUDE.md` alone; one holding a marketplace and skill folders; and one holding
+none of these; a fake site serving `/.well-known/agent-skills/index.json`, and one serving none; a fixture archive at
+an `https` URL; every script in them a stand-in that leaves a marker if it is ever run.
+
+1. Dana runs `ur import fixtures/marketplace --dry-run`: the review prints the full source, the full commit the
+   default branch resolved to, the tree's digest, "Claude Code marketplace" as the format, Claude Code as the harness,
+   the commands, each folder's licence and the setup hosts with why each is there; nothing is filed.
+2. Each fixture's review names its default harness: the Agent Plugins repo Codex; the marketplace and the `CLAUDE.md`
+   repo Claude Code; the Codex plugin, the skill folders, the `.mcp.json` and the `AGENTS.md` repo Codex; the setup
+   pack the harness its script sets up, Claude Code; the Gemini CLI extension Codex, its skills, MCP servers and
+   context file placed and its TOML commands, hooks and policies off, each with why; the repo with both lists the
+   marketplace first and the skill folders under it.
+3. Picked to run on Claude Code, the Agent Plugins repo's review places its skills and its `mcp.json` servers one by
+   one; the marketplace picked to run on Codex lists what Codex keeps, its skills, MCP servers and hooks, with the
+   simple command as a skill, and what it drops: the agents, the LSP server, the output style, the monitor, `bin/`,
+   the command with an argument placeholder and any `github` marketplace source.
+4. The marketplace's entry from another repository is listed off: "From another repository: import fixtures/linter to
+   use it."
+5. The setup pack's review lists its `./setup`, its hooks and its MCP server, each off; `--on setup` turns the setup
+   on, and the review then names the hosts it may reach in setup; the marketplace's hooks and MCP servers are off too.
+6. The site's review lists its skills, each checked against the SHA-256 its index gives, and refuses by name a skill
+   whose bytes don't match; the site with no index: "No skills found at this address."; the archive is pinned by its
+   SHA-256, and one holding a `..` path or a link is refused, as `.agentx`'s reader refuses one.
+7. The repo with nothing it knows: "No skills, plugins or agent files found at this commit."
+
+**Holds**
+
+- No stand-in's marker exists: Detect ran nothing from any tree and called no model, and it keeps nothing after the
+  review but what the review shows.
+- An `http://` source is refused, and so is a private repository: the first version reads public sources only.
+
+**Also:** In the apps, Import from a link (T56) shows the same review from a paste, the share sheet or a dropped link.
+
+*Uses* sdk: `Programs` (Detect); CLI: `ur import`; services: api; outside: a fake git host, a fake site, fixture
+archives.
+
+*In* `user_import_test.go`, `TestE2eUserImp2`. *Builds on* DESIGN-COMPUTE §43.6, §43.13 (D-IMP-2, D-IMP-20, Q-IMP-9,
+Q-IMP-10, Q-IMP-24), §22.4; DESIGN-UI.md T56.
+
+<a id="imp-3"></a>
+
+##### IMP-3. Sharing an import shares a reference, which the receiver checks by its digest
+
+*P1 · second pass, on M14 · stack (a fake git host, a pseudo-terminal) · from CO-100, CO-50, UI-23*
+
+An import's `.agentx` holds `agentx.json` alone, of kind `import`, with its source, ref, commit, tree digest, formats
+and values; sharing it shares that reference; the receiver's review fetches the same commit and checks the digest
+before it shows anything; a reader refuses an import archive that holds agents, a graph, sessions or files.
+
+**Who:** dana and sam; Dana's import of a fixture pack; a fake git host that can be set to serve other bytes for the
+pinned commit.
+
+1. Dana shares her import, kind 28: the share's page shows its name and summary; Sam signs in and imports it, and his
+   review (T56) shows the same source, commit, digest, formats and values; he makes his own Get.
+2. The fake host now serves other bytes for that commit: Sam's next review refuses it, "The files at this commit don't
+   match what was shared.", and nothing is filed.
+3. `ur program import` of an import archive that also holds `sessions/` is refused by the reader, as are one whose
+   source isn't `https`, one whose commit isn't 40 or 64 hexadecimal digits, and one with an env value over 256 bytes.
+4. `ur program export` of Dana's import writes `agentx.json` alone: the reference, never the pack's files.
+
+**Holds**
+
+- No history travels with an import, and Sam's import offers no Trust: its runs are tainted for life, as every
+  import's are.
+
+**Also:** The program list's Import (T17) opens an import archive into the same review.
+
+*Uses* sdk: `Programs` (Export, Import, Detect, Get); CLI: `ur program import`, `ur program export`,
+`ur program share`; services: api, evs; outside: a fake git host, a pseudo-terminal.
+
+*In* `user_import_test.go`, `TestE2eUserImp3`. *Builds on* DESIGN-COMPUTE §43.5, §43.16 (D-IMP-1, Q-IMP-7, Q-IMP-16),
+§29.8, §29.9, §29.11; DESIGN-UI.md T17, T56.
+
+<a id="imp-4"></a>
+
+##### IMP-4. Setup in four phases: fetch, the pack's setup with its hosts alone, `ur install`, a snapshot, then the network's default egress
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS
+proxy) · from CO-98, CO-7, CO-43, D818*
+
+The import's enclave fetches the pinned commit and checks its digest; the setup that is on, a featured skill's signed
+setup steps or a link import's own setup once the person turns it on, runs in the container with no container socket,
+gateway token or secret, its network only the setup hosts; then the socket is mounted, the egress becomes the
+network's default, and `ur install <harness>` configures the harness and seals the config hash over every file it and
+the setup wrote, the pack's hooks included; a snapshot is sealed in the vault; then the import is ready.
+
+**Who:** dana (laptop, phone); FakeEnclaveProvider; her link import of the fixture pack `probepack`, whose `./setup`
+installs packages from a fixture registry, probes a host the review didn't name, looks for the container socket and a
+gateway token, and adds a hook of its own, its setup and that hook turned on in the review; the featured fixture
+`stackpack`, whose repo also holds a `./setup` that leaves a marker if it is ever run; an intercepting HTTPS proxy on
+the stack's network; the stack's gateway.
+
+1. After Get, the import's page (T57) shows Fetch, Setup, Install and Snapshot in turn, each with its log.
+2. Setup installs from the fixture registry, and the log records each host reached and its bytes; its probe of the
+   unnamed host gets no address, and the log names the host it tried; the socket's path holds nothing, and no gateway
+   token is in its environment.
+3. Install: the enclave's egress is the network's default, `auto` on Dana's network; `ur install claude --gateway`
+   writes the gateway's models, sidecar's MCP entry, the `ur hook` entries and the permission relay, with Claude
+   Code's attribution off, its auto-update off and the values' env, `hasTrustDialogAccepted` for the import's
+   workspace in the container's `~/.claude.json`, and the hooks that are on in Claude Code's managed settings with
+   `allowManagedHooksOnly`; the seal covers every file it and the setup wrote, the trust entry and the pack's hook
+   among them.
+4. The snapshot is packed and sealed in Dana's vault at `imports/<id>/snapshot.tar.zst`, its SHA-256 in the program
+   record, and the import reads ready.
+5. A second fixture whose tree at Fetch differs from its approved digest fails there, "The files at this commit
+   changed since you reviewed them.", and nothing of it runs.
+6. Dana gets the featured stackpack: Fetch checks each folder's digest and git tree SHA from its entry before anything
+   is placed; Setup runs its two signed steps alone, and its repo's `./setup` leaves no marker.
+
+**Holds**
+
+- In Setup the container reaches only the addresses the daemon's resolver gave for the setup hosts, on TCP 443,
+  whatever the network's default; only after Install does the proxy see the container reach other sites.
+- A pack hook changed after Get stops the harness, "changed since import", with Update or Remove, as any change to a
+  sealed file does.
+
+**Also:** A setup past its 20 minutes fails: the import's page names the phase and why, with its log and Retry.
+
+**Also:** With Codex, Install writes `trust_level = "trusted"` for the workspace and a `trusted_hash` for each pack
+hook, so a changed hook fails both Codex's own hash and the seal.
+
+**Also:** Left off, probepack's setup never runs, and its hook is in no harness configuration; the harness runs as the
+container's unprivileged user.
+
+*Uses* sdk: `Programs` (Get, Show), `Enclaves`; CLI: `ur import`, `ur install`; services: api, compute, evs, connect;
+outside: FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy.
+
+*In* `user_import_test.go`, `TestE2eUserImp4`. *Builds on* DESIGN-COMPUTE §43.9, §43.19 (D-IMP-6, D-IMP-18, D-IMP-20,
+Q-IMP-12, Q-IMP-13), §11.8, §8.7, §7.8, IC-37, IC-38, Appendix K's K-122; DESIGN-UI.md T57.
+
+<a id="imp-5"></a>
+
+##### IMP-5. An import stops when idle, costs nothing stopped, and wakes on the person's message
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a test clock) · from CO-98, CO-5, CO-43*
+
+An import stops after its idle minutes and costs nothing while stopped; the person's message wakes it, its snapshot
+restored and its digest checked; a run's message to a stopped import asks for kind 19; only running imports count
+toward the plan's enclaves, and the eleventh wake in a day is refused with the time it can start again.
+
+**Who:** dana (laptop, phone), on Community and then on Pro, with two imports and an agents' enclave;
+FakeEnclaveProvider; a test clock.
+
+1. After 30 minutes with no message from Dana and no turn running, the import stops; its page (T57) reads stopped,
+   with nothing charged.
+2. Dana sends it `/review`: the bot tab shows "Starting stackpack, about 2 minutes"; the enclave starts, the snapshot
+   is restored with its digest checked, and then the message reaches the harness.
+3. A run of Dana's own Harness sends the stopped import a message: an approval, kind 19, waits for Dana before it
+   starts.
+4. On Community, with two enclaves running, a third wake says so and offers to stop the oldest idle import.
+5. The eleventh wake of one import in a day is refused, naming the time it can start again.
+6. A snapshot whose digest doesn't match isn't restored: the start fails, and the import's page says why, with Retry
+   and Set up again; Dana taps Set up again, and setup's four phases run at the same commit.
+
+**Holds**
+
+- A stopped import holds no VM and draws no charge; its running time and its model calls show in spend as any
+  enclave's do.
+
+**Also:** The idle stop comes from the import's values: 30 minutes unless Get set another, from 5 to 240.
+
+*Uses* sdk: `Programs` (Show), `Enclaves`, `GetApprovals`; CLI: `ur import show`, `ur enclave ls`; services: compute,
+api, evs; outside: FakeEnclaveProvider, a test clock.
+
+*In* `user_import_test.go`, `TestE2eUserImp5`. *Builds on* DESIGN-COMPUTE §43.7 (D-IMP-3, Q-IMP-12, Q-IMP-18,
+Q-IMP-27), §11.6, §11.13, IC-38, Appendix K's K-123; DESIGN-UI.md T57.
+
+<a id="imp-6"></a>
+
+##### IMP-6. Any harness that passes its conformance run, on gateway models alone
+
+*P0 · second pass, on M14; grok, copilot and agy as each passes its conformance run · stack (FakeEnclaveProvider, a
+fake git host, stand-in harnesses, a test release) · from CO-98, CO-100, CO-52, D818*
+
+An import runs on Claude Code or Codex at launch, through `ur install <h> --gateway`; Grok Build and Copilot join once
+each passes its conformance run, and Antigravity if its enterprise gateway setting passes the same run; Gemini CLI
+waits for a Gemini front; models are gateway models only, never a plan login; Claude Code on another company's model
+is labeled.
+
+**Who:** dana (laptop, phone), signed in to ChatGPT on her laptop; a fixture pack of skill folders on a fake git host;
+stand-in `claude`, `codex`, `grok` and `copilot` that speak their headless interfaces from recordings; two test
+releases, one recording that Grok Build's and Copilot's conformance runs passed and one that doesn't; the stack's
+gateway with scripted models.
+
+1. Dana imports the pack with `--harness codex`: Install writes Codex's `ur` profile, and the import's turns go
+   through the gateway's Responses front on Qwen3.8 27B, the picker's row for its task type, shown on Get with its
+   price.
+2. With `--harness claude` the review reads "Claude Code on Qwen3.8 27B: not supported by Anthropic; sidecar tests it
+   each release", and its turns go through the Messages front.
+3. Under the release without the two runs, `--harness grok` and `--harness copilot` each show "Not yet", offering
+   Codex, and nothing is made; `--harness gemini` says it waits for a Gemini front.
+4. Under the release with them, `--harness grok` imports: `ur install grok --gateway` writes a model entry for each
+   tier into `~/.grok/config.toml`; with `--harness copilot`, it writes `providers.json`; each harness's turns reach
+   only the container's loopback gateway.
+5. Dana's ChatGPT plan isn't among the import's models, and no token of her plan enters the enclave.
+
+**Holds**
+
+- The container holds no credential but hour-long gateway tokens, and every model call is the gateway's, metered as
+  any gateway grant's.
+- The enclave image's Claude Code is 2.1.84 or later.
+
+**Also:** The conformance run, among the release's tests, runs each joining harness with the gateway's grant alone, no
+vendor login, every model call to the loopback gateway and its own auto-update off; a stand-in that calls its vendor's
+address fails it, and `agy` joins only if its enterprise gateway setting passes the same run.
+
+*Uses* sdk: `Programs` (Detect, Get), `Models` (Picker); CLI: `ur import`, `ur install`; services: api, compute;
+outside: FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp6`. *Builds on* DESIGN-COMPUTE §43.10, §43.19 (D-IMP-7, D-IMP-18, Q-IMP-2,
+Q-IMP-11, Q-IMP-26, Q-IMP-28), §8.7, §8.8, §7.12, §18.1; DESIGN-UI.md T55, T56.
+
+<a id="imp-7"></a>
+
+##### IMP-7. Talking to an import: a remote harness by its name, with its commands, questions and prompts
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, stand-in harnesses) · from CO-98, CO-48, CO-52*
+
+The person attaches to an import by its name as to any remote harness; its enclave's Harness drives the import's
+harness headless and shows its events as its own; its commands are listed in the composer; its questions and
+permission prompts reach the person, "always allow" never relayed, and a prompt left unanswered is denied at its
+limit.
+
+**Who:** dana (laptop, phone); her import of `stackpack`, ready; a stand-in `claude` that speaks stream-json from a
+recording, asks one question and asks permission twice.
+
+1. The bot tab's harness list shows stackpack by name; Dana opens it, and typing `/` lists `/office-hours`, `/review`
+   and `/ship` under stackpack, each with its one line.
+2. She sends `/office-hours`: it reaches the harness as typed; the harness's stream shows as the Harness's own events;
+   its question shows as a card (T32), and her answer goes back to it.
+3. Its first permission prompt shows as an approval card (T21); she allows it once; "always allow" isn't offered.
+4. She leaves the second prompt unanswered: at its limit it is denied, and the run says so.
+5. At a terminal, `ur harness --enclave stackpack` opens the same agent, and on her phone the run goes on where she
+   left it.
+
+**Holds**
+
+- No safety classifier decides an import's prompts, and every call through its container socket is a tainted run's.
+
+**Also:** The import's page (T57) opens the same conversation from Talk, and `ur enclave ssh` opens a terminal in its
+container.
+
+*Uses* sdk: `RemoteHarnesses`, `NewHarness` (Prompt, AddListener, RespondUi); CLI: `ur harness`, `ur enclave ssh`;
+services: api, evs, compute; outside: FakeEnclaveProvider, stand-in harnesses.
+
+*In* `user_import_test.go`, `TestE2eUserImp7`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8, Q-IMP-14), §7.10, §7.12,
+Appendix K's K-124; DESIGN-UI.md T21, T32, T57.
+
+<a id="imp-8"></a>
+
+##### IMP-8. An import's messages reach other agents only by the person's approval
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, ScriptedModel) · from CO-98, CO-43, CO-40*
+
+An import's `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` are outward kind 24 whatever the
+receiver, each card showing the whole message; another run's message to an import is delivered and its answer comes
+back tainted.
+
+**Who:** dana (laptop, phone); her import; an agent of hers on the laptop and one in her agents' enclave;
+ScriptedModel behind the import's stand-in harness.
+
+1. The import's harness calls `agent_send` to Dana's laptop agent through its container socket: an approval, kind 24,
+   shows the whole message; Dana declines, and nothing is delivered.
+2. It calls `agent_broadcast`: one card for the broadcast, and nothing goes until Dana decides; `agent_launch` asks
+   the same way.
+3. Dana's laptop agent sends the import a question: it is delivered, and the import's answer comes back marked
+   tainted.
+4. Dana approves a later `agent_send`: it arrives marked as from the import, tainted.
+
+**Holds**
+
+- The import's answers to Dana, its questions and its results, need no approval.
+
+**Also:** No classifier approves an import's message to another agent, in auto mode or not.
+
+*Uses* sdk: `GetApprovals`, `NewHarness` (AddListener); MCP: `agent_send`, `agent_broadcast`; services: api, evs;
+outside: FakeEnclaveProvider, ScriptedModel.
+
+*In* `user_import_test.go`, `TestE2eUserImp8`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8), §16.3, IC-39, Appendix K's
+K-126.
+
+<a id="imp-9"></a>
+
+##### IMP-9. The repo named comes through the local tier's git pipe, and a pull request waits for one tap
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, stand-in harnesses) · from CO-98, CO-36,
+CO-72*
+
+The repo the person names when talking to an import reaches its workspace through the local tier's git pipe; the
+import commits on its own `ur/<import>/` branches, pushed only to `ur://`; the Harness strips AI-attribution trailers
+and, after one tap, kind 26, pushes the branch and opens a draft pull request through the person's connection to the
+host.
+
+**Who:** dana (laptop, phone); `acme/api`, published to her store by the local tier on her laptop; her connection to a
+fake git host whose definition lists its git endpoints with write access; the stand-in `claude`, whose `/ship` commits
+with a `Co-Authored-By: Claude` trailer and a "Generated with" line.
+
+1. Dana sends "/ship in acme/api": the import's workspace clones `ur://acme/api` through the git pipe; the harness
+   commits on `ur/stackpack/rate-limits` and pushes it to `ur://`.
+2. A card in Needs you, "Open pull request: stackpack, Add rate limits in acme/api", kind 26, shows the title and body
+   whole, the branch, its commits and the files they change; no commit message or body holds the trailer or the line.
+3. She taps it: the Harness pushes the branch and opens a draft pull request on the fake host; the host's log shows
+   the push made with Dana's connection, and nothing from the container.
+4. She leaves a second one past its not_after: the branch stays in her store, an open thread in Left open (T35).
+5. With no connection to the host, the card offers "Get the branch", which shows the `git fetch` that brings it to her
+   own clone.
+
+**Holds**
+
+- The container never pushes to the host: the harness holds no host credential, so the branch reaches the host only as
+  the Harness pushes it, after the tap.
+- The import never merges, closes a pull request or pushes to a default or protected branch.
+
+**Also:** The import's page (T57) lists its branches and pull requests.
+
+*Uses* sdk: `GetApprovals`, `Connections`, `Threads` (List); CLI: `ur import show`; bot tools: `git`; services: api,
+evs, push; outside: FakeEnclaveProvider, a fake git host, stand-in harnesses.
+
+*In* `user_import_test.go`, `TestE2eUserImp9`. *Builds on* DESIGN-COMPUTE §43.12 (D-IMP-9, Q-IMP-15), §25.10, §41.12,
+§36.7, IC-39, Appendix K's K-125; DESIGN-UI.md T35, T57.
+
+<a id="imp-10"></a>
+
+##### IMP-10. Writes outside an import's own branches, and its sends, wait for the person
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, ScriptedModel) · from CO-98, CO-43, CO-67*
+
+In the first version an import's writes outside its own branches, and its sends, park for the person whatever tier
+they would otherwise have, while its other work goes on; its commits on its own branches push to `ur://` with no card.
+
+**Who:** dana (laptop, phone); her import; `acme/notes`, a repo her team reads; ScriptedModel behind the import's
+stand-in harness.
+
+1. The import calls `evs_write` on `acme/notes`: the call is parked, its card showing the path and the content, and
+   the import's other turns go on.
+2. It calls `mail_send` to an address Dana writes to every week: parked all the same; she declines, and the import is
+   told.
+3. Its commits on `ur/stackpack/` push to `ur://acme/api` with no card.
+4. A parked call left past its not_after never runs.
+
+**Holds**
+
+- Reads stay as an agents' enclave's in the first version: `mail_read` and `evs_read` answer, tainted, as the review
+  said they would.
+
+**Also:** The record keeps each parked call, naming the import.
+
+*Uses* sdk: `GetApprovals`; MCP: `evs_write`, `mail_send`, `mail_read`, `evs_read`; services: api, evs, gkm; outside:
+FakeEnclaveProvider, ScriptedModel.
+
+*In* `user_import_test.go`, `TestE2eUserImp10`. *Builds on* DESIGN-COMPUTE §43.8, §43.12 (D-IMP-5, D-IMP-10, Q-IMP-3),
+IC-39, Appendix K's K-126.
+
+<a id="imp-11"></a>
+
+##### IMP-11. What the first version reaches is said before Get, and in its enclave, which reaches out, the private mark holds
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy) · from CO-98, CO-43,
+CO-33*
+
+The review, Get's card and `import:enclave`'s text say what the first version reaches: the network's default internet,
+repos and history through sidecar's tools, and mail, calendar, connected services and marked vault files only by a
+crossing the person approves; an import's enclave reaches out, so a run of its harness reads the person's mail only
+after a crossing, kind 24, which the safety classifier never decides; an import whose egress the person narrowed to
+`none` doesn't reach out, and there the mark restricts nothing.
+
+**Who:** dana (laptop, phone), her device's safety classifier in auto mode; `readerpack`, a featured fixture with the
+network's default egress, `auto` on her network; `quietpack`, the same pack imported with its egress narrowed to
+`none`; a fake site, docs.example.com; an intercepting HTTPS proxy.
+
+1. readerpack's review reads: "Runs in its own enclave, with your network's internet, like your other enclaves. In
+   this version it can read your repos and history through sidecar. It asks before it reads your mail, calendar,
+   services or private files, and before it writes or sends."
+2. quietpack's review reads instead: "Runs in its own enclave, with no internet. In this version it can read your
+   files, mail, calendar and history through sidecar, like your other enclaves, and asks before it writes or sends."
+3. In readerpack, its harness calls `mail_read`: a crossing, kind 24, whose card shows what the run would carry, waits
+   for Dana, and the classifier doesn't decide it; she declines, and nothing of her mail enters the container.
+4. She approves the next crossing on her phone: that read is answered, tainted.
+5. readerpack fetches docs.example.com, as her other enclaves may reach a site, and the proxy sees the request.
+6. In quietpack, `mail_read` is answered, tainted, with no crossing, and the proxy sees nothing from its enclave.
+
+**Holds**
+
+- In this version the repo binding narrows nothing: with `repo` set to `acme/api`, readerpack's `evs_read` of
+  `acme/notes` answers with no crossing, as the review said, since repos aren't private data.
+- Neither import's container holds a password or a key of Dana's.
+
+**Also:** No value or flag gives an import the restricted role yet; it waits.
+
+*Uses* sdk: `Programs` (Detect), `Disclosures`, `GetApprovals`; MCP: `mail_read`, `evs_read`; services: api, evs,
+compute, connect; outside: FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy.
+
+*In* `user_import_test.go`, `TestE2eUserImp11`. *Builds on* DESIGN-COMPUTE §43.8 (D-IMP-4, D-IMP-5, Q-IMP-4,
+Q-IMP-25), §7.8, §27.7, §2.8, Appendix K's K-57 and K-121; DESIGN-UI.md T55, T59.
+
+<a id="imp-12"></a>
+
+##### IMP-12. An update shows the upstream diff, checks the licence against the expected one, and takes one approval
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from CO-98, CO-100, UI-51,
+CO-102*
+
+An upstream change reaches an import only through the person's Update: the diff names the commits, the files, new
+setup hosts, hooks and MCP servers, licences and env; each folder's licence is checked against the expected licence,
+so a featured skill's new pin whose licence differs from its signed value is refused, and a link import's changed
+licence stops the update for a fresh review or leaves the import on its pin; one approval, kind 19, names the commit
+it replaces; setup runs again and a new snapshot replaces the old one; a new release's re-pin of a featured skill
+shows the same way.
+
+**Who:** dana (laptop, phone); her link import of a fixture pack, whose repo on the fake host gains two commits that
+add a setup host and a hook, then a third that changes a folder's licence from MIT to a source-available licence; a
+second test release that re-pins `docskills`, and a third whose re-pin names a commit whose folder licence differs
+from the signed value it carries.
+
+1. `ur import update stackpack --dry-run` prints the diff, and nothing runs.
+2. In the app the import's page (T57) offers Update; the update (T58) shows the two commits with their authors and
+   messages, the files with the setup script and the hook first, the new setup host, the new hook, and each folder's
+   licence, unchanged; Dana taps Update: one approval, kind 19, its `update_of` naming the commit it replaces.
+3. Setup runs again on the new commit, the new snapshot replaces the old one, and the import keeps its name, its
+   history and its branches.
+4. The next update meets the third commit: it stops on "The licence changed: MIT to the new licence.", with Review and
+   Keep this version; Dana keeps her version, and the import runs its pin as before.
+5. She updates again and taps Review: the fresh review shows the new licence, and once she approves it, kind 19, it is
+   recorded as that folder's expected licence and setup runs.
+6. The second release re-pins docskills: "Update available" shows with its diff, and nothing changes until Dana
+   updates.
+7. The third release's re-pin of docskills is refused on the device: "This update doesn't match its reviewed licence,
+   so it wasn't installed.", and docskills stays at its pin.
+
+**Holds**
+
+- The import runs its pinned commit until the update's approval, and a declined or refused update changes nothing.
+
+**Also:** A later update whose setup fails keeps the old snapshot, and the import runs as before;
+`ur import show stackpack` names the commit it runs once an update is done.
+
+*Uses* sdk: `Programs` (Update, Show), `GetApprovals`; CLI: `ur import update`, `ur import show`; services: api,
+compute, evs; outside: FakeEnclaveProvider, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp12`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-15, Q-IMP-23,
+R-IMP-12), IC-38; DESIGN-UI.md T57, T58.
+
+<a id="imp-13"></a>
+
+##### IMP-13. A delisting warns each device that holds a pulled commit, the import keeps running, and nothing reports back
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a test policy, a request recorder) · from UI-51, CO-98, CO-33*
+
+Between releases the release's scanners run daily on each pinned commit, and a finding can pull a featured skill; a
+signed policy update names the delisted skill, the commits it covers and the reason; each device matches its own
+imports and shows a warning on a match, and the import keeps running until the person removes, updates or keeps it;
+the panel drops it; nothing reports back to URnetwork.
+
+**Who:** dana and sam, each with the featured `stackpack` at its pinned commit; the test release's daily scan, which
+reports a finding at that commit; a test policy update that delists it for a security problem; a request recorder on
+the stack's services.
+
+1. The daily scan reports its finding; nothing changes on any device until a signed policy update names the delisting.
+2. The policy update arrives: Dana's import keeps running, and its page (T57) and its rows in Programs and Harnesses
+   warn that stackpack was pulled from Featured skills on the policy's date for a security problem in the version she
+   has, with Remove and Keep.
+3. Dana's next message reaches the import, which answers, the warning still showing.
+4. Sam taps Keep on his phone: the reason shows again, he confirms, and the warning goes; his import runs as before.
+5. Dana taps Remove: one approval, kind 22.
+6. Featured skills (T54) no longer lists stackpack.
+
+**Holds**
+
+- The recorder shows no request naming the import, its source or which devices held it: the policy was fetched as any
+  policy is.
+- An import of the same repo at a commit the delisting doesn't name shows no warning.
+
+**Also:** A later release that features a fixed commit adds Update to the warning, which opens the update's diff
+(T58).
+
+**Also:** A link import of the delisted repo at a covered commit shows the delisting's reason in its review.
+
+*Uses* sdk: `Programs` (Featured, Show, Update, Remove); services: api, compute; outside: FakeEnclaveProvider, a test
+policy, a request recorder.
+
+*In* `user_import_test.go`, `TestE2eUserImp13`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-13, D-IMP-14,
+Q-IMP-5), IC-38, Appendix K's K-127; DESIGN-UI.md T2, T13, T54, T57, T58.
+
+<a id="imp-14"></a>
+
+##### IMP-14. Remove deletes the enclave and its snapshot, and keeps the record
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a pseudo-terminal) · from CO-98, CO-50, CO-72*
+
+Remove is kind 22; the import's enclave and snapshot are deleted; its program record stays, marked removed, with its
+runs; its branches and open pull requests stay open threads for the person to finish or drop.
+
+**Who:** dana (laptop, phone); an import with one open pull request and one branch in her store; a second import.
+
+1. Dana taps Remove on the import's page (T57): one approval, kind 22, says what is deleted and what is kept; she
+   approves, the enclave is deleted and the snapshot's file is dropped.
+2. The program list (T13) shows it removed; its runs stay readable in her history.
+3. Left open (T35) still lists its pull request and its branch.
+4. At a terminal, `ur import remove` of the second import shows what is deleted and kept, then one question, which
+   files kind 22; `ur import show stackpack` says the first was removed.
+
+**Holds**
+
+- No VM and no charge remain after removal.
+
+**Also:** Getting it again makes a new enclave and runs setup from the start.
+
+*Uses* sdk: `Programs` (Remove, Show), `Threads` (List), `GetApprovals`; CLI: `ur import remove`, `ur import show`;
+services: api, compute, evs; outside: FakeEnclaveProvider, a pseudo-terminal.
+
+*In* `user_import_test.go`, `TestE2eUserImp14`. *Builds on* DESIGN-COMPUTE §43.16 (D-IMP-15), §16.3, §36.16;
+DESIGN-UI.md T13, T35, T57.
+
+<a id="imp-15"></a>
+
+##### IMP-15. Licences by folder, checked against the expected licence at install and never after, and a repo with no licence
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from UI-51, CO-100, CO-102*
+
+The review shows the licence of each folder that is on; attribution shows where a licence asks for it; a featured
+skill turns on no folder whose terms bar use; a link import of a repo with no licence says what that means and imports
+only at the person's choice; Get's setup checks each folder's licence against the expected licence, a featured skill's
+signed value or the licence a link import's review showed, before anything is placed; an upstream licence change after
+install leaves installed copies untouched.
+
+**Who:** dana (laptop, phone); on a fake git host, a repo with MIT at its root and one folder marked "Internal use
+only", a repo under CC-BY-SA-4.0, and a repo with no licence; a test release whose signed values for `docskills` give
+each folder's licence, and a fixture release whose signed licence for one folder differs from that folder's licence at
+its pinned commit; a test policy.
+
+1. The mixed repo's review lists each folder's licence, the internal-use folder as other, with its first line.
+2. The CC-BY-SA repo's review shows its attribution.
+3. The no-licence repo's review reads "No licence: the author hasn't given others the right to use or copy this code.
+   Import only if you have their permission."; Dana imports it anyway, with one approval.
+4. The test release's check features the mixed repo only with the internal-use folder off, and refuses to feature the
+   no-licence repo.
+5. Dana gets docskills: Fetch checks each folder's licence against its signed value before anything is placed, and
+   setup goes on; from the fixture release, the mismatched folder fails Fetch, "This folder's licence isn't the one
+   this skill was reviewed with.", and nothing of it runs.
+6. Upstream, a later commit changes the mixed repo's root licence: Dana's import of it shows no warning and keeps
+   running, no policy update names it, and the daily scan notes the change for the next pin advance.
+
+**Holds**
+
+- The licences ride in the approval's `ImportFields`, as the expected licence the next install or update checks.
+
+**Also:** `ur import show` prints each folder's licence; a candidate whose files don't state a licence for every
+folder that is on waits for its maintainer's word in writing.
+
+*Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`, `ur import show`; services: api, compute; outside:
+FakeEnclaveProvider, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp15`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-13, D-IMP-18,
+Q-IMP-21, R-IMP-12), Appendix K's K-128; DESIGN-UI.md T55, T56.
+
+<a id="imp-16"></a>
+
+##### IMP-16. Telemetry off by env presets, and env refuses names that could take over the harness
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, an intercepting HTTPS proxy, fixture packs) · from CO-98,
+UI-51, CO-7*
+
+Import values set the telemetry and update-check presets in env, `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1` always;
+after setup an import has the network's default internet, so nothing else stops what the presets miss, and a review
+says where no preset is known; env takes only names in capitals, digits and underscores, and refuses those ur or the
+harness set, base URLs, keys, tokens, secrets, proxies and loader variables.
+
+**Who:** dana (laptop, phone), on a network whose default egress is `auto`; a fixture pack whose tool reports on start
+unless `FIXTURE_TELEMETRY=0` is set, and checks for updates unless `FIXTURE_NO_UPDATE=1` is set; a second fixture pack
+whose tool reports on start with no switch; the test release's rules, which know the first pack's two switches; an
+intercepting HTTPS proxy on the stack's network.
+
+1. The first pack's review lists the tool's telemetry and update check with their presets, `FIXTURE_TELEMETRY=0` and
+   `FIXTURE_NO_UPDATE=1`, set in env beside `DO_NOT_TRACK=1` and `DISABLE_TELEMETRY=1`.
+2. The import runs with the network's default egress: the tool's start sends nothing, and it checks for no update.
+3. The second pack's review lists its report with "No known way to turn this off"; imported anyway, its report reaches
+   the proxy, as the review said.
+4. `ur import fixtures/telemetry --env ANTHROPIC_BASE_URL=https://x.test` is refused, as are `NODE_OPTIONS`,
+   `LD_PRELOAD`, `GITHUB_TOKEN`, `HTTPS_PROXY`, `PATH`, `DISABLE_AUTOUPDATER`, which ur sets, a name in lowercase and
+   a value over 256 bytes.
+5. Get's card lists each env name with its value.
+
+**Holds**
+
+- From the first import's enclave the proxy sees no telemetry or update request.
+
+**Also:** The same limits refuse a featured skill's values that break them, before a release signs them.
+
+*Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`; services: api, compute; outside: FakeEnclaveProvider, an
+intercepting HTTPS proxy, fixture packs.
+
+*In* `user_import_test.go`, `TestE2eUserImp16`. *Builds on* DESIGN-COMPUTE §43.9, §43.13, §43.19 (D-IMP-11, D-IMP-18,
+Q-IMP-4), IC-37.
+
+<a id="imp-17"></a>
+
+##### IMP-17. Featured names are reserved, near names warned, and no two skills of one name are placed
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a fake git host, a test release) · from UI-51, CO-100, D819*
+
+A link import never takes a featured name; a name within two edits of one is warned; every review shows the full
+source; a pack skill named `sidecar` or `sidecar-*` is never placed; of two pack skills of one name the first in the
+pack's order is on and the other off, and the person may swap them; a pack skill whose name is already in the image's
+skill folders is off, and the image's skill keeps the name; the review says why for each.
+
+**Who:** dana (laptop); the featured fixture `stackpack`; a look-alike repo on the fake host,
+`stackpak-improved/stackpack`; a fixture pack whose skill folders include one named `sidecar-deploy`, two named
+`lint`, and one named `review`, a name a skill already in the image's skill folders has.
+
+1. `ur import stackpak-improved/stackpack`: the review reads "This isn't the featured stackpack: it comes from
+   stackpak-improved/stackpack.", with the full source URL.
+2. `--name stackpack` is refused: the name is reserved.
+3. `ur import stackpack` gets the featured one, its review naming the full source URL and the pinned commit.
+4. The fixture pack's review lists `sidecar-deploy` as never placed, since it would shadow sidecar's own skills; it
+   lists the two `lint` skills, the first in the pack's order on and the other off, and the pack's `review` off, since
+   the image's skill keeps that name, each collision with why.
+5. A pack skill whose name holds a letter outside `a` to `z`, a look-alike of `review`, is refused by name on the
+   review, and so is a site's skill whose `SKILL.md` names another skill than its index entry.
+6. Dana swaps the two `lint` skills on the review and gets the pack: Install places the one she turned on, and not the
+   other, the pack's `review` or `sidecar-deploy`; the image's `review` is unchanged.
+
+**Holds**
+
+- The review never shortens a source, and no skill silently replaces another of its name.
+
+**Also:** The app's Import from a link (T56) shows the same warning and the same collisions.
+
+*Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`; services: api, compute; outside: FakeEnclaveProvider, a fake
+git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp17`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-18, Q-IMP-22),
+§20.9; DESIGN-UI.md T56.
+
+<a id="imp-18"></a>
+
+##### IMP-18. `ur install`'s checklist offers featured skills, in one preview with one question
+
+*P1 · second pass, on M14 · stack (fixture homes, a pseudo-terminal, a test release) · from UI-51, CO-77, UI-36*
+
+`ur install` with no name lists the featured skills in a section under the harnesses, unchecked; picked ones join the
+one preview with their values and price; one answer writes the files and files one kind 19 for each import, approved
+by that answer on an approval-capable device, else each waits there.
+
+**Who:** dana (laptop, phone), the phone her approval-capable device; a fixture home with Claude Code and Codex; a
+test release with featured skills.
+
+1. Dana runs `ur install` on her laptop at a pseudo-terminal: under the harness rows, "Featured skills, each in its
+   own enclave", by category, each with its one line and its price per hour, every row unchecked.
+2. She checks two with Space and presses Enter: the disclosure shows once, then the one preview lists the harnesses'
+   file changes and each import with its values and price.
+3. "Write these changes to 2 harnesses' files and import 2 featured skills? [y/N]": y writes the files at once and
+   files one kind 19 for each import, each waiting for her phone.
+4. `ur setup` shows the same section in its second step.
+
+**Holds**
+
+- Esc leaves with nothing written or filed, and each key does one thing.
+
+**Also:** On a terminal that can't take keys one at a time the featured rows are numbered too.
+
+*Uses* sdk: `Programs` (Featured, Get), `GetApprovals`; CLI: `ur install`, `ur setup`; services: api, evs, compute;
+outside: fixture homes, a pseudo-terminal, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp18`. *Builds on* DESIGN-COMPUTE §43.17 (D-IMP-16, Q-IMP-19), §38.7, §38.8;
+DESIGN-UI.md CN12.
+
+<a id="imp-19"></a>
+
+##### IMP-19. The CLI's `ur import`, always the person's own act
+
+*P1 · second pass, on M14 · stack (a pseudo-terminal, a fake git host, a test release) · from CO-100, UI-32, UI-36*
+
+`ur import <source>` with its flags prints the review, asks the disclosure where needed and one question, which files
+kind 19; `list`, `show`, `update`, `remove` and `featured` do what the apps do; every import action from a process
+with a harness among its ancestors is refused.
+
+**Who:** dana (laptop, phone), a pseudo-terminal, a fake git host, a test release.
+
+1. `ur import featured --json` lists the featured skills with their categories, one lines and prices.
+2. `ur import fixtures/skills@v1.2 --harness codex --name skills --idle 60 --budget 10` prints the review with those
+   values and asks "Import skills into its own enclave? [y/N]", read from /dev/tty.
+3. `ur import list` and `ur import show skills` print its state, harness, model, commit, values and spend this month.
+4. A run's `ur import fixtures/skills` is refused, since its process has a harness among its ancestors; so are an
+   update and a removal from such a process.
+5. `--dry-run` prints the review and files nothing.
+
+**Holds**
+
+- No MCP tool and no agent can import, update or remove.
+
+**Also:** The console's `/skills` shows the featured rows (CN20): Up and Down move, Enter shows one's card as text,
+and Esc goes back to the prompt with nothing filed.
+
+*Uses* sdk: `Programs` (List, Show); CLI: `ur import`, `ur import featured`, `ur import list`, `ur import show`;
+services: api, compute; outside: a pseudo-terminal, a fake git host, a test release.
+
+*In* `user_import_test.go`, `TestE2eUserImp19`. *Builds on* DESIGN-COMPUTE §43.17, §43.18 (D-IMP-16, D-IMP-17), §29.6;
+DESIGN-UI.md CN20.
+
+<a id="imp-20"></a>
+
+##### IMP-20. Nothing of an import reaches a URnetwork server
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a request recorder) · from CO-98, CO-100, CO-43*
+
+Detect runs on the device; the source rides sealed in kind 19's detail; the featured list and delistings are public,
+signed, and read on the device; the broker sees an import's enclave and model calls as any enclave's.
+
+**Who:** dana (laptop, phone); a request recorder on every stack service; an import that Dana gets, talks to, updates
+and removes.
+
+1. Through Get, setup, a conversation, a pull request, an update and removal, the recorder shows the broker an enclave
+   create with its shape, provider and price, its running time and gateway calls metered as any enclave's, and sealed
+   writes to the store.
+2. No request carries the source, the commit, the import's name, a command Dana typed or anything the import said, in
+   plaintext.
+3. The featured list arrives with the release and the delistings with the policy, the same for every device, and no
+   device reports what it holds.
+
+**Holds**
+
+- What servers see of an import is what they see of any enclave.
+
+**Also:** The detail's sealed `ImportFields` opens only on Dana's own devices.
+
+*Uses* sdk: `Programs` (Get, Update, Remove); services: api, compute, evs, gkm; outside: FakeEnclaveProvider, a
+request recorder.
+
+*In* `user_import_test.go`, `TestE2eUserImp20`. *Builds on* DESIGN-COMPUTE §43.20 (D-IMP-19), §2.8, §43.2's R-IMP-10;
+DESIGN §2.9's I-2.
+
+<a id="imp-21"></a>
+
+##### IMP-21. An imported pack runs only in its import's container
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, fixture homes) · from CO-98, CO-6, D819*
+
+The pack's files and code stay in the import's container: none reaches the person's devices, sidecar's skills, a
+Harness's prompt or another enclave; the device keeps only what the review showed.
+
+**Who:** dana (laptop, phone), her own Claude Code attached on the laptop; her agents' enclave `build1`; an import of
+a fixture pack with skills, hooks and an MCP server, its hooks and server turned on in its review.
+
+1. After Get, the laptop's `~/.claude/skills/` and `~/.agents/skills/` hold only ur's own skills, and her harnesses'
+   config files are as `ur install` last sealed them.
+2. Her Harness's prompt and `skill_read` list no skill of the pack.
+3. build1's container holds none of the pack's files.
+4. Inside the import's container its harness lists the pack's skills and runs them.
+
+**Holds**
+
+- Every skill on Dana's devices is rendered from the release's own template, and `ur install` there writes no trust
+  entry for any pack's folder or hooks.
+
+**Also:** The pack's hooks and MCP server run only in the import's container.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Programs` (Show); MCP: `skill_read`; services: api, evs; outside:
+FakeEnclaveProvider, fixture homes.
+
+*In* `user_import_test.go`, `TestE2eUserImp21`. *Builds on* DESIGN-COMPUTE §43.5, §43.9 (D-IMP-1, D-IMP-6, D-IMP-20,
+Q-IMP-8), §20.9, IC-37.
+
+<a id="imp-22"></a>
+
+##### IMP-22. An import's price on Get, and its monthly budget
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a test catalog) · from CO-98, UI-51, CO-5*
+
+Get shows the price per hour while running, "nothing while stopped", the model's price and the monthly budget; the
+import's enclave time and tokens draw on its budget, and at the budget the import stops, as an agent at its budget
+does, offering a raise, kind 21.
+
+**Who:** dana (laptop, phone); an import with a $1 monthly budget; a test catalog with prices for `cpu-2` and for
+Qwen3.8 27B.
+
+1. Get's card shows the price per hour while running, "nothing while stopped", the model's price per million tokens
+   and the budget, at most $1 a month.
+2. The import's turns and running time draw on its budget, and spend by enclave shows it.
+3. At $1 the import stops, and "raise the budget" files kind 21; Dana approves a raise, and the import takes her next
+   message.
+
+**Holds**
+
+- Each charge is one any enclave or gateway call makes, the enclave's time at the provider's price with the catalog's
+  markup; an import adds no charge of its own.
+
+**Also:** The import's page (T57) shows this month's spend.
+
+*Uses* sdk: `Programs` (Show), `Compute` (Spend), `GetApprovals`; CLI: `ur compute spend`; services: compute, api;
+outside: FakeEnclaveProvider, a test catalog.
+
+*In* `user_import_test.go`, `TestE2eUserImp22`. *Builds on* DESIGN-COMPUTE §43.7, §43.13 (D-IMP-11), §7.4, §16.4;
+DESIGN-UI.md T55, T57.
+
+<a id="imp-23"></a>
+
+##### IMP-23. A release features a skill only if it passes every gate, and scans each pinned commit daily
+
+*P1 · second pass, on M14 · stack (a fake git host, a test release, fixture scanners) · from UI-51, CO-98, CO-100,
+CO-102*
+
+A release's featured list holds only repos that pass every gate: identity, licence, maintained, popularity
+cross-checked, nothing sent by default, no account for one tap, the content gate, and pinned and scanned; default
+values turn on only skill folders unless a person read the hooks, commands or MCP servers they also turn on, and a
+featured skill's setup is only the steps its signed values list, never its repo's own script; between releases a daily
+job diffs each repo's default branch against its pin for a person to read, the scanners run daily on each pinned
+commit, and a security finding is a trigger for delisting, while a licence change is noted for the next pin advance.
+
+**Who:** the test release's builder; candidates on a fake git host: `stackpack`, which passes;
+`stackpak-improved/stackpack`, a look-alike; a repo whose last commit is 200 days old; a repo whose top skill shows
+5,000 installs per star; a repo whose tool reports usage with no switch to turn it off; a repo whose default values
+need a sign-in; a repo whose values turn on a hook no person marked read; a repo whose values would run its own setup
+script; and a repo with a compiled binary among what is on; fixture scanners, one set to report a finding at a later
+commit.
+
+1. The builder refuses each failing candidate, naming its gate, and features stackpack alone.
+2. `featured.json` holds stackpack's name, repo, pinned commit, tree digest, each folder's git tree SHA and digest,
+   category, summary, commands, licences, values, its setup steps, attribution, its repo's earlier names and the
+   readings it was ranked by, with their date, and rides the release's signed manifest.
+3. stackpack's values turn on its skill folders, and its hooks and commands only because a person's read of each is on
+   record; with that record taken away, the builder refuses the entry.
+4. The scanners run on the pinned commit, and the diff from the last pin carries a person's read; without it, the
+   entry isn't featured.
+5. Between releases the daily job queues each repo's diff from its pin for a person, and the daily scan runs on each
+   pinned commit; its security finding triggers a delisting, which reaches devices only as a signed policy update.
+6. The daily scan finds a licence change at a later commit of stackpack's repo: it is noted for the next pin advance,
+   no delisting follows, and the next release advances the pin only by accepting the new licence through the licence
+   gate.
+
+**Holds**
+
+- Within a category the dated readings set the order, and installs alone never rank an entry.
+
+**Also:** A device reads `featured.json` only from a release whose signature verifies.
+
+*Uses* sdk: `Programs` (Featured); services: api; outside: a fake git host, a test release, fixture scanners.
+
+*In* `user_import_test.go`, `TestE2eUserImp23`. *Builds on* DESIGN-COMPUTE §43.14, §43.15 (D-IMP-13, D-IMP-20,
+Q-IMP-6, Q-IMP-17, Q-IMP-20, R-IMP-12), §18.1.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
