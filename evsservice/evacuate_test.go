@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
@@ -556,6 +557,22 @@ func TestEvacuationKeepsEverythingOfARepoWithNoNetwork(t *testing.T) {
 	}
 }
 
+// Commits through the first page-out and returns the records that produced it.
+func (self *evacuateFixture) commitToFirstLogPage() ([]*protocol.EvsPlace, [][]byte) {
+	self.t.Helper()
+	places := []*protocol.EvsPlace{}
+	recordBytes := [][]byte{}
+	for i := 0; len(self.keys("meta-1", logKeyPrefix)) == 0; i += 1 {
+		if 200 < i {
+			self.t.Fatal("no log page after 200 commits")
+		}
+		place, record := self.commit(fmt.Sprintf("more-%03d", i))
+		places = append(places, place)
+		recordBytes = append(recordBytes, record)
+	}
+	return places, recordBytes
+}
+
 // Aged material at the pack's size goes to one pack on the segment cluster, with the parcel an earlier run wrote and
 // the log page that has turned 24 h old; then the parcel, its entry and the log page are deleted, and a reader finds
 // every record and the page through the pack.
@@ -568,17 +585,7 @@ func TestEvacuationPacksAtItsSizeAndDeletesWhatThePackReplaced(t *testing.T) {
 	}
 	parcelEntries := fixture.keys("meta-1", pidxKeyPrefix)
 
-	// enough commits to page the window's oldest 64 out to log/
-	places := []*protocol.EvsPlace{}
-	recordBytes := [][]byte{}
-	for i := 0; len(fixture.keys("meta-1", logKeyPrefix)) == 0; i += 1 {
-		if 200 < i {
-			t.Fatal("no log page after 200 commits")
-		}
-		place, record := fixture.commit(fmt.Sprintf("more-%03d", i))
-		places = append(places, place)
-		recordBytes = append(recordBytes, record)
-	}
+	places, recordBytes := fixture.commitToFirstLogPage()
 	logKeys := fixture.keys("meta-1", logKeyPrefix)
 	fixture.settings.PackByteCount = 1
 	fixture.age()
@@ -610,6 +617,120 @@ func TestEvacuationPacksAtItsSizeAndDeletesWhatThePackReplaced(t *testing.T) {
 	}
 	if !slices.Contains(fixture.steps, BarrierEvacuateParcelDeleteBefore) || !slices.Contains(fixture.steps, BarrierEvacuateParcelDeleteAfter) {
 		t.Fatalf("steps %v", fixture.steps)
+	}
+}
+
+// A packed copy beyond the record resume window must still verify before evacuation spends or removes a direct copy.
+func TestEvacuationKeepsDirectLogPageUntilItsPackedCopyVerifies(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	fixture.commit("earlier parcel")
+	fixture.age()
+	if result := fixture.mustRun(); result.ParcelCount != 1 {
+		t.Fatalf("preparing the earlier parcel: %+v", result)
+	}
+	parcels := fixture.keys("meta-1", parcelKeyPrefix)
+	if len(parcels) != 1 {
+		t.Fatalf("expected one earlier parcel, got %v", parcels)
+	}
+
+	fixture.settings.PackByteCount = 1
+	fixture.settings.ResumeEntryCount = 1
+	fixture.commitToFirstLogPage()
+	fixture.age()
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	refPrefix := PidxRefPrefix(repoId, refId)
+	entries := fixture.keys("meta-1", refPrefix)
+	if len(entries) != 1 {
+		t.Fatalf("expected only the parcel's index before writing packs, got %v", entries)
+	}
+	parcelFirst, _, ok := parsePidxKey(refPrefix, entries[0])
+	if !ok || parcelFirst == 0 || EvsLogPageVersionCount <= parcelFirst {
+		t.Fatalf("the parcel's index must sort ahead of the page within the resume scan, got version %d", parcelFirst)
+	}
+	settings := fixture.settings2()
+	maxByteCount := settings.logPageMaxByteCount()
+	direct, err := readStoredLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0, maxByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spentBefore := fixture.host.Budget.P2ByteCount("meta-1", false)
+	requireDirectPage := func() {
+		t.Helper()
+		page, err := readStoredLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0, maxByteCount)
+		if err != nil || !bytes.Equal(page.Bytes, direct.Bytes) {
+			t.Fatalf("the direct page was changed or lost: %v", err)
+		}
+		if spent := fixture.host.Budget.P2ByteCount("meta-1", false); spent != spentBefore {
+			t.Fatalf("an unusable page spent %d bytes of pack work", spent-spentBefore)
+		}
+		if got := fixture.keys("meta-1", parcelKeyPrefix); !slices.Equal(got, parcels) {
+			t.Fatalf("an unusable page changed the earlier parcels: %v", got)
+		}
+	}
+	packIdle := func() (*EvacuationResult, error) {
+		return fixture.evacuator().PackIdleRepo(fixture.ctx, "meta-1", repoId, time.Hour)
+	}
+
+	settings.LogPageMaxByteCount = int64(len(direct.Bytes) - 1)
+	result, err := packIdle()
+	if !errors.Is(err, ErrEvsLogPageInvalid) || result == nil || result.PackedLogPageCount != 0 {
+		t.Fatalf("an oversized direct page: %+v, %v", result, err)
+	}
+	requireDirectPage()
+
+	writePack := func(pageBytes []byte) *Container {
+		t.Helper()
+		container, err := BuildContainer(protocol.EvsContainerKind_EVS_CONTAINER_PACK, nil, []*ContainerLogPage{
+			{RefId: refId, Page: 0, Bytes: pageBytes},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteContainer(fixture.ctx, fixture.host.Blobs, fixture.cluster, repoId, container); err != nil {
+			t.Fatal(err)
+		}
+		return container
+	}
+
+	oversized := protowire.AppendTag(bytes.Clone(direct.Bytes), 90, protowire.VarintType)
+	oversized = protowire.AppendVarint(oversized, 1)
+	if _, err := parseLogPage(repoId, refId, 0, oversized, maxByteCount); err != nil {
+		t.Fatalf("the oversized fixture must pass the larger bound: %v", err)
+	}
+	malformed := bytes.Clone(direct.Bytes)
+	malformed[0] = 0
+	for _, test := range []struct {
+		name         string
+		page         []byte
+		maxByteCount int64
+	}{
+		{name: "oversized", page: oversized, maxByteCount: int64(len(direct.Bytes))},
+		{name: "malformed", page: malformed, maxByteCount: int64(len(direct.Bytes))},
+		{name: "different valid bytes", page: oversized, maxByteCount: int64(len(oversized))},
+	} {
+		settings.LogPageMaxByteCount = test.maxByteCount
+		container := writePack(test.page)
+		entry := container.RefEntries[refId]
+		if parcelFirst <= entry.GetFirstVersion() {
+			t.Fatal("the packed page's index must be beyond the one-entry resume window")
+		}
+		result, err := packIdle()
+		if !errors.Is(err, ErrEvsLogPageInvalid) || result == nil || result.PackCount != 0 || result.ReplacedParcelCount != 0 {
+			t.Fatalf("the resumed pack with %s: %+v, %v", test.name, result, err)
+		}
+		requireDirectPage()
+		if err := fixture.cluster.Delete(fixture.ctx, PidxKey(repoId, refId, entry.GetFirstVersion(), container.Id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	settings.LogPageMaxByteCount = int64(len(direct.Bytes))
+	writePack(direct.Bytes)
+	if _, err := packIdle(); err != nil {
+		t.Fatalf("a replacement containing the exact direct page: %v", err)
+	}
+	if _, err := readStoredLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0, maxByteCount); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("the direct copy was not deleted after finding an exact replacement: %v", err)
 	}
 }
 

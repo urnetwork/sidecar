@@ -344,10 +344,7 @@ func newTestApprovalWorld(t *testing.T) *testApprovalWorld {
 // Builds the inbox, router and gate afresh over the world's ledger and store, as a daemon's restart does.
 func (self *testApprovalWorld) open() {
 	self.t.Helper()
-	counter, err := NewApprovalPresenceCounts(self.store)
-	if err != nil {
-		self.t.Fatal(err)
-	}
+	var err error
 	self.args = &ApprovalArgs{
 		SidecarId: self.spend.laptop,
 		Ledger:    self.ledger,
@@ -356,7 +353,6 @@ func (self *testApprovalWorld) open() {
 		States: func() (ApprovalStates, error) {
 			return self.states, nil
 		},
-		Counter:  counter,
 		Clock:    self.clock,
 		Settings: defaultSidecarMcpSettings(),
 		Spend:    DefaultSpendSettings(),
@@ -744,38 +740,59 @@ func TestForgedDecisionNotKept(t *testing.T) {
 	}
 }
 
-// A presence decision's signCount is the requester's to compare, durably: a second decision at the same count is
-// refused, and a reopened store still holds the count.
-func TestPresenceDecisionCounterStored(t *testing.T) {
+// D-MCP-43 at intake: a presence key's signature alone decides nothing, so the inbox keeps no such decision and its
+// request stays pending, nor one beside a device that is no approval-capable device of the approver; the key's
+// countersignature beside a device's decision approves what that device may, the requester's own among them. No
+// signCount is compared, so the same assertion again approves another request, across a reopen too.
+func TestPresenceDecisionNeedsTheDevicesSignature(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	first := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("a@example.com")), nil))
 	second := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("b@example.com")), nil))
-	presenceDecision := func(request *StoredApprovalRequest) []byte {
+	body := func(request *StoredApprovalRequest) *protocol.ApprovalDecision {
 		requestSha256 := request.Sha256()
 		payloadSha256 := request.Action.PayloadSha256()
-		body := &protocol.ApprovalDecision{
+		return &protocol.ApprovalDecision{
 			ApprovalId: request.Request.GetApprovalId(), RequestSha256: requestSha256[:], PayloadSha256: payloadSha256[:],
 			Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE), Uses: 1,
 			NotAfterMillis: request.Request.GetNotAfterMillis(), ApproverMemberId: world.spend.member.Bytes(),
 			Channel:            uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE),
 			RequesterSidecarId: request.Request.GetRequesterSidecarId(), AuthPin: world.spend.pin, Version: 1,
 		}
-		stored, err := proto.Marshal(testSpendSignedByPresence(t, world.spend.presence, body))
+	}
+	marshal := func(signed *bridge.Signed) []byte {
+		stored, err := proto.Marshal(signed)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return stored
 	}
-	if _, err := world.inbox.Receive(t.Context(), presenceDecision(first)); err != nil {
-		t.Fatalf("the first presence decision: %v", err)
+	refused := map[string]*bridge.Signed{
+		"the key's signature alone":                       testSpendSignedByPresenceAlone(t, world.spend.presence, body(first)),
+		"beside another member's device":                  world.spend.presenceSigned(t, world.spend.otherDevice, body(first)),
+		"the device's signature with no countersignature": world.spend.signed(t, world.spend.laptop, body(first)),
 	}
-	// the fixture's assertion reports one count, so a second decision replays it
-	world.open()
-	if _, err := world.inbox.Receive(t.Context(), presenceDecision(second)); !errors.Is(err, ErrPresenceCounter) {
-		t.Errorf("a count regression across a reopen answered %v", err)
+	for name, signed := range refused {
+		if _, err := world.inbox.Receive(t.Context(), marshal(signed)); !errors.Is(err, ErrSpendRefused) || SpendRefusalCodeOf(err) != SpendRefusalSigner {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := world.status(first.ApprovalId()); got != ApprovalStatusPending {
+			t.Errorf("%s: the request's status %s", name, got)
+		}
+	}
+	// the requester's own device, s included (§16.6's presence clause)
+	if _, err := world.inbox.Receive(t.Context(), marshal(world.spend.presenceSigned(t, world.spend.laptop, body(first)))); err != nil {
+		t.Fatalf("beside the requester's own decision: %v", err)
 	}
 	if got := world.status(first.ApprovalId()); got != ApprovalStatusApproved {
 		t.Errorf("the first's status %s", got)
+	}
+	// the fixture's assertion reports one count, which nothing compares
+	world.open()
+	if _, err := world.inbox.Receive(t.Context(), marshal(world.spend.presenceSigned(t, world.spend.phone, body(second)))); err != nil {
+		t.Errorf("the same count again, beside the member's phone: %v", err)
+	}
+	if got := world.status(second.ApprovalId()); got != ApprovalStatusApproved {
+		t.Errorf("the second's status %s", got)
 	}
 }
 

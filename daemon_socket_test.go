@@ -115,8 +115,10 @@ type testSocketBackend struct {
 
 	stateLock sync.Mutex
 	pages     map[string]*SocketListResult
-	listenErr error
-	dialErr   error
+	// the listeners list's pages and identities, which listeners checks as Sidecar.ListSocketListeners does
+	listenersSource *testSocketListenersSource
+	listenErr       error
+	dialErr         error
 	// each dial's name and the listener sidecar it held to
 	dialed []testSocketDialed
 }
@@ -240,6 +242,20 @@ func (self *testSocketBackend) listPage(ctx context.Context, cursor string) (*So
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 	}
 	return page, nil
+}
+
+func (self *testSocketBackend) listeners(ctx context.Context, address *SocketAddress) (*SocketListeners, error) {
+	self.stateLock.Lock()
+	source := self.listenersSource
+	self.stateLock.Unlock()
+	if source == nil {
+		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	query, err := socketListenersQueryOf(address, source.networkId, &SocketNetworkLabels{Label: self.labelValue}, self.ring)
+	if err != nil {
+		return nil, err
+	}
+	return listSocketListeners(ctx, source, query, &socketListenerIdentities{}, self.settingsValue.Listeners, source.now)
 }
 
 func (self *testSocketBackend) keyRing() *SocketKeyRing {
@@ -758,5 +774,38 @@ func TestSocketTargetGrammar(t *testing.T) {
 		if (err == nil) != c.ok || (c.ok && (host != c.host || port != c.port)) {
 			t.Errorf("%q: %q %d %v", c.text, host, port, err)
 		}
+	}
+}
+
+// socket.listeners: the entries whose claims verify under their listeners' bindings, the rest dropped and counted; an
+// address's <net> of another network refused; and a backend with no listing answering unavailable.
+func TestDaemonSocketListeners(t *testing.T) {
+	fixture := newTestDaemonSockets(t)
+	source := newTestSocketListenersSource(t, testRegistrarNetworkId)
+	holder := source.newListener(t)
+	forger := source.newListener(t)
+	genesis := bytes.Repeat([]byte{0x42}, 32)
+	good := holder.entry(t, source.storeQuery(), SocketStoreAppModeNetwork, genesis)
+	forged := forger.entry(t, source.storeQuery(), SocketStoreAppModeNetwork, genesis)
+	forged.StoreGenesis = bytes.Repeat([]byte{0x43}, 32)
+	source.pages[""] = &SocketListenersResult{Listeners: []*SocketListenersEntry{good, forged}}
+	fixture.backend.stateLock.Lock()
+	fixture.backend.listenersSource = source
+	fixture.backend.stateLock.Unlock()
+
+	reply := &SocketListeners{}
+	fixture.call(t, DaemonMethodSocketListeners, &DaemonSocketListenersParams{Address: "abcdefghij:evs/store"}, reply)
+	if len(reply.Listeners) != 1 || reply.Listeners[0].SidecarId != holder.sidecarId || reply.Listeners[0].AppMode != SocketStoreAppModeNetwork ||
+		!bytes.Equal(reply.Listeners[0].StoreGenesis, genesis) || reply.DroppedCount != 1 || !reply.Complete {
+		t.Fatalf("reply %+v", reply)
+	}
+	if err := fixture.control.Call(context.Background(), DaemonMethodSocketListeners, &DaemonSocketListenersParams{Address: "ur/dns"}, false, &SocketListeners{}); err == nil {
+		t.Fatal("a ur/ name was listed")
+	}
+	fixture.backend.stateLock.Lock()
+	fixture.backend.listenersSource = nil
+	fixture.backend.stateLock.Unlock()
+	if err := fixture.control.Call(context.Background(), DaemonMethodSocketListeners, &DaemonSocketListenersParams{Address: "evs/store"}, false, &SocketListeners{}); err == nil {
+		t.Fatal("a backend with no listing answered")
 	}
 }

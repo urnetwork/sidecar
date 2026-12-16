@@ -471,6 +471,10 @@ func (self *computeHarnessHost) BudgetRaise(ctx context.Context, raise *HarnessB
 		return nil, fmt.Errorf("%w: the agent's cap for the %s is not held on this device", ErrComputeBudgetRaiseInvalid, raise.Period)
 	}
 	agentId := raise.AgentId
+	if (raise.Period == "day" || raise.Period == "month") &&
+		raise.billingAgentId != nil && *raise.billingAgentId != (Id{}) {
+		agentId = *raise.billingAgentId
+	}
 	stored, effect, err := client.BudgetRaiseAction(ctx, &ComputeBudgetRaiseArgs{
 		AgentId: &agentId, Period: raise.Period, AmountNanoUsd: int64(current) * multiple, CurrentNanoUsd: int64(current),
 	})
@@ -582,6 +586,10 @@ func (self *computeHarnessTool) Outward(ctx context.Context, call *HarnessCall, 
 	if err != nil {
 		return nil, err
 	}
+	if raise.Period == "day" || raise.Period == "month" {
+		agentId := call.agentForBilling()
+		raise.AgentId = &agentId
+	}
 	client, err := self.tools.host.ComputeClient()
 	if err != nil {
 		return nil, err
@@ -615,7 +623,7 @@ func (self *computeHarnessTool) Execute(ctx context.Context, callId string, args
 		if err := harnessToolArgs(args, &struct{}{}); err != nil {
 			return nil, err
 		}
-		answer, err := self.tools.BalanceAnswer(ctx, call.AgentId(), computeAgentBudgetOf(self.harness, call.AgentId()))
+		answer, err := self.tools.BalanceAnswer(ctx, call.agentForBilling(), computeAgentBudgetOf(self.harness, call.AgentId()))
 		if err != nil {
 			return nil, err
 		}

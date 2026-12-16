@@ -196,8 +196,8 @@ type DirectoryCostOracleSettings struct {
 	StreamLogPageCount int
 	// Statements of the cards ref one read carries: 1,000.
 	CardsPageCount int
-	// A push statement's bytes, which every version, cards ref statement and ERASE read carries: 800 (§16.11's sizes
-	// row, about 0.8 KiB).
+	// A push statement's bytes, which every version, cards ref statement and ERASE read carries: 4,110, §16.11's 0.8 KiB
+	// grown by the identity key's double signature, 3,310 B more than its 64 B (owner decision 821).
 	StatementByteCount int64
 	// One ref's bytes in a listing: 64, its id, version, sequence value and chain value.
 	RefByteCount int64
@@ -245,7 +245,7 @@ func DefaultDirectoryCostOracleSettings() *DirectoryCostOracleSettings {
 		StreamWindowVersionCount:   4096,
 		StreamLogPageCount:         1000,
 		CardsPageCount:             1000,
-		StatementByteCount:         800,
+		StatementByteCount:         4110,
 		RefByteCount:               64,
 		ListingPathReadCount:       1,
 		RefPathReadCount:           0,
@@ -672,28 +672,32 @@ func (self *DirectoryCostOracle) Check(expected *DirectoryCosts, measured *Direc
 
 // §16.11's table, M10's rows: a reader-day's bytes and requests, a team-day's bytes at the range's top, where every
 // reader fetched each change, with its requests and path reads, the NVMe bytes a drive a day on 4 KiB blocks, and a cold
-// desktop's start, the latest index included.
+// desktop's start, the latest index included. The bytes are owner decision 821's: a push statement and a card carry the
+// identity key's 3,373-byte double signature, so each column's bytes are this load's under those sizes (question
+// split1-receive-directory-cost-821), where §16.11's figures before the switch were 34 MiB, 135 MiB and 338 MiB a
+// reader-day, 27 GiB, 430 GiB and 2,600 GiB a team-day, and a cold desktop's 50, 200 and 490 MB. The 5,000-member cold
+// desktop is not measured; its figure scales the 2,000-member one by the members, as §16.11's did.
 func DefaultDirectoryCostTableM10() []*DirectoryCostTableRow {
 	mib := int64(1024 * 1024)
 	gib := 1024 * mib
 	return []*DirectoryCostTableRow{
 		{
 			MemberCount:        500,
-			ReaderDayByteCount: 34 * mib, ReaderDayRequestCount: 520,
-			TeamDayByteCount: 27 * gib, TeamDayRequestCount: 310_000, TeamDayPathReadCount: 6_200_000,
-			DriveDayByteCount: 9 * gib / 10, ColdDesktopByteCount: 50_000_000,
+			ReaderDayByteCount: 117 * mib, ReaderDayRequestCount: 520,
+			TeamDayByteCount: 69 * gib, TeamDayRequestCount: 310_000, TeamDayPathReadCount: 6_200_000,
+			DriveDayByteCount: 9 * gib / 10, ColdDesktopByteCount: 78_000_000,
 		},
 		{
 			MemberCount:        2000,
-			ReaderDayByteCount: 135 * mib, ReaderDayRequestCount: 1050,
-			TeamDayByteCount: 430 * gib, TeamDayRequestCount: 2_500_000, TeamDayPathReadCount: 99_000_000,
-			DriveDayByteCount: 36 * gib / 10, ColdDesktopByteCount: 200_000_000,
+			ReaderDayByteCount: 468 * mib, ReaderDayRequestCount: 1050,
+			TeamDayByteCount: 1100 * gib, TeamDayRequestCount: 2_500_000, TeamDayPathReadCount: 99_000_000,
+			DriveDayByteCount: 36 * gib / 10, ColdDesktopByteCount: 312_000_000,
 		},
 		{
 			MemberCount:        5000,
-			ReaderDayByteCount: 338 * mib, ReaderDayRequestCount: 2130,
-			TeamDayByteCount: 2600 * gib, TeamDayRequestCount: 12_800_000, TeamDayPathReadCount: 620_000_000,
-			DriveDayByteCount: 91 * gib / 10, ColdDesktopByteCount: 490_000_000,
+			ReaderDayByteCount: 1170 * mib, ReaderDayRequestCount: 2130,
+			TeamDayByteCount: 6860 * gib, TeamDayRequestCount: 12_800_000, TeamDayPathReadCount: 620_000_000,
+			DriveDayByteCount: 91 * gib / 10, ColdDesktopByteCount: 780_000_000,
 		},
 	}
 }

@@ -106,7 +106,7 @@ func TestComputeProviderReadPricesStoresOneReadPerModelAndHour(t *testing.T) {
 				return nil, ctx.Err()
 			}),
 			testCatalogRegistration(ComputeProviderIdCathedral, func(ctx context.Context) (*ComputeProviderCatalog, error) {
-				// a label no provider gives a shape: Cathedral's as offered is none (CO-54), which the next test reads
+				// a label no provider gives a shape: Cathedral's as offered is none (QD-1632), which the next test reads
 				catalog := testHippiusCatalog()
 				catalog.Provider = ComputeProviderIdCathedral
 				catalog.Shapes[0].Label = sidecar.ComputeLabelA2

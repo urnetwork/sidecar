@@ -94,7 +94,7 @@ func (self *tlsCtAuthorityIdentities) IdentityPublicKey(sidecarId Id) []byte {
 	if admission == nil || admission.Row == nil {
 		return nil
 	}
-	return admission.Row.GetIdentityPublicKey()
+	return admission.IdentityKey
 }
 
 // See TlsCtIdentities. An identity the state does not hold counts as pinned just now.

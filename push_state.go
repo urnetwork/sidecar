@@ -45,6 +45,16 @@
 // step, and the wait after a reconnect's refetch fails again doubles from the one it ended (§6.8,
 // QD-906).
 //
+// A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
+// from each holder's evs/store hints stream, by the rules above with three differences. A lane keeps its own
+// reset run and seq beside the resident's, and moves only the topics a holder serves (evs:<repo_id>, gkm,
+// gkm:<group_id> and team), never api's. It never asks for versions, since api serves no team for a Community
+// network and no page covers a holder's topic: its gap or its abandoned run answers reopen, its dialer closes
+// the stream, and the next one's reset carries what moved. And no page judges its falls: a durable topic its
+// complete reset shows lower keeps the version held, with no alarm, and tells the topic's subscribers to fetch
+// it, its owner refusing a fall below its pin itself (I-16), while a clock's fall is adopted as a resident's
+// reset adopts it. A lane's inputs are not counted among the machine's, so they make no versions page late.
+//
 // Every version is a uint64 on every leg. What the machine applied is kept in the store, so a restart
 // neither re-fetches what it has nor forgets a durable floor.
 
@@ -54,7 +64,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,6 +142,8 @@ type pushAction struct {
 	alarms []pushAlarm
 	// notices for the subscribers, in order
 	notices []PushNotice
+	// a holder lane's stream to be closed and opened again, its reset carrying what moved
+	reopenHolder bool
 }
 
 // A durable topic a versions page presented lower than the client holds.
@@ -368,6 +382,128 @@ func (self *pushMachine) hint(hint *protocol.PushHint) *pushAction {
 	return action
 }
 
+// One holder lane's own run and seq (the file header's holder lanes). Not safe for concurrent use: the
+// feed holds it under its lock.
+type pushHolderLaneState struct {
+	runOpen     bool
+	runEpoch    uint64
+	runVersions map[string]uint64
+	lastSeq     uint64
+	hasSeq      bool
+}
+
+// A lane's stream opened or was lost: its run and seq baseline start over, its next reset setting them.
+func (self *pushHolderLaneState) restart() {
+	*self = pushHolderLaneState{}
+}
+
+// Whether topic is one a store's holder serves (§9.9's kind 2, §6.8's Local stores): evs:<repo_id>, gkm,
+// gkm:<group_id> and team. Every other topic is api's or another owner's, which no holder moves.
+func pushHolderTopic(topic string) bool {
+	switch {
+	case topic == PushTopicTeam || topic == PushTopicGkm:
+		return true
+	case strings.HasPrefix(topic, PushTopicGkmGroupPrefix) || strings.HasPrefix(topic, PushTopicEvsPrefix):
+		return PushTopicClassOf(topic) != PushTopicUnknown
+	}
+	return false
+}
+
+// A version a holder lane offers for topic, by the file header's holder lanes: a rise applies with notice; a hint at
+// or below what is held is ignored, as every hint is; on a complete reset, a durable topic below what is held keeps
+// it and tells its subscribers to fetch it, whose owner judges the fall against its pins, and a clock's fall is a
+// gap, adopted with notice as a resident's reset adopts it.
+func (self *pushMachine) holderOffer(topic string, version uint64, reset bool, notice PushNotice, action *pushAction) {
+	held, holds := self.topicVersions[topic]
+	switch {
+	case holds && version == held:
+	case !holds || held < version:
+		if !holds && self.settings.MaxTopicCount <= len(self.topicVersions) {
+			return
+		}
+		self.topicVersions[topic] = version
+		action.changed = true
+		action.notices = append(action.notices, notice)
+	case !reset:
+	case PushTopicClassOf(topic) == PushTopicDurable:
+		// never lowered, and no alarm: no versions page covers a holder's topic, so the topic's owner fetches its
+		// state from the holder and refuses a fall below its pin itself (I-16)
+		action.notices = append(action.notices, PushNotice{Topic: topic, Version: held, Resync: true})
+	default:
+		self.topicVersions[topic] = version
+		action.changed = true
+		action.notices = append(action.notices, notice)
+	}
+}
+
+// One PushReset part on a holder lane: opens or extends its run, and applies the union of its holder's topics once
+// complete. Another epoch inside a run, or a run past MaxTopicCount, reopens the stream. A lane's input never counts
+// among the machine's inputs, since no versions page covers a holder's topic, so it makes no page late.
+func (self *pushMachine) holderResetPart(lane *pushHolderLaneState, part *protocol.PushReset) *pushAction {
+	action := &pushAction{}
+	if part == nil {
+		return action
+	}
+	if lane.runOpen && part.Epoch != lane.runEpoch {
+		lane.restart()
+		action.reopenHolder = true
+		return action
+	}
+	if !lane.runOpen {
+		lane.runOpen = true
+		lane.runEpoch = part.Epoch
+		lane.runVersions = map[string]uint64{}
+	}
+	for _, topicVersion := range part.Versions {
+		if !pushHolderTopic(topicVersion.Topic) {
+			continue
+		}
+		if _, seen := lane.runVersions[topicVersion.Topic]; !seen && self.settings.MaxTopicCount <= len(lane.runVersions) {
+			lane.restart()
+			action.reopenHolder = true
+			return action
+		}
+		lane.runVersions[topicVersion.Topic] = topicVersion.Version
+	}
+	if !part.Complete {
+		return action
+	}
+	union := lane.runVersions
+	// the reset is the new baseline: the next hint's seq sets it
+	lane.restart()
+	for _, topic := range slices.Sorted(maps.Keys(union)) {
+		version := union[topic]
+		self.holderOffer(topic, version, true, PushNotice{Topic: topic, Version: version, Resync: true}, action)
+	}
+	return action
+}
+
+// One PushHint on a holder lane: its seq the lane's last plus one, else the stream reopens, and a hint while its run
+// is open reopens it too; its topic's rise applies either way, as a resident's hint's does at a gap.
+func (self *pushMachine) holderHint(lane *pushHolderLaneState, hint *protocol.PushHint) *pushAction {
+	action := &pushAction{}
+	if hint == nil {
+		return action
+	}
+	if lane.runOpen || (lane.hasSeq && hint.Seq != lane.lastSeq+1) {
+		lane.restart()
+		action.reopenHolder = true
+	} else {
+		lane.lastSeq = hint.Seq
+		lane.hasSeq = true
+	}
+	if !pushHolderTopic(hint.Topic) {
+		return action
+	}
+	self.holderOffer(hint.Topic, hint.Version, false, PushNotice{
+		Topic:   hint.Topic,
+		Version: hint.Version,
+		Kind:    hint.Kind,
+		Hint:    slices.Clone(hint.Hint),
+	}, action)
+	return action
+}
+
 // The topic's owner fetched and verified its state at version: it is applied, even below what was
 // held, and the topic's alarm ends.
 func (self *pushMachine) reconcile(topic string, version uint64) bool {
@@ -473,6 +609,10 @@ type pushFeed struct {
 
 	stateLock sync.Mutex
 	machine   *pushMachine
+	// Serializes snapshots and writes without holding stateLock during I/O.
+	storeLock chan struct{}
+	// Writes admitted under stateLock while ctx is live, drained before the next generation starts.
+	pendingWrites sync.WaitGroup
 	// subscribers by exact topic, and by family prefix (gkm:, evs:)
 	topicSubscribers  map[string]map[*pushSubscriber]bool
 	familySubscribers map[string]map[*pushSubscriber]bool
@@ -504,6 +644,7 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 		event:             event,
 		versions:          versions,
 		machine:           newPushMachine(settings, topicVersions),
+		storeLock:         make(chan struct{}, 1),
 		topicSubscribers:  map[string]map[*pushSubscriber]bool{},
 		familySubscribers: map[string]map[*pushSubscriber]bool{},
 		asks:              NewMonitorValue(pushAsks{}),
@@ -513,10 +654,13 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 	return self, nil
 }
 
-// Stops the resync loop and waits for it.
+// Stops the resync loop and waits for accepted version writes before the next feed can read them.
 func (self *pushFeed) close() {
+	self.stateLock.Lock()
 	self.cancel()
+	self.stateLock.Unlock()
 	<-self.done
+	self.pendingWrites.Wait()
 }
 
 // Asks the loop for a versions refetch: at a seq gap, an abandoned run, an undecodable frame or a poll's
@@ -600,20 +744,21 @@ func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
 }
 
 // Runs one input through the machine and acts on what it asked: keeps the versions, raises each alarm,
-// tells the subscribers and asks for versions. Store and callbacks run with no lock held.
-func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) {
+// tells the subscribers and asks for versions. Store and callbacks run outside stateLock. Returns the
+// action, whose reopenHolder a holder lane reads.
+func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushAction {
 	var action *pushAction
-	var topicVersions map[string]uint64
 	deliveries := []func(){}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			action = &pushAction{}
+			return
+		}
 		action = input(self.machine)
 		if action.changed {
-			topicVersions = make(map[string]uint64, len(self.machine.topicVersions))
-			for topic, version := range self.machine.topicVersions {
-				topicVersions[topic] = version
-			}
+			self.pendingWrites.Add(1)
 		}
 		for _, notice := range action.notices {
 			for _, subscriber := range self.subscribersOfWithLock(notice.Topic) {
@@ -623,10 +768,8 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) {
 			}
 		}
 	}()
-	if topicVersions != nil {
-		if err := storePushVersions(self.store, topicVersions); err != nil {
-			self.log.Warningf("[push]versions not kept: %s\n", err)
-		}
+	if action.changed {
+		self.keepVersions()
 	}
 	for _, alarm := range action.alarms {
 		self.raiseAlarm(alarm)
@@ -636,6 +779,22 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) {
 	}
 	if action.refetchVersions {
 		self.resync()
+	}
+	return action
+}
+
+// Takes the latest snapshot after acquiring the write slot, so concurrent inputs cannot commit older
+// versions over newer ones.
+func (self *pushFeed) keepVersions() {
+	defer self.pendingWrites.Done()
+	self.storeLock <- struct{}{}
+	self.stateLock.Lock()
+	topicVersions := maps.Clone(self.machine.topicVersions)
+	self.stateLock.Unlock()
+	err := storePushVersions(self.store, topicVersions)
+	<-self.storeLock
+	if err != nil {
+		self.log.Warningf("[push]versions not kept: %s\n", err)
 	}
 }
 
@@ -693,23 +852,14 @@ func (self *pushFeed) applyPoll(response *protocol.PollResponse) {
 
 // The topic's owner verified its state at version (§6.8): applied, and its alarm ended.
 func (self *pushFeed) reconcile(topic string, version uint64) {
-	changed := false
-	var topicVersions map[string]uint64
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		changed = self.machine.reconcile(topic, version)
-		if changed {
-			topicVersions = make(map[string]uint64, len(self.machine.topicVersions))
-			for topic, version := range self.machine.topicVersions {
-				topicVersions[topic] = version
-			}
-		}
-	}()
+	self.stateLock.Lock()
+	changed := self.ctx.Err() == nil && self.machine.reconcile(topic, version)
 	if changed {
-		if err := storePushVersions(self.store, topicVersions); err != nil {
-			self.log.Warningf("[push]versions not kept: %s\n", err)
-		}
+		self.pendingWrites.Add(1)
+	}
+	self.stateLock.Unlock()
+	if changed {
+		self.keepVersions()
 	}
 }
 

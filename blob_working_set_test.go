@@ -17,10 +17,8 @@ import (
 	"testing"
 )
 
-// What blobs on a budget hold past it: at the move to the store, the budget full, the store's two buffers of the chunk
-// it seals (state_seal.go), two chunks, ReadFrom reading straight into the blob's own; and a third for the store's and
-// the probe's small holdings, which load moves by tens of KiB. Measured at two chunks and 14 to 16 KiB, in nine runs
-// (2026-11-30).
+// Slack for the sealed store's two buffers while the in-memory budget is
+// full, including the allocator's rounding, and the store and probe metadata.
 const blobTestWorkingSetSlack = 3 * blobChunkByteCount
 
 // 64 MiB through blobs on one budget, as a read's ranges and results are: twelve small blobs of 40 KiB written a piece
@@ -101,6 +99,10 @@ func TestBlobWorkingSetStaysUnderItsBudget(t *testing.T) {
 	}
 	measure := func(label string, byteCount int64, wantStored int) uint64 {
 		written, read = sha256.New(), sha256.New()
+		// Count the store's scratch in the working set even after warming
+		// its keys. The probe collects the Blob sync.Pool at its baseline.
+		sealPlaintextPool.idle.Store(nil)
+		sealSealedPool.idle.Store(nil)
 		var result outcome
 		growth := evsHeapGrowthWhile(t, func() { result = run(NewBlobBudget(byteCount)) })
 		if result.err != nil {
@@ -114,7 +116,7 @@ func TestBlobWorkingSetStaysUnderItsBudget(t *testing.T) {
 		}
 		return growth
 	}
-	// the store's keys and the chunk pool warmed first, by a blob through the store, so neither run counts them
+	// Warm the store's keys before measuring.
 	warm, err := CopyToBlob(store, NewBlobBudget(0), bytes.NewReader(piece), -1)
 	if err != nil {
 		t.Fatal(err)

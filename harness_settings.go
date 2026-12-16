@@ -56,12 +56,37 @@ type HarnessSettings struct {
 	ToolBudgetFraction float64
 	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile.
 	SmallToolNames []string
+	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
+	// half the session record's item (RecordBodySettings.SessionItemByteCount), so a message journals within it
+	// beside its sections. A run's start or a mode change that declares more journals the rest in system messages that
+	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
+	// every declaration in one message.
+	SystemToolByteCount int
+	// The most names one tools_load call names (HARNESS-MODES's runtime contracts): 64. A call naming more is refused
+	// whole, loading none. Non-positive refuses every call.
+	ToolsLoadNameCount int
+	// The most bytes one name in a tools_load call takes: 128. A call with a longer name is refused whole.
+	// Non-positive refuses every call.
+	ToolsLoadNameByteCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
+	QuestionTimeout time.Duration `settings:"zero"`
+	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
+	// A call past it is refused.
+	QuestionGuidedCallCount int
+	// The same in lean mode: 5.
+	QuestionLeanCallCount int
+	// The most bytes one ask_person call and its outcome take in the prompt's sealed question file: 512 KiB, room for
+	// the largest call §33.5 allows with every character escaped. A prompt's file is read up to this for each call the
+	// larger cap admits, and a call or answer that would pass that is refused before anything is written.
+	QuestionRecordByteCount int
+	// The longest model tool call id a question record keeps: 512 bytes. A call with a longer id is refused.
+	QuestionCallIdByteCount int
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -106,6 +131,13 @@ type HarnessSettings struct {
 	// The events a subscriber's queue holds before its oldest delta is folded or, past it, the subscriber is dropped,
 	// so a slow view never holds the loop: 1024. Below 1 holds one.
 	EventSubscriberBufferCount int
+	// The minimum time between delivered Work snapshots of one agent.
+	// Default 500 ms gives the two-per-second release limit. Shorter
+	// intervals, including zero, take that minimum.
+	WorkEventInterval time.Duration
+	// The aggregate bytes of ordinary frames held behind already-stamped Work.
+	// Non-positive takes the 16 MiB default.
+	WorkEventSuffixByteCount int64
 
 	// §7.9's limits for a local Harness: 8 agents at work at once, a woken one past them waiting its turn (§20.7), and
 	// 4 levels counted along the parent chain the Harness holds. Non-positive starts none.
@@ -180,12 +212,19 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
-			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
+			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 		},
-		TokenEstimateByteCount: 4,
-		ToolCallSlowAfter:      10 * time.Second,
-		Work:                   DefaultAgentWorkSettings(),
-		WorkUpdateMinInterval:  500 * time.Millisecond,
+		SystemToolByteCount:     8 * 1024,
+		ToolsLoadNameCount:      64,
+		ToolsLoadNameByteCount:  128,
+		TokenEstimateByteCount:  4,
+		ToolCallSlowAfter:       10 * time.Second,
+		QuestionGuidedCallCount: 3,
+		QuestionLeanCallCount:   5,
+		QuestionRecordByteCount: 512 * 1024,
+		QuestionCallIdByteCount: 512,
+		Work:                    DefaultAgentWorkSettings(),
+		WorkUpdateMinInterval:   500 * time.Millisecond,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,
@@ -206,6 +245,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
+		WorkEventInterval:          time.Second / 2,
+		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
 		AgentConcurrentCount: 8,
 		AgentDepthCount:      4,

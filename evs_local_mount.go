@@ -66,6 +66,24 @@ func evsLocalGitTree(state string, networkId Id) string {
 	return filepath.Join(state, filepath.FromSlash(networkDirectoryPath(networkId)), evsLocalGitDirectory)
 }
 
+// Recognizes the bare repository and hooks subtrees by the exact on-disk
+// mount layout. Crash leftovers use the same paths as registered mounts.
+func isNativeGitMountFile(file string) bool {
+	rest, ok := strings.CutPrefix(file, evsLocalGitDirectory+"/")
+	if !ok {
+		return false
+	}
+	directory, name, ok := strings.Cut(rest, "/")
+	if !ok || name == "" {
+		return false
+	}
+	repo, ok := strings.CutSuffix(directory, evsLocalBareRepoExtension)
+	if !ok {
+		repo, ok = strings.CutSuffix(directory, evsLocalHooksExtension)
+	}
+	return ok && len(repo) == 2*len(Id{}) && strings.Trim(repo, "0123456789abcdef") == ""
+}
+
 // One mount: its repo, the working directory it names, the bare repository the local git server runs on, and the
 // repo's sealed mirror beside it.
 type EvsLocalRepo struct {
@@ -284,6 +302,7 @@ func (self *EvsMounts) localRepo(repoId Id, record *evsMountRecord) (*EvsLocalRe
 	if err != nil {
 		return nil, err
 	}
+	mirror.protectContents()
 	mount := &EvsLocalRepo{
 		RepoId:     repoId,
 		Dir:        record.Dir,

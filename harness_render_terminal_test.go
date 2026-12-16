@@ -379,3 +379,83 @@ func TestHarnessRendererToolCardShowsLastLinesAndDiff(t *testing.T) {
 		t.Errorf("an early line or a planted escape printed:\n%q", output)
 	}
 }
+
+// A null block leaves later assistant blocks at their original streamed indices.
+func TestHarnessRendererCompletesStreamWithNullBlocks(t *testing.T) {
+	renderer, out := newTestHarnessRenderer(false, nil)
+	ctx := t.Context()
+	renderer.Render(ctx, NewHarnessMessageStartEvent(NewHarnessPiAssistantMessage(&HarnessPiAssistant{})))
+	renderer.Render(ctx, NewHarnessMessageUpdateEvent(nil, &HarnessAssistantMessageEvent{
+		Type: HarnessAssistantEventTextDelta, ContentIndex: 1, Delta: "First line.\nCompleted ",
+	}))
+	if got := out.String(); got != "First line.\n" {
+		t.Fatalf("the first line did not stream before message end: %q", got)
+	}
+	var final HarnessEvent
+	if err := json.Unmarshal([]byte(`{
+		"type":"message_end",
+		"message":{"role":"assistant","stopReason":"stop","content":[
+			null,{"type":"text","text":"First line.\nCompleted line."},
+			null,{"type":"text","text":"Another block."}
+		]}
+	}`), &final); err != nil {
+		t.Fatal(err)
+	}
+	renderer.Render(ctx, &final)
+	output := out.String()
+	if strings.Count(output, "First line.\n") != 1 ||
+		!strings.HasPrefix(output, "First line.\nCompleted line.\nAnother block.\n── ") {
+		t.Fatalf("the assistant's streamed output changed:\n%q", output)
+	}
+}
+
+// The renderer shows neighboring text and images when some content blocks are null.
+func TestHarnessRendererRendersPastNullBlocks(t *testing.T) {
+	const first = `{"type":"text","text":"The first\tpart "}`
+	const last = `{"type":"text","text":"and the last."}`
+	const image = `{"type":"image","data":"YQ==","mimeType":"image/png"}`
+	const ordinary = "[" + first + "," + image + "," + last + "]"
+	const withNull = "[null," + first + ",null," + image + "," + last + ",null]"
+	for _, fixture := range []struct {
+		name  string
+		event string
+		want  []string
+	}{
+		{name: "user", event: `{"type":"message_end","message":{"role":"user","content":%s}}`,
+			want: []string{"The first part and the last.", "[image: image/png, 1 bytes]"}},
+		{name: "custom", event: `{"type":"message_end","message":{"role":"custom","display":true,"content":%s}}`,
+			want: []string{"The first part and the last."}},
+		{name: "tool", event: `{"type":"tool_execution_end","toolName":"read","result":{"content":%s}}`,
+			want: []string{"read", "The first part", "[image: image/png, 1 bytes]", "and the last."}},
+	} {
+		for _, mode := range []struct {
+			name   string
+			styled bool
+		}{{name: "plain"}, {name: "styled", styled: true}} {
+			render := func(content string) string {
+				t.Helper()
+				var event HarnessEvent
+				if err := json.Unmarshal([]byte(fmt.Sprintf(fixture.event, content)), &event); err != nil {
+					t.Fatalf("%s/%s: %v", fixture.name, mode.name, err)
+				}
+				renderer, out := newTestHarnessRenderer(mode.styled, nil)
+				ctx := t.Context()
+				renderer.Render(ctx, &event)
+				renderer.Render(ctx, NewHarnessMessageEndEvent(NewHarnessPiUserMessage("Next prompt.", nil, 0)))
+				return out.String()
+			}
+			got := render(withNull)
+			if want := render(ordinary); got != want {
+				t.Errorf("%s/%s: the null blocks changed the output:\ngot  %q\nwant %q", fixture.name, mode.name, got, want)
+			}
+			for _, text := range fixture.want {
+				if !strings.Contains(got, text) {
+					t.Errorf("%s/%s: the output lacks %q:\n%q", fixture.name, mode.name, text, got)
+				}
+			}
+			if !strings.Contains(got, "Next prompt.") {
+				t.Errorf("%s/%s: the next event was lost:\n%q", fixture.name, mode.name, got)
+			}
+		}
+	}
+}

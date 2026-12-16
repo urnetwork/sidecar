@@ -227,7 +227,7 @@ func (self *evsReadObjects) merge(other *evsReadObjects) {
 
 // The bytes [offset, offset+length) of a segment, from a range a reply carried that holds them, read through one chunk
 // of its blob at a time.
-func (self *evsReadObjects) segmentRange(segmentId []byte, offset uint32, length uint32) (io.Reader, bool) {
+func (self *evsReadObjects) segmentRange(segmentId []byte, offset uint32, length uint32) (*BlobReader, bool) {
 	id := hex.EncodeToString(segmentId)
 	for key, blob := range self.objects {
 		if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT || key.id != id {

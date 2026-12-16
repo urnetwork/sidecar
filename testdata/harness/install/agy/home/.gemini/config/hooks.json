@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "/fixture/notify-done"}]}
+    ]
+  },
+  "fixturePersonalSettings": {"keep": true}
+}

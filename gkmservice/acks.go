@@ -90,6 +90,11 @@ func (self *GkmEngine) serveAck(request *GkmRequest) {
 	} else if !sinceFound {
 		fieldValues[gkmAckSinceField] = []byte(strconv.FormatInt(now.UnixMilli(), 10))
 	}
+	// Admission can predate the move. Check again after the body and the Redis reads.
+	// A write already issued at cut-over must drain before the source's final shred.
+	if !request.CheckRepoWritable() {
+		return
+	}
 	barrierKey := gkmBarrierGroupKey(groupId)
 	testHookBarrier(BarrierAckWriteBefore, barrierKey)
 	err = redis.HashSet(request.Ctx, key, fieldValues)

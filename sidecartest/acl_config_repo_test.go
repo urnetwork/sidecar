@@ -31,8 +31,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -227,7 +225,7 @@ func aclConfigRepoSign(device *AdmissionDevice) sidecar.GkmSignFunction {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -533,11 +531,10 @@ func TestAclConfigRepoRowAtTheRealGates(t *testing.T) {
 	if granted := world.exchange(phone, evs, true, all...); len(granted) != 0 {
 		t.Errorf("a forward_only client with no forwarding Delegation: %v", granted)
 	}
-	forwardingSeed := sha256.Sum256([]byte("config repo forwarding key"))
-	forwardingKey := ed25519.NewKeyFromSeed(forwardingSeed[:])
 	forwarding := admission.Sign(phone, bridge.SignedType_SIGNED_DELEGATION, &protocol.Delegation{
-		Header:               admission.Header(),
-		Pubkey:               forwardingKey.Public().(ed25519.PublicKey),
+		Header: admission.Header(),
+		// a double signing key (§6.9; owner decision 821)
+		Pubkey:               TestForwardingKey("config repo forwarding key").PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat([]byte{0x5a}, 1216),
 		Forward:              &bridge.ForwardScope{ForwardSidecarId: phone.SidecarId.Bytes()},
 	})
