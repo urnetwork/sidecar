@@ -229,7 +229,9 @@ barrier compute_budget_raise.claim.after controller/compute_budget_raise.go
 barrier compute_budget_raise.claim.before controller/compute_budget_raise.go
 barrier compute_client.low.after compute_client.go
 barrier compute_client.low.before compute_client.go
+barrier compute_ledger.confirm.after controller/compute_enclave.go
 barrier compute_ledger.confirm.after controller/compute_ledger.go
+barrier compute_ledger.confirm.before controller/compute_enclave.go
 barrier compute_ledger.confirm.before controller/compute_ledger.go
 barrier compute_ledger.hold.after controller/compute_ledger.go
 barrier compute_ledger.hold.before controller/compute_ledger.go
@@ -923,6 +925,8 @@ barrier program.import.held.after program_import.go
 barrier program.import.held.before program_import.go
 barrier program.import.take.after program_import.go
 barrier program.import.take.before program_import.go
+barrier program.share.render.after program_share.go
+barrier program.share.render.before program_share.go
 barrier prover_load.wait smtpproof/prover_load.go
 barrier pushservice.hint.after pushservice/hint_writer.go
 barrier pushservice.hint.before pushservice/hint_writer.go
@@ -1407,6 +1411,7 @@ secret object_key evs_slot.go
 secret path_secret mls_welcome.go
 secret program.export.review program_export_sheet.go
 secret program.import.review program_import.go
+secret program.share.review program_share.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
 secret pushservice.apns_provider_token pushservice/wake_vendor_apns.go
 secret pushservice.fcm_access_token pushservice/wake_vendor_fcm.go

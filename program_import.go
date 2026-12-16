@@ -1,7 +1,7 @@
 //go:build !js && !ios_extension && !sidecar_http
 
 // Import (DESIGN-COMPUTE §29.9; R-PROG-4, R-PROG-11, D-PROG-5; PROG-M13-10 as the owner's simplification of 2026-12-02
-// left it, QD-1642 and QD-1645, and second-pass entry 24's item 15): the person's acts on their own device, never an
+// left it, QD-1642 and QD-1645, and second-pass entry 27's item 15): the person's acts on their own device, never an
 // agent's (§29.6), for the daemon's program.import.review and program.import (program_import_daemon.go), ur program
 // import and the sdk's ReviewImport and Import:
 //
@@ -16,7 +16,7 @@
 //	import   the confirmed review id, with the person's model for each agent whose model the router refused, chosen
 //	         from the sheet's models: a choice for any other agent, or of a model the sheet did not offer, is refused
 //	         and leaves the review open. It writes a program of kind imported under a new id, untrusted, its Source the
-//	         file's SHA-256 (second-pass entry 24's item 15), its agents and instructions as the sheet showed them, no
+//	         file's SHA-256 (second-pass entry 27's item 15), its agents and instructions as the sheet showed them, no
 //	         schedule, no favorite, no parent and no history (QD-1645): a file's own trust, schedule, budget id or
 //	         source never carries in. Its runs start tainted (PROG-M13-05) until the person trusts it
 //	         (program_trust.go)
