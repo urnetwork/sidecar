@@ -137,17 +137,8 @@ type harnessGatewayAdapter interface {
 
 // Why harness takes no gateway settings from this build, nil where it does (see the file header's refused row).
 func HarnessGatewayRefusal(harness string) error {
-	switch harness {
-	case cursorHookHarness:
-		return fmt.Errorf("%w: Cursor calls custom endpoints from its own cloud, which cannot reach the gateway on this device's loopback; publishing the gateway would show Cursor's servers every prompt (Q-GW-2), so Cursor keeps its own models", ErrHarnessGatewayRefused)
-	case claudeHookHarness:
-		return fmt.Errorf("%w: Claude Code's gateway settings come with the Messages front, which this release does not serve yet", ErrHarnessGatewayRefused)
-	case geminiHookHarness:
-		return fmt.Errorf("%w: a gateway front for Gemini CLI waits for demand (Q-GW-3, Later), so Gemini CLI keeps its own models", ErrHarnessGatewayRefused)
-	case agyHookHarness:
-		return fmt.Errorf("%w: DESIGN-COMPUTE §8.3 names no API of Antigravity's for the gateway to serve, so Antigravity keeps its own models", ErrHarnessGatewayRefused)
-	case copilotHookHarness:
-		return fmt.Errorf("%w: DESIGN-COMPUTE §8.8's ur install --gateway renders Claude Code's and Codex's settings alone, so Copilot CLI keeps its own models", ErrHarnessGatewayRefused)
+	if refusal := mcpHarnesses[harness].gatewayRefusal; refusal != "" {
+		return fmt.Errorf("%w: %s", ErrHarnessGatewayRefused, refusal)
 	}
 	adapter, ok := harnessInstallAdapters[harness]
 	if !ok {
