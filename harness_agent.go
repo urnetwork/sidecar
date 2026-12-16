@@ -39,7 +39,7 @@ type HarnessAgentSpec struct {
 	Name string
 	// A canonical name (§6.3), or an alias.
 	Model string
-	// local or enclave; empty reads local.
+	// local or enclave; empty reads the Harness's own, local on a device and enclave in an enclave's Harness.
 	Profile HarnessProfile
 	// A subset of the profile's tools; empty takes the profile's whole set within the tool budget.
 	Tools []string
@@ -262,13 +262,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	// Own the initial tool ceiling before startup callbacks.
 	toolCeiling := slices.Clone(spec.Tools)
-	profile := spec.Profile
-	if profile == "" {
-		profile = HarnessProfileLocal
-	}
-	if profile != HarnessProfileLocal {
-		// the enclave profile runs only in an enclave's Harness outside the agents' container (HARN-M14-05)
-		return nil, fmt.Errorf("%w: profile %s", ErrHarnessSpecInvalid, profile)
+	// the enclave profile runs only in an enclave's Harness, outside the agents' container (harness_container.go)
+	profile, err := self.agentProfile(spec.Profile)
+	if err != nil {
+		return nil, err
 	}
 	if self.skill == nil {
 		return nil, ErrHarnessSkillUnavailable

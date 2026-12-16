@@ -311,10 +311,14 @@ barrier directory.sync.before directory_sync.go
 barrier directory.worker.after directory_worker.go
 barrier directory.worker.before directory_worker.go
 barrier disclosure.ack.write.after disclosure_ack.go
+barrier disclosure.ack.write.after disclosure_personal_review.go
 barrier disclosure.ack.write.before disclosure_ack.go
+barrier disclosure.ack.write.before disclosure_personal_review.go
 barrier disclosure.await.read disclosure_ack.go
 barrier disclosure.network.save.after disclosure_network.go
 barrier disclosure.network.save.before disclosure_network.go
+barrier disclosure.network.shown.send.before disclosure_network_shown.go
+barrier disclosure.personal.open.after disclosure_personal_review.go
 barrier discovery_proxy.refused.after cli/discovery_proxy_darwin.go
 barrier dns.label_refresh.after dns_label_refresh.go
 barrier dns.label_refresh.before dns_label_refresh.go
@@ -1108,8 +1112,10 @@ barrier sockets.sweep.remove.after socketsservice/sweep.go
 barrier sockets.sweep.remove.before socketsservice/sweep.go
 barrier sockets.tls.facts.read.after socketsservice/namespace_tls.go
 barrier sockets.tls.facts.read.before socketsservice/namespace_tls.go
+barrier state.commit.after disclosure_personal_review.go
 barrier state.commit.after keys_keychain.go
 barrier state.commit.after support_state.go
+barrier state.commit.before disclosure_personal_review.go
 barrier state.commit.before keys_keychain.go
 barrier state.commit.before support_state.go
 barrier state.remove.after keys_keychain.go
@@ -1162,6 +1168,7 @@ barrier support_client.wake.after support_client.go
 barrier support_client.wake.before support_client.go
 barrier support_log.start.after support_log.go
 barrier support_log.start.before support_log.go
+barrier support_outbox.discard.wait support_outbox_acts.go
 barrier team_directory.file.after config_directory.go
 barrier team_directory.file.before config_directory.go
 barrier tls.cert_close tls_cert_manager.go
@@ -1360,6 +1367,8 @@ secret socket_ticket_seed socketsservice/ticket_keys.go
 secret spool_private_key record_spool.go
 secret spool_private_key record_spool_locked.go
 secret spool_public_key record_spool.go
+secret ssh_client_key ssh_keys.go
+secret ssh_client_private_key ssh_keys.go
 secret telemetry_token mcp/harness_telemetry.go
 secret tls12_client_key smtpproof/tls_client.go
 secret tls12_client_salt smtpproof/tls_client.go

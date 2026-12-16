@@ -4,8 +4,8 @@
 // the connected services' world (oauth_service_call_test.go): a microsoft link's call goes to its definition's API host
 // through its connection's session with the connection's token, the calendar's own egress never reached; a 401 drops
 // the token, refreshes once and sends again, and a fresh token refused again rejects the connection and answers
-// link_rejected; a link whose form is not its connection's provider answers link_rejected with nothing sent. Synthetic
-// values only.
+// link_rejected; a link whose form is not its connection's provider answers link_rejected with nothing sent; a
+// connection this device cannot use yet asks the attached person, else answers connect_on_device. Synthetic values only.
 
 package sidecar_test
 
@@ -42,7 +42,7 @@ func testCalendarOauthWorld(t *testing.T) (*testServiceCalls, sidecar.Id, sideca
 		func() (*sidecar.ConnectionStore, error) { return calls.desktop.Store, nil },
 	)
 	open := func(link *sidecar.CalendarLink) (sidecar.CalendarClient, func(), error) {
-		call, err := connections.Open(testConnectContext(t), link)
+		call, err := connections.Open(testConnectContext(t), link, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -125,6 +125,38 @@ func TestCalendarOauthLinkRejected(t *testing.T) {
 	}
 	if len(calls.api.taken()) != 3 {
 		t.Fatal("an open of a rejected connection's link sent a request")
+	}
+}
+
+// A google link whose connection this device's platform holds no token for answers connect_on_device in a call no
+// person can answer, and raises the connect request naming the connection in a run the person is attached to, answering
+// connect_on_device once that is not answered; nothing is sent either way (§25.13's On each device row, §25.7).
+func TestCalendarOauthConnectOnDevice(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	repoId := calls.connectGoogle(calls.desktop, "personal").Entry.RepoId
+	phone := calls.testConnect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformIos})
+	connections := sidecar.NewCalendarOauthConnections(
+		func() (*sidecar.ConnectionClient, error) { return phone.Client, nil },
+		func() (*sidecar.ConnectionStore, error) { return phone.Store, nil },
+	)
+	link := &sidecar.CalendarLink{Label: "personal", Form: sidecar.CalendarLinkFormGoogle, Connection: &repoId,
+		Calendar: &sidecar.CalendarLinkCalendar{Id: "primary", Name: "Personal", Account: "ada@calendar.example"}}
+	ctx := testConnectContext(t)
+	_, err := connections.Open(ctx, link, nil)
+	if sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeConnectOnDevice || !strings.Contains(err.Error(), "--here") {
+		t.Fatalf("with no person: %v", err)
+	}
+	asked := []*sidecar.HarnessUiRequest{}
+	_, err = connections.Open(ctx, link, func(ctx context.Context, request *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error) {
+		asked = append(asked, request)
+		return nil, sidecar.ErrHarnessUiNoHandler
+	})
+	if sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeConnectOnDevice || len(asked) != 1 ||
+		asked[0].Method != sidecar.HarnessUiConnect || !strings.Contains(string(asked[0].Connect), `"connection":"personal"`) {
+		t.Fatalf("with a person: %v, asked %+v", err, asked)
+	}
+	if taken := calls.api.taken(); len(taken) != 0 {
+		t.Fatalf("%d requests", len(taken))
 	}
 }
 
