@@ -115,15 +115,21 @@ func (self *storageComponent) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// At each Open transition, before the first generation: starts the grace's source and opens the store this device
-// holds.
+// Read the migration bar before the first storage event, even when this device holds no store.
+// Then start the grace warnings and open the store this device holds.
 func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	networkId := env.NetworkId
 	self.stateLock.Lock()
 	self.networkId = &networkId
 	self.stateLock.Unlock()
+	migrations := self.sidecar.StorageMigrations()
 	self.openGrace()
 	self.reconcile()
+	// The local service announces its status when ready. A hosted device has no such source,
+	// so announce restored records here. StorageChanged coalesces any duplicate.
+	if migrations != nil && migrations.hasMigrationRecords() {
+		self.sidecar.StorageChanged()
+	}
 }
 
 // At Lock: closes the grace's source, then drains, fsyncs and closes the held store.
@@ -330,7 +336,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
 		state.Full = status.Full
-		state.Migrations = len(status.Migrations)
+		// A migration can appear in both sources. Keep the larger count whichever source registered first.
+		state.Migrations = max(state.Migrations, len(status.Migrations))
 		state.HolderReachable = true
 	})
 	self.stateLock.Lock()

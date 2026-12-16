@@ -8,7 +8,7 @@
 //	ur storage cache <size>|none|default
 //	                           this device's cache of a store another device holds, at once (storage.cache)
 //	ur storage export|import|migrate
-//	                           not built until storage-daemon-migrate: each says so and sends nothing
+//	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
 //
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
 // (powers of 1,000), case aside, with or without a space before the unit.
@@ -40,7 +40,7 @@ func init() {
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
 		}, "\n"),
-		summary: "show where the network's content lives, cap the store this device holds, or set this device's cache",
+		summary: "show where the network's content lives, cap or export the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -52,11 +52,10 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok || devices.devicesDaemon() == nil {
 		return nil
 	}
-	return sidecar.DaemonStorageMethods(devices.devicesDaemon())
+	daemon := devices.devicesDaemon()
+	// the migration, export and import methods beside them (storage-daemon-migrate)
+	return append(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon)...)
 }
-
-// What a command not built yet answers.
-var errUrStorageNotBuilt = errors.New("not built yet: ur storage export, import and migrate come with the store migrations (storage-daemon-migrate)")
 
 // Runs the part of ur storage its first word names.
 func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -78,8 +77,12 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageCap(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "cache"):
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
+	case urOptionBool(options, "export"):
+		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "import"):
+		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	default:
-		return errUrStorageNotBuilt
+		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
 	}
 }
 

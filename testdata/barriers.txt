@@ -1124,6 +1124,7 @@ barrier storage_join.authority.before_publish sidecar_config_follower.go
 barrier storage_join.restore.before_publish storage_join_anchor.go
 barrier storage_memory.sequence_ceiling.after storage_memory_script.go
 barrier storage_memory.sequence_ceiling.before storage_memory_script.go
+barrier storage_migrate.publish.after storage_migrate.go
 barrier storage_push.hint.after storage_push.go
 barrier storage_push.hint.before storage_push.go
 barrier storage_quota.count.after storage_quota.go

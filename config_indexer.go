@@ -331,7 +331,7 @@ func (self *ConfigState) IndexerDesignations(sidecarId Id) []SidecarIndexerDesig
 	designations := []SidecarIndexerDesignation{}
 	for _, indexer := range self.Indexers() {
 		if indexer.SidecarId == sidecarId {
-			designations = append(designations, SidecarIndexerDesignation{Scope: indexer.Scope})
+			designations = append(designations, SidecarIndexerDesignation{Scope: indexer.Scope, Store: indexer.Store})
 		}
 	}
 	return designations
