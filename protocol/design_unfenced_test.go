@@ -944,7 +944,8 @@ message MailDeposit {
   bool require_tls = 5; repeated string recipients = 6; uint32 tls_version = 7; uint32 tls_suite = 8;
   bytes receiver_sidecar_id = 9;
 }
-// §15.7's addr/ and burner/ lists, with their kinds and states.
+// §15.7's addr/ and burner/ lists, with their kinds and states; a burner's name, predecessor, successor, rotated and
+// ends are §15.9's Rotation (owner decisions 911, 912; sdk-ui-mail-rotate), numbered in the order written.
 message MailAddress {
   MailAddressKind kind = 1; bytes mailbox = 2; repeated bytes members = 3; bytes creator = 4;
   bytes effect_key = 5;
@@ -955,6 +956,7 @@ enum MailAddressKind {
 }
 message MailBurner {
   bytes mailbox = 1; MailBurnerState state = 2; bool replying = 3; uint64 created = 4; bytes effect_key = 5;
+  string name = 6; string predecessor = 7; string successor = 8; uint64 rotated = 9; uint64 ends = 10;
 }
 enum MailBurnerState {
   MAIL_BURNER_STATE_UNSPECIFIED = 0; MAIL_BURNER_LIVE = 1; MAIL_BURNER_PAUSED = 2; MAIL_BURNER_BURNED = 3;
@@ -995,11 +997,18 @@ message MailFlagOp {
 message MailFlagSegment { repeated MailFlagOp ops = 1; }
 // §15.7's r/ row, as plan-MAIL-format-bytes#5 names it.
 message MailGroupRef { bytes repo_id = 1; bytes message_id = 2; }
-// §15.8's list, its state, whose burned is §15.9's, its totp list, by RFC 6238's hashes, and its used_at list.
+// §15.8's list, its state, whose burned is §15.9's, its totp list, by RFC 6238's hashes, and its used_at list; its
+// passkey is §15.8's Categories' one passkey per site (owner decisions 911, 917; sdk-ui-mail-passkeys), which joins
+// mail.proto with its code, numbered in the order written.
 message VaultEntry {
   bytes entry_id = 1; string address = 2; string title = 3; string username = 4; string password = 5;
   repeated string password_history = 6; VaultTotp totp = 7; repeated string urls = 8; string notes = 9;
   repeated VaultUsedAt used_at = 10; uint64 created = 11; uint64 updated = 12; VaultEntryState state = 13;
+  VaultPasskey passkey = 14;
+}
+message VaultPasskey {
+  bytes credential_id = 1; string rp_id = 2; bytes user_handle = 3; string user_name = 4; bytes private_key = 5;
+  uint64 created = 6;
 }
 enum VaultEntryState { VAULT_ENTRY_STATE_UNSPECIFIED = 0; VAULT_ENTRY_LIVE = 1; VAULT_ENTRY_BURNED = 2; }
 message VaultTotp { bytes secret = 1; VaultTotpAlgorithm algorithm = 2; uint32 digits = 3; uint32 period = 4; }

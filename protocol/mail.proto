@@ -182,6 +182,12 @@ message MailBurner {               // mailcfg burner/<h>/<blabel>, created only 
   bool replying = 3;               // has its own selector and records (15.9)
   uint64 created = 4;              // ms since the epoch
   bytes effect_key = 5;            // as MailAddress's, and the seed of the DRBG that drew this label
+  string name = 6;                 // the local part its category's address keeps (15.9's Rotation); empty for none kept
+  string predecessor = 7;          // the label this one replaced in its category; empty for a category's first
+  string successor = 8;            // the label that replaced this one; set once, with rotated and ends
+  uint64 rotated = 9;              // when it was rotated, ms since the epoch; 0 until then
+  uint64 ends = 10;                // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
+                                   //   rotated itself for stop now; 0 until rotated
 }
 
 message IndexEntry {               // one message in an i/ segment; every value is sealed and most are the sender's
