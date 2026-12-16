@@ -1,0 +1,47 @@
+# Google Cloud Confidential VM evidence: test inputs
+
+STORAGE-814 T70 (cloud-attest); DESIGN-COMPUTE.md §11.3's Evidence row, D-ENC-20, FS-145; QD-1538, QD-1667.
+
+No file here is Google's. `attest_gce_test.go` and `attest_gce_vtpm_test.go` build every input at test time:
+
+- **Google's launch endorsement.** A stand-in root, intermediate and signer (RSA-2048), and `VMLaunchEndorsement`
+  written field by field with protowire. The signer signs the serialized golden measurement with RSASSA-PSS over
+  SHA-256, salt length equal to the hash.
+- **The Shielded VM vTPM.** A stand-in EK/AK CA root and intermediate, and an AK certificate, ECDSA P-256 or RSA-2048.
+  The quotes are `TPMS_ATTEST` and `TPMT_SIGNATURE` encoded by go-tpm, and the PCRs of the SHA-256 bank are extended as
+  a TPM extends them.
+- **The TDX quote and SEV-SNP report.** The TDX and SEV-SNP test worlds of `attest_tdx_test.go` and
+  `attest_snp_test.go`.
+
+## The plan's readings, unverified against a live endorsement
+
+The field numbers below are the plan's reading of gce-tcb-verifier's `endorsement.proto`. They are constants in
+`attest_gce.go`. No live endorsement has been fetched or checked, because agents fetch nothing from outside
+(QD-025). A format that differs fails closed. Fields not listed are skipped whole.
+
+| Message | Field | Number | Read as |
+|---|---|---|---|
+| `VMLaunchEndorsement` | `serialized_uefi_golden` | 1 | bytes, once |
+| | `signature` | 2 | bytes, once |
+| `VMGoldenMeasurement` | `timestamp` | 1 | `google.protobuf.Timestamp`, seconds at 1 |
+| | `digest` | 4 | the firmware's SHA-384, once |
+| | `cert` | 5 | the signer's certificate, DER, once |
+| | `ca_bundle` | 6 | concatenated DER certificates, once |
+| | `sev_snp` | 7 | `VMSevSnp`, once |
+| | `tdx` | 8 | `VMTdx`, once |
+| `VMSevSnp` | `measurements` | 2 | `map<uint32, bytes>`: vCPU count to a 48-byte launch measurement |
+| `VMTdx` | `measurements` | 2 | repeated `Measurement`: `ram_gib` 1, `mrtd` 3 (48 bytes) |
+
+Other readings:
+
+- **Endorsement location.** Endorsements are published under
+  `https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm/{tdx,sevsnp}/<measurement hex>.binarypb`. This is the
+  `GceEndorsementUrl` setting and `AttestGceEndorsementUrl`.
+- **Binding PCR.** The image extends SHA-256(B) into vTPM PCR 15, the PCR computetest's FakeEnclaveProvider uses.
+  §11.3 says only "a PCR". cloud-boot's image and enc-m14-08's measurement manifest must use the same PCR.
+- **Initial PCR values.** Every replayed PCR starts at zeros, with no locality-3 start for PCR 0.
+
+## Before M8's exit
+
+Record a real endorsement and a real vTPM quote from a c3 and an n2d VM in a test project (FS-145's T3 row). Commit
+them here as vectors, and check each reading above against them.

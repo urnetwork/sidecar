@@ -1,0 +1,593 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Google Cloud's Confidential VM evidence (attest_gce.go; DESIGN-COMPUTE §11.3, FS-145; STORAGE-814 T70) on test
+// roots: this file stands in Google's endorsement CA and signer with RSA keys of its own, writes VMLaunchEndorsement
+// field by field with protowire as the plan reads gce-tcb-verifier's endorsement.proto (testdata/attest/gce/README.md),
+// and runs the TDX and SEV-SNP test worlds (attest_tdx_test.go, attest_snp_test.go) as a Google VM's quote and report.
+// Nothing here is a live endorsement; a format that differs from the reading fails closed.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"errors"
+	"math/big"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	sevabi "github.com/google/go-sev-guest/abi"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+// RSA keys for Google's stand-in CAs, signers and AKs, made once for the package's tests.
+var testGceRsaKeys = sync.OnceValues(func() ([]*rsa.PrivateKey, error) {
+	keys := []*rsa.PrivateKey{}
+	for range 6 {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, nil
+})
+
+// The test's RSA key of index.
+func testGceRsaKey(t *testing.T, index int) *rsa.PrivateKey {
+	t.Helper()
+	keys, err := testGceRsaKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys[index]
+}
+
+// A certificate of the test's stand-in Google PKI and its key.
+type testGcePki struct {
+	certificate *x509.Certificate
+	key         crypto.Signer
+}
+
+// The certificate's SHA-256, as the policy pins a root.
+func (self *testGcePki) sha256() string {
+	sum := sha256.Sum256(self.certificate.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// A certificate named name for key, issued by parent or self-signed, a CA where isCa, valid from a year before
+// testAttestNow until notAfter after it.
+func newTestGcePki(t *testing.T, name string, key crypto.Signer, parent *testGcePki, isCa bool, notAfter time.Duration) *testGcePki {
+	t.Helper()
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: name, Organization: []string{"Test stand-in for Google"}},
+		NotBefore:             testAttestNow.Add(-365 * 24 * time.Hour),
+		NotAfter:              testAttestNow.Add(notAfter),
+		BasicConstraintsValid: true,
+		IsCA:                  isCa,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+	}
+	issuer, issuerKey := template, key
+	if parent != nil {
+		issuer, issuerKey = parent.certificate, parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, issuer, key.Public(), issuerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testGcePki{certificate: certificate, key: key}
+}
+
+// A golden measurement as the test writes it.
+type testGceGolden struct {
+	signer   *testGcePki
+	bundle   []*testGcePki
+	digest   []byte
+	seconds  uint64
+	tdxMrtds [][]byte
+	snp      map[uint32][]byte
+	// bytes appended after the known fields, such as a field this build does not read
+	extra []byte
+}
+
+// VMGoldenMeasurement's bytes, per the plan's reading of its fields.
+func (self *testGceGolden) bytes() []byte {
+	message := []byte{}
+	appendBytes := func(message []byte, number protowire.Number, value []byte) []byte {
+		message = protowire.AppendTag(message, number, protowire.BytesType)
+		return protowire.AppendBytes(message, value)
+	}
+	timestamp := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldSeconds, protowire.VarintType), self.seconds)
+	message = appendBytes(message, attestGceFieldTimestamp, timestamp)
+	message = appendBytes(message, attestGceFieldDigest, self.digest)
+	if self.signer != nil {
+		message = appendBytes(message, attestGceFieldCert, self.signer.certificate.Raw)
+	}
+	bundle := []byte{}
+	for _, certificate := range self.bundle {
+		bundle = append(bundle, certificate.certificate.Raw...)
+	}
+	if 0 < len(bundle) {
+		message = appendBytes(message, attestGceFieldCaBundle, bundle)
+	}
+	if 0 < len(self.snp) {
+		snp := []byte{}
+		for _, vcpus := range slices.Sorted(func(yield func(uint32) bool) {
+			for vcpus := range self.snp {
+				if !yield(vcpus) {
+					return
+				}
+			}
+		}) {
+			entry := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldMapKey, protowire.VarintType), uint64(vcpus))
+			entry = appendBytes(entry, attestGceFieldMapValue, self.snp[vcpus])
+			snp = appendBytes(snp, attestGceFieldSnpMeasurements, entry)
+		}
+		message = appendBytes(message, attestGceFieldSevSnp, snp)
+	}
+	if 0 < len(self.tdxMrtds) {
+		tdx := []byte{}
+		for i, mrtd := range self.tdxMrtds {
+			measurement := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldTdxRamGib, protowire.VarintType), uint64(16*(i+1)))
+			measurement = appendBytes(measurement, attestGceFieldTdxMrtd, mrtd)
+			tdx = appendBytes(tdx, attestGceFieldTdxMeasurements, measurement)
+		}
+		message = appendBytes(message, attestGceFieldTdx, tdx)
+	}
+	return append(message, self.extra...)
+}
+
+// VMLaunchEndorsement over golden, signed RSASSA-PSS with SHA-256 by key.
+func testGceEndorsement(t *testing.T, golden []byte, key crypto.Signer) []byte {
+	t.Helper()
+	digest := sha256.Sum256(golden)
+	signature, err := key.Sign(rand.Reader, digest[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash, Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope := protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldGolden, protowire.BytesType), golden)
+	return protowire.AppendBytes(protowire.AppendTag(envelope, attestGceFieldSignature, protowire.BytesType), signature)
+}
+
+// Google's stand-in endorsement PKI: a root, an intermediate and a signer under it.
+type testGceEndorser struct {
+	root         *testGcePki
+	intermediate *testGcePki
+	signer       *testGcePki
+}
+
+func newTestGceEndorser(t *testing.T) *testGceEndorser {
+	t.Helper()
+	root := newTestGcePki(t, "GCE-cc-tcb-root stand-in", testGceRsaKey(t, 0), nil, true, 10*365*24*time.Hour)
+	intermediate := newTestGcePki(t, "GCE-cc-tcb-intermediate stand-in", testGceRsaKey(t, 1), root, true, 5*365*24*time.Hour)
+	signer := newTestGcePki(t, "GCE-uefi-signer stand-in", testGceRsaKey(t, 2), intermediate, false, 365*24*time.Hour)
+	return &testGceEndorser{root: root, intermediate: intermediate, signer: signer}
+}
+
+// A golden measurement the endorser signs, its bundle the intermediate and the root.
+func (self *testGceEndorser) golden() *testGceGolden {
+	return &testGceGolden{
+		signer:  self.signer,
+		bundle:  []*testGcePki{self.intermediate, self.root},
+		digest:  bytes.Repeat([]byte{0x0f}, sha512.Size384),
+		seconds: uint64(testAttestNow.Add(-24 * time.Hour).Unix()),
+		snp:     map[uint32][]byte{},
+	}
+}
+
+// The endorser's endorsement of golden.
+func (self *testGceEndorser) endorse(t *testing.T, golden *testGceGolden) []byte {
+	t.Helper()
+	return testGceEndorsement(t, golden.bytes(), self.signer.key)
+}
+
+// A provider for the person's Google Cloud pinning the endorser's root.
+func (self *testGceEndorser) provider() *ComputePolicyProvider {
+	return &ComputePolicyProvider{
+		Id:      "gcp",
+		Cpus:    []string{ComputePolicyCpuTdx, ComputePolicyCpuSnp},
+		Schemes: []string{ComputePolicySchemeEnclave},
+		Label:   ComputeLabelA1,
+		Roots:   []*ComputePolicyProviderRoot{{Name: ComputePolicyRootGceEndorsement, Sha256: self.root.sha256()}},
+	}
+}
+
+// Verifies endorsement under the endorser's provider at testAttestNow.
+func (self *testGceEndorser) verify(cpu string, endorsement []byte, roots ...[]byte) (*AttestGceEndorsed, error) {
+	return attestVerifyGceEndorsement(&attestGceEndorsementArgs{
+		Cpu:         cpu,
+		Endorsement: endorsement,
+		Provider:    self.provider(),
+		Roots:       roots,
+		Now:         testAttestNow,
+	})
+}
+
+// testAttestWantTeeCheck fails unless err is a refusal naming check.
+func testGceWantCheck(t *testing.T, label string, err error, check string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("%s: passed, want %s", label, check)
+		return
+	}
+	if got := AttestTeeCheckOf(err); got != check {
+		t.Errorf("%s: refused by %q, want %q: %v", label, got, check, err)
+	}
+}
+
+// An endorsement chained through its bundle to the pinned root verifies and gives every MRTD and SEV-SNP measurement
+// it lists; the root may also be one the device holds. Each break refuses by its check: a root the policy does not
+// pin, a chain to another root, a changed golden measurement, an expired signer, no signer, a provider without the
+// root, and the format's own refusals.
+func TestAttestGceEndorsementChain(t *testing.T) {
+	endorser := newTestGceEndorser(t)
+	golden := endorser.golden()
+	mrtd := bytes.Repeat([]byte{0x11}, attestRtmrByteCount)
+	golden.tdxMrtds = [][]byte{bytes.Repeat([]byte{0x10}, attestRtmrByteCount), mrtd}
+	golden.snp[2] = bytes.Repeat([]byte{0x52}, attestRtmrByteCount)
+	golden.snp[4] = bytes.Repeat([]byte{0x54}, attestRtmrByteCount)
+	// a field this build does not read is skipped whole
+	golden.extra = protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7)
+	endorsement := endorser.endorse(t, golden)
+
+	endorsed, err := endorser.verify(ComputePolicyCpuTdx, endorsement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(endorsed.TdxMrtds) != 2 || !bytes.Equal(endorsed.TdxMrtds[1][:], mrtd) || len(endorsed.SnpMeasurements) != 2 ||
+		endorsed.SnpMeasurements[4] != [attestRtmrByteCount]byte(golden.snp[4]) {
+		t.Fatalf("the endorsed measurements %+v", endorsed)
+	}
+	if endorsed.EndorsementSha256 != sha256.Sum256(endorsement) || !bytes.Equal(endorsed.FirmwareSha384[:], golden.digest) ||
+		!endorsed.SignedAt.Equal(testAttestNow.Add(-24*time.Hour)) {
+		t.Fatalf("the endorsement's provenance %+v", endorsed)
+	}
+
+	// the root held by the device instead of carried in the bundle
+	carriedNoRoot := endorser.golden()
+	carriedNoRoot.bundle = []*testGcePki{endorser.intermediate}
+	carriedNoRoot.tdxMrtds = [][]byte{mrtd}
+	if _, err := endorser.verify(ComputePolicyCpuTdx, endorser.endorse(t, carriedNoRoot), endorser.root.certificate.Raw); err != nil {
+		t.Fatalf("the device's own copy of the root: %v", err)
+	}
+	if _, err := endorser.verify(ComputePolicyCpuTdx, endorser.endorse(t, carriedNoRoot)); AttestTeeCheckOf(err) != AttestTeeCheckRoot {
+		t.Errorf("no root anywhere: %v", err)
+	}
+
+	other := newTestGceEndorser(t)
+	other.root = newTestGcePki(t, "another root", testGceRsaKey(t, 3), nil, true, 10*365*24*time.Hour)
+	other.intermediate = newTestGcePki(t, "another intermediate", testGceRsaKey(t, 1), other.root, true, 5*365*24*time.Hour)
+	other.signer = newTestGcePki(t, "another signer", testGceRsaKey(t, 2), other.intermediate, false, 365*24*time.Hour)
+	otherGolden := other.golden()
+	otherGolden.tdxMrtds = [][]byte{mrtd}
+	// signed under a root the policy does not pin, the policy's root carried beside it
+	otherGolden.bundle = append(otherGolden.bundle, endorser.root)
+	testGceWantCheck(t, "another root", func() error {
+		_, err := endorser.verify(ComputePolicyCpuTdx, other.endorse(t, otherGolden))
+		return err
+	}(), AttestTeeCheckRoot)
+
+	changed := bytes.Clone(endorsement)
+	// a byte inside the golden measurement's digest field, past the envelope's tags
+	index := bytes.Index(changed, golden.digest)
+	changed[index] ^= 0x01
+	testGceWantCheck(t, "a changed golden measurement", func() error { _, err := endorser.verify(ComputePolicyCpuTdx, changed); return err }(), AttestTeeCheckSignature)
+
+	expired := endorser.golden()
+	expired.signer = newTestGcePki(t, "an expired signer", testGceRsaKey(t, 2), endorser.intermediate, false, -time.Hour)
+	expired.tdxMrtds = [][]byte{mrtd}
+	testGceWantCheck(t, "an expired signer", func() error {
+		_, err := endorser.verify(ComputePolicyCpuTdx, testGceEndorsement(t, expired.bytes(), expired.signer.key))
+		return err
+	}(), AttestTeeCheckSignature)
+
+	noProvider := &attestGceEndorsementArgs{Cpu: ComputePolicyCpuTdx, Endorsement: endorsement, Provider: &ComputePolicyProvider{Id: "gcp"}, Now: testAttestNow}
+	testGceWantCheck(t, "a provider pinning no gce-endorsement root", func() error { _, err := attestVerifyGceEndorsement(noProvider); return err }(), AttestTeeCheckPolicy)
+
+	unsigned := endorser.golden()
+	unsigned.signer = nil
+	unsigned.tdxMrtds = [][]byte{mrtd}
+	twice := endorser.golden()
+	twice.tdxMrtds = [][]byte{mrtd}
+	twice.extra = protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldDigest, protowire.BytesType), golden.digest)
+	nothing := endorser.golden()
+	shortMrtd := endorser.golden()
+	shortMrtd.tdxMrtds = [][]byte{mrtd[:47]}
+	doubleVcpus := endorser.golden()
+	doubleVcpus.snp[2] = mrtd
+	doubleVcpus.extra = func() []byte {
+		entry := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldMapKey, protowire.VarintType), 2)
+		entry = protowire.AppendBytes(protowire.AppendTag(entry, attestGceFieldMapValue, protowire.BytesType), mrtd)
+		snp := protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldSnpMeasurements, protowire.BytesType), entry)
+		return protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldSevSnp, protowire.BytesType), snp)
+	}()
+	for label, endorsement := range map[string][]byte{
+		"no signing certificate":     endorser.endorse(t, unsigned),
+		"a field written twice":      endorser.endorse(t, twice),
+		"no measurement":             endorser.endorse(t, nothing),
+		"an MRTD of 47 bytes":        endorser.endorse(t, shortMrtd),
+		"a second SEV-SNP section":   endorser.endorse(t, doubleVcpus),
+		"a truncated endorsement":    endorsement[:len(endorsement)-3],
+		"no endorsement":             nil,
+		"an endorsement past bounds": bytes.Repeat([]byte{0x0a}, DefaultAttestSettings().GceEndorsementMaxByteCount+1),
+	} {
+		testGceWantCheck(t, label, func() error { _, err := endorser.verify(ComputePolicyCpuTdx, endorsement); return err }(), AttestTeeCheckFormat)
+	}
+}
+
+// The TDX world's quote as a Google VM's: its profile takes Google's endorsement, so it passes where the endorsement
+// lists its MRTD, and the claims name the policy's profile; an endorsement listing other MRTDs refuses the quote by its
+// measurement, the plain TDX verifier matches no endorsed profile, and every other TDX check still holds (RTMR3's
+// replay of SHA-256(B)).
+func TestAttestGceEndorsementRefusesOtherMrtd(t *testing.T) {
+	endorser := newTestGceEndorser(t)
+	world := newTestTdxWorld(t)
+	world.profile.Endorsement = ComputePolicyEndorsementGce
+	world.profile.Mrtd = ""
+	world.provider.Id = "gcp"
+	world.provider.Roots = endorser.provider().Roots
+	world.serve()
+	quote := world.quote(4)
+	golden := endorser.golden()
+	golden.tdxMrtds = [][]byte{bytes.Repeat([]byte{0x10}, attestRtmrByteCount), world.body.mrTd[:]}
+	endorsement := endorser.endorse(t, golden)
+
+	claims, endorsed, err := attestVerifyGceTdx(context.Background(), &attestGceTdxArgs{Tdx: world.args(quote), Endorsement: endorsement})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.Profile != world.profile || claims.MrTd != world.body.mrTd || endorsed.EndorsementSha256 != sha256.Sum256(endorsement) {
+		t.Fatalf("the claims %+v under %+v", claims.Profile, endorsed)
+	}
+	if world.profile.Mrtd != "" {
+		t.Fatal("the policy's profile was changed")
+	}
+
+	otherGolden := endorser.golden()
+	otherGolden.tdxMrtds = [][]byte{bytes.Repeat([]byte{0x10}, attestRtmrByteCount)}
+	_, _, err = attestVerifyGceTdx(context.Background(), &attestGceTdxArgs{Tdx: world.args(quote), Endorsement: endorser.endorse(t, otherGolden)})
+	testGceWantCheck(t, "an endorsement of other MRTDs", err, AttestTeeCheckMeasurement)
+
+	snpOnly := endorser.golden()
+	snpOnly.snp[2] = world.body.mrTd[:]
+	_, _, err = attestVerifyGceTdx(context.Background(), &attestGceTdxArgs{Tdx: world.args(quote), Endorsement: endorser.endorse(t, snpOnly)})
+	testGceWantCheck(t, "an endorsement of SEV-SNP measurements alone", err, AttestTeeCheckPolicy)
+
+	_, err = attestVerifyTdx(context.Background(), world.args(quote))
+	testGceWantCheck(t, "the plain verifier on an endorsed profile", err, AttestTeeCheckMeasurement)
+
+	args := world.args(quote)
+	args.Rtmr3TailEvents = [][]byte{bytes.Repeat([]byte{0x99}, sha256.Size)}
+	_, _, err = attestVerifyGceTdx(context.Background(), &attestGceTdxArgs{Tdx: args, Endorsement: endorsement})
+	testGceWantCheck(t, "another bootstrap's SHA-256 in RTMR3", err, AttestTeeCheckReplay)
+}
+
+// The SEV-SNP world's report as a Google n2d VM's: the endorsement's measurement for the VM's vCPU count stands in for
+// the profile's, and the vTPM's quote replays the profile's PCRs with SHA-256(B) last; a vCPU count the endorsement does
+// not list, a VM offering no vTPM evidence and a profile replaying no PCR each refuse.
+func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
+	endorser := newTestGceEndorser(t)
+	vtpm := newTestGceVtpm(t, false)
+	world := newTestSnpWorld(t)
+	measurement := world.report.Measurement
+	world.profile.Endorsement = ComputePolicyEndorsementGce
+	world.profile.Measurement = ""
+	world.profile.Replayed = vtpm.replayed()
+	world.provider.Id = "gcp"
+	world.provider.Label = ComputeLabelAp
+	world.provider.Roots = []*ComputePolicyProviderRoot{
+		{Name: ComputePolicyRootGceEndorsement, Sha256: endorser.root.sha256()},
+		{Name: ComputePolicyRootGceVtpmAk, Sha256: vtpm.root.sha256()},
+	}
+	world.serve()
+	golden := endorser.golden()
+	golden.snp[2] = measurement
+	golden.snp[4] = bytes.Repeat([]byte{0x44}, sevabi.MeasurementSize)
+	endorsement := endorser.endorse(t, golden)
+	nonce := bytes.Repeat([]byte{0x6e}, 32)
+	bootstrapSha256 := sha256.Sum256([]byte("a cloud enclave's bootstrap"))
+	args := func(vcpus uint32, evidence *AttestGceVtpmEvidence) *attestGceSnpArgs {
+		return &attestGceSnpArgs{
+			Snp:            world.args(world.raw(), nil),
+			Vcpus:          vcpus,
+			Endorsement:    endorsement,
+			Vtpm:           evidence,
+			Nonce:          nonce,
+			VtpmTailEvents: [][]byte{bootstrapSha256[:]},
+		}
+	}
+	evidence := vtpm.quote(t, nonce, bootstrapSha256[:])
+
+	claims, vtpmClaims, err := attestVerifyGceSnp(context.Background(), args(2, evidence))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.Profile != world.profile || vtpmClaims == nil || len(vtpmClaims.Pcrs) != 3 || vtpmClaims.AttestSha256 != sha256.Sum256(evidence.Attest) {
+		t.Fatalf("the claims %+v, %+v", claims.Profile, vtpmClaims)
+	}
+	if len(world.profile.Replayed) != 3 || world.profile.Measurement != "" {
+		t.Fatal("the policy's profile was changed")
+	}
+
+	_, _, err = attestVerifyGceSnp(context.Background(), args(8, evidence))
+	testGceWantCheck(t, "8 vCPUs, which the endorsement does not list", err, AttestTeeCheckMeasurement)
+	_, _, err = attestVerifyGceSnp(context.Background(), args(4, evidence))
+	testGceWantCheck(t, "4 vCPUs, whose endorsed measurement is not the report's", err, AttestTeeCheckMeasurement)
+	_, _, err = attestVerifyGceSnp(context.Background(), args(2, nil))
+	testGceWantCheck(t, "a VM offering no vTPM evidence", err, AttestTeeCheckFormat)
+
+	replayed := world.profile.Replayed
+	world.profile.Replayed = nil
+	_, _, err = attestVerifyGceSnp(context.Background(), args(2, evidence))
+	testGceWantCheck(t, "a profile replaying no PCR", err, AttestTeeCheckReplay)
+	world.profile.Replayed = replayed
+
+	world.profile.Endorsement = ""
+	world.profile.Measurement = hex.EncodeToString(measurement)
+	_, err = attestVerifySnp(context.Background(), world.args(world.raw(), nil))
+	testGceWantCheck(t, "the plain verifier on a profile replaying vTPM PCRs", err, AttestTeeCheckReplay)
+}
+
+// The policy's format for Google's endorsement (QD-1538): an endorsed profile parses where its provider pins the
+// gce-endorsement root, and, on SEV-SNP replaying vTPM PCRs, the gce-vtpm-ak root; it may not also pin its MRTD or
+// MEASUREMENT, nor name an endorsement this build does not know. A policy without one keeps its canonical bytes.
+func TestAttestGcePolicyEndorsementFormat(t *testing.T) {
+	root := hex.EncodeToString(bytes.Repeat([]byte{0xa1}, 32))
+	vtpmRoot := hex.EncodeToString(bytes.Repeat([]byte{0xa2}, 32))
+	register := hex.EncodeToString(bytes.Repeat([]byte{0x21}, attestRtmrByteCount))
+	policy := func(edit func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile)) *ComputePolicy {
+		tdx := &ComputePolicyProfile{
+			Id: "gcp-tdx-1", GuestVersion: "1.0.0", Cpu: ComputePolicyCpuTdx, Endorsement: ComputePolicyEndorsementGce,
+			Rtmr0: register, Rtmr1: register, Rtmr2: register, Rtmr3: register,
+			ExpiresMs: testAttestNow.Add(30 * 24 * time.Hour).UnixMilli(), Review: ComputePolicyReviewReproduced,
+		}
+		snp := &ComputePolicyProfile{
+			Id: "gcp-snp-1", GuestVersion: "1.0.0", Cpu: ComputePolicyCpuSnp, Endorsement: ComputePolicyEndorsementGce,
+			Replayed:  []*ComputePolicyReplayed{{Register: "pcr4", Events: []string{hex.EncodeToString(bytes.Repeat([]byte{0x04}, 32))}}},
+			ExpiresMs: testAttestNow.Add(30 * 24 * time.Hour).UnixMilli(), Review: ComputePolicyReviewReproduced,
+		}
+		provider := &ComputePolicyProvider{
+			Id: "gcp", Cpus: []string{ComputePolicyCpuTdx, ComputePolicyCpuSnp}, Schemes: []string{ComputePolicySchemeEnclave},
+			Label: ComputeLabelA1,
+			Roots: []*ComputePolicyProviderRoot{
+				{Name: ComputePolicyRootGceEndorsement, Sha256: root},
+				{Name: ComputePolicyRootGceVtpmAk, Sha256: vtpmRoot},
+			},
+			Profiles: []*ComputePolicyProfile{tdx, snp},
+		}
+		if edit != nil {
+			edit(provider, tdx, snp)
+		}
+		return &ComputePolicy{Version: 1, NotAfterMs: testAttestNow.Add(60 * 24 * time.Hour).UnixMilli(), Providers: []*ComputePolicyProvider{provider}}
+	}
+	parse := func(policy *ComputePolicy) (*ComputePolicy, []byte, error) {
+		document, err := computePolicyCanonical(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := parseComputePolicy(document, DefaultAttestSettings())
+		return parsed, document, err
+	}
+	parsed, document, err := parse(policy(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Provider("gcp").Profile("gcp-snp-1").Endorsement != ComputePolicyEndorsementGce || !bytes.Contains(document, []byte(`"endorsement": "gce"`)) {
+		t.Fatalf("the endorsement did not survive the round trip: %s", document)
+	}
+	_, plain, err := parse(policy(func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+		tdx.Endorsement, tdx.Mrtd = "", register
+		provider.Profiles = []*ComputePolicyProfile{tdx}
+	}))
+	if err != nil || bytes.Contains(plain, []byte(`"endorsement":`)) {
+		t.Fatalf("a policy without an endorsement wrote one: %v", err)
+	}
+	for label, edit := range map[string]func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile){
+		"no gce-endorsement root": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			provider.Roots = provider.Roots[1:]
+		},
+		"vTPM PCRs and no gce-vtpm-ak root": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			provider.Roots = provider.Roots[:1]
+		},
+		"an endorsed MRTD pinned too": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			tdx.Mrtd = register
+		},
+		"an endorsed MEASUREMENT pinned too": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			snp.Measurement = register
+		},
+		"an endorsement this build does not know": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			tdx.Endorsement = "aws"
+		},
+		"no MRTD and no endorsement": func(provider *ComputePolicyProvider, tdx *ComputePolicyProfile, snp *ComputePolicyProfile) {
+			tdx.Endorsement = ""
+		},
+	} {
+		if _, _, err := parse(policy(edit)); err == nil || !errors.Is(err, ErrComputePolicyRefused) {
+			t.Errorf("%s: parsed, %v", label, err)
+		}
+	}
+}
+
+// Where Google publishes the endorsement of a measurement, by CPU type.
+func TestAttestGceEndorsementUrl(t *testing.T) {
+	measurement := bytes.Repeat([]byte{0xab}, attestRtmrByteCount)
+	tdx, err := AttestGceEndorsementUrl(ComputePolicyCpuTdx, measurement, nil)
+	if err != nil || tdx != "https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm/tdx/"+hex.EncodeToString(measurement)+".binarypb" {
+		t.Fatalf("%s, %v", tdx, err)
+	}
+	snp, err := AttestGceEndorsementUrl(ComputePolicyCpuSnp, measurement, nil)
+	if err != nil || snp != "https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm/sevsnp/"+hex.EncodeToString(measurement)+".binarypb" {
+		t.Fatalf("%s, %v", snp, err)
+	}
+	if _, err := AttestGceEndorsementUrl(ComputePolicyCpuTdx, measurement[:32], nil); err == nil {
+		t.Error("a 32-byte measurement has a url")
+	}
+	if _, err := AttestGceEndorsementUrl("sgx", measurement, nil); err == nil {
+		t.Error("an unknown CPU type has a url")
+	}
+}
+
+// QD-1538's profile marker is signed readers first, as QD-1794 rules for a provider's transport: with the pipeline's
+// default settings Build and CheckSignable refuse a policy whose profile takes Google's endorsement, naming the profile
+// and its provider; with CloudEndorsementSignable set the same policy builds and checks as signable on the staging
+// pipeline; a policy without one builds either way.
+func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
+	if DefaultComputePolicyBuildSettings().CloudEndorsementSignable {
+		t.Fatal("the default settings sign a cloud endorsement")
+	}
+	register := hex.EncodeToString(bytes.Repeat([]byte{0x21}, attestRtmrByteCount))
+	changes := func(endorsed bool) *ComputePolicyChangeSet {
+		profile := &ComputePolicyProfile{
+			Id: "gcp-tdx-1", GuestVersion: "1.0.0", Cpu: ComputePolicyCpuTdx,
+			Mrtd: register, Rtmr0: register, Rtmr1: register, Rtmr2: register, Rtmr3: register,
+			ExpiresMs: testAttestNow.Add(30 * 24 * time.Hour).UnixMilli(), Review: ComputePolicyReviewReproduced,
+		}
+		if endorsed {
+			profile.Mrtd, profile.Endorsement = "", ComputePolicyEndorsementGce
+		}
+		return &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{{
+			Id: "gcp", Cpus: []string{ComputePolicyCpuTdx}, Schemes: []string{ComputePolicySchemeEnclave}, Label: ComputeLabelA1,
+			Roots:    []*ComputePolicyProviderRoot{{Name: ComputePolicyRootGceEndorsement, Sha256: hex.EncodeToString(bytes.Repeat([]byte{0xa1}, 32))}},
+			Profiles: []*ComputePolicyProfile{profile},
+		}}}
+	}
+	builder := func(signable bool) *ComputePolicyBuilder {
+		settings := DefaultComputePolicyBuildSettings()
+		settings.CloudEndorsementSignable = signable
+		return NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Staging: true, Clock: newTestAttestClock(testAttestNow)})
+	}
+	guarded, enabled := builder(false), builder(true)
+	refused, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
+	testAttestWantBuildRefused(t, "build", err, errComputePolicyBuildCloudEndorsement)
+	if refused != nil || err == nil || !strings.Contains(err.Error(), "profile gcp-tdx-1 of gcp") {
+		t.Fatalf("the refusal %v names no profile, or a policy came back", err)
+	}
+	built, err := enabled.Build(&ComputePolicyBuildArgs{Changes: changes(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enabled.CheckSignable(built.Document); err != nil {
+		t.Fatal(err)
+	}
+	_, err = guarded.CheckSignable(built.Document)
+	testAttestWantBuildRefused(t, "check signable", err, errComputePolicyBuildCloudEndorsement)
+	if _, err := guarded.Build(&ComputePolicyBuildArgs{Changes: changes(false)}); err != nil {
+		t.Fatalf("a policy without an endorsement: %v", err)
+	}
+}
