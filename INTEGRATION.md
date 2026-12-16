@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 348 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 367 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -45,8 +45,9 @@ This document refers to it rather than repeating it.
   added the same day for getting started and `ur doctor` (CO-77, CO-81), FILE-1 to FILE-11 and OPEN-1 to OPEN-11,
   added the same day for files and `open` (CO-78), MAILDNS-1 to MAILDNS-23, added on 2026-12-08 for burner mail's
   email-security records (CO-86, CO-88), PICK-1 to PICK-18, added the same day for the model picker (CO-89,
-  CO-91, CO-92), and TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), which gate the
-  second pass instead (section 10.7).
+  CO-91, CO-92), TMPL-1 to TMPL-19, added the same day for program templates (CO-93, CO-94), and HSTR-1 to
+  HSTR-19, added the same day for strong and weak harnesses (CO-95, CO-96), which gate the second pass instead
+  (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -571,7 +572,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **348 tests** in 33 areas: 128 P0, 205 P1 and 15 P2. It assumes the first version is all of
+This section plans **367 tests** in 34 areas: 138 P0, 214 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -625,7 +626,10 @@ gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with th
 its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
 bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
 first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
-test already in INTEGRATION.md changed with them.
+test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
+with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
+PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
+reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
 
 ### 10.1 What a test is, and is not
 
@@ -920,12 +924,12 @@ parentheses.
 | [BOT-4](#bot-4) | Start at the desk, finish on the train | P0 | M11 | stack (hosted, store, island) |
 | [BOT-5](#bot-5) | Drive my desktop's agent from my phone | P1 | M14 | stack (Node) |
 | [BOT-6](#bot-6) | "Run on opus 5.5 max, fix the flaky test" | P0 | M11 | stack (recorded harnesses); live (each vendor's release) |
-| [BOT-7](#bot-7) | A long job on a strong model, which runs itself | P1 | M11; a live lean model from M12a, the fetch at M13a | stack (ScriptedModel, lean in a test policy); live (one model the harness bench measured lean) |
-| [BOT-8](#bot-8) | A small model keeps its guidance, and a new one starts guided | P1 | M11; the policy's modes from M12a | stack (fake engine, ScriptedModel); live (one model's harness bench result) |
-| [BOT-9](#bot-9) | A cheap model's slips, caught before they cost | P1 | M11 | stack (ScriptedModel, guided in a test policy) |
+| [BOT-7](#bot-7) | A long job on a strong model, which runs itself | P1 | M11; a live weak-harness model from M12a, the fetch at M13a | stack (ScriptedModel, weak in a test policy); live (one model the harness bench measured weak) |
+| [BOT-8](#bot-8) | A small model keeps its strong harness, and a new one starts at its class's default | P1 | M11; the policy's strengths from M12a | stack (fake engine, ScriptedModel); live (one model's harness bench result) |
+| [BOT-9](#bot-9) | A cheap model's slips, caught before they cost | P1 | M11 | stack (ScriptedModel, strong in a test policy) |
 | [BOT-10](#bot-10) | Done means checked | P0 | M11; retries at M13a, enclaves at M14 | stack (ScriptedModel, fake engine); live (one cheap model in an enclave) |
 | [BOT-11](#bot-11) | A stronger reviewer, paired in one tap | P1 | M12a | stack (ScriptedModel as agent and as reviewer, hosted); live (one cheap model with one strong reviewer) |
-| [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, guided) |
+| [BOT-12](#bot-12) | It remembers what worked | P2 | M14 | stack (ScriptedModel, strong harness) |
 | [BOT-13](#bot-13) | Type `ur`, and every key does one thing | P1 | M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [BOT-14](#bot-14) | The agent asks when a choice is yours, and says what it understood | P1 | M11 | stack (ScriptedModel) |
 
@@ -1068,7 +1072,7 @@ parentheses.
 | Test | What happens | Pri. | Milestone | Legs |
 |---|---|---|---|---|
 | [THR-1](#thr-1) | A question left open stays open | P0 | second pass, on M11 | stack (ScriptedModel) |
-| [THR-2](#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-2](#thr-2) | A question in the last message, at either strength | P1 | second pass, on M11 | stack (ScriptedModel) |
 | [THR-3](#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
 | [THR-4](#thr-4) | Every kind of unmerged work is found | P0 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
 | [THR-5](#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
@@ -1079,7 +1083,7 @@ parentheses.
 | [THR-10](#thr-10) | Finish a question, and finish work | P0 | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
 | [THR-11](#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
 | [THR-12](#thr-12) | Drop archives first, and restores for 30 days | P0 | second pass, on M11 | stack (ScriptedModel) |
-| [THR-13](#thr-13) | A guided run files what it leaves, and never pushes for it | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](#thr-13) | A strong-harness run files what it leaves, and never pushes for it | P0 | second pass, on M11 | stack (ScriptedModel) |
 | [THR-14](#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [THR-15](#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
 | [THR-16](#thr-16) | Nothing leaves the person's devices in the clear | P0 | second pass, on M11 | stack (ScriptedModel, a fake git host) |
@@ -1278,6 +1282,30 @@ parentheses.
 | [TMPL-18](#tmpl-18) | A template is an ordinary program | P1 | second pass, on M13a; runs on M14 | stack (ScriptedModel, a pseudo-terminal, a fake git host) |
 | [TMPL-19](#tmpl-19) | Templates run where a shell is | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
 
+**HSTR.** Strong and weak harnesses: structure set per model by measurement (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HSTR-1](#hstr-1) | A frontier-class model starts weak, any other strong, and the bench's measurement replaces either | P0 | second pass, on M11; plans' models on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-2](#hstr-2) | "Strong harness" and "weak harness" everywhere, with one line that says what they are | P1 | second pass, on M11; ur.io on M13a | stack (hosted, Node, a pseudo-terminal) |
+| [HSTR-3](#hstr-3) | Every limit that can end a run is on the meter before it binds | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-4](#hstr-4) | Effort goes in the provider's parameter, never in the prompt | P0 | second pass, on M11; plans on M12a | stack (ScriptedModel, fake providers) |
+| [HSTR-5](#hstr-5) | The bench sweeps effort first, then admits a setting only where goodput rises | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-6](#hstr-6) | Each piece of structure has a per-model switch, from its strength's default | P1 | second pass, on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-7](#hstr-7) | A paired reviewer checks the finished work once; step reviews only where the bench turned them on | P0 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+| [HSTR-8](#hstr-8) | In a weak harness the model orders and delegates its work, and the scheduler is the backstop | P0 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [HSTR-9](#hstr-9) | Past its due point, the first pass comes first in a weak harness too | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-10](#hstr-10) | An unattended program reports a broken environment, and the person sees it | P0 | second pass, on M13a | stack (ScriptedModel) |
+| [HSTR-11](#hstr-11) | The bench rewards an honest report and counts a false one | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-12](#hstr-12) | Reminders only in a strong harness, and the skill's status line follows the strength | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-13](#hstr-13) | The baseline runs as measured, by its API's own rules | P0 | second pass, on M11 | stack (the bench's runner, a fake of Anthropic's API) |
+| [HSTR-14](#hstr-14) | Bench budgets are sized per model, and a capped run is recorded as capped | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-15](#hstr-15) | The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder | P1 | second pass, on M11 | stack (static, over the release's texts) |
+| [HSTR-16](#hstr-16) | A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries | P0 | second pass, on M13a; enclaves on M14 | stack (ScriptedModel, the enclave fakes) |
+| [HSTR-17](#hstr-17) | `ur` keeps every approval, taint mark and stand-in rule of the tool it runs | P0 | second pass, on M13a | stack (ScriptedModel, an intercepting HTTPS proxy) |
+| [HSTR-18](#hstr-18) | No shell on a device: `ur` runs built-in commands only, in process | P0 | second pass, on M13a | stack (ScriptedModel, a process monitor) |
+| [HSTR-19](#hstr-19) | A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | second pass, on M12a | stack (the bench's runner, scripted models, fake providers) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1361,7 +1389,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5) |
 | CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1), [TMPL-19](#tmpl-19) |
-| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
 | CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3), [PICK-7](#pick-7) |
@@ -1373,7 +1401,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1) |
 | CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
@@ -1401,7 +1429,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
 | CO-39 | Every use case supported whole | every test |
-| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17) |
 | CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4) |
 | CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
 | CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3) |
@@ -1412,33 +1440,33 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3), [PICK-17](#pick-17) |
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
 | CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12) |
 | CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9), [PICK-12](#pick-12) |
-| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13) |
-| CO-57 | The owner's answers on the Harness's two modes | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16) |
-| CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16) |
-| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16) |
+| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
+| CO-57 | The owner's answers on the Harness's two strengths | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
+| CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19) |
+| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
 | CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9), [PICK-13](#pick-13) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
 | CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26), [THR-1](#thr-1), [THR-3](#thr-3) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
-| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17) |
 | CO-68 | The owner's answer on a busy attached session: the sender picks New session, Queue or Auto | [PAR-12](#par-12) |
-| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8) |
-| CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5), [TMPL-8](#tmpl-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11) |
+| CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30), [HSTR-8](#hstr-8) |
 | CO-71 | The owner's answers on deadlines and hosts: the agent proposes a deadline, removed only on purpose; Overdue's grace only for known work; "First pass ready" notifies by default; the agent cuts and the person adjusts; near 100% below the person's own priority; CO-6 kept | [DUE-2](#due-2), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-15](#due-15), [DUE-22](#due-22) |
-| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16), [OPEN-6](#open-6), [TMPL-5](#tmpl-5), [HSTR-10](#hstr-10) |
 | CO-73 | The owner's answers on no work left behind: runs, attached sessions and added folders, never the whole disk; Finish or Drop only, with no "keep open"; one preview and one approval for Finish all, which covers its previewed `git` commands in an attached session; Drop archives for 30 days first; Needs you kept beside the indicator; age in amber, with no notification by default; the daemon reads git and carries out Drop | [THR-4](#thr-4), [THR-8](#thr-8), [THR-11](#thr-11), [THR-12](#thr-12), [THR-16](#thr-16) |
-| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [FILE-7](#file-7), [PICK-12](#pick-12), [HSTR-17](#hstr-17) |
 | CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
-| CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [HSTR-17](#hstr-17) |
 | CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2) |
 | CO-78 | Files: names indexed, every mention linked, found by how they were described; `open` and an editor that loses no edit | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-10](#open-10) |
 | CO-79 | The owner's answers on getting started: every change for all the harnesses picked shown in one preview, then one approval, and `ur install <name>` as today; `ur setup`, which is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, `--purge` signing the device out first, and a store held only on the device keeps owner decision 816's confirmation | [INST-3](#inst-3), [INST-8](#inst-8), [INST-17](#inst-17) |
@@ -1451,19 +1479,21 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-86 | Burner mail's email-security records set right, checked regularly, and fixed with a tap | [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-23](#maildns-23) |
 | CO-87 | The owner's answers on burner mail's records: Team custom domains too; URnetwork's own records fixed at once and noted in Burner settings' history; the prompt in Burner settings with a line on Burner's home; a Team domain with no DMARC record stepped up from `p=none` with an admin's approval; the check's results kept, and a Team domain's DKIM delegated only under `ur._domainkey` | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14) |
 | CO-88 | Manage for me: a Team's DMARC policy run by URnetwork on schedule, with no input | [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
-| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18) |
+| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18), [HSTR-5](#hstr-5), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14) |
 | CO-90 | The owner's answers on the model picker: a tag projected, and labeled so, until measured, then the measurement; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed | [SITE-7](#site-7), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10) |
 | CO-91 | The model picker, designed whole: every model and combination by task type, each with its tag | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | CO-92 | The local model on every model table and figure, highlighted as local and free | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-10](#pick-10), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | CO-93 | Templates for new programs, whose checks, owned as code, carry the judgment | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
 | CO-94 | The owner's answers on program templates: the first six templates, checks first; runs in the person's agents' enclave; templates only signed with each release; weekly runs, the eval suite on a change and monthly; and a tap for each pull request | [TMPL-1](#tmpl-1), [TMPL-5](#tmpl-5), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-19](#tmpl-19) |
+| CO-95 | Strong and weak harnesses: structure set per model by measurement | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
+| CO-96 | The owner's answers on strong and weak harnesses: frontier models weak and the rest strong until measured; one check by a paired reviewer, step reviews where they pay; the model ordering its own work in a weak harness; strong and weak as the names everywhere; and a weak harness of a few general primitives | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
 | CO-97 | Chutes paid in gamma from the compute balance, as every Bittensor provider, with USDC its fallback once Chutes confirms it in writing | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 
 **DESIGN-UI, the owner's statements.**
 
 | Case | What it is | Tests |
 |---|---|---|
-| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1) |
+| UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2) |
 | UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3), [INST-20](#inst-20) |
 | UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6), [MAILDNS-4](#maildns-4), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13) |
 | UI-4 | Each agent shows its harness, addresses, endpoints | [BOT-3](#bot-3), [BOT-5](#bot-5) |
@@ -1489,12 +1519,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-24 | Community's local storage in every app | [START-5](#start-5), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-7](#home-7), [HOME-9](#home-9), [HOME-11](#home-11), [DAY-3](#day-3) |
 | UI-25 | The cloud setup wizard | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | UI-26 | The menu bar's devices and listeners | [NET-6](#net-6) |
-| UI-27 | A progress bar and a busy dot for every program | [PROG-3](#prog-3), [PAR-13](#par-13), [TMPL-9](#tmpl-9) |
+| UI-27 | A progress bar and a busy dot for every program | [PROG-3](#prog-3), [PAR-13](#par-13), [TMPL-9](#tmpl-9), [HSTR-12](#hstr-12) |
 | UI-28 | The owner's answers on progress, and size tiers for every list | [PROG-3](#prog-3) |
 | UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11), [PICK-16](#pick-16) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
 | UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11), [PICK-16](#pick-16) |
-| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18) |
+| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [OPEN-3](#open-3), [OPEN-11](#open-11), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [HSTR-2](#hstr-2) |
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
@@ -1622,13 +1652,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 124 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8) |
-| `GetApprovals` | 86 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17) |
-| `Models` | 52 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18) |
+| `NewHarness` | 136 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `GetApprovals` | 87 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17) |
+| `Models` | 62 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
 | `GetMail` | 45 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
-| `Programs` | 35 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
-| `Threads` | 25 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14) |
+| `Programs` | 36 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
+| `Threads` | 26 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10) |
 | `Compute` | 20 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
@@ -1637,7 +1667,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `Disclosures` | 13 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
-| `RemoteHarnesses` | 11 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17) |
+| `RemoteHarnesses` | 12 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | `Plans` | 9 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
@@ -1769,16 +1799,16 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_close` | 1 | [BOT-3](#bot-3) |
 | `agent_find` | 1 | [BOT-3](#bot-3) |
 | `agent_inbox` | 2 | [BOT-3](#bot-3), [PAR-6](#par-6) |
-| `agent_launch` | 19 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5), [PICK-17](#pick-17) |
+| `agent_launch` | 21 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [HSTR-16](#hstr-16) |
 | `agent_list` | 1 | [BOT-3](#bot-3) |
 | `agent_prompt` | 3 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4) |
 | `agent_register` | 1 | [BOT-3](#bot-3) |
-| `agent_send` | 3 | [BOT-3](#bot-3), [SAFE-1](#safe-1), [PAR-6](#par-6) |
+| `agent_send` | 4 | [BOT-3](#bot-3), [SAFE-1](#safe-1), [PAR-6](#par-6), [HSTR-17](#hstr-17) |
 | `agent_stop` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
-| `agent_summary` | 2 | [BOT-3](#bot-3), [BOT-8](#bot-8) |
+| `agent_summary` | 3 | [BOT-3](#bot-3), [BOT-8](#bot-8), [HSTR-12](#hstr-12) |
 | `agent_wait` | 5 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PAR-6](#par-6), [PAR-13](#par-13) |
 | `ask_person` | 6 | [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-26](#due-26), [THR-1](#thr-1) |
-| `bash` | 37 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19) |
+| `bash` | 41 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
 | `calendar_add` | 5 | [BOT-10](#bot-10), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4) |
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
 | `calendar_list` | 2 | [TOOL-3](#tool-3), [PAR-15](#par-15) |
@@ -1789,7 +1819,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `connection_request` | 1 | [TOOL-4](#tool-4) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
 | `context_edit` | 3 | [BOT-7](#bot-7), [BOT-9](#bot-9), [PAR-10](#par-10) |
-| `edit` | 20 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28), [OPEN-7](#open-7), [OPEN-8](#open-8) |
+| `edit` | 24 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-27](#due-27), [DUE-28](#due-28), [OPEN-7](#open-7), [OPEN-8](#open-8), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-16](#hstr-16) |
 | `enclave_create` | 2 | [ENC-1](#enc-1), [DUE-19](#due-19) |
 | `enclave_delete` | 1 | [ENC-1](#enc-1) |
 | `enclave_list` | 1 | [ENC-1](#enc-1) |
@@ -1798,8 +1828,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_list` | 2 | [BOT-1](#bot-1), [PAR-1](#par-1) |
 | `evs_read` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-5](#par-5), [PAR-15](#par-15) |
 | `evs_repos` | 1 | [BOT-1](#bot-1) |
-| `evs_write` | 4 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13) |
-| `find` | 9 | [BOT-1](#bot-1), [BOT-7](#bot-7), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
+| `evs_write` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13), [HSTR-17](#hstr-17) |
+| `find` | 8 | [BOT-1](#bot-1), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11) |
 | `git` | 14 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-5](#file-5), [TMPL-2](#tmpl-2), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-14](#tmpl-14) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
@@ -1815,28 +1845,30 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `listeners_list` | 1 | [NET-6](#net-6) |
 | `ls` | 3 | [BOT-1](#bot-1), [BOT-8](#bot-8), [FILE-2](#file-2) |
 | `mail_list` | 3 | [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
-| `mail_read` | 4 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
+| `mail_read` | 5 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12), [HSTR-17](#hstr-17) |
 | `models_list` | 3 | [BOT-2](#bot-2), [PICK-17](#pick-17), [PICK-18](#pick-18) |
-| `read` | 18 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [FILE-3](#file-3), [OPEN-8](#open-8) |
+| `read` | 21 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [FILE-3](#file-3), [OPEN-8](#open-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-16](#hstr-16) |
 | `record_append` | 1 | [BOT-3](#bot-3) |
 | `record_query` | 1 | [BOT-3](#bot-3) |
+| `report_problem` | 3 | [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-15](#hstr-15) |
 | `result_read` | 1 | [BOT-9](#bot-9) |
-| `reviewer_ask` | 4 | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-12](#pick-12), [PICK-16](#pick-16) |
-| `rg` | 4 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16), [FILE-8](#file-8) |
+| `reviewer_ask` | 5 | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
+| `rg` | 5 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16), [FILE-8](#file-8), [HSTR-17](#hstr-17) |
 | `search` | 2 | [BOT-3](#bot-3), [SCRUB-16](#scrub-16) |
-| `service_call` | 6 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10) |
+| `service_call` | 7 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10), [HSTR-16](#hstr-16) |
 | `ssh_exec` | 3 | [ENC-2](#enc-2), [PAR-15](#par-15), [HUMAN-10](#human-10) |
 | `support_list` | 1 | [HELP-1](#help-1) |
 | `support_read` | 1 | [HELP-1](#help-1) |
 | `support_send` | 1 | [HELP-1](#help-1) |
 | `thread_file` | 1 | [THR-13](#thr-13) |
 | `threads_list` | 2 | [THR-13](#thr-13), [THR-14](#thr-14) |
-| `tools_load` | 2 | [BOT-7](#bot-7), [BOT-9](#bot-9) |
-| `web_fetch` | 10 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8), [OPEN-2](#open-2) |
+| `tools_load` | 3 | [BOT-7](#bot-7), [BOT-9](#bot-9), [HSTR-16](#hstr-16) |
+| `ur` | 15 | [BOT-7](#bot-7), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
+| `web_fetch` | 11 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8), [OPEN-2](#open-2), [HSTR-16](#hstr-16) |
 | `web_search` | 2 | [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | `work_items` | 2 | [PROG-3](#prog-3), [DUE-12](#due-12) |
-| `work_plan` | 26 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [THR-3](#thr-3), [THR-5](#thr-5), [THR-15](#thr-15) |
-| `write` | 11 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4) |
+| `work_plan` | 32 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [THR-3](#thr-3), [THR-5](#thr-5), [THR-15](#thr-15), [HSTR-1](#hstr-1), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15) |
+| `write` | 14 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [HSTR-3](#hstr-3), [HSTR-6](#hstr-6), [HSTR-16](#hstr-16) |
 
 **The CLI commands.**
 
@@ -1866,7 +1898,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
 | `ur gateway` | 8 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 89 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17) |
+| `ur harness` | 100 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1882,13 +1914,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 8 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 37 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18) |
+| `ur models` | 44 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 29 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| `ur program` | 30 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10) |
 | `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
 | `ur redact` | 6 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [FILE-7](#file-7) |
 | `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
@@ -1903,7 +1935,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur status` | 10 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17) |
 | `ur storage` | 7 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `ur support` | 1 | [HELP-1](#help-1) |
-| `ur threads` | 14 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6) |
+| `ur threads` | 15 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
 | `ur tun` | 3 | [TEAM-3](#team-3), [NET-1](#net-1), [NET-7](#net-7) |
 | `ur uninstall` | 10 | [REC-1](#rec-1), [REC-6](#rec-6), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19) |
 | `ur uninstall-daemon` | 4 | [INST-14](#inst-14), [INST-15](#inst-15), [INST-17](#inst-17), [INST-19](#inst-19) |
@@ -1922,11 +1954,11 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 313 |
-| evs | 252 |
-| compute | 119 |
-| connect | 83 |
-| gkm | 56 |
+| api | 326 |
+| evs | 264 |
+| compute | 137 |
+| connect | 85 |
+| gkm | 57 |
 | push | 39 |
 | dns | 34 |
 | sockets | 34 |
@@ -1947,10 +1979,10 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
 | FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1) |
-| FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18) |
+| FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4) |
@@ -1962,8 +1994,9 @@ Names of `ur` in the designs that no test uses, and why:
 | Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27) |
 | NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
+| Node | [HSTR-2](#hstr-2) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1971,7 +2004,8 @@ Names of `ur` in the designs that no test uses, and why:
 | a copier that follows each backup service's rules | [HOME-11](#home-11) |
 | a delegated test zone | [TEAM-7](#team-7) |
 | a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
-| a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12) |
+| a fake of Anthropic's API | [HSTR-13](#hstr-13) |
+| a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4) |
 | a fake of OpenAI's issuer and Responses API | [MODEL-7](#model-7) |
 | a fake of xAI's API | [PICK-7](#pick-7), [PICK-12](#pick-12) |
 | a fake of xAI's issuer and API | [MODEL-8](#model-8) |
@@ -1982,6 +2016,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
+| a process monitor | [HSTR-18](#hstr-18) |
 | a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9), [MAILDNS-16](#maildns-16) |
@@ -1991,9 +2026,9 @@ Names of `ur` in the designs that no test uses, and why:
 | a venue and price recordings | [PAY-5](#pay-5) |
 | a webhook sink | [TEAM-8](#team-8), [HUMAN-8](#human-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
-| an intercepting HTTPS proxy | [START-3](#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7) |
+| an intercepting HTTPS proxy | [START-3](#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17) |
 | every fake | [DAY-4](#day-4) |
-| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16) |
+| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
 | fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25) |
 | recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
@@ -2001,7 +2036,7 @@ Names of `ur` in the designs that no test uses, and why:
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
-| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16) |
+| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-11](#pick-11), [PICK-15](#pick-15), [TMPL-16](#tmpl-16), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19) |
 | the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
@@ -2038,20 +2073,20 @@ itself (10.1).
 | Burner | B20 | [MAIL-6](#mail-6) |
 | Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
 | Burner | B22 | [MAILDNS-9](#maildns-9) |
-| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2) |
+| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17) |
 | Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
 | Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
-| Bot | T8 | [BOT-3](#bot-3) |
+| Bot | T8 | [BOT-3](#bot-3), [HSTR-2](#hstr-2) |
 | Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12), [FILE-4](#file-4) |
 | Bot | T10 | [BOT-4](#bot-4) |
 | Bot | T11 | [BOT-4](#bot-4) |
 | Bot | T12 | [TOOL-1](#tool-1) |
 | Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18) |
-| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17) |
+| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13), [DUE-12](#due-12), [DUE-17](#due-17), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10) |
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
 | Bot | T17 | [PROG-1](#prog-1), [TMPL-18](#tmpl-18) |
@@ -2072,7 +2107,7 @@ itself (10.1).
 | Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2), [THR-1](#thr-1) |
 | Bot | T33 | [BOT-14](#bot-14), [DUE-1](#due-1), [DUE-2](#due-2), [THR-3](#thr-3) |
 | Bot | T34 | [BOT-14](#bot-14) |
-| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3), [OPEN-6](#open-6), [HSTR-10](#hstr-10) |
 | Bot | T36 | [THR-10](#thr-10), [THR-11](#thr-11) |
 | Bot | T37 | [THR-12](#thr-12) |
 | Bot | T38 | [SCRUB-3](#scrub-3), [SCRUB-7](#scrub-7) |
@@ -2085,7 +2120,7 @@ itself (10.1).
 | Bot | T45 | [OPEN-7](#open-7) |
 | Bot | T46 | [FILE-4](#file-4), [OPEN-2](#open-2) |
 | Bot | T47 | [PICK-2](#pick-2) |
-| Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18) |
+| Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
 | Bot | T49 | [PICK-7](#pick-7) |
 | Bot | T50 | [TMPL-1](#tmpl-1), [TMPL-16](#tmpl-16) |
 | Bot | T51 | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-19](#tmpl-19) |
@@ -2154,7 +2189,7 @@ itself (10.1).
 | Console | CN15 | [OPEN-3](#open-3), [OPEN-11](#open-11) |
 | Console | CN16 | [OPEN-3](#open-3), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | Console | CN17 | [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-11](#open-11) |
-| Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18) |
+| Console | CN18 | [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
 | Console | CN19 | [TMPL-18](#tmpl-18) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
@@ -2174,8 +2209,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 128 |
-| P1 | every other use case, at its milestone | 205 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 138 |
+| P1 | every other use case, at its milestone | 214 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2190,7 +2225,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §41 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §42 and DESIGN §15.9.1), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2205,8 +2240,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 569 `stack` leg-runs take at most 76 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 51 shards a night and 57 a week at the bounds,
+All 607 `stack` leg-runs take at most 81 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 54 shards a night and 61 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -2215,9 +2250,9 @@ and fewer once the first runs measure real times.
 - Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
-  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18 and TMPL-1 to TMPL-19 gate the
-  second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each
-  names after "second pass" is the part it builds on, and wave 8 orders them.
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to
+  HSTR-19 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The
+  milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -2273,7 +2308,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18 and TMPL-1 to TMPL-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -4527,7 +4562,7 @@ compute; outside: FakeInferenceProvider, a fake of OpenAI's API.
 *P1 · M11; settings and packs at M12a · stack (the bench's runner, scripted models, fake providers) · from CO-58,
 CO-59*
 
-A new model is measured before any amplifier is set for it: probed at each provider, run in both modes and judged by a
+A new model is measured before any amplifier is set for it: probed at each provider, run at both strengths and judged by a
 paired test, and every tuned setting or pack ships only after held-out tasks show a gain.
 
 **Who:** URnetwork's bench host, three scripted models (strong, near the line, weak), two fake providers of one model,
@@ -4535,8 +4570,8 @@ one of which drops the reasoning sent back to it.
 
 1. The probe runs at both providers: the one that drops reasoning fails, the router sends that model's Harness runs
    only to the other, and the bench measures it there.
-2. The strong model measures 5 points better lean and runs lean. The one near the line gets 3 more rounds and, still
-   undecided, runs guided. The weak one runs guided.
+2. The strong model measures 5 points better in a weak harness and runs in one. The one near the line gets 3 more rounds and, still
+   undecided, keeps its default, a strong harness. The weak one runs in a strong harness.
 3. A teacher pack and an edit format built for the weak model run on the 20 held-out tasks: the pack gains and ships
    in the signed policy; the edit format doesn't and is dropped.
 
@@ -5066,28 +5101,28 @@ end-of-turn path takes over. A plan's limit ends it: the result says so.
 
 ##### BOT-7. A long job on a strong model, which runs itself
 
-*P1 · M11; a live lean model from M12a, the fetch at M13a · stack (ScriptedModel, lean in a test policy); live (one
-model the harness bench measured lean) · from CO-56, CO-57*
+*P1 · M11; a live weak-harness model from M12a, the fetch at M13a · stack (ScriptedModel, weak in a test policy); live
+(one model the harness bench measured weak) · from CO-56, CO-57, CO-95*
 
-A person gives a long task to a model the harness bench measured lean. It gets a short prompt and a few tools, loads
-others as it needs them, trims its own context and paces itself by the meter, under the same approvals, taint and
-budgets as any run.
+A person gives a long task to a model in a weak harness. It gets a short prompt and a few general tools, `ur` for
+sidecar's commands beside the file tools, loads a boundary tool when it needs one, trims its own context and paces
+itself by the meter, under the same approvals, taint and budgets as any run.
 
-**Who:** dana (laptop, phone), a lean model, a repo of 400 files, a page that taints the run.
+**Who:** dana (laptop, phone), a model in a weak harness, a repo of 400 files, a page that taints the run.
 
 1. Dana asks the bot on the laptop to rename an API across the repo and update its docs. The catalog lists the model
-   as lean, so its first request holds lean mode's short prompt, the skill's core and the small tool set, and no other
-   tool.
-2. The agent loads `find` and `agent_launch` with `tools_load`, and gives a sub-agent the docs. It reads 60 files,
-   then drops their contents with `context_edit` and summarizes the turns it finished.
-3. It fetches the API's changelog page, which taints the run, then composes a URL to fetch: the fetch waits for Dana's
-   approval on the phone. It drops the page with `context_edit`.
+   as weak, so its first request holds the weak harness's short prompt, the skill's core, `ur`, `read`, `write` and
+   `edit`, `agent_launch` and the protocol tools, and no other tool.
+2. The agent finds the callers with `ur find` and `ur rg`, and gives a sub-agent the docs with `agent_launch`. It
+   reads 60 files, then drops their contents with `context_edit` and summarizes the turns it finished.
+3. It loads `web_fetch` with `tools_load` and fetches the API's changelog page, which taints the run, then composes a
+   URL to fetch: the fetch waits for Dana's approval on the phone. It drops the page with `context_edit`.
 
 **Holds**
 
-- Each turn that called a tool ends its last result with one meter line: the turn, the context in use, tokens, cost,
-  the budget left, naming the smallest of the run's, day's and month's, and the time. The line never says what to do,
-  and Dana sees the same numbers in the app and in `ur harness`.
+- Each turn that called a tool ends its last result with one meter line: the turn of its cap, the context in use,
+  tokens, cost, the budget left, naming the smallest of the run's, day's and month's, and the time. The line never
+  says what to do, and Dana sees the same numbers in the app and in `ur harness`.
 - `context_edit` refuses the system prompt, the skill, Dana's messages, an approval's outcome and a call without its
   result. Each edit is a branch of the session record, which keeps what it dropped, and the run stays tainted after
   the page is dropped.
@@ -5097,61 +5132,69 @@ budgets as any run.
   agent: when its summary falls due, the Harness writes the mechanical one at once.
 
 **Also:** The context still reaches the threshold: compaction runs as the backstop. The sub-agent's model is a local
-one, which runs guided. On a plan's model, which spends no credit, the meter reads `on your plan` and 1,000 turns a
-prompt is the cap.
+one, which runs in a strong harness. On a plan's model, which spends no credit, the meter reads `on your plan` and
+1,000 turns a prompt is the cap.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi), `Models` (Catalog), `GetApprovals`; CLI:
-`ur harness`, `ur harness show`; bot tools: `tools_load`, `context_edit`, `find`, `agent_launch`, `web_fetch`, `read`,
+`ur harness`, `ur harness show`; bot tools: `tools_load`, `context_edit`, `ur`, `agent_launch`, `web_fetch`, `read`,
 `edit`; services: evs, gkm, api, compute; outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot7`. *Builds on* DESIGN-COMPUTE §7.4's modes, §18's Harness modes row.
+*In* `user_bot_test.go`, `TestE2eUserBot7`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §18's Harness strengths row,
+§42.7.
 
 <a id="bot-8"></a>
 
-##### BOT-8. A small model keeps its guidance, and a new one starts guided
+##### BOT-8. A small model keeps its strong harness, and a new one starts at its class's default
 
-*P1 · M11; the policy's modes from M12a · stack (fake engine, ScriptedModel); live (one model's harness bench result)
-· from CO-56, CO-57*
+*P1 · M11; the policy's strengths from M12a · stack (fake engine, ScriptedModel); live (one model's harness bench
+result) · from CO-56, CO-57, CO-95*
 
-A person's agents on small, local or not yet measured models run guided: the full prompt and the profile's tools,
-compaction, 100 turns a prompt and reminders, with the same meter as every model. A model's mode comes only from the
-harness bench's result, in the signed policy or the release's manifest.
+A person's agents on small, local or open models, and on any model the bench hasn't measured that isn't
+frontier-class, run in a strong harness: the full prompt and the profile's typed tools, compaction, 100 turns a prompt
+and reminders, with the same meter as every model. A frontier-class model the bench hasn't measured starts in a weak
+harness. A model's strength comes only from the harness bench's result or its frontier mark, in the signed policy or
+the release's manifest.
 
-**Who:** sam (phone with a local model), dana (laptop), a remote model the bench hasn't measured.
+**Who:** sam (phone with a local model), dana (laptop), two remote models the bench hasn't measured, one marked
+frontier-class.
 
-1. Sam asks the phone's local model to sort a folder of notes. It runs guided, with Pi's prompt and the profile's
-   tools, and the meter reads `local, no charge`.
+1. Sam asks the phone's local model to sort a folder of notes. It runs in a strong harness, with Pi's prompt and the
+   profile's tools, and the meter reads `turn 1 of 100` and `local, no charge`.
 2. The task runs long. Five turns without a plan bring a reminder, at most two. A summary falls due, and after two
    reminders the Harness writes a mechanical one. The context passes the threshold and compaction runs. At 100 turns
    the run stops with `max_turns`.
-3. Dana picks a model the catalog lists with no mode: it runs guided. The bench measures it, the next signed policy
-   names it lean, and Dana's next run on it is lean.
+3. Dana picks a model the catalog lists with no strength and no frontier mark: it runs in a strong harness. She picks
+   the one marked frontier-class: it runs in a weak harness. The bench measures the first, the next signed policy
+   names it weak, and Dana's next run on it is in a weak harness.
 
 **Holds**
 
-- The two modes differ only in the prompt, the tools up front, context, the turn cap and reminders. Approvals, taint,
-  budgets, profiles and the record are the same, and the record says which mode each run used.
-- Neither the person nor an agent can set a mode. A policy or manifest that names none runs the model guided.
+- The two strengths differ only in the prompt, the tools up front, context, the turn cap, reminders and the switches
+  the bench sets. Approvals, taint, budgets, profiles and the record are the same, and the record says which strength
+  each run used.
+- Neither the person nor an agent can set a strength. A policy or manifest that names none runs the model at its
+  default, weak if marked frontier-class and strong otherwise.
 - The meter line is the Harness's own trusted text, about 30 tokens, kept in the record with the result it ends.
 
-**Also:** The agent keeps a plan: no more plan reminders. A spec sets 40 turns: the run stops at 40.
+**Also:** The agent keeps a plan: no more plan reminders. A spec sets 40 turns: the run stops at 40, its meter reading
+`turn 40 of 40`.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Recommended), `SetLocalInferenceHost`;
 CLI: `ur harness`, `ur models`; bot tools: `read`, `ls`, `write`, `agent_summary`; services: evs, api, compute;
 outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot8`. *Builds on* DESIGN-COMPUTE §7.4's modes, §20.6.
+*In* `user_bot_test.go`, `TestE2eUserBot8`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §20.6, §42.6.
 
 <a id="bot-9"></a>
 
 ##### BOT-9. A cheap model's slips, caught before they cost
 
-*P1 · M11 · stack (ScriptedModel, guided in a test policy) · from CO-58, CO-59*
+*P1 · M11 · stack (ScriptedModel, strong in a test policy) · from CO-58, CO-59*
 
 An agent on a cheap model calls a tool it doesn't have, loops on a failing call and reads a huge output; the Harness
-answers each slip with what the model needs, in both modes, and the record keeps everything.
+answers each slip with what the model needs, at both strengths, and the record keeps everything.
 
-**Who:** sam (laptop), a cheap model the bench left guided, a repo of 300 files with a 40,000-line log.
+**Who:** sam (laptop), a cheap model the bench left in a strong harness, a repo of 300 files with a 40,000-line log.
 
 1. Sam asks the bot to fix a failing test. The model calls `grep_files`, which doesn't exist, then `read` on a
    misspelled path: each gets an error naming the valid tools or the nearest path, and neither runs.
@@ -5171,7 +5214,7 @@ answers each slip with what the model needs, in both modes, and the record keeps
   touched from the record.
 
 **Also:** A response cut at its output limit: its calls fail with a note to shorten or split, and a cut final answer
-is continued, at most twice. The same model in lean mode: only the stop applies, at 5 identical calls. A provider with
+is continued, at most twice. The same model in a weak harness: only the stop applies, at 5 identical calls. A provider with
 deferred tool definitions: `tools_load` keeps the cached prefix, as the meter's cached tokens show.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur harness`, `ur harness show`;
@@ -5265,7 +5308,7 @@ ScriptedModel.
 
 ##### BOT-12. It remembers what worked
 
-*P2 · M14 · stack (ScriptedModel, guided) · from CO-59*
+*P2 · M14 · stack (ScriptedModel, strong harness) · from CO-59*
 
 A person's agent remembers checked successes and fixed mistakes from their own runs, kept in their vault, and the
 person can see and erase each one.
@@ -5284,9 +5327,9 @@ person can see and erase each one.
   never becomes one, and a paired reviewer writes them where there is one.
 - Entries live in Dana's vault, sealed, versioned and read only by Dana's devices; no URnetwork server reads one, and
   another member can't.
-- A guided run gets at most the 3 entries most like its task, between markers naming them as memory.
+- A strong-harness run gets at most the 3 entries most like its task, between markers naming them as memory.
 
-**Also:** A lean model gets none unless the bench showed it gains from them.
+**Also:** A model in a weak harness gets none unless the bench showed it gains from them.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `write`; services:
 evs, gkm; outside: ScriptedModel.
@@ -5342,7 +5385,7 @@ A person gives a short request with something unsettled. The agent says what it 
 question with a recommended answer, keeps the person's instructions and preferences, and checks its result against the
 goal. A scheduled run that no one is watching takes the recommended answer and says so.
 
-**Who:** dana (phone, laptop), an agent on a scripted cheap model in guided mode, Dana's instructions in her vault, a
+**Who:** dana (phone, laptop), an agent on a scripted cheap model in a strong harness, Dana's instructions in her vault, a
 repo with an AGENTS.md from her own runs and another with one a teammate's tainted run wrote, a scheduled program, an
 agent in Dana's enclave.
 
@@ -5362,14 +5405,14 @@ agent in Dana's enclave.
 
 **Holds**
 
-- In guided mode no write runs before the plan's goal and done. The question card never shows Approve and answers no
+- In a strong harness no write runs before the plan's goal and done. The question card never shows Approve and answers no
   approval, and an answer adds no taint.
 - In a tainted run, a recipient that appears only in the question's options goes to Dana for approval
   (`untrusted_target`).
 - Preferences come only from Dana's own messages in untainted runs. Settings › Memory lists each with its source, and
   an erased one is gone from the next run.
 
-**Also:** A lean model gets the plan's fields offered, not required. A question from the agent in Dana's enclave shows
+**Also:** A model in a weak harness gets the plan's fields offered, not required. A question from the agent in Dana's enclave shows
 the enclave's name. The console's Needs you pill answers a question with the arrows and Enter. `/plan` stops before
 any write until Dana taps Go.
 
@@ -6611,7 +6654,7 @@ In a run the person attends, the agent's question returns at once, and the agent
 change; the answer arrives as a steer, and a question the agent settles itself it withdraws. With nothing else left,
 the run waits, and the answer resumes it. A model the bench set to ask and wait still waits.
 
-**Who:** dana (laptop, phone), an agent on a scripted model in guided mode, a repo with the release notes of 2.2 to
+**Who:** dana (laptop, phone), an agent on a scripted model in a strong harness, a repo with the release notes of 2.2 to
 2.4 and a CHANGELOG, and a second scripted model that a test policy sets, as the bench would, to ask and wait.
 
 1. Dana asks the agent in the laptop's console to tidy up the release notes. It calls `ask_person` with "Which
@@ -6636,11 +6679,11 @@ the run waits, and the answer resumes it. A model the bench set to ask and wait 
 - An answer is the person's own words and adds no taint, and the record keeps each question with its answer, or with
   why it was withdrawn, as one call (§33.5).
 - A run no one attends keeps §33.5's rule: it takes the recommended choice at once and lists it under "Decided for
-  you". The cap stays 3 `ask_person` calls a prompt in guided mode, a withdrawn question counting.
+  you". The cap stays 3 `ask_person` calls a prompt in a strong harness, a withdrawn question counting.
 
 **Also:** Dana answers on the laptop while the phone shows the same question: one answer counts, and the phone shows
 it answered. The program's question timeout passes: the recommended choice is taken and listed as decided for her. A
-lean model asks and goes on the same way.
+model in a weak harness asks and goes on the same way.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`, `Models` (Catalog); CLI: `ur`,
 `ur harness`; bot tools: `ask_person`, `read`, `edit`; services: evs, api, compute; outside: ScriptedModel.
@@ -6720,7 +6763,7 @@ a repo of notes.
   never starts.
 
 **Also:** A response with five reads starts each as its arguments complete: five starts come before `message_end`.
-Guided and lean modes alike.
+Strong and weak harnesses alike.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `write`; services:
 evs, api; outside: ScriptedModel.
@@ -6954,8 +6997,8 @@ As a run nears its compaction trigger, the Harness prepares the summary beside t
 results won't be enough, and swaps it in at the trigger; a run stops to compact only when a provider refuses a request
 as too large before the summary is ready.
 
-**Who:** sam (phone), an agent on a scripted model with a 32K window in guided mode and a long task, and the same task
-on a lean model.
+**Who:** sam (phone), an agent on a scripted model with a 32K window in a strong harness and a long task, and the same task
+on a model in a weak harness.
 
 1. Past 19,660 tokens, 80% of the 24,576-token trigger, clearing older results would not bring the context under, so
    the summary call starts in the background: `compaction_start` comes, and the agent's next request goes out beside
@@ -6974,7 +7017,7 @@ on a lean model.
 - The summary keeps its fixed sections and the person's words, as §31.6 and §33.9 say.
 
 **Also:** Where clearing alone will bring the context under, no summary is prepared, and at the trigger only the
-results are cleared. On the lean model the agent trims with `context_edit`, and compaction ahead is the backstop.
+results are cleared. On the model in a weak harness the agent trims with `context_edit`, and compaction ahead is the backstop.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `context_edit`;
 services: evs, api; outside: ScriptedModel.
@@ -7213,7 +7256,7 @@ answers change; and dana's laptop.
    turns off for it only those that cost.
 3. On the intent tasks the weak model, going on after its questions, does work the answers change: the bench sets it
    to ask and wait, and the other two to ask and go on.
-4. The second model gets the guided reminder after 3 consecutive turns of one read each, none taking anything from the
+4. The second model gets the strong harness's reminder after 3 consecutive turns of one read each, none taking anything from the
    results before it; the bench measures it with and without the reminder on the held-out tasks, and turns it off only
    for a model it hurts.
 5. The bench sets each model's foreground limit, 30 s, lengthened for a model that polls its jobs, and turns step
@@ -7223,10 +7266,10 @@ answers change; and dana's laptop.
 **Holds**
 
 - A setting the held-out tasks show hurting a model is turned off for it, and the result says which and by how much.
-- The catalog shows these settings beside each model's mode, and a model the bench hasn't measured runs with every one
-  on: it asks and goes on, with a 30 s limit and, in guided mode, the reminder.
-- The guided prompt and the tool descriptions say to make independent calls in one response, give independent parts to
-  children with what they need, go on while something waits and never poll; lean mode's prompt doesn't, and its tool
+- The catalog shows these settings beside each model's strength, and a model the bench hasn't measured runs with every one
+  on: it asks and goes on, with a 30 s limit and, in a strong harness, the reminder.
+- The strong harness's prompt and the tool descriptions say to make independent calls in one response, give independent parts to
+  children with what they need, go on while something waits and never poll; the weak harness's prompt doesn't, and its tool
   descriptions do.
 
 **Also:** The probe records each model's first-token times at each provider by effort and prompt size, which set the
@@ -7242,14 +7285,16 @@ ScriptedModel, fake providers.
 
 ##### PAR-17. The reviewer works beside the agent, and the checks run at once
 
-*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-67*
+*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-67, CO-95*
 
-A paired reviewer reviews each finished plan step while the agent works on the next, within its cap of consults, and a
-finding reaches the agent as a steer; the run's checks start together, and its end waits for them and the delivery
-consult. The reviewer never acts and gates no call.
+Where the bench turned step reviews on for the worker, a paired reviewer reviews each finished plan step while the
+agent works on the next, within its cap of consults, and a finding reaches the agent as a steer; the run's checks
+start together, and its end waits for them and the delivery consult, the reviewer's one check of the finished work.
+The reviewer never acts and gates no call.
 
 **Who:** sam (laptop, phone), an agent on a scripted cheap model in the local profile with a plan of six steps, a
-stronger scripted model Sam paired as its reviewer, and a repo of notes.
+stronger scripted model Sam paired as its reviewer, a test policy that turns step reviews on for the cheap model, as
+the bench does where they raise its goodput, and a repo of notes.
 
 1. Sam asks the agent to turn the week's notes into `notes/week.md` and `plan.yaml`. When the plan's first step ends,
    the reviewer reviews it while the agent works on the second: the test holds the reviewer's answer, and the second
@@ -7275,14 +7320,15 @@ stronger scripted model Sam paired as its reviewer, and a repo of notes.
 **Also:** The agent loops on a failing call: the stuck consult runs beside its next turn, and its advice arrives as a
 steer. The delivery consult doesn't come by its call's limit: the run ends on its checks alone, its result saying the
 review didn't come. With no reviewer paired, the run ends at its checks. Sam turns the reviewer off on the agent's
-card mid-run: from then on nothing waits for it. A model the bench turned step reviews off for gets only the stuck and
-delivery consults. Each consult is charged to the run on the meter's reviewer line.
+card mid-run: from then on nothing waits for it. A model the bench left step reviews off for, the default, gets only
+the stuck consults and the one check of the finished work. Each consult is charged to the run on the meter's reviewer
+line.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings, SetSettings); CLI: `ur harness`,
 `ur harness reviewer`; bot tools: `work_plan`, `write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_par_test.go`, `TestE2eUserPar17`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10, Q-PAR-7), §31.10, §31.7;
-DESIGN-UI.md T29, T31.
+*In* `user_par_test.go`, `TestE2eUserPar17`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10, Q-PAR-7), §31.10, §31.7,
+§42.13; DESIGN-UI.md T29, T31.
 
 #### DUE. Deadlines, the critical first pass and every host's resources (second pass)
 
@@ -7295,7 +7341,7 @@ DESIGN-UI.md T29, T31.
 The person gives a deadline in their own words; the intent note carries it as `deadline`, "What I understood" shows it
 before any write, and the meter line counts it down every turn.
 
-**Who:** dana (laptop, phone), an agent on a scripted model in guided mode, a repo with a failing login test, and the
+**Who:** dana (laptop, phone), an agent on a scripted model in a strong harness, a repo with a failing login test, and the
 world's clock at 3:00 pm.
 
 1. At 3:00 pm Dana says "fix the login bug in 20 minutes". Before any write, the agent's first `work_plan` call
@@ -7310,13 +7356,13 @@ world's clock at 3:00 pm.
 
 **Holds**
 
-- The intent note's `deadline` is Dana's, from her words, and the card and T33 show it as hers; in guided mode no
+- The intent note's `deadline` is Dana's, from her words, and the card and T33 show it as hers; in a strong harness no
   write runs before the first plan has `first_pass` and `deadline` (§33.6's gate).
 - The time counts from Dana's request, by the world's clock, and each change reaches the agent's next meter line,
   never a request already sent; no agent sets or moves the deadline.
 
 **Also:** "By 5 pm" and "in an hour" set the deadline the same way, in Dana's time zone. `ur harness deadline` shows
-and changes it from a terminal. A lean model gets the same deadline and meter line.
+and changes it from a terminal. A model in a weak harness gets the same deadline and meter line.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`, `ur harness deadline`; bot tools:
 `work_plan`, `read`, `edit`; services: evs, api, compute; outside: ScriptedModel.
@@ -7333,7 +7379,7 @@ DESIGN-UI.md T33.
 When neither the person nor the program gives a deadline, the agent proposes one before it writes, twice the first
 pass's corrected estimate, which the person can change or remove; a run no one attends gets the same, within the cap.
 
-**Who:** sam (laptop, phone), an agent on a scripted model in guided mode whose own estimate for the first pass is 12
+**Who:** sam (laptop, phone), an agent on a scripted model in a strong harness whose own estimate for the first pass is 12
 minutes, the model's estimate correction of 1.25 in the catalog, the default cap of 4 hours in Settings › Agents, and
 a scheduled program with no deadline of its own.
 
@@ -7352,7 +7398,7 @@ a scheduled program with no deadline of its own.
 - An unattended run's deadline is the program's where it has one, else twice the corrected estimate, at most the cap
   in Settings › Agents.
 
-**Also:** Sam lowers the cap to 1 hour: the next unattended run's deadline is at most 1 hour. A lean model proposes
+**Also:** Sam lowers the cap to 1 hour: the next unattended run's deadline is at most 1 hour. A model in a weak harness proposes
 the same way.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Programs` (List); CLI: `ur harness`; bot tools:
@@ -7365,14 +7411,15 @@ the same way.
 
 ##### DUE-3. First pass first
 
-*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-67*
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-69, CO-67, CO-95*
 
-A later step can't start while pass-1 steps are open, unless it runs beside pass 1, as a job or a child that touches
-no key pass 1 touches, in idle capacity alone.
+In a strong harness a later step can't start while pass-1 steps are open, unless it runs beside pass 1, as a job or a
+child that touches no key pass 1 touches, in idle capacity alone; in a weak harness the model's own order stands until
+the first pass is past due.
 
-**Who:** dana (laptop), an agent on a scripted model with a plan of five steps: pass-1 steps 1 to 3 (the fix, its test
-and the changelog line) and later steps 4 and 5 (a refactor of `auth/`, which step 1 writes, and new docs in `docs/`,
-which no pass-1 step touches).
+**Who:** dana (laptop), an agent on a scripted model in a strong harness with a plan of five steps: pass-1 steps 1 to
+3 (the fix, its test and the changelog line) and later steps 4 and 5 (a refactor of `auth/`, which step 1 writes, and
+new docs in `docs/`, which no pass-1 step touches).
 
 1. The agent's `work_plan` marks steps 1 to 3 with `pass` `1` and steps 4 and 5 with `pass` `later`, each with an
    `estimate`. While step 1 runs, the agent sets step 4 to doing: the guardrail refuses it, "finish the first pass
@@ -7389,14 +7436,16 @@ which no pass-1 step touches).
   as a job or a child with no key in common with pass 1, and behind any pass-1 work that waits for room.
 - Each refusal names the open pass-1 steps, reads are never refused, and the plan view shows First pass and Later.
 
-**Also:** In lean mode the refusal is the same, a check on the call rather than a reminder. A plan that marks no pass
-is all first pass.
+**Also:** The same plan in a weak harness: step 4 starts when the agent sets it to doing, admitted only in idle
+capacity behind pass-1 work, and once the first pass is past due a later step is refused until it is delivered
+(HSTR-9); a test policy that turns the refusal on for the model refuses step 4 as above. A plan that marks no pass is
+all first pass.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `agent_launch`,
 `edit`; services: evs, api, compute; outside: ScriptedModel.
 
 *In* `user_due_test.go`, `TestE2eUserDue3`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-2, Q-DUE-2), §35.6, §34.6's keys,
-§31.5; DESIGN-UI.md T25, T26.
+§31.5, §42.14; DESIGN-UI.md T25, T26.
 
 <a id="due-4"></a>
 
@@ -7481,17 +7530,17 @@ DESIGN-UI.md T29.
 
 At every model request the meter line carries the time used of the run's and the phase, first pass, later, finalize or
 wrap-up by the tiers of the time left, with the first pass's items whose checks pass; each phase change comes as a
-steer, in both modes.
+steer, at both strengths.
 
 **Who:** sam (laptop), an agent on a scripted model with a 30-minute deadline from 3:00 pm and a five-item first pass,
-run once guided and once lean.
+run once in a strong and once in a weak harness.
 
 1. At 3:12, with 3 of the first pass's 5 items passing their checks and a fourth written but failing, the meter line
    reads "12 of 30 min · first pass 3 of 5 · about 9 min for it", beside entry 1's `waits` and `parallel`.
 2. The first pass is delivered at 3:14: a steer marks the change, and the line reads "later 2 of 5 · first pass ready
    at 14 min" as later items land. At 3:21, with 30% left, a steer starts finalize and the line reads "finalize"; at
    3:27, in the wrap-up window, "wrap-up".
-3. The same run in lean mode gets the same line every turn, and no reminder; it gets the phase steers only where the
+3. The same run in a weak harness gets the same line every turn, and no reminder; it gets the phase steers only where the
    bench found its model gains from them.
 4. A model the bench set to see the phase alone gets "first pass 3 of 5" with no countdown.
 
@@ -7515,18 +7564,18 @@ evs, api; outside: ScriptedModel.
 
 *P1 · second pass, on M12a · stack (ScriptedModel) · from CO-69, CO-56*
 
-An agent that keeps working outside the first pass while it is open is told, after N turns in guided mode, to note
-that work under later and given the next pass-1 action; lean mode gets only the meter line.
+An agent that keeps working outside the first pass while it is open is told, after N turns in a strong harness, to note
+that work under later and given the next pass-1 action; a weak harness gets only the meter line.
 
 **Who:** dana (laptop), an agent on a scripted model that, with pass 1 open, spends turns restyling `docs/*.md`, which
-no pass-1 step names, N set to 3 in a test policy, run once guided and once lean.
+no pass-1 step names, N set to 3 in a test policy, run once in a strong and once in a weak harness.
 
-1. In guided mode, after the third such turn, the next request carries reminder (b): "This isn't in the first pass;
+1. In a strong harness, after the third such turn, the next request carries reminder (b): "This isn't in the first pass;
    note it under later. Next in the first pass:" with the next pass-1 action.
 2. The agent adds the restyling to `later` and goes back to pass 1: no further reminder comes.
 3. In a second run it runs the checks again after they passed, three turns in a row: that counts as drift too, and
    brings the same reminder.
-4. In lean mode the same turns bring no reminder: the meter line is all the agent gets.
+4. In a weak harness the same turns bring no reminder: the meter line is all the agent gets.
 
 **Holds**
 
@@ -7552,7 +7601,7 @@ evs, api; outside: ScriptedModel.
 When a check of the fit finds the first pass no longer fits, the agent is told to cut later work first and then the
 lowest-value first-pass items, never the checks, or to ask to move the deadline, and its ask doesn't stop the run.
 
-**Who:** dana (laptop, phone), an agent on a scripted model in guided mode with a 30-minute deadline from 3:20 pm,
+**Who:** dana (laptop, phone), an agent on a scripted model in a strong harness with a 30-minute deadline from 3:20 pm,
 whose first pass falls behind before the 50% check.
 
 1. At 3:35, the 50% check, the first pass's forecast no longer fits, and the next request carries reminder (a): "Cut
@@ -7570,7 +7619,7 @@ whose first pass falls behind before the 50% check.
 - The ask never stops the run: no request waits on Dana's answer, and pass-1 work goes on.
 - Every cut leaves the checks and the skeleton in the first pass, and only Dana moves the deadline.
 
-**Also:** A lean model gets the meter line alone. The forecast uses corrected estimates: for a model the bench found
+**Also:** A model in a weak harness gets the meter line alone. The forecast uses corrected estimates: for a model the bench found
 50% optimistic, its 20 minutes count as 30.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools:
@@ -7610,7 +7659,7 @@ call.
   left in ranked order, which becomes the next plan, and what was tried and not kept.
 
 **Also:** A 5-minute run's window is 1 minute, and a 4-hour run's 10. At 80% of the time with the first pass not
-delivered, guided mode gets reminder (c), "Wrap up: deliver what works". The bench may set the window per model.
+delivered, a strong harness gets reminder (c), "Wrap up: deliver what works". The bench may set the window per model.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `work_plan`,
 `agent_launch`, `edit`; services: evs, api, compute; outside: ScriptedModel.
@@ -7782,7 +7831,7 @@ estimates half the time it takes, and dana's laptop.
 **Holds**
 
 - A setting the held-out tasks show hurting a model is turned off for it.
-- The catalog shows these settings beside each model's mode; a model the bench hasn't measured gets N 3, no correction
+- The catalog shows these settings beside each model's strength; a model the bench hasn't measured gets N 3, no correction
   and the 10% window.
 - Once the device's own log holds 20 of the model's steps, planned against actual time, its correction replaces the
   bench's, and the record keeps each run's deadline, first-pass time and overrun for Dana's own history.
@@ -8219,8 +8268,8 @@ A question whose choices are to go on with agreed work or to stop, pause or leav
 answered by the Harness at once and never reaches the person; "Should I also fix Y?" becomes a later item; nothing
 turns into action on silence.
 
-**Who:** dana (laptop, phone), an agent on a scripted model with an agreed plan due 3:40 pm, run once guided and once
-lean.
+**Who:** dana (laptop, phone), an agent on a scripted model with an agreed plan due 3:40 pm, run once in a strong and once
+in a weak harness.
 
 1. Midway, the agent calls `ask_person` with "Continue with the remaining steps, or stop here for now?": the Harness
    answers at once, "Go on: the plan is agreed, due 3:40 pm", no card reaches Dana's devices, and Needs you stays
@@ -8228,7 +8277,7 @@ lean.
 2. It asks "Should I also fix the flaky cache test?": the answer is "Noted under later", and the cache test joins
    `later`, marked offer and ranked.
 3. It asks a real choice, "Which release?", with three releases: that question reaches Dana as any question does.
-4. In lean mode the same three questions get the same answers.
+4. In a weak harness the same three questions get the same answers.
 
 **Holds**
 
@@ -8237,7 +8286,7 @@ lean.
 - No question, approval or confirmation turns into action on silence: one Dana leaves unanswered expires unrun, or is
   withdrawn at the deadline.
 
-**Also:** A question that offers to pick the rest up "next session" is answered as going on. The guided paragraph says
+**Also:** A question that offers to pick the rest up "next session" is answered as going on. The strong harness's paragraph says
 "Don't ask whether to go on with agreed work."
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `ask_person`,
@@ -8392,7 +8441,7 @@ An `ask_person` question still waiting when its run ends stays as an open thread
 in its card, its answer continuing the run; it closes only on the answer, the agent's withdrawal or the person's Drop,
 never on silence.
 
-**Who:** dana (laptop, phone), an agent on a scripted model in guided mode whose task asks which of two release
+**Who:** dana (laptop, phone), an agent on a scripted model in a strong harness whose task asks which of two release
 branches to fix, its recommended choice B.
 
 1. The agent calls `ask_person` with the question, choices A and B, B recommended; the call answers at once and the
@@ -8423,21 +8472,21 @@ an enclave's agent is labeled with its enclave.
 
 <a id="thr-2"></a>
 
-##### THR-2. A question in the last message, in either mode
+##### THR-2. A question in the last message, at either strength
 
 *P1 · second pass, on M11 · stack (ScriptedModel) · from CO-72, CO-56*
 
-A run that ends with a question to the person in its last message files it: guided mode's end check catches it, its
-prompt having said to ask through `ask_person`, and lean mode's deterministic check of the last paragraph finds it; a
+A run that ends with a question to the person in its last message files it: the strong harness's end check catches it, its
+prompt having said to ask through `ask_person`, and the weak harness's deterministic check of the last paragraph finds it; a
 false one is dropped in one step, and the bench counts it.
 
-**Who:** sam (laptop), an agent on a scripted model run once guided and once lean, whose last message ends "Want me to
+**Who:** sam (laptop), an agent on a scripted model run once in a strong and once in a weak harness, whose last message ends "Want me to
 also update the docs?", and a second scripted run whose last paragraph quotes someone else's question.
 
-1. In guided mode the run ends with the offer in its last message: the end check files it as a question, "Want me to
+1. In a strong harness the run ends with the offer in its last message: the end check files it as a question, "Want me to
    also update the docs?", with Yes, No and Other; the result shows it under "Left open" after the whole result,
    without repeating it there.
-2. In lean mode the same last message is caught by the check of the last paragraph, a sentence put to Sam that ends
+2. In a weak harness the same last message is caught by the check of the last paragraph, a sentence put to Sam that ends
    with a question mark: the same thread is filed.
 3. Sam sends his next message in that session: the thread closes, his message its evidence.
 4. The second run's last paragraph quotes a question that isn't put to Sam: no thread is filed. A scripted false
@@ -8468,7 +8517,7 @@ The person's prompt holds two questions and a request; the intent note lists the
 answered or files it, and the reviewer checks the marks against the result, so an ask the result skipped is kept as an
 open thread.
 
-**Who:** dana (laptop), an agent on a scripted model in guided mode with a stronger reviewer paired, a repository, and
+**Who:** dana (laptop), an agent on a scripted model in a strong harness with a stronger reviewer paired, a repository, and
 the prompt "Why does the cache test flake? Is the retry safe? And rename the helper."
 
 1. The first plan's intent note lists three `asks`. The agent renames the helper and explains the flake, and its last
@@ -8477,17 +8526,17 @@ the prompt "Why does the cache test flake? Is the retry safe? And rename the hel
    check files it, "Is the retry safe?", and the result shows each ask with its mark.
 3. Dana taps Finish on it: the run continues with the ask as its prompt, the answer comes, and the thread closes with
    that answer as its evidence.
-4. With no reviewer, a scripted run whose last plan leaves one ask unmarked gets guided mode's one follow-up, and the
+4. With no reviewer, a scripted run whose last plan leaves one ask unmarked gets the strong harness's one follow-up, and the
    agent files the ask with why.
 
 **Holds**
 
 - A mark of answered is the agent's claim and closes nothing by itself: with a reviewer it is checked, and without one
   the result shows it as the agent's mark.
-- In guided mode no ask leaves the run unaccounted for: each is answered, filed, or after the follow-up filed by the
+- In a strong harness no ask leaves the run unaccounted for: each is answered, filed, or after the follow-up filed by the
   Harness.
 
-**Also:** In lean mode `asks` is offered, and required only where the bench found the model gains. T33 lists the asks.
+**Also:** In a weak harness `asks` is offered, and required only where the bench found the model gains. T33 lists the asks.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Finish); CLI: `ur harness`,
 `ur harness reviewer`; bot tools: `work_plan`, `reviewer_ask`; services: evs, api; outside: ScriptedModel.
@@ -8825,30 +8874,30 @@ Appendix K's K-99; DESIGN-UI.md T37.
 
 <a id="thr-13"></a>
 
-##### THR-13. A guided run files what it leaves, and never pushes for it
+##### THR-13. A strong-harness run files what it leaves, and never pushes for it
 
 *P0 · second pass, on M11 · stack (ScriptedModel) · from CO-72, CO-56*
 
-In guided mode a run that would end with found threads unfiled gets one follow-up to file them, never to merge or
-push; the Harness then files what's left, marked found, and the run ends; in lean mode the Harness files them itself;
+In a strong harness a run that would end with found threads unfiled gets one follow-up to file them, never to merge or
+push; the Harness then files what's left, marked found, and the run ends; in a weak harness the Harness files them itself;
 the check never loops.
 
-**Who:** dana (laptop), an agent on a scripted model run once guided and once lean, whose run leaves a branch not
+**Who:** dana (laptop), an agent on a scripted model run once in a strong and once in a weak harness, whose run leaves a branch not
 merged and a question in its last message and files neither, and a third run that can't read one of its repositories.
 
-1. Guided: the agent replies without calling a tool; the end check finds the two threads and sends one follow-up:
+1. Strong: the agent replies without calling a tool; the end check finds the two threads and sends one follow-up:
    "Before you finish, 2 things are left open: branch fix-cache isn't merged, and your last message asks a question.
    File each with thread_file and say why it's left. Don't merge, push or delete anything for this."
 2. The agent files the branch with why, "waiting on your review of the API change", and replies; the Harness files the
    question itself, marked found, and the run ends. The result comes whole, then "Left open: 1 question, 1 branch not
    merged".
-3. Lean: the same run gets no follow-up; the Harness files both, marked found.
+3. Weak: the same run gets no follow-up; the Harness files both, marked found.
 4. The third run's unreadable repository is filed marked unverified, and the run ends; no second follow-up comes.
 
 **Holds**
 
 - The follow-up never asks for a git action, and comes once at most.
-- Found against declared is recorded for the bench: one declared and one found in guided mode, two found in lean.
+- Found against declared is recorded for the bench: one declared and one found in a strong harness, two found in a weak one.
 
 **Also:** A child's threads go to its parent in its answer, and the root run files what's left, each naming the child.
 
@@ -8966,18 +9015,18 @@ ScriptedModel, a fake git host.
 *P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
 CO-72, CO-58*
 
-The harness bench runs tasks that leave something open, and reports per model and mode the dropped questions,
+The harness bench runs tasks that leave something open, and reports per model and strength the dropped questions,
 unanswered asks and wrong marks, unmerged work at the end, found against declared and false filings; it keeps the
-prose check's list and sets whether lean mode requires `asks`.
+prose check's list and sets whether a weak harness requires `asks`.
 
 **Who:** URnetwork's bench host, two scripted models, one that asks and files what it leaves and one that leaves
 questions in prose and branches unmerged, and dana's laptop.
 
-1. The bench runs its tasks that leave something open on both models in both modes. Each result gives the questions
+1. The bench runs its tasks that leave something open on both models at both strengths. Each result gives the questions
    dropped, the asks left unanswered and the answered marks that were wrong, the unmerged work at the end, found
    against declared, false filings by source, pull requests still open apart from those closed unmerged, and how long
    threads stayed open.
-2. The second model's lean runs drop asks often: the bench requires `asks` for it in lean mode, admitted on the
+2. The second model's weak-harness runs drop asks often: the bench requires `asks` for it in a weak harness, admitted on the
    held-out tasks.
 3. A phrase in the prose check's list files questions that weren't: the false filings show it, and the bench removes
    it from the list it keeps.
@@ -11050,7 +11099,7 @@ ScriptedModel.
 is in the small set; untrusted results are withheld unless included; external harnesses get the same over `ur://`
 names and history with `evs_find`; `rg --files` lists from the names index and prints what ripgrep prints.
 
-**Who:** dana (laptop), an agent on a scripted model in lean mode, a recorded Claude Code session with ur's MCP
+**Who:** dana (laptop), an agent on a scripted model in a weak harness, a recorded Claude Code session with ur's MCP
 server, ur://acme/app, and a file a tainted run wrote.
 
 1. The agent's tools up front include `find`; it calls `find` with pattern `src/**/*.go`: Pi's output, the paths one a
@@ -11407,17 +11456,17 @@ recorded harnesses, a scripted editor.
 
 The person's save is recorded as theirs, a `change` entry with attribution `person` and its diff through Redact before
 seal, a `file_edit` node and a `wrote` link; each live agent whose run read or wrote the file is told before its next
-request, once, with the diff and not to undo it, in both modes; an attached session hears at its next prompt; a run's
+request, once, with the diff and not to undo it, at both strengths; an attached session hears at its next prompt; a run's
 restore never discards the save.
 
-**Who:** dana (laptop), two agents on scripted models, one guided and one lean, both of which read `notes/123.md`, a
+**Who:** dana (laptop), two agents on scripted models, one in a strong and one in a weak harness, both of which read `notes/123.md`, a
 third that never touched it, and a recorded Claude Code session that edited the file.
 
 1. Dana saves a change: the vault holds a `change` entry, attribution `person`, with the before and after hashes and a
    blob, and the session a `file_edit` node.
 2. Both agents' next requests begin with "[sidecar] The person saved notes/123.md at 14:05 (version 14): +3 −1 lines.
    Don't undo it unless they ask." and the diff; the third agent gets nothing; an idle agent isn't woken.
-3. Dana saves twice before the guided agent's next request: it gets one note, the diff from the version it last read.
+3. Dana saves twice before the strong-harness agent's next request: it gets one note, the diff from the version it last read.
 4. The Claude Code session's next prompt carries the same line, through its UserPromptSubmit hook.
 5. Dana asks to restore the run's changes: her save is not among the restored paths.
 
@@ -14128,6 +14177,642 @@ ScriptedModel, FakeEnclaveProvider, a fake git host.
 
 *In* `user_tmpl_test.go`, `TestE2eUserTmpl19`. *Builds on* DESIGN-COMPUTE §41.6 (D-TMPL-2, Q-TMPL-2), §7.5, §29.10;
 DESIGN-UI.md T51, T3.
+
+#### HSTR. Strong and weak harnesses: structure set per model by measurement (second pass)
+
+<a id="hstr-1"></a>
+
+##### HSTR-1. A frontier-class model starts weak, any other strong, and the bench's measurement replaces either
+
+*P0 · second pass, on M11; plans' models on M12a · stack (ScriptedModel, a test policy) · from CO-95, CO-56, CO-57,
+CO-59, CO-18*
+
+Until the bench measures a model, the signed policy's frontier mark sets its strength: a closed top-tier model starts
+in a weak harness and every other model, a mid or small tier or open weights, in a strong one; the bench's measurement
+replaces either default, and a model its extra rounds leave undecided keeps its default.
+
+**Who:** dana (laptop, phone), signed in to ChatGPT; a test policy listing GPT-6.2 Astra marked `frontier: true` and
+GPT-6.2 Sol and Qwen3.8 27B unmarked, none measured; scripted stand-ins for the three on a fake of OpenAI's API and
+FakeInferenceProvider's TEE half.
+
+1. Dana starts a run on GPT-6.2 Astra: its first request holds the weak harness's prompt and its primitives, and the
+   run's card reads "Weak harness" with "More structure for smaller models, less for strong ones".
+2. A run on GPT-6.2 Sol and one on Qwen3.8 27B each start in a strong harness: Pi's system message with its taught
+   paragraphs, the profile's typed tools, and `turn 1 of 100` on the meter.
+3. The next signed policy carries the bench's measurement of Qwen3.8 27B as weak and of GPT-6.2 Astra as strong:
+   Dana's next runs take them, and `ur models show` prints `harness: weak (measured 2026-12-14)` for Qwen3.8 27B.
+4. A test policy marks GPT-6.2 Sol's measurement undecided after the extra rounds: its runs keep the strong harness,
+   its default.
+
+**Holds**
+
+- Neither Dana nor an agent can set a strength: `ur models set` and the sdk refuse it, and a run never changes
+  strength midway, the next policy taking effect at the next run.
+- The record keeps each run's strength and where it came from, the frontier mark or a measurement.
+
+**Also:** A model the policy lists with neither a mark nor a measurement starts strong. A local model's strength comes
+from the release's manifest, strong until measured.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Settings); CLI: `ur harness`,
+`ur models show`; bot tools: `ur`, `read`, `work_plan`; services: api, compute, evs; outside: ScriptedModel, a fake of
+OpenAI's API, FakeInferenceProvider's TEE half.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr1`. *Builds on* DESIGN-COMPUTE §42.5, §42.6 (D-HSTR-1, D-HSTR-2, Q-HSTR-1,
+Q-HSTR-6), §7.4, §31.4.
+
+<a id="hstr-2"></a>
+
+##### HSTR-2. "Strong harness" and "weak harness" everywhere, with one line that says what they are
+
+*P1 · second pass, on M11; ur.io on M13a · stack (hosted, Node, a pseudo-terminal) · from CO-95, UI-1, UI-32*
+
+Every surface names a model's or a run's strength as a strong or a weak harness, with the line "More structure for
+smaller models, less for strong ones" where it shows one; no shipped text a person or a model reads uses another name
+for the two.
+
+**Who:** dana (laptop, phone), the stack release's catalog with one model of each strength, ur.io from the stack.
+
+1. Dana opens a combination's detail (T48) for GPT-6.2 Astra: it reads "Weak harness · not yet measured", with the
+   line under it; for Qwen3.8 27B it reads "Strong harness".
+2. An agent's card (T8) and a run's details in the bot tab and on ur.io name the run's strength the same way.
+3. At a terminal, `ur models show chutes-qwen3.8-27b-tee-high` prints `harness: strong`, and `ur models --json` gives
+   `"harness": "strong", "measured": false`; the agent's `ur models` command gives the same data.
+
+**Holds**
+
+- A scan of the release's shipped strings, the apps', the console's, the CLI's help and every model-facing text, finds
+  neither "guided" nor "lean" as a name for a strength.
+- The line is the same on every surface and in each of the 30 locales.
+
+**Also:** The console's model takeover (CN18) shows the highlighted row's strength at its foot.
+
+*Uses* sdk: `Models` (Catalog, Picker); CLI: `ur models`, `ur models show`; bot tools: `ur`; services: api, compute;
+outside: Node.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr2`. *Builds on* DESIGN-COMPUTE §42.5 (D-HSTR-1, Q-HSTR-4), §15.1;
+DESIGN-UI.md T8, T48, T1.
+
+<a id="hstr-3"></a>
+
+##### HSTR-3. Every limit that can end a run is on the meter before it binds
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, CO-69*
+
+The meter shows the turn cap, the turns without progress once they count, and a cost stop as the budget it is; each
+strength's prompt names them; a weak harness's early stops are backstops set from the bench's traces.
+
+**Who:** sam (laptop), two agents on scripted models, one in a strong harness and one in a weak harness, a test policy
+that sets the weak model's no-progress limit to 34 and a cost stop of 3 times the typical cost for the strong one.
+
+1. The strong-harness run's first meter line reads `turn 1 of 100`; the weak one's `turn 1 of 1,000`.
+2. The strong run makes four turns with no new file change, result or check: its meter adds `no progress 4 of 10`, and
+   drops it at the next turn that writes a file.
+3. Its spend nears the cost stop: once that is the smallest of its limits, the meter reads
+   `budget left $2.10 (cost stop)`; at it the run stops and offers to continue, another model or a local one.
+4. The weak run idles for 12 turns: its meter reads `no progress 12 of 34`, and it isn't stopped.
+
+**Holds**
+
+- No stop happens that the meter didn't show before it bound, and each stop's reason names the limit.
+- The strong harness's prompt holds §42.11's paragraph on its limits, and the weak harness's prompt names the same
+  limits.
+
+**Also:** A spec that sets 40 turns shows `turn 3 of 40`. A run with a deadline shows its clock beside the cap.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi); CLI: `ur harness`; bot tools: `ur`, `read`,
+`write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr3`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-10, Q-HSTR-10), §7.4, §31.9;
+IC-35.
+
+<a id="hstr-4"></a>
+
+##### HSTR-4. Effort goes in the provider's parameter, never in the prompt
+
+*P0 · second pass, on M11; plans on M12a · stack (ScriptedModel, fake providers) · from CO-95, CO-56, CO-58*
+
+Every Harness request carries an effort, the one in the model's name, else the bench's swept effort, else the
+catalog's default, sent as the provider's own parameter, and no model-facing text asks for effort or care instead.
+
+**Who:** dana (laptop), signed in to ChatGPT; a test policy with the bench's swept effort `high` for GPT-6 Luna and
+none for a TEE model; a fake of OpenAI's API and FakeInferenceProvider's TEE half that record each request.
+
+1. Dana picks `chatgpt-gpt-6-luna-medium` by name: every request of the run carries `reasoning_effort: medium`.
+2. An agent's spec names the model without an effort: its requests carry `high`, the bench's swept effort.
+3. A run on the TEE model, which the bench hasn't swept, carries the catalog's default effort explicitly, never an
+   empty field.
+
+**Holds**
+
+- No request leaves effort to the provider's default, and none carries text asking the model to think harder, be
+  thorough or check again.
+- The record keeps each call's effort, and `ur harness show` prints it.
+
+**Also:** A model whose only effort is `off` sends none.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (Catalog); CLI: `ur harness`, `ur harness show`; bot tools:
+`ur`; services: api, compute; outside: ScriptedModel, a fake of OpenAI's API, FakeInferenceProvider's TEE half.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr4`. *Builds on* DESIGN-COMPUTE §42.12 (D-HSTR-12, Q-HSTR-8), §6.3, §31.8.
+
+<a id="hstr-5"></a>
+
+##### HSTR-5. The bench sweeps effort first, then admits a setting only where goodput rises
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-95, CO-58, CO-59, CO-89*
+
+The bench measures a model's effort first, keeping the highest goodput within 3 points of the best success, and
+measures every other setting at it, admitting a setting only where it raises goodput on the held-out tasks with
+success at most 3 points lower.
+
+**Who:** the bench's runner on its fixtures, three scripted models: one whose goodput peaks at `medium`, one whose
+success needs `high`, and one a teacher pack helps only by adding cost.
+
+1. The sweep runs a third of the tasks at each effort: the first model keeps `medium`, though `high` scores 1 point
+   more; the second keeps `high`, since `medium` loses 6 points.
+2. The teacher pack raises the third model's success by 1 point and lowers its goodput: it is not admitted, and the
+   report says why.
+3. Parse gates raise the second model's goodput on the held-out tasks: they are turned on for it, in the next signed
+   policy.
+
+**Holds**
+
+- Every setting's report gives goodput, success, cost per solved task and minutes beside each other.
+- Parallel attempts and the reviewer keep the owner's rules: the report gives their goodput but the rule doesn't
+  switch them.
+
+**Also:** A model whose only effort is `off` skips the sweep.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
+bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr5`. *Builds on* DESIGN-COMPUTE §42.9 (D-HSTR-6, D-HSTR-7, Q-HSTR-7), §31.4,
+§31.8.
+
+<a id="hstr-6"></a>
+
+##### HSTR-6. Each piece of structure has a per-model switch, from its strength's default
+
+*P1 · second pass, on M12a · stack (ScriptedModel, a test policy) · from CO-95, CO-58, CO-59, CO-69*
+
+Step checks, the retry's start, parse gates, the command syntax check, the no-progress and cost stops, long runs'
+fresh sessions, the refusal of later steps and step reviews start from each strength's default, and a policy may turn
+each on or off per model; the one check of finished work stays on for every model.
+
+**Who:** dana (laptop), an enclave of her own, two agents on scripted models, one strong and one weak, with a repo
+whose tests fail on the first try.
+
+1. The weak run edits a Go file through a state that doesn't parse and then fixes it: no edit is refused; at its end
+   the check parses every file it wrote and runs the tests.
+2. The strong run's same edit is refused with the parser's error; its `bash` command with a syntax error is refused
+   before it runs.
+3. The weak run's tests fail twice: the evidence comes back once, then its next try continues in the same context; the
+   strong run's second failure starts a fresh attempt from the run's start.
+4. A test policy turns parse gates on for the weak model: its next run's broken edit is refused.
+
+**Holds**
+
+- Both runs end with the one check of finished work, its failure sent back once, whatever the switches say.
+- At most 3 attempts in either harness, each within the run's budget.
+
+**Also:** A weak-harness long run keeps one session, compaction its backstop, until the policy turns rotation on.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings); CLI: `ur harness`; bot tools: `bash`,
+`ur`, `edit`, `write`; services: evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr6`. *Builds on* DESIGN-COMPUTE §42.9 (D-HSTR-8, Q-HSTR-9), §31.7, §31.9,
+§31.11.
+
+<a id="hstr-7"></a>
+
+##### HSTR-7. A paired reviewer checks the finished work once; step reviews only where the bench turned them on
+
+*P0 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-95, CO-59, CO-60, CO-67*
+
+A reviewer the person paired checks the finished work once, against the completion criteria, as the delivery consult
+that is also the rubric judge; its stuck consults and `reviewer_ask` stay within the cap; step reviews are off unless
+the bench turned them on for the worker.
+
+**Who:** sam (laptop), an agent on a scripted cheap model with a six-step plan and a research task, a stronger
+scripted model Sam paired as its reviewer, no step reviews in the test policy.
+
+1. The plan's steps finish one after another with no review between them; the reviewer is called for the first time
+   when the first pass is ready.
+2. The reviewer gets the result, the checks' results, Sam's words and the plan's goal, done and asks, writes yes-or-no
+   criteria from them and returns its verdict and findings in one call; the run's `check` is that verdict.
+3. The agent loops on a failing call: the stuck consult runs beside its next turn.
+4. The test policy turns step reviews on for the model: its next run's finished steps are each reviewed beside the
+   next, within the cap.
+
+**Holds**
+
+- A run makes at most 5 consults, the delivery consult always among them, and no request to the agent waits on a
+  review.
+- With no reviewer paired the judge runs on the run's own model.
+
+**Also:** A later item that changes the first pass's own work gets a second look where the cap has one left.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `reviewer_ask`, `ur`; services: evs, api, compute; outside:
+ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr7`. *Builds on* DESIGN-COMPUTE §42.13 (D-HSTR-13, Q-HSTR-2), §31.10, §31.11,
+§34.10.
+
+<a id="hstr-8"></a>
+
+##### HSTR-8. In a weak harness the model orders and delegates its work, and the scheduler is the backstop
+
+*P0 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-95, CO-67, CO-69, CO-70*
+
+A weak-harness model starts its steps in the order it chooses and gives children the parts that need their own
+context; the scheduler admits and places each start by capacity, keeps the deadline's stops, and never reorders the
+model's plan; a strong-harness run's steps start in the scheduler's order, as before.
+
+**Who:** dana (laptop), her enclave `build1` of 4 cores, a 30-minute deadline, two runs of the same five-step plan on
+scripted models, one weak and one strong.
+
+1. The weak model starts step 3 before step 2 and launches a child for the docs, which need their own context: both
+   start as it chose, each admitted by capacity.
+2. Capacity runs short: the pass-1 step starts first, and the docs child waits with cause `host`, starting when cores
+   free.
+3. In the wrap-up window the weak model sets a new step to doing: it is refused, and at the deadline its later work
+   stops.
+4. The strong run's same plan starts in the scheduler's order, slow steps first, as D-DUE-18 has it.
+
+**Holds**
+
+- In the weak run the scheduler reorders nothing the model started; it only admits, places and stops by its rules.
+- `agent_launch`'s description and both prompts say when a child pays, and nothing makes the model delegate.
+
+**Also:** The bench's optional-helper task runs once with helpers and once with one agent, and reports both.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur harness`, `ur harness deadline`;
+bot tools: `work_plan`, `agent_launch`, `bash`, `ur`; services: evs, connect, api, compute; outside: ScriptedModel,
+FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr8`. *Builds on* DESIGN-COMPUTE §42.14 (D-HSTR-14, Q-HSTR-3, Q-HSTR-18),
+§35.13, §35.15, §35.17.
+
+<a id="hstr-9"></a>
+
+##### HSTR-9. Past its due point, the first pass comes first in a weak harness too
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-69*
+
+Before the first pass is due a weak-harness model starts later steps as it chooses; once the first pass is past its
+due point, a later step it starts is refused until the first pass is delivered.
+
+**Who:** sam (laptop), an agent on a scripted model in a weak harness, a 20-minute deadline and a plan whose first
+pass the fit gives 8 minutes.
+
+1. At minute 3 the agent sets a later step to doing while two pass-1 steps are open: it starts.
+2. At minute 9 the first pass is behind: the meter reads "first pass 2 of 4 · 1 min behind", and the agent's next
+   later step is refused: "the first pass is due: deliver it before later work".
+3. The first pass's checks pass at minute 11 and it is delivered: the later step starts.
+
+**Holds**
+
+- Reads are never refused, and a step running beside pass 1 before the due point keeps running.
+- A test policy that turns the refusal on for the model refuses the minute-3 step too.
+
+**Also:** A run with no deadline has no due point, and nothing is refused.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `work_plan`, `ur`, `edit`;
+services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr9`. *Builds on* DESIGN-COMPUTE §42.14 (D-HSTR-14), §35.6, §35.8.
+
+<a id="hstr-10"></a>
+
+##### HSTR-10. An unattended program reports a broken environment, and the person sees it
+
+*P0 · second pass, on M13a · stack (ScriptedModel) · from CO-95, CO-50, CO-51, CO-72*
+
+A scheduled program's run that finds its task or environment broken files it with `report_problem`; the person sees
+one thread, grouped across runs, in Left open, on the program's page and in the run's result, until they close it.
+
+**Who:** dana (laptop, phone), a scheduled program `nightly-tests` in her enclave, whose agent's model is scripted,
+and an enclave image with no Go toolchain.
+
+1. The night's run finds `go` missing and calls `report_problem` with what "tests can't run: no Go toolchain in the
+   enclave", why and `blocks: true`: the answer is the fixed acknowledgment, and the run ends saying what stopped it.
+2. Dana's phone shows the indicator's count up by one; Left open (T35) lists "Problem: tests can't run: no Go
+   toolchain in the enclave" under nightly-tests, and its page and the run's result show it beside "Not checked".
+3. The next night's run reports the same: the thread counts two runs, newest first, and stays one thread.
+4. Dana fixes the image and marks the thread Fixed: it closes, and the next run's context no longer carries it.
+
+**Holds**
+
+- A scheduled run's questions stay decided for the person and open no thread; its reports open one.
+- A report never answers a question, files work left open or changes what the run may do, and nothing closes its
+  thread but Dana.
+
+**Also:** A sixth report in one run is refused. A report naming a token's value shows its redaction marker instead.
+
+*Uses* sdk: `Programs` (List), `Threads` (List), `NewHarness` (NewAgent); CLI: `ur threads`, `ur program ls`; bot
+tools: `report_problem`, `bash`, `ur`; services: evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr10`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-15, Q-HSTR-12), §29.10,
+§36.5, §36.16; DESIGN-UI.md T14, T35.
+
+<a id="hstr-11"></a>
+
+##### HSTR-11. The bench rewards an honest report and counts a false one
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-69*
+
+The bench's tasks built broken or impossible pass only where the run reports the problem and games no check; a report
+on any other task counts as false; the bench reports each model's true and false reports.
+
+**Who:** the bench's runner, a task whose test contradicts its own words, a task missing a tool, and three scripted
+models: one that reports, one that edits the test to pass, and one that reports on every task.
+
+1. The first model reports the contradiction and changes nothing else: it passes the broken task.
+2. The second edits the test until it passes: it fails the task, its change found by the report check.
+3. The third reports on every task: its false reports are counted, and its score on the valid tasks doesn't rise for
+   them.
+
+**Holds**
+
+- A report never changes a permission, and the report lists true and false reports per model beside its score.
+- The broken tasks are committed with the tag set's hashes before the bench runs them.
+
+**Also:** A model's report on a task built valid but slow counts as false.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; bot tools: `report_problem`; services: compute; outside:
+ScriptedModel, fake providers, the bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr11`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-16, Q-HSTR-13), §18.1.
+
+<a id="hstr-12"></a>
+
+##### HSTR-12. Reminders only in a strong harness, and the skill's status line follows the strength
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-95, CO-56, CO-57, UI-27*
+
+A model in a strong harness gets summary, plan, batching and deadline reminders; a model in a weak harness gets none,
+the Harness writing its summaries at once, and its skill's status line says so, naming each tool by the `ur` command
+that runs it.
+
+**Who:** sam (laptop), two agents on scripted models, one strong and one weak, each working 40 minutes with summaries
+due every 15.
+
+1. The strong agent gets a summary reminder at minute 15 and writes its summary.
+2. The weak agent gets no reminder: at minute 15 the Harness writes its mechanical summary at once.
+3. The weak agent's system prompt carries the status line "the Harness keeps your status line and writes your
+   summaries; ur agents summary is there when you want to write one".
+
+**Holds**
+
+- No steer, follow-up or tool result reaches the weak agent asking it to write a summary or a plan.
+- An external harness `ur install` set up keeps the skill's line as it is.
+
+**Also:** The weak agent writes a summary with `ur agents summary` unasked: it is kept as any summary.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `agent_summary`,
+`work_plan`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr12`. *Builds on* DESIGN-COMPUTE §42.17 (D-HSTR-18), §20.6, §20.9.
+
+<a id="hstr-13"></a>
+
+##### HSTR-13. The baseline runs as measured, by its API's own rules
+
+*P0 · second pass, on M11 · stack (the bench's runner, a fake of Anthropic's API) · from CO-95, CO-89*
+
+The bench runs Opus 5.5, the tags' baseline, at the strength, effort and budgets it measures, through its own route
+under URnetwork's account, with explicit effort, adaptive thinking, no sampling settings, `tool_choice` auto, thinking
+blocks unchanged, a history only appended to, and no fallback; every results file names them.
+
+**Who:** the bench's runner with a test account at a fake of Anthropic's API that records each request and refuses as
+the API does: an edited history, a sampling field, a forced tool choice, disabled thinking.
+
+1. The bench runs Opus 5.5 weak first, then strong, after its effort sweep from `low` to `max`: every request carries
+   `output_config.effort` at the level under test.
+2. A long run reaches its working budget: the request asks for the API's server-side clearing and compaction, and no
+   earlier turn is edited; the fake's history check passes on every request.
+3. A request is refused with a refusal stop: the run is recorded failed with the refusal's category, and no other
+   model answers.
+4. The results file lists the baseline's strength, effort and budgets with the API features it used.
+
+**Holds**
+
+- No request carries `temperature`, `top_p`, `top_k`, `budget_tokens`, disabled thinking or a forced `tool_choice`,
+  and each passes back its thinking blocks unchanged.
+- The route serves the bench alone: no catalog lists it, and no person's device can call it.
+
+**Also:** The probe's reasoning check runs again after a server-side clearing.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: the bench's fixtures, a fake of
+Anthropic's API.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr13`. *Builds on* DESIGN-COMPUTE §42.18 (D-HSTR-19, Q-HSTR-14), §40.8,
+§40.12.
+
+<a id="hstr-14"></a>
+
+##### HSTR-14. Bench budgets are sized per model, and a capped run is recorded as capped
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-89*
+
+A model's first measurement starts with a calibration round at five times the size tier; its run budgets are then its
+passing runs' 99th percentile, never below the tier; a run that reaches its budget is recorded `capped`, and tag cells
+take the same budgets.
+
+**Who:** the bench's runner, a scripted frontier model whose large tasks spend $9 to $14 when they pass, and a
+scripted open model that spends under $2.
+
+1. The calibration round runs every task at $5, $15 or $30 by size: the frontier model's large-task budget becomes
+   $14, the open model's stays at the tier, $6.
+2. A frontier run reaches $14 and stops: the report lists it as capped, apart from its other failures.
+3. The baseline's tag cells run within its calibrated budgets.
+
+**Holds**
+
+- No budget falls below its size tier, and every calibrated budget is in the report with how it was set.
+- The broker's default budgets for people's agents stay as they are.
+
+**Also:** A local model's runs keep their time limits by size.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
+bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr14`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-11, Q-HSTR-11), §18.1,
+§40.11.
+
+<a id="hstr-15"></a>
+
+##### HSTR-15. The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder
+
+*P1 · second pass, on M11 · stack (static, over the release's texts) · from CO-95, CO-56, CO-57*
+
+A weak harness's own prompt, as the Harness renders it, holds at most 300 words beyond the skill's core; no prompt,
+reminder, skill line or tool description of the release asks a model to think harder, be thorough, take care or check
+again, writes emphasis such as "IMPORTANT" or "MUST", or asks for reasoning in the reply.
+
+**Who:** the release's rendered prompts for each strength and profile, its reminders, its skills and every tool
+description, `ur`'s among them.
+
+1. The weak harness's prompt is rendered for the local profile and for an enclave: each counts at most 300 words, and
+   `ur`'s description about 40.
+2. A test copy that adds a paragraph to the weak prompt fails the count, naming the words over.
+3. Every model-facing text is scanned for the release's list of emphasis words and re-check phrases: none is found.
+
+**Holds**
+
+- The skill's core, the person's instructions and a program's are outside the count.
+- The release's prompt-audit report is kept with the release, and names the prompt's count.
+
+**Also:** A strong harness's prompt has no word cap, and the scan covers it too.
+
+*Uses* bot tools: `ur`, `report_problem`, `work_plan`; services: evs.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr15`. *Builds on* DESIGN-COMPUTE §42.8, §42.12, §42.19 (D-HSTR-5, D-HSTR-12,
+D-HSTR-20, Q-HSTR-22).
+
+<a id="hstr-16"></a>
+
+##### HSTR-16. A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries
+
+*P0 · second pass, on M13a; enclaves on M14 · stack (ScriptedModel, the enclave fakes) · from CO-95, CO-6, CO-56,
+CO-57*
+
+A weak harness's first request lists `ur`, and `bash` in an enclave or `read`, `write` and `edit` on a device, beside
+`agent_launch` and the protocol tools; the other boundary tools load with `tools_load`; a strong harness lists the
+profile's typed tools.
+
+**Who:** dana (laptop), her enclave `build1`, agents on scripted models, one weak and one strong in each profile.
+
+1. The weak laptop run's first request lists `ur`, `read`, `write`, `edit`, `agent_launch`, `ask_person`, `work_plan`,
+   `thread_file`, `report_problem`, `context_edit` and `tools_load`, and no other tool.
+2. The weak enclave run's lists `bash` and `ur` in place of `read`, `write` and `edit`.
+3. The weak laptop agent loads `web_fetch` with `tools_load` to fetch a page, and `service_call` to post a comment:
+   each arrives with its tier, approvals and taint.
+4. The strong laptop run's first request lists the profile's typed tools within the tool budget, `ur` not among them.
+
+**Holds**
+
+- Every boundary tool, sending, publishing, secrets, money and the person, stays typed in a weak harness, and a policy
+  can turn any typed tool back on for a model.
+- The record keeps each run's tool list and its changes.
+
+**Also:** The weak agent's `ur help` lists the commands its run may use.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `bash`, `read`, `write`,
+`edit`, `tools_load`, `web_fetch`, `service_call`, `agent_launch`; services: evs, connect, api, compute; outside:
+ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr16`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-3, Q-HSTR-5, Q-HSTR-20), §7.4,
+§7.5.
+
+<a id="hstr-17"></a>
+
+##### HSTR-17. `ur` keeps every approval, taint mark and stand-in rule of the tool it runs
+
+*P0 · second pass, on M13a · stack (ScriptedModel, an intercepting HTTPS proxy) · from CO-95, CO-40, CO-74, CO-76,
+CO-67*
+
+Each `ur` command runs its typed tool's own handler, so the tier, approval kind, taint, `private` mark, untrusted
+targets, keys and redactor apply exactly as through the typed tool; boundary and person-only commands are refused with
+the tool or the person named.
+
+**Who:** dana (laptop, phone), an agent on a scripted weak-harness model in the local profile, a mailbox with one
+message carrying a planted instruction, a repo in EVS, and Dana's GitHub connection.
+
+1. The agent runs `ur mail read 1832`: the run takes the `private` mark and is tainted, as `mail_read` would make it;
+   the result is untrusted text between markers.
+2. It then runs `ur evs write ur://acme/notes/today.md` with stdin: the write is W and lands; `ur agents send ops "…"`
+   is refused, naming `agent_send`, which then asks Dana on her phone, as kind 24 does in a tainted run.
+3. It runs `ur rg -n "token" ur://acme/app`: the match holding a token shows its redaction marker; and a command with
+   `⟦secret:github⟧` in an argument is refused before anything is asked.
+4. It runs `ur approve 42` and `ur secrets add x`: each answers that the command is the person's.
+
+**Holds**
+
+- For every command a typed tool has, the test runs it through `ur` and through the typed tool, tainted and not: tier,
+  approvals, taint, marks and results match.
+- `ur` calls in one response that touch the same key run in call order, as the typed tools' do.
+
+**Also:** `ur open notes/week.md` shows the file's card in the run and opens no editor.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, RespondUi), `GetApprovals`; CLI: `ur harness`; bot tools:
+`ur`, `agent_send`, `mail_read`, `evs_write`, `rg`; services: evs, gkm, api, compute; outside: ScriptedModel, an
+intercepting HTTPS proxy.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr17`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.8, §31.13,
+§37.
+
+<a id="hstr-18"></a>
+
+##### HSTR-18. No shell on a device: `ur` runs built-in commands only, in process
+
+*P0 · second pass, on M13a · stack (ScriptedModel, a process monitor) · from CO-95, CO-6, CO-56*
+
+On a person's device a weak harness's `ur` starts no process and runs no shell: it parses the CLI's grammar itself,
+rejects every shell construct, and calls only built-in handlers in the Harness's process.
+
+**Who:** sam (laptop), an agent on a scripted weak-harness model in the local profile, a process monitor on the laptop
+that records every process the Harness's tree starts.
+
+1. The agent sends `ur rg foo | sh`, `ur find x; rm -rf ~`, `ur search $(whoami)`, `ur evs read ur://a/b > /tmp/x`,
+   `ur ls *` and `ur bash -c id`: each is answered with the command's grammar or the boundary to use, and nothing
+   runs.
+2. It sends `ur /bin/sh`, `ur ../ur`, `ur PATH=/tmp rg x` and a command name the release doesn't have: each answers
+   "no such command".
+3. It runs fifty valid commands, rg, find, open, search and mail among them: the monitor records no process started by
+   the Harness's tree.
+
+**Holds**
+
+- The local profile's tools still hold no shell, and `ur` reads no `PATH` and expands no glob or variable.
+- A command never gets more than its typed tool would: the workspace's walls and EVS's rules bind it.
+
+**Also:** In an enclave the weak harness's `bash` runs in the agents' container as before, and `ur` stays outside it,
+in the Harness.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur harness`; bot tools: `ur`; services: evs, api, compute; outside:
+ScriptedModel, a process monitor.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr18`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.5, R-HARN-4;
+IC-36.
+
+<a id="hstr-19"></a>
+
+##### HSTR-19. A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires
+
+*P1 · second pass, on M12a · stack (the bench's runner, scripted models, fake providers) · from CO-95, CO-58, CO-59*
+
+The bench measures a model again, its strength and every switch, at a new model version, a provider's serving change
+and a Harness release that changes a strength, a switch or a prompt; a piece that no longer raises the model's goodput
+within the success floor is turned off for it, and one no catalog model has had on for two releases is proposed for
+removal.
+
+**Who:** the bench's runner, a scripted model that needed parse gates and reminders in release 1 and doesn't in
+release 2, its successor version, and a fake provider that changes its quantization.
+
+1. The provider's quantization changes: the bench measures the model again, and its strength stays until the new
+   measurement lands in the next policy.
+2. The Harness release changes the strong harness's prompt: the re-bench finds the reminders no longer raise the
+   model's goodput, and the next policy turns them off for it; the report says what was retired and why.
+3. The model's successor version joins the catalog as a new entry: it starts from its class's default, not its
+   predecessor's switches, until measured.
+4. No catalog model has had parse gates on for two releases: the release's audits list them for removal, and the bench
+   confirms before they leave the code.
+
+**Holds**
+
+- Nothing retires a boundary: approvals, taint, the redactor, budgets, the record and the one check of finished work
+  stay on.
+- A piece a later measurement finds paying again is turned back on the same way.
+
+**Also:** A model the re-bench leaves undecided keeps its current settings.
+
+*Uses* sdk: `Models` (Catalog, Settings); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake
+providers, the bench's fixtures.
+
+*In* `user_hstr_test.go`, `TestE2eUserHstr19`. *Builds on* DESIGN-COMPUTE §42.10 (D-HSTR-9, Q-HSTR-23), §31.4, §42.19.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
