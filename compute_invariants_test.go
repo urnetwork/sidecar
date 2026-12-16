@@ -14,12 +14,12 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-29, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-30, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
 // DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
-// its entry 8), and IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), while D-CTRUST-1 and
-// the plan still say IC-23: the matrix follows §2.4, which
-// TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
+// its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), and IC-30 with the model
+// picker (CO-89 to CO-92; §40, folded in from its entry 12), while D-CTRUST-1 and the plan still say IC-23: the matrix
+// follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
 // IC-26's and IC-27's rows are §37's, built in the second pass after M16 (§19.1, §37.28) by §19.4's track H, the
@@ -31,6 +31,9 @@
 // effort), so H owns them, the names index and the links in the root package beside the Harness and the record, and
 // `open`'s editors and Share and Export in the cli and the sdk's Files; the plan has no tasks for §39, and their tests
 // come with them (INTEGRATION.md's FILE and OPEN).
+// IC-30's rows are §40's, built in the second pass after entry 11's (§40.22) by track H and the apps' engineers (§19.4's
+// effort), so H owns them, the tags, the picks and the run's model in the root package beside the catalog, the `models`
+// key and the router; the plan has no tasks for §40, and their tests come with them (INTEGRATION.md's PICK).
 
 package sidecar
 
@@ -112,21 +115,21 @@ const (
 )
 
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
-// IC-26 and IC-27 name, §38's INST, which IC-28 names, and §39's FILE and OPEN, which IC-29 names; no invariant names
-// the sections between.
+// IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, and §40's PICK, which
+// IC-30 names; no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
 // design by its own track (support_skill_notes.md), §37's redaction and human-only input are §19.4's track H's, the
 // Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
-// §39's files and `open`, track H's and the apps' engineers'.
+// §39's files and `open` and §40's model picker, track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1455,6 +1458,34 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "OPEN",
 				point:     "an editor opens on a file, and a save, Share or Export goes through, only at the person's own act in ur's UI or at their keypress in the console, never an agent's call; no agent has an open tool",
 				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-30",
+		summary: "a tag the picker shows comes only from the release's signed projections or the signed policy's measurements, computed on the device at its release's prices; a person's picks, task types, filters and taps leave their devices only sealed in the vault; and no run's model or mentor changes but by the person's own act",
+		areas:   []string{"PICK"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "PICK",
+				point:     "each tag is computed on the device at its release's prices from the release's signed projections or the signed policy's measured counts alone, never from a person's own runs",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "PICK",
+				point:     "a person's picks, task types, filters and taps leave their devices only sealed in the vault, in the models key's picks, and no call names a task type, a pick or a tag",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "PICK",
+				point:     "a run's model and mentor change only by the person's own pick, never by a recommendation, a tag, an agent or a process with a harness ancestor; agent_launch takes no mentor",
+				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},

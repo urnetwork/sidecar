@@ -185,6 +185,12 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				state := sidecar.StorageStatus()
 				return mailCommunityStorage(state) && state.Full
 			},
+			// the holder's cap alone once the mail repos are its store's: api's storage_full is the hosted store's,
+			// true in a chosen downgrade's grace for the repos it holds read-only (mail_grace.go)
+			StoreOwnsFull: func() bool {
+				evs := sidecar.EvsClient()
+				return mailCommunityStorage(sidecar.StorageStatus()) && evs != nil && !evs.ReachesHostedStore()
+			},
 			Limits:      args.Api.Limits,
 			Checker:     lookups.checker,
 			Slots:       NewMailAuthSlots(receive.Auth),

@@ -341,24 +341,24 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [PICK-1](DESIGN-SECOND-PASS.md#pick-1) | One picker lists every model and combination for a task type, open-weight first | **P0** | second pass, on M12a; TEE rows on M12b | stack (hosted) |
-| [PICK-2](DESIGN-SECOND-PASS.md#pick-2) | A projected tag, labeled, beside each recommended combination | **P0** | second pass, on M12a | stack (hosted) |
-| [PICK-3](DESIGN-SECOND-PASS.md#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
-| [PICK-4](DESIGN-SECOND-PASS.md#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | **P0** | second pass, on M11; remote rows on M12a | stack (hosted) |
-| [PICK-5](DESIGN-SECOND-PASS.md#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
-| [PICK-6](DESIGN-SECOND-PASS.md#pick-6) | The privacy floor narrows the list and what it recommends | **P0** | second pass, on M12b | stack (hosted) |
-| [PICK-7](DESIGN-SECOND-PASS.md#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | **P0** | second pass, on M11; plans on M12a | stack (hosted) |
-| [PICK-8](DESIGN-SECOND-PASS.md#pick-8) | The bench measures a combination, and its tag replaces the projection | **P0** | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-9](DESIGN-SECOND-PASS.md#pick-9) | A worse measurement is shown as it is | **P0** | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-10](DESIGN-SECOND-PASS.md#pick-10) | The detail says what the multiple is made of, and when it's mostly price | **P0** | second pass, on M11 | stack (hosted) |
-| [PICK-11](DESIGN-SECOND-PASS.md#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-12](DESIGN-SECOND-PASS.md#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
-| [PICK-13](DESIGN-SECOND-PASS.md#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
-| [PICK-14](DESIGN-SECOND-PASS.md#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | **P0** | second pass, on M11 | stack (hosted) |
-| [PICK-15](DESIGN-SECOND-PASS.md#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-16](DESIGN-SECOND-PASS.md#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
-| [PICK-17](DESIGN-SECOND-PASS.md#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
-| [PICK-18](DESIGN-SECOND-PASS.md#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | **P0** | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |
+| [PICK-1](INTEGRATION.md#pick-1) | One picker lists every model and combination for a task type, open-weight first | **P0** | second pass, on M12a; TEE rows on M12b | stack (hosted) |
+| [PICK-2](INTEGRATION.md#pick-2) | A projected tag, labeled, beside each recommended combination | **P0** | second pass, on M12a | stack (hosted) |
+| [PICK-3](INTEGRATION.md#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-4](INTEGRATION.md#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | **P0** | second pass, on M11; remote rows on M12a | stack (hosted) |
+| [PICK-5](INTEGRATION.md#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-6](INTEGRATION.md#pick-6) | The privacy floor narrows the list and what it recommends | **P0** | second pass, on M12b | stack (hosted) |
+| [PICK-7](INTEGRATION.md#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | **P0** | second pass, on M11; plans on M12a | stack (hosted) |
+| [PICK-8](INTEGRATION.md#pick-8) | The bench measures a combination, and its tag replaces the projection | **P0** | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-9](INTEGRATION.md#pick-9) | A worse measurement is shown as it is | **P0** | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-10](INTEGRATION.md#pick-10) | The detail says what the multiple is made of, and when it's mostly price | **P0** | second pass, on M11 | stack (hosted) |
+| [PICK-11](INTEGRATION.md#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-12](INTEGRATION.md#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
+| [PICK-13](INTEGRATION.md#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
+| [PICK-14](INTEGRATION.md#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | **P0** | second pass, on M11 | stack (hosted) |
+| [PICK-15](INTEGRATION.md#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-16](INTEGRATION.md#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
+| [PICK-17](INTEGRATION.md#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
+| [PICK-18](INTEGRATION.md#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | **P0** | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |
 
 ### Entry 13: Program templates (CO-93, CO-94)
 
