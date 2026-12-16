@@ -838,10 +838,38 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	if credential == nil || credential.Cloud != start.Cloud || (start.stackId != (Id{}) && credential.StackId != start.stackId) {
 		return nil, fmt.Errorf("%w: the adapter answered another stack's credential", ErrCloud)
 	}
+	// a new stack's sign-in keeps nothing here: the adapter holds its setup until CreateStack keeps the device's
+	// credential for the stack it made (question cloud-gcp-setup-sign-in-new-stack, QD-1857)
+	if credential.StackId == (Id{}) {
+		return credential, nil
+	}
 	if err := self.args.Credentials.Put(credential); err != nil {
 		return nil, err
 	}
 	return credential, nil
+}
+
+// The places the open sign-in signInId lets a stack go, for the person to pick one before SignInEnd (DESIGN-UI CL2:
+// GCP's projects and whether billing is on in each), read with the sign-in's own token once it came back: redirectUrl,
+// or "" where the device's loopback took it. The sign-in stays open (QD-1857).
+func (self *CloudWizard) SignInProjects(ctx context.Context, signInId Id, redirectUrl string) ([]*CloudProject, error) {
+	start := func() *CloudSignInStart {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.signIns[signInId]
+	}()
+	if start == nil || !self.args.Now().Before(time.UnixMilli(start.ExpiresMs)) {
+		return nil, cloudRefusal(CloudCodeSignIn, "no such sign-in is open")
+	}
+	adapter, _, err := self.adapter(start.Cloud)
+	if err != nil {
+		return nil, err
+	}
+	lister, ok := adapter.(CloudProjectLister)
+	if !ok {
+		return nil, cloudRefusal(CloudCodeNotOffered, "the cloud's sign-in has no places to pick from")
+	}
+	return lister.SignInProjects(ctx, start, redirectUrl)
 }
 
 // This device's sidecar.
