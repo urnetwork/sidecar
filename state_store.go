@@ -15,6 +15,9 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -150,6 +153,24 @@ func (self *sealedStore) Remove(name string) error {
 	return keychain.removeSealed(path)
 }
 
+// Removes a component subtree without putting its names in memory when the backend can do so.
+func (self *sealedStore) removeDirectory(name string) (bool, error) {
+	keychain, path, err := self.resolve(name)
+	if err != nil {
+		return true, err
+	}
+	backend, ok := keychain.instance.backend.(sidecarStoreDirectoryRemover)
+	if !ok {
+		return false, nil
+	}
+	keychain.commitLock.RLock()
+	defer keychain.commitLock.RUnlock()
+	if err := keychain.requireOpen(); err != nil {
+		return true, err
+	}
+	return true, backend.RemoveDirectory(networkFilePath(keychain.networkId, path))
+}
+
 // Lists this directory by prefix. See SidecarStore.
 func (self *sealedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	if self.class == "" {
@@ -171,6 +192,41 @@ func (self *sealedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 		base = networkScratchPath(base)
 	}
 	return keychain.listSealed(base, prefix)
+}
+
+// Walks immediate sealed file names where the backend can do so without materializing a full listing.
+func (self *sealedStore) WalkDirectFiles(directory string, visit func(string) error) error {
+	keychain, path, err := self.resolve(directory)
+	if err != nil {
+		return err
+	}
+	if err := keychain.requireOpen(); err != nil {
+		return err
+	}
+	walker, ok := self.instance.backend.(SidecarStoreDirectFileWalker)
+	if !ok {
+		return fmt.Errorf("%w: no bounded directory walk: %w", ErrSidecarStoreFailed, errors.ErrUnsupported)
+	}
+	self.instance.touch()
+	return walker.WalkDirectFiles(networkFilePath(*self.networkId, path), visit)
+}
+
+// Counts files without materializing an unbounded directory. The normal store resolution and lock checks
+// still apply. A backend without a bounded count cannot establish that a migration has accounted for every ref.
+func (self *sealedStore) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	keychain, path, err := self.resolve(directory)
+	if err != nil {
+		return 0, err
+	}
+	keychain.instance.touch()
+	if err := keychain.requireOpen(); err != nil {
+		return 0, err
+	}
+	backend, ok := keychain.instance.backend.(sidecarFlatFileCounter)
+	if !ok || pageCount <= 0 {
+		return 0, ErrSidecarStoreFailed
+	}
+	return backend.CountFlatFiles(ctx, networkFilePath(keychain.networkId, path), pageCount)
 }
 
 // Narrows this store. See SidecarStore.

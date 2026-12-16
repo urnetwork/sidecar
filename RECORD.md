@@ -237,8 +237,11 @@ attestation sshsig AttestationBody.sshsig: PROTOCOL.sshsig by the same key, unde
 weights_digest     lowercase hex of SHA-256("urnetwork-sidecar-v1/model-weights" || 0x00 || u32be(file count) || per
                    file, by path bytes: u16be(len) || path || the file's SHA-256), path relative to the --weights
                    argument, UTF-8 with / between components
-file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as captured, before
-                   redaction (§16.7's ledger); InstructionFile.sha256 the same of that file
+file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as sealed, after
+                   redaction, so no reader can test a guess at a redacted value against them, a later redaction
+                   taking them again in the entries it rewrites (DESIGN-COMPUTE.md 37.6, 37.9); §16.7's ledger
+                   keeps the bytes' own hashes in the device's restore point; InstructionFile.sha256 the same of
+                   that file
 statement_sha256   SHA-256 of the statement's Signed as stored
 packet_sha256      SHA-256 of the packet file
 config_sha256,     §16.6's harness config hash and its hash of a call's arguments, unchanged
@@ -498,7 +501,7 @@ M2's review of this document exists to catch what format 1 cannot hold. This dra
 These checks hold, and `record_md_test.go` recomputes each figure:
 
 - A slot row of 64 bytes fits §11.6's slot object at 64 rows: 64 × 104 B is 6,656 B of its 8 KiB (section 5.2).
-- A read receipt of 64 object ids, each 16 or 32 bytes, stays under §11.12's 4 KiB with its header, nonce, keys and file overhead: under 3 KiB at worst, Padmé included.
+- A read receipt of 64 object ids, each 16 or 32 bytes, stays under the 8 KiB evs holds a receipt to (`evs_read_receipt_bytes`, 4 KiB in §11.12 before owner decision 821's double signatures) with its header, nonce, keys and file overhead: 6,400 B at worst, Padmé included.
 - Streams take creates only, so nothing here needs a rewrite: re-slotting touches no signed byte (§16.8).
 - A stream's three-level path stays inside §11.7's directory bound for about 15 billion entries, where 400 days at section 13.2's Team limit keeps about 114 million (section 5.2).
 - `BASE` keeps every push statement (§11.8's Refs table), so a checkpoint batch's stream versions stay checkable after expiry (section 10).
@@ -692,7 +695,7 @@ message ChangeBody {                        // change: one scan's changes (§16.
 }
 message ChangedPath {                       // in T a row keeps its hashes, as §16.7's `change` entry with hashes
   string path = 1;                          // V: relative to the worktree
-  bytes before_sha256 = 2; bytes after_sha256 = 3;  // §16.7's ledger; empty when absent or unknown
+  bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
   uint32 mode = 4;                          // git's file mode
   uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7)
   bytes blob_entry_id = 6;                  // V: the blob with the after bytes; empty past §16.7's 8 MiB
@@ -818,7 +821,7 @@ message FileEventBody {                     // file_event (M6)
 }
 message BlobBody {                          // blob: one changed file's after bytes
   string path = 1; bytes content = 2;       // after redaction, <= 8 MiB (§16.7)
-  bytes sha256 = 3;                         // the bytes as captured, before redaction: the ledger's after_sha256
+  bytes sha256 = 3;                         // the bytes as sealed, after redaction: the change's after_sha256
   bool redacted = 4; uint64 size = 5;
 }
 message EnclaveEntryBody {                  // enclave (M14): one event of an enclave's life, in its sponsor's vault
@@ -1314,12 +1317,18 @@ erased      an erased entry goes as a header alone, showing it existed and is go
 no keys     a packet holds salts and bodies of what it opens, never an entry key, slot row or log key
 ```
 
-**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The log and witness keys come from the command line, never from the packet: a client pins them from the team and from the witness's operator, and pins a successor's key the same way, so `--log-key` repeats and a packet whose notes span a rotation verifies under both keys and fails under one. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The client pins each log key from the team and each witness key from its operator. All pins come from the command line. The packet supplies none. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+
+For each generation of the log key, give two consecutive `--log-key` values, Ed25519 (0x01) and ML-DSA-44 (0x06) in either order. Use the pair the team supplied for that generation. The caller pins which halves belong together by placing them side by side. A shared origin alone cannot establish that association.
+
+After a rotation, `--log-key` repeats for the successor's pair. A packet whose notes span a rotation verifies under both keys and fails under one. For example, in `--log-key old-ed --log-key old-ml --log-key new-ml --log-key new-ed`, the first two values pin the old log key and the last two pin its successor. Each note needs both signatures from a single pair.
+
+Each witness must have a name distinct from the log origin and a public key distinct from every pinned log half. Each witness name and each public key count only once per note.
 
 ```text
-1 note       each checkpoint parses; its signature by a --log-key key verifies, and a note under a key not given fails;
-             at least --quorum cosignatures by --witness keys verify, every --witness given by default; each
-             cosignature's time is reported
+1 note       each checkpoint parses and both log signatures verify under one pinned --log-key pair.
+             At least --quorum cosignatures by --witness keys verify, every --witness given by default.
+             Each cosignature's time is reported.
 2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 §2.1.3.2)
 3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 4 body       where opened, body_commitment recomputes, and body parses as its Opening's version says: the kind's
@@ -1656,6 +1665,10 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
+	ReadBodyByteCount        int           // 1 MiB a reader holds whole; past it a body stays in a Blob (D-RECORD-17)
+	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole
+	ReadAgentVersion2ByteCount int         // 8 MiB + 64 KiB a version-2 agent body is read whole (D-RECORD-17)
+	ReadAgentFieldByteCount  int           // 64 KiB an AgentSignedBody's small field
 	TimeSkewTimeout          time.Duration // 10 min past its push reads as skewed (section 5.3)
 	ChainGapTimeout          time.Duration // 1 h a depositing writer's gap stays open (section 5.5)
 	CardInterval             time.Duration // 5 min (§16.10's re-index)

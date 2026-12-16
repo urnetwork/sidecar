@@ -191,6 +191,8 @@ type ConnectionEntry struct {
 	RepoId     Id
 	Connection *Connection
 	Version    uint64
+	// The verified head that served this version.
+	head evsSecretWriteHead
 }
 
 // This device as a keeper of its member's connections: a consented device of the member its admission names, and for
@@ -293,7 +295,7 @@ func (self *ConnectionStore) read(ctx context.Context, repoId Id) (*ConnectionEn
 	if err := connection.check(self.settings); err != nil {
 		return nil, err
 	}
-	return &ConnectionEntry{RepoId: repoId, Connection: connection, Version: file.Version}, nil
+	return &ConnectionEntry{RepoId: repoId, Connection: connection, Version: file.Version, head: file.head}, nil
 }
 
 // The connection repoId holds, for any sidecar that reads the repo: the member's devices, and a Team's audit reader,
@@ -549,7 +551,7 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 				return nil, err
 			}
 		}
-		if err := self.write(ctx, repoId, connection, 0); err != nil {
+		if err := self.write(ctx, repoId, connection, nil); err != nil {
 			return nil, err
 		}
 		entry, err := self.read(ctx, repoId)
@@ -568,9 +570,9 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	return entry, nil
 }
 
-// Writes connection.json in repoId held to ifVersion, 0 for a create-only write, once the connection holds to the
-// format and the settings: errDeviceSealConflict where another write landed between.
-func (self *ConnectionStore) write(ctx context.Context, repoId Id, connection *Connection, ifVersion uint64) error {
+// Writes connection.json after checking its format and settings. Creation has no existing head and uses
+// a create-only path version of zero. A rewrite keeps both the version and the verified head it read.
+func (self *ConnectionStore) write(ctx context.Context, repoId Id, connection *Connection, previous *ConnectionEntry) error {
 	if err := connection.check(self.settings); err != nil {
 		return err
 	}
@@ -581,8 +583,14 @@ func (self *ConnectionStore) write(ctx context.Context, repoId Id, connection *C
 	if self.settings.Seal.RecordMaxByteCount < len(content) {
 		return fmt.Errorf("%w: connection.json would pass %d bytes", ErrConnectionInvalid, self.settings.Seal.RecordMaxByteCount)
 	}
+	write := &deviceSealWrite{Path: connectionFileName, Content: content, Versionless: true}
+	var head *evsSecretWriteHead
+	if previous != nil {
+		write.IfVersion = previous.Version
+		head = &previous.head
+	}
 	testHookBarrier("oauth_connection.write.before", repoId.String())
-	err = self.repos.write(ctx, repoId, []*deviceSealWrite{{Path: connectionFileName, Content: content, IfVersion: ifVersion, Versionless: true}})
+	err = self.repos.write(ctx, repoId, []*deviceSealWrite{write}, head)
 	testHookBarrier("oauth_connection.write.after", repoId.String())
 	return err
 }
@@ -618,7 +626,7 @@ func (self *ConnectionStore) change(ctx context.Context, repoId Id, me *deviceSe
 			ConnectedBy: entry.Connection.Saved.ConnectedBy, ConnectedAtMs: entry.Connection.Saved.ConnectedAtMs,
 			WrittenBy: me.SidecarId, WrittenAtMs: self.clock.Now().UnixMilli(),
 		}
-		err = self.write(ctx, repoId, next, entry.Version)
+		err = self.write(ctx, repoId, next, entry)
 		if errors.Is(err, errDeviceSealConflict) {
 			conflicts += 1
 			if max(0, self.settings.ConnectionWriteRetryCount) < conflicts {
@@ -970,7 +978,7 @@ func (self *ConnectionStore) Open(ctx context.Context, repoId Id) (*ConnectionOp
 		return nil, err
 	}
 	if resealed {
-		if err := self.write(ctx, repoId, connection, entry.Version); err != nil && self.log.V(1).Enabled() {
+		if err := self.write(ctx, repoId, connection, entry); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[connections]the re-sealed entries of %s wait for the keeper: %v", repoId, err)
 		}
 	}

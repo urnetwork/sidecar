@@ -848,6 +848,9 @@ func (self *EnclaveContainer) Plan() *EnclaveContainerPlan {
 // it can carry a packet, the runtime started, its first process found, its veth configured and its root opened. A
 // failure anywhere stops what started and answers the error; nothing is left half up.
 func (self *EnclaveContainer) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -879,21 +882,34 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	if err := self.system.PrepareRoot(ctx, self.plan); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		self.releaseRoot()
+		return err
+	}
 	if err := self.firewall.AdmitContainer(ctx, self.plan.Network); err != nil {
 		self.releaseRoot()
 		return fmt.Errorf("%w: %w", ErrEnclaveContainerNoFirewall, err)
 	}
+	withdraw := func() {
+		// A canceled start still owns the rules it installed before launching the container.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.StopTimeout)
+		defer cancel()
+		self.withdraw(cleanupCtx)
+		self.releaseRoot()
+	}
 	command, err := self.runtime.StartCommand(self.plan)
 	if err != nil {
-		self.withdraw(ctx)
-		self.releaseRoot()
+		withdraw()
 		return err
 	}
 	command.CgroupPath = self.plan.ScopeCgroupPath
+	if err := ctx.Err(); err != nil {
+		withdraw()
+		return err
+	}
 	supervisor, err := self.system.Start(ctx, command)
 	if err != nil {
-		self.withdraw(ctx)
-		self.releaseRoot()
+		withdraw()
 		return err
 	}
 	supervisorDone := make(chan struct{})
@@ -905,22 +921,34 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 	}()
 	fail := func(err error) error {
 		self.kill(supervisor, supervisorDone)
-		self.withdraw(ctx)
-		self.releaseRoot()
+		withdraw()
 		return err
 	}
 	leaderPid, err := self.waitLeader(ctx, supervisorDone)
 	if err != nil {
 		return fail(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
 	if err := self.system.PrepareExecCgroup(self.plan); err != nil {
+		return fail(err)
+	}
+	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}
 	if err := self.system.ConfigureNetwork(ctx, leaderPid, self.plan.Network); err != nil {
 		return fail(err)
 	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
 	root, err := self.system.OpenRoot(leaderPid)
 	if err != nil {
+		return fail(err)
+	}
+	if err := ctx.Err(); err != nil {
+		root.Close()
 		return fail(err)
 	}
 	self.stateLock.Lock()
@@ -939,6 +967,9 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 func (self *EnclaveContainer) waitLeader(ctx context.Context, supervisorDone <-chan struct{}) (int, error) {
 	deadline := self.clock.After(self.settings.StartTimeout)
 	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		leaderPid, err := self.system.Leader(self.plan)
 		if err != nil {
 			return 0, err
@@ -1016,6 +1047,16 @@ func (self *EnclaveContainer) Stop(ctx context.Context) error {
 	self.root = nil
 	self.state = enclaveContainerStopped
 	return nil
+}
+
+// A channel that closes as soon as this start's supervisor exits, including an unexpected exit.
+func (self *EnclaveContainer) SupervisorDone() (<-chan struct{}, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.state != enclaveContainerRunning {
+		return nil, ErrEnclaveContainerState
+	}
+	return self.supervisorDone, nil
 }
 
 // The first process's pid as the daemon sees it, while the container runs: the daemon, root outside, reads its

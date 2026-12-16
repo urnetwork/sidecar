@@ -8,10 +8,10 @@
 // mark and never marks itself, so it runs no oftener than what it reads changes, and marks that come while it reads
 // make one read more. The change's revision moves only when the view or the settings differ from the last change's,
 // never for reached_at_ms alone, which each events read moves: a change's reached_at_ms is the one its read saw. A read
-// that raced a change of the sources answers nothing, as the change's own mark reads again. The watch starts with the
-// client and ends at Close, publishing a last change marked closed so that nothing waits on it after. A manual client,
-// as a test builds one, runs no watch of its own: its marks wait until the test reads with publishState. Safe for
-// concurrent use.
+// that raced a change of the sources answers nothing, as the change's own mark reads again, and so does one the close
+// overtook, as the close's change follows. The watch starts with the client and ends at Close, publishing a last change
+// marked closed so that nothing waits on it after. A manual client, as a test builds one, runs no watch of its own: its
+// marks wait until the test reads with publishState. Safe for concurrent use.
 
 package sidecar
 
@@ -80,7 +80,8 @@ func (self *SupportClient) watchState() {
 	}
 }
 
-// Reads State and the settings, and publishes a change where either differs from the last change's.
+// Reads State and the settings, and publishes a change where either differs from the last change's, unless the client
+// closed as it read.
 func (self *SupportClient) publishState() {
 	self.stateWatchLock.Lock()
 	defer self.stateWatchLock.Unlock()
@@ -98,6 +99,11 @@ func (self *SupportClient) publishState() {
 	settings, err := self.PersonSettings()
 	if err != nil {
 		settings = nil
+	}
+	if self.ctx.Err() != nil {
+		// the close overtook the read: PersonSettings closes the network's permissions once the context ends, though no
+		// source changed them, and the close's own change follows
+		return
 	}
 	self.stateChange.Update(func(change *SupportStateChange) *SupportStateChange {
 		if change.Closed || (change.Revision != 0 && supportStateSame(change.State, state) && supportSettingsSame(change.Settings, settings)) {

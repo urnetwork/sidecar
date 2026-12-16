@@ -9,8 +9,6 @@
 package sidecar
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"encoding/base64"
 	"errors"
 	"net/netip"
@@ -19,27 +17,11 @@ import (
 	"time"
 )
 
-// A fixed P-256 key, so a seed signed in one run verifies in the next and the corpus keeps meaning something: a
-// deterministic key belongs only in a test, as this one is (connect/CODESTYLE.md's randomness rule).
+// A fixed pair (testTokenPairFixedKey), so a seed signed in one run verifies in the next and the corpus keeps meaning
+// something: a deterministic key belongs only in a test, as this one is (connect/CODESTYLE.md's randomness rule).
 func testChargeGrantFuzzSigner(t testing.TB) *testChargeGrantSigner {
 	t.Helper()
-	scalar := make([]byte, 32)
-	for index := range scalar {
-		scalar[index] = byte(index + 1)
-	}
-	privateKey, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
-	if err != nil {
-		t.Fatal(err)
-	}
-	kid, err := TlsChargeGrantKid(&privateKey.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := NewTlsChargeGrantKeys(testChargeGrantIssuer, map[string]*ecdsa.PublicKey{kid: &privateKey.PublicKey})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &testChargeGrantSigner{privateKey: privateKey, kid: kid, keys: keys}
+	return testChargeGrantSignerOf(t, testTokenPairFixedKey(t))
 }
 
 func FuzzTlsChargeGrant(f *testing.F) {
@@ -62,7 +44,7 @@ func FuzzTlsChargeGrant(f *testing.F) {
 		{grant: parts[0] + "..", prefix: "::ffff:192.0.2.10/128", address: netip.MustParseAddr("::ffff:192.0.2.10").AsSlice()},
 		{grant: "..", prefix: "192.0.2.0/24", address: []byte{192, 0, 2}},
 		{grant: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + parts[1] + ".", prefix: "", address: []byte{}},
-		{grant: strings.Repeat("A", 2049), prefix: "/", address: make([]byte, 16)},
+		{grant: strings.Repeat("A", 8*1024+1), prefix: "/", address: make([]byte, 16)},
 	} {
 		f.Add(seed.grant, seed.prefix, seed.address)
 	}

@@ -76,11 +76,6 @@ const (
 	AclEvidenceDevice   AclEvidence = "device"
 	AclEvidencePresence AclEvidence = "presence"
 	AclEvidenceHarness  AclEvidence = "harness"
-	// DESIGN-COMPUTE §27.9's channel 4: the requesting device's own safety classifier. Every list a document leaves
-	// out admits it, and a list it writes admits it only by naming it (§27.10). It never enters rows: no gate spends
-	// channel 4, so whether a list admits it is the device's reading of the document alone (AclLocalPolicy's
-	// EvidenceAdmitsAuto), and naming it compiles only under the compute_policy feature (aclCompiler.checkEvidenceAuto).
-	AclEvidenceAuto AclEvidence = "auto"
 )
 
 // One parsed document, in the order it was written, with §8.5's and §8.6's defaults applied. Lists and
@@ -98,9 +93,8 @@ type AclPolicy struct {
 	ExpiresDefault time.Duration
 	// The channels a requests rule accepts when it names none: all three unless the document says.
 	EvidenceDefault []AclEvidence
-	// Whether the document wrote evidenceDefault, which then admits auto only by naming it (DESIGN-COMPUTE §27.10); a
-	// default left out admits it. Rows and rule ids read EvidenceDefault alone, so writing the three persons' channels
-	// changes no row.
+	// Whether the document wrote evidenceDefault. An older document could use its presence to force ask.
+	// Rows and rule ids read EvidenceDefault alone.
 	EvidenceDefaultWritten bool
 	// The DNS-SD service types the network's hosts gather and publish beyond or short of §17.7.1's default list (owner
 	// decision 778). Nil without a discovery block. It stays on devices and enters no row, since no gate reads it.
@@ -506,17 +500,9 @@ func aclPolicyReadList[T any](reader *aclPolicyReader, parse func(text string) (
 	return values, nil
 }
 
-// An evidence list, never empty and never auto alone: rows carry a list's persons' channels and read an empty one as
-// the format's default of all three (§8.8), so a list naming auto and no person's channel would widen at every gate.
+// Only a person's channels belong in an evidence list. An empty list would widen to all three at a gate (§8.8).
 func (self *aclPolicyReader) readEvidence() ([]AclEvidence, error) {
-	evidence, err := aclPolicyReadList(self, parseAclEvidence, false)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.ContainsFunc(evidence, func(name AclEvidence) bool { return name != AclEvidenceAuto }) {
-		return nil, self.refuse(aclPolicyRefusal("an evidence list naming no person's channel"))
-	}
-	return evidence, nil
+	return aclPolicyReadList(self, parseAclEvidence, false)
 }
 
 // A list of selectors for a position, never empty.
@@ -1170,7 +1156,7 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 // One channel's name.
 func parseAclEvidence(text string) (AclEvidence, error) {
 	switch evidence := AclEvidence(text); evidence {
-	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness, AclEvidenceAuto:
+	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness:
 		return evidence, nil
 	}
 	return "", aclPolicyRefusal("an unknown evidence channel")

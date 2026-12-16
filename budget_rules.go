@@ -24,10 +24,15 @@ package sidecar
 
 import (
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A budget's room is below the call's worst case: ComputeBudgetExceededError names which. Declared beside the budgets
+// rather than with the ledger, so the Harness's run budget admission (harness_run_budget.go) builds where no ledger does.
+var ErrBudgetExceeded = errors.New("compute budget exceeded")
 
 // A budget's period (§16.4), BudgetFields.period's values.
 type ComputeBudgetPeriod uint32

@@ -309,6 +309,10 @@ func KeyHolders(view GkmAuthView, repoId Id, at time.Time) (GkmHolders, error) {
 		if row == nil {
 			return nil, fmt.Errorf("%w: reader %s has no row", ErrGkmMalformed, readerId)
 		}
+		// a paired device (bit 5) holds no key of the island (§7.9's pair row), whatever reads a policy names it in
+		if configRowPaired(row) {
+			continue
+		}
 		if memberDevice(row) {
 			memberId, err := IdFromBytes(row.GetMemberId())
 			if err != nil {
