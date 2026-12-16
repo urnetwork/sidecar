@@ -296,6 +296,8 @@ type testForwarderWorld struct {
 	// the reader the Forwarder is built over, forwardHeads where nil
 	heads        ConfigHeadReader
 	forwardStore *testForwarderStore
+	// the store the Forwarder is built over, forwardStore where nil
+	store ForwarderStore
 	// the world's projection, unreachable while a test says
 	api       *testForwarderFailingProjection
 	events    *testForwarderEvents
@@ -484,6 +486,10 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 	if self.forwardLog != nil {
 		log = self.forwardLog
 	}
+	var store ForwarderStore = self.forwardStore
+	if self.store != nil {
+		store = self.store
+	}
 	forwarder, err := NewForwarder(ctx, &ForwarderArgs{
 		NetworkId:     self.net.networkId,
 		SidecarId:     self.host.sidecarId,
@@ -502,7 +508,7 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 			return nil, errors.New("no binding")
 		},
 		ClientLapsed: self.lapsed.Load,
-		Store:        self.forwardStore,
+		Store:        store,
 		Keys:         self.keys,
 		Sink:         sink,
 		NameZones:    []string{"net.ur.example"},

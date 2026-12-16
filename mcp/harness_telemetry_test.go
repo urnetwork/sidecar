@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The telemetry pair in ur install-harness (QD-822): a user install of Claude Code writes the exporter's settings
+// The telemetry pair in ur install (QD-822): a user install of Claude Code writes the exporter's settings
 // naming the sealed loopback port and bearer token, seals the pair beside the seals, and a re-install changes nothing;
 // a pair drawn again or an edited exporter setting reads as changed; a project install, Codex's, whose model calls
 // come from its PostModelRequest hook (QD-835), and Cursor's take no token; the diff never prints the token; and the

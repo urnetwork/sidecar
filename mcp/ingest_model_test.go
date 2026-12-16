@@ -45,6 +45,7 @@ func TestGrokOtlpIdentity(t *testing.T) {
 	}{
 		{label: "legacy vendor name", value: `{"stringValue":"vendor.Cursor.Editor"}`, harness: "grok"},
 		{label: "current vendor name", value: `{"stringValue":"vendor.Grok"}`, harness: "grok"},
+		// claude-code is Claude Code's own service.name, as it sends it; ur's id for it is claude.
 		{label: "Claude precedence", value: `{"stringValue":"claude-code.cursor"}`, harness: "claude"},
 		{label: "Codex precedence", value: `{"stringValue":"codex_cli_rs.grok"}`, harness: "codex"},
 		{label: "unrelated vendor", value: `{"stringValue":"vendor.editor"}`},
@@ -124,6 +125,7 @@ func testOtlpExport(session string, model string) []byte {
 	attribute := func(key string, value map[string]any) map[string]any {
 		return map[string]any{"key": key, "value": value}
 	}
+	// claude-code is Claude Code's own service.name, as it sends it; ur's id for it is claude.
 	export := map[string]any{
 		"resourceLogs": []any{map[string]any{
 			"resource": map[string]any{"attributes": []any{attribute("service.name", map[string]any{"stringValue": "claude-code"})}},
@@ -474,6 +476,7 @@ func TestHookModelCallMergesKeepingGatewayCounts(t *testing.T) {
 	if err := claude.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
+	// claude-code is Claude Code's own service.name, as it sends it
 	export := testOtlpRecords("claude-code", map[string]string{
 		"event.name": "api_request", "session.id": "s1", "model": "chutes-kimi-k3-tee-high", "request_id": "resp_gateway_claude",
 		"input_tokens": "500", "output_tokens": "50",

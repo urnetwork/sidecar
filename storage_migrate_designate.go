@@ -1,0 +1,307 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// The moves a store indexer's designation and a store move make (STORAGE-814 T48; §11.13.1's designate, join, move and
+// bar rows; D-EVS-77, D-TEAM-36, D-TEAM-42; owner decision 816's answers 19 and 21): each recorded as a pending
+// migration in the mover's engine, so the bar shows it and the wizard drives it.
+//
+//	designated  the designating device's island, whose own verified log designates another device the store indexer
+//	            (an IndexerSet with store), moves whole to it as the network store's first migration
+//	            (ProposeStorageMoves, at each limits answer): source this device's island, destination the network
+//	            store at that holder under the island's Genesis, which the store continues
+//	join        every other island moves in as a merge (§7.9's merge row), proposed as its device's join to the network
+//	            store completes, while its island's verified log can still list its repos (proposeIslandMerge,
+//	            storage_join.go's storageJoinComplete): source this device's island under its own Genesis, destination
+//	            the store joined under the store's. A proposal that cannot be recorded holds the join, so no island's
+//	            content is left with no bar
+//	move        the person's act on the device holding the network store (ProposeStoreMove; the driver's route,
+//	            storage_migrate_remote.go): the whole store to another indexer (store_moved), to one device's island
+//	            (store_removed), or off a holder whose provider's grace runs (holder_stopped), each under the store's
+//	            Genesis; the driver is an Owner's consented, not read_only device, and the destination a device the
+//	            store admits standing and unpaired
+//	once        a move already recorded and not done is answered again rather than recorded twice
+//	            (storageMoveProposeOnce): the same reason, whole or merge, source and destinations
+//
+// A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
+// choices; a merge runs through the engine's merge provider, which a Sidecar's own engine has none of yet
+// (StorageMigrationEngineArgs.MergeAccess), so its Start fails closed too.
+//
+// Incomplete: the island kept open as its migration's source after the join, which the storage component closes once
+// this device no longer holds the current store (storage_component.go's holds), and the indexer's second store beside
+// its own island; a merge proposal lost to a restart between a join's completion and its record (the join keeps no
+// island Genesis); the new designation or the retire a store move's wizard signs, which the designation refuses while
+// a store indexer stands and storage.designate's retire refuses while the store is held (daemon_storage_migrate.go); a
+// lost holder's move, which is the recovery's (storage_recover.go); and the removal's other devices, whose islands
+// are built from their write queues (storage_migrate_removal.go is not built).
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+var (
+	// The act needs the network store this device holds and uses.
+	ErrStorageMoveNotHeld = errors.New("storage: this device does not hold the network store")
+	// The store's verified state does not admit the named destination standing and unpaired.
+	ErrStorageMoveDestination = errors.New("storage: the store does not admit that destination")
+)
+
+// What a store move names (ProposeStoreMove).
+type StorageMoveParams struct {
+	// store_moved, store_removed or holder_stopped.
+	Reason SidecarMigrationReason `json:"reason"`
+	// The destination's holder: another indexer, whose network store the store becomes, or one device, whose island it
+	// becomes.
+	HolderId Id `json:"holder_id"`
+	// network for another indexer, island for one device.
+	Mode StorageMode `json:"mode"`
+}
+
+// Proposals run one at a time in the process, so two callers never record one move twice.
+var storageMoveProposeLock sync.Mutex
+
+// The designating island's whole move, as this device's state stands: recorded pending, or the one already recorded;
+// nil with no error where none is due (the file header's designated row). Called at each limits answer.
+func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration, error) {
+	identity := self.currentIdentity()
+	engine := self.StorageMigrations()
+	if identity == nil || engine == nil {
+		return nil, nil
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		// no verified state yet: nothing is known to be due
+		return nil, nil
+	}
+	inUse, initialized := self.storageJoinInUse()
+	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
+	if proposal == nil {
+		return nil, nil
+	}
+	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	if len(repos) == 0 {
+		return nil, nil
+	}
+	proposal.Repos = repos
+	return storageMoveProposeOnce(ctx, engine, proposal, true)
+}
+
+// The designated row's proposal: this device's island in use, its verified log the island's, designating another
+// device the store indexer. Nil where it does not hold.
+func storageMoveDesignatedProposal(thisId Id, inUse StorageStoreRef, initialized bool, state *ConfigState) *StorageMigrationProposal {
+	if state == nil || !initialized || inUse.Mode != StorageModeIsland || inUse.HolderId == nil || *inUse.HolderId != thisId ||
+		!storageJoinStateOf(state, inUse) {
+		return nil
+	}
+	indexer, ok := state.StoreIndexer()
+	if !ok || indexer.SidecarId == (Id{}) || indexer.SidecarId == thisId {
+		return nil
+	}
+	genesis := bytes.Clone(state.genesisChain[:])
+	source := inUse.clone()
+	source.GenesisSha256 = genesis
+	holderId := indexer.SidecarId
+	return &StorageMigrationProposal{
+		Reason: SidecarMigrationDesignated,
+		Source: source,
+		Destinations: []StorageStoreRef{{
+			Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Clone(genesis),
+		}},
+	}
+}
+
+// The join row's proposal for the store at holderId under genesisSha256 this device's join completes into: its own
+// island in use, under islandGenesis, merging into a store of another Genesis. Nil where it does not hold: the island's
+// own store (the designating device's, which moves whole), another device's store in use, or a Genesis unknown.
+func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialized bool, islandGenesis []byte, holderId Id, genesisSha256 []byte) *StorageMigrationProposal {
+	if !initialized || inUse.Mode != StorageModeIsland || inUse.HolderId == nil || *inUse.HolderId != thisId ||
+		len(islandGenesis) != sha256.Size || len(genesisSha256) != sha256.Size || bytes.Equal(islandGenesis, genesisSha256) ||
+		holderId == (Id{}) || holderId == thisId {
+		return nil
+	}
+	source := inUse.clone()
+	source.GenesisSha256 = bytes.Clone(islandGenesis)
+	holder := holderId
+	return &StorageMigrationProposal{
+		Reason: SidecarMigrationDesignated,
+		Source: source,
+		Destinations: []StorageStoreRef{{
+			Mode: StorageModeNetwork, HolderId: &holder, GenesisSha256: bytes.Clone(genesisSha256),
+		}},
+	}
+}
+
+// Records this device's island's merge into the network store at holderId, under genesisSha256, which its join is
+// completing (the file header's join row). Nil where nothing is due: no engine (no storage on this Sidecar), no island
+// of this device's in use or its log not verified, the island's own store, or an island with no repos.
+func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesisSha256 []byte) error {
+	identity := self.currentIdentity()
+	engine := self.StorageMigrations()
+	if identity == nil || engine == nil {
+		return nil
+	}
+	islandGenesis, state := self.storageJoinOwnStore()
+	if state == nil {
+		return nil
+	}
+	inUse, initialized := self.storageJoinInUse()
+	proposal := storageMoveIslandMergeProposal(identity.SidecarId, inUse, initialized, islandGenesis, holderId, genesisSha256)
+	if proposal == nil {
+		return nil
+	}
+	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
+	if err != nil {
+		return err
+	}
+	if len(repos) == 0 {
+		return nil
+	}
+	proposal.Repos = repos
+	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
+	return err
+}
+
+// The person's store move on this device, which holds the network store and drives its own move (the file header's
+// move row): this device must be an Owner's consented, not read_only device. ErrStorageRefused for an act no person
+// confirmed.
+func (self *Sidecar) ProposeStoreMove(ctx context.Context, params *StorageMoveParams, origin SidecarActOrigin) (*SidecarMigration, error) {
+	if err := storageMigrateConfirmed(origin); err != nil {
+		return nil, err
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrStorageRefused
+	}
+	return self.proposeStoreMove(ctx, params, identity.SidecarId, identity.IdentityPublicKey)
+}
+
+// A store move driven by the device driverId under driverKey, this device or an admitted driver over the route
+// (storage_migrate_remote.go), whose standing is judged here in the store's verified state.
+func (self *Sidecar) proposeStoreMove(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error) {
+	if params == nil {
+		return nil, fmt.Errorf("%w: a store move names its reason and destination", errInvalidSettings)
+	}
+	switch {
+	case params.Reason == SidecarMigrationStoreMoved && params.Mode == StorageModeNetwork,
+		params.Reason == SidecarMigrationStoreRemoved && params.Mode == StorageModeIsland,
+		params.Reason == SidecarMigrationHolderStopped && (params.Mode == StorageModeNetwork || params.Mode == StorageModeIsland):
+	default:
+		return nil, fmt.Errorf("%w: not a store move's reason and destination", errInvalidSettings)
+	}
+	identity := self.currentIdentity()
+	engine := self.StorageMigrations()
+	if identity == nil || engine == nil {
+		return nil, ErrStorageStoreUnreachable
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return nil, err
+	}
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId ||
+		!storageJoinStateOf(state, inUse) {
+		return nil, ErrStorageMoveNotHeld
+	}
+	now := self.clock.Now()
+	if !storageMigrateDriverStanding(state, driverId, driverKey, now) {
+		return nil, ErrStorageRefused
+	}
+	if !storageMoveDestinationStanding(state, params.HolderId, identity.SidecarId, now) {
+		return nil, ErrStorageMoveDestination
+	}
+	genesis := bytes.Clone(state.genesisChain[:])
+	source := inUse.clone()
+	source.GenesisSha256 = genesis
+	holderId := params.HolderId
+	repos, err := storageMigrationReposFrom(state, identity.SidecarId, now)
+	if err != nil {
+		return nil, err
+	}
+	return storageMoveProposeOnce(ctx, engine, &StorageMigrationProposal{
+		Reason: params.Reason,
+		Source: source,
+		Destinations: []StorageStoreRef{{
+			Mode: params.Mode, HolderId: &holderId, GenesisSha256: bytes.Clone(genesis),
+		}},
+		Repos: repos,
+	}, true)
+}
+
+// Whether state admits holderId, another device than this one, standing, unpaired and unsuspended: a store move's
+// destination, which the move's designation or retire then names.
+func storageMoveDestinationStanding(state *ConfigState, holderId Id, thisId Id, now time.Time) bool {
+	if holderId == (Id{}) || holderId == thisId {
+		return false
+	}
+	row, standing := state.standingSidecar(holderId, max(state.timeMs, now.UnixMilli()))
+	return standing && !configRowPaired(row) && !state.Suspended(holderId)
+}
+
+// Whether state admits sidecarId under identityKey as an Owner's consented, not read_only device, standing,
+// unpaired and unsuspended: the device a wizard runs on (§11.13.1's driver row; §8.5's consented).
+func storageMigrateDriverStanding(state *ConfigState, sidecarId Id, identityKey []byte, now time.Time) bool {
+	if state == nil || sidecarId == (Id{}) || len(identityKey) == 0 {
+		return false
+	}
+	timeMs := max(state.timeMs, now.UnixMilli())
+	_, owner := state.anyMemberDevice([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, timeMs, func(_ Id, _ Id, role bridge.MemberRole) bool {
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER
+	})
+	if !owner || state.Suspended(sidecarId) || !state.IdentityKeyMatches(sidecarId, identityKey) {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl.Consented(sidecarId)
+}
+
+// Records proposal, a whole move where whole says so, under a new id, unless a migration of the same reason, kind,
+// source and destinations is recorded and not done, which it answers (the file header's once row).
+func storageMoveProposeOnce(ctx context.Context, engine *StorageMigrationEngine, proposal *StorageMigrationProposal, whole bool) (*SidecarMigration, error) {
+	storageMoveProposeLock.Lock()
+	defer storageMoveProposeLock.Unlock()
+	migrations, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, migration := range migrations {
+		if storageMoveSameProposal(migration, proposal, whole) {
+			return migration, nil
+		}
+	}
+	proposal.MigrationId = NewId()
+	if whole {
+		return engine.ProposeWhole(ctx, proposal)
+	}
+	return engine.Propose(ctx, proposal)
+}
+
+// Whether migration, not done, is proposal's move.
+func storageMoveSameProposal(migration *SidecarMigration, proposal *StorageMigrationProposal, whole bool) bool {
+	if migration.State == SidecarMigrationDone || migration.Whole != whole || migration.Reason != proposal.Reason ||
+		!storageMoveSameRef(migration.Source, proposal.Source) || len(migration.Destinations) != len(proposal.Destinations) {
+		return false
+	}
+	for i, destination := range proposal.Destinations {
+		if !storageMoveSameRef(migration.Destinations[i], destination) {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether two refs name one store: its mode, holder and Genesis, whatever its display name.
+func storageMoveSameRef(left StorageStoreRef, right StorageStoreRef) bool {
+	return storageMigrationEndpointMode(left.Mode) == storageMigrationEndpointMode(right.Mode) &&
+		storageMigrateHolder(left) == storageMigrateHolder(right) && bytes.Equal(left.GenesisSha256, right.GenesisSha256)
+}

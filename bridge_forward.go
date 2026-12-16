@@ -187,6 +187,11 @@ type ForwarderSettings struct {
 	Ledger    *BridgeLedgerSettings
 	Compile   *BridgeCompileSettings
 	Gkm       *GkmSettings
+	// The key store's (signingKeys): on the mobile classes 64 keys in memory, about 124 KiB of double keys, every one
+	// sealed in the store, since its memory is the tunnel's and a compile reads the keys it needs from the store
+	// (4.2.4's plan: nothing of the network stays in memory between compiles; QD-641); nil, a desktop service's, is
+	// DefaultSidecarSigningKeySettings, 1,024 keys.
+	SigningKeys *SidecarSigningKeySettings
 }
 
 // The settings for a host class; an unknown class takes the Apple extension's, the tightest.
@@ -217,6 +222,8 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		BindingMaxCount:                  16,
 		BindingFetchMaxCount:             64,
 	}
+	settings.SigningKeys = DefaultSidecarSigningKeySettings()
+	settings.SigningKeys.MemoryKeyCount = 64
 	switch hostClass {
 	case ForwarderHostAndroid:
 		settings.CompileMemoryMaxByteCount = 16 * 1024 * 1024
@@ -225,6 +232,7 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		settings.CompileMemoryMaxByteCount = 64 * 1024 * 1024
 		settings.CompileHeapCeilingByteCount = 0
 		settings.FreeMemoryAfterCompile = false
+		settings.SigningKeys = nil
 	}
 	return settings
 }
@@ -248,6 +256,8 @@ func (self *ForwarderSettings) Validate() error {
 		return fmt.Errorf("%w: a forwarder's follow or fetch timeout", errInvalidSettings)
 	case self.BindingRetainTimeout <= 0 || self.BindingMaxCount <= 0 || self.BindingFetchMaxCount < 0:
 		return fmt.Errorf("%w: a forwarder's binding bounds", errInvalidSettings)
+	case self.SigningKeys != nil && (self.SigningKeys.MemoryKeyCount <= 0 || self.SigningKeys.FetchTimeout <= 0):
+		return fmt.Errorf("%w: a forwarder's key store", errInvalidSettings)
 	}
 	return nil
 }
@@ -408,6 +418,40 @@ type ForwarderStore interface {
 	List(prefix string) ([]SidecarStoreEntry, error)
 }
 
+// A ForwarderStore that makes many records durable at one sync (QD-1837), which the Forwarder writes a head's signing
+// keys through: one drive flush a head, not two a key. Optional: the Forwarder writes each record durably at its
+// Commit through a store without it.
+type ForwarderBatchStore interface {
+	ForwarderStore
+	// Starts replacing name as Create does, so Commit still swaps the whole record in and a kill leaves the old record
+	// or the new one; but the record is durable only once a SyncBatch called after its Commit returns nil, so a power
+	// cut before that may lose it or leave it torn.
+	CreateBatched(name string) (SidecarStoreWriter, error)
+	// Makes every record committed so far durable, those CreateBatched wrote among them, whether this process or an
+	// earlier one committed them: one sync of the store (darwin: each file's data handed to the drive by fsync(2) at
+	// its Commit, then one F_FULLFSYNC; Linux and Android: one syncfs; Windows: FlushFileBuffers on each file at its
+	// Commit).
+	SyncBatch() error
+}
+
+// A writer that replaces name in store at Commit, durable only at the next forwarderSyncBatch where store batches
+// (ForwarderBatchStore), else at its Commit.
+func forwarderCreateBatched(store ForwarderStore, name string) (SidecarStoreWriter, error) {
+	if batched, ok := store.(ForwarderBatchStore); ok {
+		return batched.CreateBatched(name)
+	}
+	return store.Create(name)
+}
+
+// Makes every record committed to store so far durable: its SyncBatch, or nothing for a store whose every Commit is
+// durable already.
+func forwarderSyncBatch(store ForwarderStore) error {
+	if batched, ok := store.(ForwarderBatchStore); ok {
+		return batched.SyncBatch()
+	}
+	return nil
+}
+
 // One reader key of the component's: the X-Wing private key a forwarding Delegation's DelegationWraps are sealed to.
 type ForwarderReaderKey struct {
 	// The forwarding Delegation that names the key's public half.
@@ -547,11 +591,12 @@ type Forwarder struct {
 	clockCheck chan struct{}
 	hint       *MonitorValue[forwarderHint]
 	records    *forwarderRecords
-	// the head the newest compile read, whose keys/<hex hash> files its rows-only log takes the keys its rows name by
-	// hash from (§6.9's keys row; D-TEAM-44); run stores it, and a state's look-up reads it from any goroutine
+	// the head the newest compile read, as the Forwarder records it, its keys/<hex hash> files in signingKeys' records
+	// rather than in it (compileHead), so a look-up the rows-only log makes by hash (§6.9's keys row; D-TEAM-44) finds
+	// in it only a key file a head held past that; run stores it, and a state's look-up reads it from any goroutine
 	signingHead atomic.Pointer[ConfigHead]
 	// the keys every compile's log keeps and finds by hash (§6.9's keys row; D-TEAM-44), as readers keep the keys they
-	// have used: SidecarSigningKeySettings.MemoryKeyCount of them in memory and every one sealed in the store under
+	// have used: ForwarderSettings.SigningKeys' MemoryKeyCount of them in memory and every one sealed in the store under
 	// forwarderSigningKeyPrefix, where a head's keys/ files go as the head is recorded (compileHead), so no compile
 	// holds a network's keys in memory with its head; at a miss, signingHead's keys/<hex hash>, then api's GET
 	// /sidecar/signing-key where the projection reader answers it (ForwardingClient does, on F's allowlist), so a
@@ -646,7 +691,7 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 		self.keyFetcher = &forwarderKeyFetcher{api: fetcher, missed: map[[bridge.SigningKeyHashSize]byte]error{}}
 		api = self.keyFetcher
 	}
-	signingKeys, err := newSigningKeyStore(nil, &forwarderCommunityPrefixStore{store: args.Store, prefix: forwarderSigningKeyPrefix},
+	signingKeys, err := newSigningKeyStore(settings.SigningKeys, &forwarderCommunityPrefixStore{store: args.Store, prefix: forwarderSigningKeyPrefix},
 		func() SigningKeyConfigReader {
 			if head := self.signingHead.Load(); head != nil {
 				return head

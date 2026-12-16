@@ -105,14 +105,39 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 	}
 }
 
-// Every registered harness has each part of its descriptor: a name, a hook adapter of its own id, an install and the
-// models its mail line names; the release's list names registered installs alone; and the installs are the
-// registry's.
+// Every registered harness has each part of its descriptor set or refused: a name, a hook adapter of its own id, an
+// install, the models its mail line names, a fail-closed note, exporter settings or the reason for none, gateway
+// settings or the refusal, an evidence event that stands by ur hook's ask only where ur hook answers, and paths held
+// before an edit or read back after it, not both; the release's list names registered installs alone; and the
+// installs are the registry's.
 func TestHarnessRegistryIsWhole(t *testing.T) {
 	for _, harness := range HookHarnesses() {
 		entry := mcpHarnesses[harness]
 		if entry.name == "" || entry.hook == nil || entry.hook.Harness() != harness || entry.install == nil || entry.ownModels == "" {
 			t.Errorf("%s's descriptor is not whole: %+v", harness, entry)
+		}
+		if entry.failClosedNote == "" {
+			t.Errorf("%s has no fail-closed note", harness)
+		}
+		if entry.exportsTelemetry == (entry.telemetryNone != "") {
+			t.Errorf("%s's exporter: %t, reason %q", harness, entry.exportsTelemetry, entry.telemetryNone)
+		}
+		if _, renders := entry.install.(harnessGatewayAdapter); entry.gatewayRefusal == "" && !renders {
+			t.Errorf("%s neither renders gateway settings nor refuses them", harness)
+		}
+		if entry.evidenceByAnswer && (entry.evidenceEvent == "" || entry.hookAnswer == nil) {
+			t.Errorf("%s's evidence stands by an ask ur hook does not print", harness)
+		}
+		if entry.holdsPaths && entry.restoreBefore != nil {
+			t.Errorf("%s both holds its paths and reads them back", harness)
+		}
+		if entry.otlpPassedOver && len(entry.otlpNames) == 0 {
+			t.Errorf("%s passes over records nothing names it in", harness)
+		}
+		for _, word := range entry.otlpNames {
+			if word == "" || word != strings.ToLower(word) {
+				t.Errorf("%s's OTLP word %q", harness, word)
+			}
 		}
 		if harnessInstallAdapters[harness] != entry.install {
 			t.Errorf("%s's install is not the registry's", harness)
@@ -206,5 +231,119 @@ func TestHookReadsUnreleased(t *testing.T) {
 	runId := env.runOf(geminiHookHarness, "u1")
 	if run := env.runFile(runId); run.Tainted || run.Harness != geminiHookHarness {
 		t.Errorf("the unreleased harness's run: %+v", run)
+	}
+}
+
+// The descriptors hold what the tables they replaced held, byte for byte: each harness's evidence event, path holds,
+// version field, fail-closed note, exporter settings or reason, gateway refusal, OTLP match and tool readings; and the
+// three harnesses §16.6 names no evidence event of keep none, so none of their prompts stands as approval.
+func TestHarnessDescriptorsKeepTheirTables(t *testing.T) {
+	const stops = "fail-closed: the harness stops while the daemon cannot take its events"
+	type row struct {
+		evidenceEvent string
+		holdsPaths    bool
+		versionField  string
+		failClosed    string
+		exports       bool
+		telemetryNone string
+		gateway       string
+	}
+	rows := map[string]row{
+		claudeHookHarness: {evidenceEvent: "PermissionRequest", holdsPaths: true, failClosed: stops, exports: true,
+			gateway: "gateway settings not written for this harness: Claude Code's gateway settings come with the Messages front, which this release does not serve yet"},
+		codexHookHarness: {evidenceEvent: "PermissionRequest", holdsPaths: true,
+			failClosed:    "fail-closed only while each hook runs: Codex documents no fail-closed setting",
+			telemetryNone: "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it"},
+		grokHookHarness: {evidenceEvent: "beforeMCPExecution", versionField: "cursor_version", failClosed: stops,
+			telemetryNone: "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
+			gateway:       "gateway settings not written for this harness: Cursor calls custom endpoints from its own cloud, which cannot reach the gateway on this device's loopback; publishing the gateway would show Cursor's servers every prompt (Q-GW-2), so Cursor keeps its own models"},
+		geminiHookHarness: {failClosed: "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting",
+			telemetryNone: "§16.7 names no OpenTelemetry exporter setting of Gemini CLI's, so its model calls are not recorded",
+			gateway:       "gateway settings not written for this harness: a gateway front for Gemini CLI waits for demand (Q-GW-3, Later), so Gemini CLI keeps its own models"},
+		agyHookHarness: {failClosed: "fail-closed only while each hook runs: Antigravity documents no fail-closed setting",
+			telemetryNone: "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",
+			gateway:       "gateway settings not written for this harness: DESIGN-COMPUTE §8.3 names no API of Antigravity's for the gateway to serve, so Antigravity keeps its own models"},
+		copilotHookHarness: {failClosed: "fail-closed only while each hook runs: Copilot CLI documents no fail-closed setting",
+			telemetryNone: "§16.7 names no OpenTelemetry exporter setting of Copilot CLI's, so its model calls are not recorded",
+			gateway:       "gateway settings not written for this harness: DESIGN-COMPUTE §8.8's ur install --gateway renders Claude Code's and Codex's settings alone, so Copilot CLI keeps its own models"},
+	}
+	for _, harness := range HookHarnesses() {
+		want, ok := rows[harness]
+		if !ok {
+			t.Errorf("%s has no row here", harness)
+			continue
+		}
+		entry := mcpHarnesses[harness]
+		if harnessEvidenceEventName(harness) != want.evidenceEvent || entry.holdsPaths != want.holdsPaths || entry.versionField != want.versionField {
+			t.Errorf("%s: evidence %q, holds %t, version %q", harness, entry.evidenceEvent, entry.holdsPaths, entry.versionField)
+		}
+		if note := HarnessFailClosedNote(&HarnessSeal{Harness: harness, RecordRequired: true}); note != want.failClosed {
+			t.Errorf("%s's fail-closed note %q", harness, note)
+		}
+		if HarnessFailClosedNote(&HarnessSeal{Harness: harness}) != "" {
+			t.Errorf("%s's fail-open install has a fail-closed note", harness)
+		}
+		if HarnessExportsTelemetry(harness) != want.exports || HarnessTelemetryNone(harness) != want.telemetryNone {
+			t.Errorf("%s's exporter: %t %q", harness, HarnessExportsTelemetry(harness), HarnessTelemetryNone(harness))
+		}
+		err := HarnessGatewayRefusal(harness)
+		if want.gateway == "" {
+			if err != nil {
+				t.Errorf("%s's gateway: %v", harness, err)
+			}
+		} else if !errors.Is(err, ErrHarnessGatewayRefused) || err.Error() != want.gateway {
+			t.Errorf("%s's gateway: %v", harness, err)
+		}
+	}
+	for _, harness := range []string{geminiHookHarness, agyHookHarness, copilotHookHarness} {
+		if entry := mcpHarnesses[harness]; entry.evidenceEvent != "" || entry.evidenceByAnswer {
+			t.Errorf("%s names an evidence event", harness)
+		}
+	}
+	if !mcpHarnesses[grokHookHarness].evidenceByAnswer || mcpHarnesses[claudeHookHarness].evidenceByAnswer || mcpHarnesses[codexHookHarness].evidenceByAnswer {
+		t.Error("evidence by ur hook's ask is not Grok Build's alone")
+	}
+	if HarnessFailClosedNote(&HarnessSeal{Harness: "notepad", RecordRequired: true}) != "" || HarnessExportsTelemetry("notepad") ||
+		HarnessTelemetryNone("notepad") != "" || !errors.Is(HarnessGatewayRefusal("notepad"), ErrHarnessUnknown) || harnessEvidenceEventName("notepad") != "" {
+		t.Error("an unregistered harness has a row")
+	}
+
+	// the OTLP match in the order the switch had it: Claude Code, Codex, then Cursor or Grok
+	for name, want := range map[string]string{
+		"claude-code": claudeHookHarness, "Claude Code": claudeHookHarness, "codex_cli_rs": codexHookHarness,
+		"Cursor": grokHookHarness, "grok-build": grokHookHarness, "claude-codex": claudeHookHarness,
+		"codex-on-cursor": codexHookHarness, "gemini-cli": "", "copilot": "", "antigravity": "", "": "",
+	} {
+		if got := harnessOfOtlpName(name); got != want {
+			t.Errorf("service.name %q names %q", name, got)
+		}
+	}
+	for _, harness := range HookHarnesses() {
+		if mcpHarnesses[harness].otlpPassedOver != (harness == codexHookHarness) {
+			t.Errorf("%s's records passed over: %t", harness, mcpHarnesses[harness].otlpPassedOver)
+		}
+	}
+
+	// the tool readings: Antigravity's camelCase pair as it stands, Copilot CLI's as text, Cursor's input or command and
+	// result or output as text, and every other harness's tool_input and tool_response as they stand
+	payload := []byte(`{"tool_input":{"a":1},"tool_response":{"b":2},"toolInput":{"c":3},"toolResponse":{"d":4},` +
+		`"toolArgs":{"e":5},"toolResult":"f","command":"ls","result":"g","output":"h"}`)
+	for harness, want := range map[string][2]string{
+		claudeHookHarness:  {`{"a":1}`, `{"b":2}`},
+		codexHookHarness:   {`{"a":1}`, `{"b":2}`},
+		geminiHookHarness:  {`{"a":1}`, `{"b":2}`},
+		agyHookHarness:     {`{"c":3}`, `{"d":4}`},
+		copilotHookHarness: {string(ingestValueText([]byte(`{"e":5}`))), string(ingestValueText([]byte(`"f"`)))},
+		grokHookHarness:    {string(ingestValueText([]byte(`{"a":1}`))), string(ingestValueText([]byte(`"g"`)))},
+		"notepad":          {`{"a":1}`, `{"b":2}`},
+	} {
+		input, output := ingestToolInputOutput(&HookEvent{Harness: harness}, payload)
+		if string(input) != want[0] || string(output) != want[1] {
+			t.Errorf("%s's tool reading: %s %s", harness, input, output)
+		}
+	}
+	input, output := ingestToolInputOutput(&HookEvent{Harness: grokHookHarness}, []byte(`{"command":"ls","output":"h"}`))
+	if string(input) != string(ingestValueText([]byte(`"ls"`))) || string(output) != string(ingestValueText([]byte(`"h"`))) {
+		t.Errorf("Cursor's command and output: %s %s", input, output)
 	}
 }

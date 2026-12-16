@@ -719,9 +719,13 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 	return checkRepoState(repo, view.InstanceFormat)
 }
 
-// Whether the fresh repo read still names the arrival that admitted this replay.
+// Whether the fresh repo read still names the arrival that admitted this replay: both open, in one state, under one
+// valid migration id and source genesis. An arrival with no valid migration id is never the same one.
 func sameOpenArrival(repo *protocol.EvsRepoObject, arrival *protocol.EvsRepoObject) bool {
 	state := repo.GetState()
+	if _, valid := arrivalMigrationId(arrival); !valid {
+		return false
+	}
 	return sidecar.EvsRepoOpenArrival(repo) && sidecar.EvsRepoOpenArrival(arrival) &&
 		state == arrival.GetState() && bytes.Equal(repo.GetMigrationId(), arrival.GetMigrationId()) &&
 		bytes.Equal(repo.GetMigrationSourceGenesis(), arrival.GetMigrationSourceGenesis())

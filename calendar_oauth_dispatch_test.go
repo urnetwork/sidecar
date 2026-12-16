@@ -27,7 +27,7 @@ type testCalendarOauthConnections struct {
 	microsoft bool
 }
 
-func (self *testCalendarOauthConnections) Open(ctx context.Context, link *sidecar.CalendarLink) (*sidecar.CalendarOauthCall, error) {
+func (self *testCalendarOauthConnections) Open(ctx context.Context, link *sidecar.CalendarLink, ask func(context.Context, *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error)) (*sidecar.CalendarOauthCall, error) {
 	account := *self.account
 	host, service := computetest.FakeCalendarGoogleHost, "google"
 	if self.microsoft {

@@ -35,7 +35,7 @@ var sidecarSkills = []SidecarSkill{
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
 	{
 		Name:       SkillProgramsName,
-		WhenToRead: "for saved program Favorites and the person's schedule approvals",
+		WhenToRead: "for the program list and pages, and the actions that are the person's",
 		source:     skillProgramsText,
 	},
 	{
@@ -75,6 +75,18 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 			continue
 		}
 		if skillAllowedByTiers(selection.NetworkTiers, tiers[skill.Name]) {
+			skills = append(skills, &skill)
+		}
+	}
+	return skills
+}
+
+// The release's skills with these names, in the release's order, as an install recorded them; a name the release does
+// not hold selects nothing. Tiers and switches are not applied: the names say what was installed.
+func SkillsNamed(names []string) []*SidecarSkill {
+	var skills []*SidecarSkill
+	for _, skill := range sidecarSkills {
+		if slices.Contains(names, skill.Name) {
 			skills = append(skills, &skill)
 		}
 	}

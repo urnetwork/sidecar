@@ -11,7 +11,7 @@
 // Antigravity's PreToolUse decision force_ask (mcp.AgyHookAnswer). A payload past Ingest.PayloadByteCount goes as its
 // size alone, a gap; what goes wrong goes to stderr, without the payload's text.
 //
-// --required, which the fail-closed form ur install-harness writes for a Team's record_required puts on each command
+// --required, which the fail-closed form ur install writes for a Team's record_required puts on each command
 // (MCP-M6-04; plan-MCP-record-required), makes a hook whose event the daemon could not take exit 2, which Claude
 // Code's onFailure block and Cursor's failClosed read as stop, and which blocks a Codex PreToolUse while it runs: no
 // daemon answering, a refusal, an answer past the bound or a failed call. A payload that could not be read is not

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 )
 
 // §7.5's tool.
@@ -120,6 +121,11 @@ type HarnessCall struct {
 	approvalWait func(bool)
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
+	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
+	// whether its result records an approval (harness_context_edit.go).
+	tier string
+	// Whether the call presented an action to the gate: the O tier's before-hook, or the tool's own Authorize.
+	gated atomic.Bool
 }
 
 // What a call is built from.
@@ -303,9 +309,11 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	if err != nil {
 		return nil, err
 	}
+	call.tier = tier
 	ctx, done := harnessObserveToolWork(ctx, call)
 	defer done()
 	if tier == HarnessToolTierOutward {
+		call.gated.Store(true)
 		outward, ok := tool.(HarnessOutwardTool)
 		if !ok {
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, call.toolName)
