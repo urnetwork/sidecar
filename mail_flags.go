@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -398,6 +399,72 @@ func (self *MailFlagWriter) Apply(ctx context.Context, changes []*MailFlagChange
 			return nil, err
 		}
 	}
+}
+
+// Appends ops another mailbox's devices wrote, each record as it stands, so its clock and writer stay and the
+// order MAIL-FORMAT.md gives agrees on every device: a merge's carrying of its source's f/ (mail_merge.go). A record
+// month's f/ holds already, in any segment, is not appended again, so a rerun writes nothing twice. A conflict reads
+// again, at most WriteRetryCount times. How many it appended.
+func (self *MailFlagWriter) Carry(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
+	for attempt := 0; ; attempt += 1 {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		held, err := self.heldRecords(ctx, month)
+		if err != nil {
+			return 0, err
+		}
+		tail, err := self.readTail(ctx, month)
+		if err != nil {
+			return 0, err
+		}
+		added := 0
+		for _, record := range records {
+			key := sha256.Sum256(record)
+			if held[key] {
+				continue
+			}
+			held[key] = true
+			tail.add(record)
+			added += 1
+		}
+		if added == 0 {
+			return 0, nil
+		}
+		testHookBarrier("mail.flags.write.before", "")
+		_, err = self.store.Write(ctx, tail.writes)
+		testHookBarrier("mail.flags.write.after", "")
+		if err == nil {
+			return added, nil
+		}
+		if !errors.Is(err, ErrMailStoreConflict) || self.settings.WriteRetryCount <= attempt {
+			return 0, err
+		}
+	}
+}
+
+// The SHA-256 of every op record month's f/ holds, each segment read to the readers' bound, one past it or one that
+// does not parse giving what it holds before the break.
+func (self *MailFlagWriter) heldRecords(ctx context.Context, month MailYearMonth) (map[[sha256.Size]byte]bool, error) {
+	held := map[[sha256.Size]byte]bool{}
+	numbers, err := mailListSegments(ctx, self.store, MailFlagDirectory(month))
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range numbers {
+		segment, _, err := self.store.Read(ctx, MailFlagPath(month, n), mailFlagSegmentReadMaxByteCount)
+		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		mailSegmentRecords(segment, func(index int, record []byte) error {
+			held[sha256.Sum256(record)] = true
+			return nil
+		})
+	}
+	return held, nil
 }
 
 // Where a month's new ops go: its newest segment while it holds fewer than 4,096, then new segments after it.

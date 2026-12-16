@@ -131,6 +131,9 @@ type MailBinding struct {
 	// Check prices a send at this host's own cap and measure where it proves (CheckSend). Nil, as on a phone or any
 	// host that composes no sender: CheckSend checks through the member's p/ records instead (mail_send_result.go).
 	Sender MailSendChecker
+	// A downgrade's grace as it holds the mail repos this device reaches (mail_grace.go), read at each use: nil, or an
+	// answer of nil, is no grace, so nothing waits.
+	Grace func() *MailGrace
 }
 
 // What checks the message a send would make, per recipient domain (§14.5's Check): SmtpSender is one.
