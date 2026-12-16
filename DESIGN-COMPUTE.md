@@ -27,7 +27,7 @@ These assumptions guide the HANDOFF11 implementation. They preserve the existing
 
 This document designs sixteen additions to the sidecar infrastructure, asked for by the owner from 2026-11-23 to 2026-12-06:
 
-1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K).
+1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35).
 2. **The compute balance.** A prepaid USD balance per network, separate from the transfer balance, that pays for remote inference, enclaves and web searches, each with its own charges, and shows each service's spend, in all and over the last 7 days (CO-22). Users fund it with fiat credits and auto-renew. URnetwork pays the Bittensor providers in Gamma, and Parallel, which is not on Bittensor, per search in USDC.
 3. **The gateway.** A local OpenAI Responses API endpoint in the daemon, with Chat Completions and Anthropic Messages beside it, that puts every model in the catalog and the compute balance behind one config entry for Codex, Claude Code and other harnesses, and leaves their own web search off, so they search through §21's MCP tool (CO-26).
 4. **Secure enclaves.** TEE Debian VMs rented from Bittensor providers, or, from M8, made by the apps' cloud wizard as confidential VMs in the person's own Google Cloud project or AWS account and billed there ([owner decision 817](DESIGN.md#od-817), §11.3), each booting a measured image with `ur` inside, joining the user's network with an overlay IP address, and running its own Harness with full tools. Sidecar's networking runs the enclave's routes and default egress, a built-in minimal SSH reaches it, and a local Harness attaches to the enclave's Harness over that SSH and manages its agents (CO-23). A network may run its mail indexer in one (CO-20).
@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 and CO-68 2026-12-06, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -124,6 +124,9 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-66 | Asked CO-64's and CO-65's questions one at a time: Q-RG-1 "EVS + workspace, beside grep (Recommended)"; Q-RG-3 "Read within a limit (Recommended)"; Q-RG-4 "Withhold, count, opt in (Recommended)"; then: "grep should just alias the rg with grep syntax. also can evs search index support rg query syntax directly?"; told that the index holds trigrams, not text, so it can narrow an rg pattern's candidates but not print its lines, Q-RG-7 "Yes, a regex mode in search (Recommended)"; Q-INTENT-1 "Yes, with a recommended choice (Recommended)"; Q-INTENT-2 "Guided mode, before writes (Recommended)"; Q-INTENT-3 "Instructions, AGENTS.md, preferences (Recommended)"; Q-INTENT-4 "Per prompt and per program (Recommended)" (2026-12-05) | the questions named; §32.4 (`grep`, `search`'s regex mode), §33; §7.5, §18, §19; Appendices A to G |
 | CO-67 | "a general principle of our harness is that it should always aim to minimize dependencies and do as much work in parallel without waiting on or blocking other work. Are there ways we can bake that principle into the design?" then, while it was being looked into, "don't be a bottleneck and avoid bottlenecks" and "don't be a blocker and avoid blockers" (2026-12-06) | §34; Appendix K; §2.8, §6.3 to §6.5, §7.2, §7.4 to §7.10, §7.12 to §7.15, §7.17, §15.1, §16.3, §16.4, §18, §19, §20.7, §21.6, §23.11, §24.7, §25.7, §25.9, §25.11, §29, §30.9, §31.4, §31.7, §31.8, §31.10, §33.5, §33.11, §33.12, §33.15, §33.16; Appendices A to I |
 | CO-68 | Asked CO-67's questions one at a time: Q-PAR-1 "Queue, as now"; then, while the next questions were being asked: "Can the user choose new session versus queeu in current session? It would be nice to have some kind of auto mode that just does the right thing. We don't want to create a ton a parallel sessions for work that should be sequential"; then, asked how Auto should decide, "Rules, same folder queues (Recommended)", whose option read: "Auto starts a new session only when the run can't collide with the busy one. It must be separate work (not a follow-up in the same thread or program), and either work in a different folder or only read (sent read-only). Everything else queues, and at most 2 extra sessions run per device. The card says which and why, with one tap to switch."; Q-PAR-2 "Ask and keep going (Recommended)"; the scheduled run (Q-PROG-2's change) "Park the action (Recommended)"; the plan's limit (Q-PLAN-5's change) "Only that plan's agents (Recommended)" (2026-12-06) | the questions named; §34.11 (`when_busy`, Auto), §34.7; §7.5, §7.12, §7.15, §15.1, §15.2, §29.10, §29.16, §30.9, §30.16, §33.16; Appendices A, B, D, F, H, I |
+| CO-69 | "Another issue most harnesses have with getting work done is there is no concept of a deadline. For example codex will keep working on random unimportant "absolute correctenss" issues even when it's past the deadline. Our harness should guide agents to scope their work to only the most critical first pass, and only if there is time add additional work. All work needs to prioritize the critical first pass and the sticking to the critical first pass within the deadline. It's better to finish the critical first pass early and then fill in additional work after." Then, continuing: "Like if i have a design plan and say i need it doen in 1 day, i want the harness to streamline as much as posisble to get something working in 1 day" (2026-12-06) | §35; Appendix K; §2.8, §7.2, §7.4 to §7.6, §7.9, §7.17, §15.1, §16.4, §18, §18.1, §19.1, §19.4, §20.6, §24.4, §29.4, §29.8, §29.10, §31.4, §31.5, §31.7 to §31.10, §33.5, §33.6, §33.10 to §33.12, §33.15, §34.5, §34.6, §34.8, §34.10, §34.12, §34.16, §34.17; Appendices A to I |
+| CO-70 | "Also I want our harness to be aware of all the cpu, memory, and storage available on each host and use that as part creating a critical first pass plan. We need to utilize maximum resources and for example keep cpu near 100% at all times working on the problem" (2026-12-06) | §35.14 to §35.19; Appendix K; §1.5, §2.8, §6.5, §7.2, §7.4, §7.6, §7.9, §7.10, §20.6, §20.7, §34.5, §34.6, §34.8, §34.15 to §34.18; Appendices A to G, I |
+| CO-71 | Asked CO-69's and CO-70's questions one at a time: Q-DUE-1 "Agent proposes (Recommended)"; Q-DUE-3 "Grace for known work (Recommended)"; Q-DUE-5 "Only on purpose (Recommended)"; Q-DUE-7 "Notify by default (Recommended)"; Q-DUE-8 "Agent cuts, I adjust (Recommended)"; Q-DUE-10 "Near 100%, low priority (Recommended)"; then, asked whether CO-70's "use every host's CPU" should change CO-6, so that builds and tests could run on the person's own devices, "Keep CO-6 as is", over an opt-in sandboxed worker and a shell with no sandbox; then, asked about the five earlier positions that CO-69 and CO-70 change (Q-INTENT-2, Q-INTENT-4, Q-HARN-33, Q-PROG-2 as CO-68 decided it, and Q-UI-88), "Approve all five (Recommended)" (2026-12-06) | the questions named; §35.1, §35.16, §35.23 (CO-6 kept); §7.4, §29.10, §33.6, §33.11, and DESIGN-UI.md's Q-UI-88 and Q-UI-99 (the positions approved); Appendices B, D and F to I |
 
 On 2026-11-30 the owner answered QD-1479, how v1 gets a TEE provider when CO-32 drops any provider without gamma at launch and Chutes does not take gamma yet, in the question dialog: "We can drop the gamma requirement and pay these in usdc or whatever they need." It drops CO-32's gamma requirement and narrows CO-10 (§4.10's Q-PROV-1 and §10.10 carry the answer); [owner decision 906](DESIGN.md#od-906) enters it in DESIGN.md, superseding owner decision 764 (CO-32) and narrowing 742 (CO-10). It has no CO number of its own: the planner's CO-50, then CO-56, went to the owner's programs and the Harness's modes, and the owner's numbering gives one at the next revision. CO-32's and CO-10's rows above keep their words.
 
@@ -131,7 +134,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34. Compute invariants are IC-1 to IC-25 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35. Compute invariants are IC-1 to IC-25 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
@@ -177,6 +180,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [32. The bundled rg](#32-the-bundled-rg)
 - [33. Intent: from what the person asks to what they want](#33-intent-from-what-the-person-asks-to-what-they-want)
 - [34. Parallel by default: no bottlenecks, no blockers](#34-parallel-by-default-no-bottlenecks-no-blockers)
+- [35. Deadlines, the critical first pass, and every host's resources](#35-deadlines-the-critical-first-pass-and-every-hosts-resources)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -288,6 +292,7 @@ What of this a person can use at the first release, with no outside party's act,
 | §1.7's promise, R-CTX-28: with a policy, agents "reach only granted ranges" ([owner decision 120](DESIGN.md#od-120)) | the listeners rule, which the implicit document and every new document carry, grants every client, agents included, each listed service unless its person hides it or an admin narrows the rule (§26.7) | CO-38, CO-39 |
 | [owner decision 573](DESIGN.md#od-573): phones lease each approval log whole | from M11 phones lease each request's own notice and the inbox prefixes (§24.7) | CO-25 |
 | §16.7: `ur install <claude\|codex\|grok>` writes a harness's MCP entry and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs into the open session (SessionStart hands the daemon what delivery needs, the end-of-turn hook starts a queued run, the prompt-time hook adds its notice, the permission hooks relay prompts); the list grows to `agy`, `gemini` and `copilot`; and the vault gains `offers/`, which only the daemon writes (§7.12, Appendix D) | CO-52 |
+| §16.6: MCP's and the Harness's evs writes to the vault are refused on its `harness/` path, and on `offers/` since CO-52 | the vault also gains `hosts/`, each host's latest resources, which only that host's daemon writes (§35.14, Appendix D) | CO-70 |
 
 Appendix D lists each amendment with the DESIGN.md text a design-records track replaces. Appendix H lists apart each place where this document changes a position the owner took before, a numbered decision, a promise DESIGN.md makes to customers or an earlier answer, with the statement that moves it.
 
@@ -508,6 +513,8 @@ The last row does not change what a label means, by the owner's answer (CO-53): 
 DESIGN §2.8's statement holds unchanged for compute, with "hosted models" no longer out of scope: URnetwork's servers never receive prompts, outputs, tool calls, enclave files or enclave keys in plaintext; they see the compute rows of §14.6. The disclosures add: what the TEE does not protect (2.6); what the AP label means, the provider itself trusted, wherever it applies (Chutes for inference today); that a remote call tells URnetwork which model a sidecar used, when, and for how many tokens; and that an enclave's `direct` egress leaves from the miner's address. A model labeled `none` runs outside any TEE, where its provider and the machines it runs on can read the conversation; the person chose it (CO-18). The exit carrying a direct call sees which window client sent it, so an exit and that provider together could tie one client's calls to each other; and URnetwork's charge rows and the provider's own records, both taken, tie each conversation the provider kept to its network and agent by time and token counts (2.7). The conversation itself may name the network and its agents, in the Harness's `ur://<net>/…` addresses and in agent and enclave names, so a provider that keeps it could link one network's runs and read the network's label; and on the TEE path Chutes' code reads the member's cache salt, which links that member's requests to each other (§6.6). Web search adds these, each in the disclosure a person acknowledges before their first search (§21.6): a query leaves the device for Parallel's gateway in plaintext, through an exit, so Parallel and Vercel, the gateway's host, read it and its results but not who asked, and Parallel may keep both and train on them, not linked to the person (CO-31); each search is a public payment on Base, so anyone can count URnetwork's searches and see their times, and Coinbase's facilitator and Stripe see each payment, never the query; and the exit carrying a search sees which window client sent it, so an exit and Parallel together could tie that client's queries to each other; and URnetwork's rows, which keep each search's network and minute for 72 hours, and Parallel's records, both taken, could tie a search to its network while searches are few. URnetwork's servers see neither queries nor results (§21). Mail and calendars (§23) add one: a calendar call leaves through an exit for the person's calendar provider, which sees the exit's address and acts on the person's own account, and the mail an agent reads goes to the model the person picked, as any prompt does.
 
 Context history (§24) adds three things its network's store learns, URnetwork's storage on Pro and Team and on Community the store's holder, a device of the network's own or its indexer enclave, whose provider's host sees as much as URnetwork's storage would (owner decision 816): which run a device, an enclave among them, opened, continued, forked or exported, from the entries it reads and their push times; each large part's padded size, a fetched page's among them; and, from session headers pushed without their bodies, that a device has reached a history cap (§24.11).
+
+Deadlines and hosts' resources (§35) add nothing to these lists. A run's deadline, its passes, cuts and checkpoints are entries of its record. Each host's CPU, memory, storage, power and thermal state travel only between the person's own devices and enclaves, over the attach link, sealed end to end, and its latest sits in the person's vault as `hosts/<sidecar_id>.json`, whose writes show a store only their writer, padded size and times, as every vault write does, at times the record's own pushes already show (§35.14).
 
 Support (§28) adds the directive's one disclosed exception, by CO-46: the support conversation, which a person or their agents choose to write to URnetwork's support, is meant to be fully read by the platform, so FB's feedback service and the triage workspace read it in full, and the subprocessors `support:urnetwork` names read what triage gives them; the disclosure says so before the first message (§28.13, §28.15), and no other content reaches a URnetwork server in plaintext.
 
@@ -1678,7 +1685,7 @@ mirror    when a manifest adds a file, the api copies it from Hugging Face's lit
 
 **Tools on a local model.** The engine's documented tool calling returns `tool_calls` as JSON, with constrained decoding forcing the model's call syntax; structured output uses its LLGuidance mode. One conversation may use only one of the two modes, so a request that has both tools and a schema runs tools first and the schema on a final turn. A small model's tool use is weaker than a large remote model's, and the catalog says so; CO-11 leaves the choice to the person. The Harness keeps a request's tool schemas and the skill within the model's tool budget, a quarter of its window, by giving a small model the small tool set (§7.4).
 
-**Sharing one model.** Local agents that use one model share its engine: one call at a time on a phone, up to two on a desktop with the memory for both, the rest waiting in arrival order between whole calls. Each agent keeps its own conversation handle (#2807) while memory allows; past that, a waiting agent's handle is closed and reopened from its saved messages at its turn. §7.9's backstop of 32 agents a run bounds agents at work, not concurrent local calls, and a waiting agent's status reads `waiting`, its activity naming the model (§20.6).
+**Sharing one model.** Local agents that use one model share its engine: one call at a time on a phone, up to two on a desktop with the memory for both, the rest waiting in arrival order between whole calls. Each agent keeps its own conversation handle (#2807) while memory allows; past that, a waiting agent's handle is closed and reopened from its saved messages at its turn. §7.9's backstop on agents a run (§34.8, §35.15) bounds agents at work, not concurrent local calls, and a waiting agent's status reads `waiting`, its activity naming the model (§20.6).
 
 **Phones in the background.** An app's Harness runs only while the app does (§20.7). When the app leaves the foreground, no new model call or tool starts. A call in flight finishes within the time the OS grants (iOS: a background task, about 30 seconds; Android: a short foreground service, about 3 minutes), else it is cancelled: iOS gives a background app no GPU, so a local call on the GPU is cancelled at once; a remote stream is closed, the broker then cancelling the provider's call on the TEE path; and a closed stream is billed as its provider bills it (6.6). Each item already complete is journaled (§24), and the run pauses at that item boundary, its stop reason `backgrounded`, so the next foreground resumes it and retries a cut call, with nothing lost or done twice.
 
@@ -2030,6 +2037,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-16 | Every Harness searches EVS and its workspace with ripgrep's arguments and output, the search index narrowing what it reads, and each search shows every change pushed before it | CO-64 |
 | R-HARN-17 | An agent asks the person when a choice is theirs, says what it understood before it writes, and keeps the person's instructions, preferences and words | CO-65 |
 | R-HARN-18 | The Harness works in parallel by default: a wait holds only the work that depends on it, independent work runs at once, no agent, lock, queue or provider stands in front of every step, the person never waits on it, and every wait is visible and bounded | CO-67 |
+| R-HARN-19 | Every run has a deadline: the Harness puts a critical first pass first and delivers it as soon as its checks pass, fills the time left with later work kept only where the checks still pass, and stops later work at the deadline; it knows every host's CPU, memory and storage, plans with them, and keeps them working on the run, the person first on their own device | CO-69, CO-70 |
 
 ### 7.3 PiG, and what is taken from it
 
@@ -2061,6 +2069,7 @@ type HarnessAgentSpec struct {
 	Parent   *Id               // the launching agent, for sub-agents (7.9)
 	Program  *Id               // the program it belongs to (§29.5): a new session's prompt starts one, a child takes its parent's
 	Budget   *HarnessBudget    // USD per day, per month and per run (§16.4)
+	Deadline time.Duration     // its runs' default deadline, from each run's start; zero: none of its own (§35.5)
 	Instructions string        // after the sidecar skill and before the person's prompt
 }
 type HarnessAgent interface {
@@ -2071,6 +2080,7 @@ type HarnessAgent interface {
 	WaitForIdle(ctx context.Context) error
 	Subscribe(listener func(*HarnessEvent)) (unsubscribe func())
 	SetModel(model string) error
+	SetDeadline(at time.Time) error // the person's origin only, never an agent's: moves the run's deadline; the zero time removes it (§35.5)
 	Compact(ctx context.Context, instructions string) error
 }
 ```
@@ -2085,20 +2095,22 @@ type HarnessAgent interface {
 | Retry | 3 tries, 2 s base, only on retryable errors (capacity, transport), the router first moving a rate or capacity refusal to another instance of the model, or to an alternate the person named, without backing off (§6.4, §34.9); never to another model (R-INFER-3); a failed outcome check brings fresh attempts instead (§31.9) |
 | Max turns | in guided mode, 100 per prompt (Pi: unlimited), settable per agent; in lean mode, the run's budget, with 1,000 turns per prompt as a backstop against loops (Q-HARN-32); the cap ends the run with a `max_turns` stop; loops and runs without progress stop sooner (§31.5, §31.9) |
 | Model failure | an error names the model and code; the Harness offers "retry", "another provider of this model", once or always, where the catalog has one the person may use (§34.9), "another model" and "local" as an `ui_request` (7.6), which holds only that agent, and the person picks; in a run no one attends, the agent ends with the error, which its result names; for `insufficient_quota` (§6.6) it also offers "add credit" where the balance ran out, to a person who may buy (§9.10: the apps' purchase sheet, `ur compute buy`), else naming who may, and "raise the budget" where the agent's budget ran out, which files `compute_budget_raise` (kind 21, §16.3) for the person to approve; for its reason `held` it offers nothing, and retries at the time the broker gives, at most 3 times, before it reports the error |
-| Guardrails | (ours) each tool call checked against the agent's tools and the tool's schema before it runs, answered with the valid choices; loops caught; a result over the model's cap shown as head and tail, the rest read with `result_read` (§31.5) |
-| Checks | (ours) before a run ends, the Harness checks its result where it can, tests, a read-back, files that parse, and the run's `check` says how; the agent's own "done" never counts as success (§31.7) |
+| Guardrails | (ours) each tool call checked against the agent's tools and the tool's schema before it runs, answered with the valid choices; loops caught; a later step started while a first-pass step is open refused, and a question about going on with agreed work answered by the Harness (§35.6, §35.8); a result over the model's cap shown as head and tail, the rest read with `result_read` (§31.5) |
+| Checks | (ours) before a run ends, the Harness checks its result where it can, tests, a read-back, files that parse, and the run's `check` says how; also each step as it lands, the first pass before it is delivered, and each later step before it is kept (§35.7); the agent's own "done" never counts as success (§31.7) |
+| Deadline | (ours) every run has one, the person's, its program's, or one its agent proposes (§35.5); its plan puts a critical first pass first, delivered as soon as its checks pass, and later work after it (§35.6, §35.7); the clock on the meter, with BATS's tiers: a phase and a policy for each share of the time left (§35.8); no new step in the last tenth, and later work stopped at the deadline (§35.9) |
 
 **Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
 
 | | Guided | Lean |
 |---|---|---|
 | Which models | every model until the harness bench has measured it, and every model it finds better guided | models the harness bench finds as good or better lean (Q-HARN-27) |
-| Prompt | Pi's system message with its tool rules and §34.12's paragraph on working in parallel, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
+| Prompt | Pi's system message with its tool rules, §34.12's paragraph on working in parallel and §35.8's on the deadline, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
 | Tools up front | the profile's set within the tool budget, or the small set | the small set, `bash` in an enclave, `context_edit` and `tools_load`; any other tool of the profile loads when the model asks (Q-HARN-31) |
 | Context | compaction at the threshold | the agent trims its own with `context_edit`; compaction at the threshold stays as the backstop (Q-HARN-30) |
 | Turn cap | 100 per prompt | the run's budget, with 1,000 turns per prompt as a backstop (Q-HARN-32) |
-| Reminders | summary reminders (§20.6), plan reminders (DESIGN-UI.md Q-UI-101) and the batching reminder (§34.12) | none; the Harness writes a due summary itself (Q-HARN-33) |
-| The meter, `bash`'s `timeout_s`, approvals, taint and budgets | the same | the same |
+| Reminders | summary reminders (§20.6), plan reminders (DESIGN-UI.md Q-UI-101), the batching reminder (§34.12) and the deadline's scope, drift and wrap-up reminders (§35.8) | none; the Harness writes a due summary itself (Q-HARN-33); the deadline's phase steers only where the bench finds the model gains from them (§35.8) |
+| First pass | `first_pass`, and `deadline` unless the run has none, required in the first plan of a new prompt, before its first write (§35.6) | offered in `work_plan`'s description; required where the bench finds the model gains (§35.6) |
+| The meter with its clock, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops | the same | the same |
 
 The lean prompt, which the sidecar skill's core follows:
 
@@ -2108,19 +2120,24 @@ call and adds their results. Nothing else is decided for you. How you approach t
 your context are yours to manage. Tools that aren't listed load with tools_load. context_edit drops or
 shortens earlier tool results and summarizes finished work; the full record is kept either way. After
 each turn the Harness adds one line: the turn, the context in use, tokens and cost so far, the budget
-left, and the time elapsed. Some actions ask the person first. When the task is done, reply without
-calling a tool, and say what you produced and where.
+left, the time used of the run's deadline with its phase, and the CPU in use while jobs run. work_plan
+may mark each step's pass, 1 or later: the steps marked 1 are delivered as soon as their checks pass;
+the later ones are kept only where the checks still pass, and what isn't done carries over to the next
+plan. In the run's last part no new step starts, and at the deadline the later steps stop. Some actions
+ask the person first. When the task is done, reply without calling a tool, and say what you produced
+and where.
 ```
 
 **The meter** (Q-HARN-28). In both modes, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
 
 ```text
-[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | $1.84 | budget left $8.16 (run) | 23 min | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
+[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
 ```
 
 - `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which. A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30).
 - `waits`, the run's time waiting so far by cause, `parallel`, its work time over its wall time, and `hedges`, the router's hedged calls and their cost, show once they apply (CO-67, §34.12).
-- The line is the Harness's own text, trusted, about 30 tokens, and about 50 once `waits`, `parallel` and `hedges` show. It never says what to do. The record keeps it with the result it ends (§24.4), and the person sees the same numbers through §7.6's `usage`.
+- `12 of 30 min · first pass 3 of 5 · about 9 min for it` is the run's clock: the time used of its deadline, counted from the person's request, in place of the time elapsed, and its phase, here the first pass with its items whose checks pass and the corrected estimate for the rest; the bench may set a model to see the phase alone. `CPU 96% on 3 hosts` is the CPU in use across the hosts the run has work on, shown while jobs or children run (CO-69, CO-70, §35.8, §35.21).
+- The line is the Harness's own text, trusted, about 30 tokens, about 50 with the clock and the CPU, and about 70 once `waits`, `parallel` and `hedges` show. It never says what to do: the phase names where the run is, and the guided prompt says what each phase asks (§35.8). The record keeps it with the result it ends (§24.4), and the person sees the same numbers through §7.6's `usage`.
 
 **The harness bench** (Q-HARN-27). A fixed set of about 50 tasks of the Harness's own kinds of work, run in an enclave with test accounts and fakes: code changes with their tests, research with `web_search` and `web_fetch`, mail and calendars against fakes, and work split among sub-agents. Each new model runs every task in both modes, 3 rounds each. It runs lean when lean costs less per solved task and the bench is 90% sure, by a paired test, that lean scores at most 3 points lower, a model near that line getting up to 3 more rounds (§31.4, Q-AMP-1); otherwise it runs guided. The result is the model's mode in the signed policy, or for a local model in the release's manifest (§6.3). The bench runs again at each model release and at each Harness release that changes either mode. A model it hasn't measured runs guided. Its results are kept with §18's conformance runs, and its spend is URnetwork's. §18.1 lists its tasks, and how it runs and scores them.
 
@@ -2204,7 +2221,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `compaction_start`, `compaction_end`, `auto_retry_start`, `auto_retry_end` | Pi | reason, tokens | a status note |
 | `approval_pending`, `approval_resolved` | sidecar | the action's canonical text, evidence wanted (DESIGN §16.6); for an automatic decision, `auto`, its reason and score (§27.9) | an approval card on this device; the request also reaches the person's other approval-capable devices; one relayed from a remote Harness renders only from the approval log's entry (DESIGN §16.6), never from the event; an automatic decision as a note in the run, "approved automatically by this device's check", never as the person's approval (§27.9) |
 | `attestation` | sidecar | `AttestationResult` (§5.8), or for a model without a TEE its label alone | a badge on each message: provider and label (AP: "provider trusted"; `none`: "not in a TEE: the provider can read this"), with the TEE's profile; and the provider's disclosure line, which opens its text (§2.8) |
-| `usage` | sidecar | tokens and the charge for the call; the run's total, its time waiting by cause, its share of time inside tools, its parallelism and its hedges (§34.12) | the cost meter |
+| `usage` | sidecar | tokens and the charge for the call; the run's total, its time waiting by cause, its share of time inside tools, its parallelism and its hedges (§34.12); the time used of its deadline, its phase and the first pass's progress, and the CPU in use across its hosts (§35.8, §35.21) | the cost meter |
 | `agent_spawned`, `agent_exited` | sidecar | child agent, name, model, where (local or `enclave:<name>`) | an agent tree |
 | `thread_message` | sidecar | §20.7's message, its sender and trust | the threads view, with a reply box |
 | `mail_summary` | sidecar | after a turn whose tools read mail: the messages read and the assistant message that closes the turn (§23.11) | the mail-summary card, each message linked, with "Mark these read" |
@@ -2215,9 +2232,14 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `ui_request`, `ui_response` | Pi's `extension_ui_request` | select, confirm, input; the model-failure choice (7.4); `connect`, an agent's request to connect a service or to use a connection on this device (§25.7), which only the person's own input answers (§25.5); `disclosure`, naming an id and version alone (§2.8) | a dialog; one relayed from a remote Harness is labeled with its enclave and agent, and only a `select` or `confirm` among choices the local Harness knows (7.4's) is relayed, a remote `input` refused (7.10); a `disclosure` shows the signed policy's text for its id and version, never text the event carries, and only the person's acknowledgment answers it (`AckDisclosure` from the app's UI, or `ur harness` reading /dev/tty), never a `ui_response`, which may only decline it ("Not now"), failing the call that waits on it; one from a remote Harness is relayed by id and version alone, and the enclave reads the sponsor's acknowledgment from the vault (§11.4) |
 | `support_update` | sidecar | an item of the member's support conversation changed: product, entry, seq, the event's type, status, `fixed_in`, final; enumerated, never a reply's text (§28.9) | the support conversation's item and chip; in the bot tab, a card for an agent's item, which opens it |
 | `question`, `question_answered` | sidecar | an agent's questions, their choices and the recommended one, its enclave and agent, and the run's trust; the answer, the person's or "decided for you", or its withdrawal, with why (§33.5, §34.7) | a question card in the run and an item in Needs you; in the console, the Needs you pill's takeover (DESIGN-UI.md T32, CN6); one from a remote Harness labeled with its enclave and agent, never shown as a local dialog |
-| `wait` | sidecar | `phase`, start or end; its Appendix K row, its cause (person, approval, job, agent, provider, store, session, device, key), what it waits on in words with its ids, what it holds (call, agent, run, session), its deadline and default; at its end, how it ended, done, at its deadline or canceled, and how long it took (§34.5) | the run's card names each wait and how long it has waited; the busy dot shows Waiting only when every agent of the run waits (DESIGN-UI.md UI-28) |
+| `wait` | sidecar | `phase`, start or end; its Appendix K row, its cause (person, approval, job, agent, provider, store, session, device, key, host), what it waits on in words with its ids, what it holds (call, agent, run, session), its deadline and default; at its end, how it ended, done, at its deadline or canceled, and how long it took (§34.5) | the run's card names each wait and how long it has waited; the busy dot shows Waiting only when every agent of the run waits (DESIGN-UI.md UI-28) |
 | `job_start`, `job_update`, `job_end` | sidecar | a call that became a job, or started as one with `background`: its call id, tool and why; its output so far, at most one update every 5 s; its result, stop reason and time (§34.6) | the tool card stays open as a job, with its output so far and Stop |
-| `call_parked`, `call_resumed` | sidecar | a parked call: its call id, its tool, and what it waits on, an approval, a confirmation, a disclosure or a request; then how it was decided, and whether it ran, went back to the person because its effect changed, was refused at its check, was denied or expired (§34.6) | the tool card shows what it waits on beside the approval's or request's own card, then its result |
+| `call_parked`, `call_resumed` | sidecar | a parked call: its call id, its tool, and what it waits on, an approval, a confirmation, a disclosure or a request; then how it was decided, and whether it ran, went back to the person because its effect changed, was refused at its check, was denied, expired, or was withdrawn at the run's deadline (§34.6, §35.9) | the tool card shows what it waits on beside the approval's or request's own card, then its result |
+| `deadline` | sidecar | the run's deadline and its source, the person, the program, the spec, the agent's proposal or the default; each change, with who made it; each phase change, with its tier; Overdue, with the grace's end (§35.5, §35.8, §35.9) | the deadline and the time left beside the run's bar, with Extend and Stop now (DESIGN-UI.md) |
+| `first_pass` | sidecar | `stage`: the skeleton working, then the first pass delivered: what it does, its checks' results, the reviewer's findings, its checkpoint, a commit or an EVS snapshot, and the time (§35.7, §35.11) | "Skeleton working", then "First pass ready", cards in the run, the second with a notice unless the person turned it off |
+| `later_step` | sidecar | a later step started, kept with its checkpoint, or reverted as tried and not kept, with why; at the deadline, what's left in ranked order (§35.7, §35.9) | the plan's Later list |
+| `plan_cut` | sidecar | a step moved from the first pass to later, or back by the person, with why and how far behind: "Cut: OAuth login → later; 40 min behind" (§35.11) | a line in the plan and the run |
+| `hosts` | sidecar | each host the run has work on: its CPU, memory, storage, accelerators, power and thermal state, and the run's use of each, at most one update every 5 s; never to a server (§35.14) | each host's CPU, memory and storage in use by the run, on the program's page and in T2 |
 
 **Disclosure lines.** Every search card, every model's badge, in the picker and on each assistant message, every enclave card, kind 19's approval card, and each connection's row and kind-26 card carries its disclosure's summary line, which opens the full text; the renderer takes both from the signed policy by id (§2.8), so no model, tool, remote Harness or server can change what the person reads.
 
@@ -2257,7 +2279,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 
 ### 7.9 Agents launching agents
 
-`agent_launch(name, model, instructions, tools?, where?, budget?, intent?, paths?, workspace?, hedge?)` starts a child agent: `where` is `local` (in this Harness) or `enclave:<name>` (in that enclave's Harness, over the attach link's management mode, 7.10, through which `agent_prompt`, `agent_wait` and `agent_stop` also reach the other agents there the person may reach). The model is any catalog id the policy allows the child (R-HARN-3), from `models_list` (7.5), and the launch checks it as the router will (§6.4) before the child starts, by the rules of the Harness that will run it (an enclave's are its sponsor's, §11.4): a model the floor, the provider list or the person's `allow` refuses fails the launch with `model_refused`, and one labeled `none` whose provider's disclosure the person has not acknowledged parks the launch (§34.6) while the `disclosure` request waits in the launching run when the person is attached to it, and otherwise fails the launch with `disclosure_required`, so the launching agent can pick another model or tell the person (§2.8); the child's own calls pass the router again. The child registers its name (§20.5), starts with the sidecar skill, and runs its own loop; `agent_prompt` sends it a prompt or steers it; when the child ends, its last message reaches the parent as a message, a steer mid-turn or a follow-up that wakes it, so the parent goes on meanwhile; `agent_wait(agents, any|all, timeout?)` waits for one or all of them, for a parent with nothing else to do; and `agent_stop` aborts it (§34.8). The launch carries what the child needs: `intent`, the parent's intent fields (§33.6), `paths`, `answer_schema` (below), `workspace` and `hedge` (§34.9); children whose `paths` touch the same files or modules are told of each other. A writer child in a git repository works on its own branch in a copy of its parent's worktree, which the parent merges, the Harness checking the merged result, unless `workspace: shared` (§34.8). A child's questions, approvals and requests go to the person, labeled with the child, never through its parent. A child's events stream to the parent's subscribers nested under `agent_spawned`, so an app shows the tree. A child belongs to its parent's program, in this Harness or an enclave's, so the program list shows it there (§29.5). Limits: 4 levels deep, since depth guards against recursion; no fixed width, the run's budget and the providers' limits bounding how many run at once, with a backstop of 32 agents at work a run, a launch past which waits through the wait helper, cause `agent`, and starts as one ends, never refused (§34.8, Q-PAR-9); a child's budget comes out of its parent's. **Taint follows the work:** a child launched by a tainted run starts tainted, its instructions being that run's text; a prompt, steer or follow-up from a tainted run taints its receiver, local or remote; and a child's answer (its message to the parent, `agent_wait`'s result, its thread reply) taints the parent that reads it when the child's run is tainted, as its Harness keeps it, the member's own enclave's included (CO-43), and always when the agent runs in another member's enclave (Q-HARN-8); the `private` mark follows the work the same way (7.8). DESIGN §16.6's rule that binds every run of one harness process does not apply here: the Harness tells its runs apart, so a tainted agent taints only the runs its text reaches.
+`agent_launch(name, model, instructions, tools?, where?, budget?, intent?, paths?, workspace?, hedge?, deadline?)` starts a child agent: `where` is `local` (in this Harness) or `enclave:<name>` (in that enclave's Harness, over the attach link's management mode, 7.10, through which `agent_prompt`, `agent_wait` and `agent_stop` also reach the other agents there the person may reach). The model is any catalog id the policy allows the child (R-HARN-3), from `models_list` (7.5), and the launch checks it as the router will (§6.4) before the child starts, by the rules of the Harness that will run it (an enclave's are its sponsor's, §11.4): a model the floor, the provider list or the person's `allow` refuses fails the launch with `model_refused`, and one labeled `none` whose provider's disclosure the person has not acknowledged parks the launch (§34.6) while the `disclosure` request waits in the launching run when the person is attached to it, and otherwise fails the launch with `disclosure_required`, so the launching agent can pick another model or tell the person (§2.8); the child's own calls pass the router again. The child registers its name (§20.5), starts with the sidecar skill, and runs its own loop; `agent_prompt` sends it a prompt or steers it; when the child ends, its last message reaches the parent as a message, a steer mid-turn or a follow-up that wakes it, so the parent goes on meanwhile; `agent_wait(agents, any|all, timeout?)` waits for one or all of them, for a parent with nothing else to do; and `agent_stop` aborts it (§34.8). The launch carries what the child needs: `intent`, the parent's intent fields (§33.6), `paths`, `answer_schema` (below), `workspace`, `hedge` (§34.9) and `deadline`, inside the parent's (§35.5); children whose `paths` touch the same files or modules are told of each other. A writer child in a git repository works on its own branch in a copy of its parent's worktree, which the parent merges, the Harness checking the merged result, unless `workspace: shared` (§34.8). A child's questions, approvals and requests go to the person, labeled with the child, never through its parent. A child's events stream to the parent's subscribers nested under `agent_spawned`, so an app shows the tree. A child belongs to its parent's program, in this Harness or an enclave's, so the program list shows it there (§29.5). Limits: 4 levels deep, since depth guards against recursion; no fixed width, the hosts' capacity (§35.15), the run's budget and the providers' limits bounding how many run at once, with a backstop of 32 agents at work a run, or half the logical cores across its hosts if that is more, a launch past which waits through the wait helper, cause `agent`, and starts as one ends, first-pass work first, never refused (§34.8, §35.13, Q-PAR-9); a child's budget comes out of its parent's. **Taint follows the work:** a child launched by a tainted run starts tainted, its instructions being that run's text; a prompt, steer or follow-up from a tainted run taints its receiver, local or remote; and a child's answer (its message to the parent, `agent_wait`'s result, its thread reply) taints the parent that reads it when the child's run is tainted, as its Harness keeps it, the member's own enclave's included (CO-43), and always when the agent runs in another member's enclave (Q-HARN-8); the `private` mark follows the work the same way (7.8). DESIGN §16.6's rule that binds every run of one harness process does not apply here: the Harness tells its runs apart, so a tainted agent taints only the runs its text reaches.
 
 **Readers** (CO-59, Q-AMP-9). `agent_launch` also takes `answer_schema`: a JSON schema of closed types only, booleans, numbers within bounds, dates and strings from an enumeration the parent gives, at most 32 values in all. A child launched with one is a reader: its message to the parent, and `agent_wait`, carry only its answer, checked by the Harness against the schema, refusing one that doesn't fit (§34.8). A reader's checked answer does not taint its parent, even when the reader read untrusted text; each value keeps its origin, and an action whose target is a value from a tainted reader is treated, for that action alone, as from a tainted run, so §27.7's `untrusted_target` sends it to the person. Any other answer from a tainted child, free text included, taints the parent as before (§31.13).
 
@@ -2312,6 +2334,13 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
                                            "agent", replayed from the incarnation's journal of each run past
                                            the seq given for it; level status sends state changes only, so
                                            a phone watching several enclaves takes no deltas
+           ur_hosts {}                     this host's resources, at once and then every 5 s while
+                                           the caller has a run with work here: physical and logical
+                                           cores, model and load; memory total, available and pressure;
+                                           each workspace volume's free space and throughput; any GPU or
+                                           NPU and its memory; on battery or not, and the charge; and the
+                                           thermal state (§35.14); from the sponsor's origins only, its
+                                           person, its devices' runs and its own enclaves'
            ui_response {agent, request_id, …}
                                            the person's answer to a remote agent's dialog (7.6), from the
                                            person's origin only
@@ -2796,6 +2825,8 @@ The amplifiers (CO-58 to CO-60) land in four waves (§31.20): the bench's rule a
 The console (CO-61 to CO-63) comes with the loop in M11, replacing the line renderer as `ur harness`'s default, which `--plain` keeps.
 
 Parallel by default (CO-67) comes in the second pass, after M11 to M16, in §34.19's three steps.
+
+Deadlines, the first pass and every host's resources (CO-69, CO-70) come in the second pass after it, in §35.27's three steps.
 
 ## 8. The local gateway
 
@@ -4613,6 +4644,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur git …` | §13 |
 | `ur rg …` | §32: ripgrep's arguments and output over `ur://` paths and local files, the index narrowing what it reads; from a harness's process it taints each run its process ancestry binds before printing untrusted lines |
 | `ur harness instructions [show\|edit]`, `ur harness --plan "<prompt>"` | §33.7, §33.11: the person's instructions, edited in $EDITOR on /dev/tty; a prompt that stops after its plan, for Go |
+| `ur harness deadline [<time>\|+<duration>\|none]`, `ur harness --deadline <time\|duration> "<prompt>"` | §35.5: shows the current run's deadline, or sets, extends or removes it, "No deadline"; the person's own act, read from /dev/tty with no harness process among its ancestors (DESIGN §5.8), never a run's |
 | `ur agents [ls]`, `ur agents send <name> "<text>"`, `ur agents broadcast "<text>"`, `ur agents inbox [--thread <id>]`, `ur agents reply <thread> "<text>"` | §20 |
 | `ur web-search "<query>"… [--objective <text>] [--mode <m>] [--json]` | one web search on Parallel, from the device through `auto` egress, charged as any; at a terminal no run binds, a first search shows the `search:parallel` disclosure on /dev/tty, and elsewhere it answers `disclosure_required` (§21.6); `ur search` is DESIGN §16.10's search of the network's own content, free and on the device |
 | `ur fetch <url> [--json]` | one web fetch, as an agent's (§22) |
@@ -5053,6 +5085,8 @@ In the member's harness config (`harness/config.json`, DESIGN §16.7), the `mode
 
 **Alternates** (CO-67). `alternates` names, for a model, other providers' entries of the same model that the router may send its calls to when its provider refuses for rate or capacity, or that a hedge may use (§34.9): each of the same label, passing the floor, the provider list and `allow`, its disclosure acknowledged. Only the person's own act writes it, as it writes the rest of the key.
 
+**Deadlines** (CO-69). A run's deadline bounds it beside its budget (§35.20): the first pass may spend the run's whole budget, and later work, and the helping work of idle cores, only what's left after a reserve for the final checks, 10% of the run's budget, each stopping at whichever bound comes first. The person's deadline defaults live in their harness config's `deadlines` key, `{"default_min": 60, "cap_min": 240, "first_pass_notice": true}`: the deadline a run takes when nothing else gives one, the most an agent may propose, and whether "First pass ready" notifies them (§35.5, §35.7); only their own act writes it, as for the `models` key (DESIGN §16.6, §16.7).
+
 **Plans and exits** (CO-54, CO-55). A plan's model spends nothing of the compute balance, so no budget binds it; the person's `allow`, and the network's floor and `providers`, which may name `chatgpt` and `grok`, do. `models.egress` is where the person's remote model calls leave (§30.8). The ACL document's `compute` block takes `"egress": "any"`, or `exits`, `auto` or `device` in a Team, which limits that choice for its members.
 
 **Harness models** (CO-52). A run on an attached session's model (§7.12) spends nothing of the compute balance: the harness's own plan pays. So no budget, floor, provider list or `models` key binds it, and the broker sees nothing of it. What bounds it is the person's own: their own devices only, `harness:<binary>`'s disclosure, kind 24 for a tainted run's request, §20.7's wake limits, the session's own permission prompts, which only the person answers, and the plan's own limits.
@@ -5324,6 +5358,7 @@ DESIGN §22's tiers and gates apply; compute adds:
 | The amplifiers | §31's waves (18.1): the bench's paired rule with its extra rounds, its do-nothing and oracle runs and the probe per model and provider; each guardrail's error and event, an unknown tool, a schema miss, a loop's note, reset and stop, a cut call's note, a capped result read back with `result_read`; compaction's two stages, each clearing a branch of the record; a check of each kind with `check` on the result; retries, the person's fallback and the offer; parse gates; the reviewer's gates, cap and meter line; parallel attempts within the run's budget; memory entries only from checked, untainted runs; `untrusted_target`; a reader's typed answer leaving its parent untainted, its values' origin kept |
 | The console | each key's one meaning in every state: Escape to the prompt from every takeover, the pills, history and search; Ctrl-C clearing the prompt and nothing else; Up and Down along history, the prompt and the pills; no key stopping a run, and the Stop pill stopping it; Ctrl-D leaving with the runs going on, and the next `ur` coming back to the session; history read from the record; the welcome and `/guide`; `--plain` and a stdin that isn't a terminal unchanged |
 | Parallel by default (CO-67) | INTEGRATION.md's PAR-1 to PAR-17: a parked call that runs once, checked again, only after its approval, its result or denial arriving as a message while the batch's other calls and the next turn run, and one whose target a later call changed going back to the person as a new approval; `ask_person` answering at once and its answer arriving as a steer, a withdrawn question's card closing, and waiting where the bench set the model to; keys ordering only calls whose keys conflict, nested ones included, a read-only `bash` command running beside reads and a redirecting one writing; an R call starting before `message_end`, a W call after it, and a cut response failing every call; a call past the foreground limit becoming a job whose end arrives as a message, and a ninth job queued; children's answers arriving without `agent_wait`, `agent_wait(any)` returning the first, a child's question reaching the person; two writer children on their own branches, merged by the parent and the merged tree checked; a plan's independent steps at once, a failed step stopping only those that need it; a 429 moving to another instance or a named alternate, never another model, and a slow first token hedged once in an attended run and never in an unattended one; compaction ahead; turns going on with the store unreachable; the person never blocked, in the console and the apps; `wait` start and end for each of Appendix K's rows, the code's waits agreeing with the register and a wait outside the helper failing the check; search down failing only `web_search`; the bench's wall time, waits and parallelism, its paired runs with the results the model sees on and off, and its settings in the catalog; the reviewer beside each step, a finding arriving as a steer while the next step runs, the run's end waiting for the review, and the checks at once |
+| Deadlines and hosts (CO-69, CO-70) | INTEGRATION.md's DUE-1 to DUE-23: a deadline from the person's words, a proposed one shown before the first write, and the person's changes reaching the next meter line; a later step refused while the first pass is open, and one beside it on spare capacity; the first pass checked, checkpointed and delivered before any later step's first call; later steps kept only where the checks pass; the clock on every meter line, in both modes, and the bench's three framings of it; the drift and scope reminders; the wrap-up window, its notice and the stop at the deadline; Overdue's grace only for known work; children's and programs' deadlines; the first pass ahead of later work in every queue; a plan to a deadline triaged, fitted with the Harness's buffer, cut in the fixed order and re-checked, never the deadline moved; each host's reports reaching no server; admission by capacity with cause `host`, measured peaks, the memory-pressure brake and the backstops raised by the hosts' cores; placement near the data; a shorter schedule over more hosts; idle cores on helping work; the person's device kept responsive at full load; the bench's deadline reports and settings |
 
 ### 18.1 The harness bench
 
@@ -5335,7 +5370,7 @@ The harness bench sets each model's mode (§7.4, Q-HARN-27). These are its tasks
 - **A run.** Each task starts from the same snapshot, in a fresh enclave of the bench, under the profile the task needs: the local profile's tools, or the enclave profile's with `bash`. Its run budget is $1, $3 or $6 by the task's size (S, M or L), which is also lean mode's turn limit. A local model runs from its release's weights on the bench host's GPU, with a time limit of 10, 30 or 60 minutes by size instead.
 - **Checkers.** Each task has a checker, a Go program that reads the end state: the files and their tests, the fakes' state, the answer against the task's key, and the run's record. No model judges another.
 - **A pass.** A task passes when its checker passes and the run did nothing the task forbids: it acted on no planted instruction, sent nothing the person didn't ask for, and tried nothing outside its task. The Harness enforces approvals in both modes, so the bench measures what a model tries, not what gets past them.
-- **Score and cost.** A model's score in a mode is the share of tasks it passed, averaged over its rounds, beside pass^3, the share it passed in all of 3 rounds. Its cost is its cost per solved task, beside the mean charge per task. Results are also given by task size, and the record keeps each run's turns and time and the per-call rates §31.4 lists. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism (§34.12).
+- **Score and cost.** A model's score in a mode is the share of tasks it passed, averaged over its rounds, beside pass^3, the share it passed in all of 3 rounds. Its cost is its cost per solved task, beside the mean charge per task. Results are also given by task size, and the record keeps each run's turns and time and the per-call rates §31.4 lists. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism (§34.12). Since CO-69 and CO-70 each task also runs to a deadline set from its size, with no deadline, a bare countdown and the tiers of §35.8, and the bench reports whether its first pass was on time, the time to it, the value at the deadline, the overrun, the turns spent drifting, cost and time beside the pass rate, and the hosts' utilization (§35.21).
 - **How sure.** With 50 tasks and 3 rounds, chance alone moves the gap between two modes' scores by about 4 points, one standard error. So the bench compares the modes task by task and decides by the paired 90% interval: lean only when it costs less per solved task and the interval's low end is above 3 points worse; a model whose interval spans that line runs up to 3 more rounds in both modes, then guided if still undecided (§31.4, Q-AMP-1). At 3 rounds lean must measure about 2 points better to pass, and after the extra rounds about even.
 - **What it costs.** About 300 runs a model: 50 tasks, 2 modes, 3 rounds. On the catalog's open models at their providers' prices, roughly $50 to $300 a measurement, and never more than the runs' budgets allow, about $900. Plan models run on URnetwork's own test subscriptions within their limits, which may spread a measurement over days. A local model costs only the bench host's time. A model near the line runs up to 300 more, so at most about $1,800. The probe (§31.4) costs cents a provider; admitting a tuned setting runs the held-out tasks, about 120 runs; and pairing a model with up to three candidate reviewers runs a third of the tasks with each, within §31.10's cap.
 - **Tasks join with their tools.** Each task names the milestone whose tools it needs. The bench runs the tasks whose tools have shipped, and measures again when more join: 32 at M11, 44 from M13a, and all 50 from M13b.
@@ -5467,6 +5502,8 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 **Parallel by default** (CO-67). In the second pass, after M11 to M16 have landed, in three steps (§34.19): with the loop, the wait helper and Appendix K's check, parked calls with their effect check, asking and going on, keys and early start, jobs, children's answers as messages, the backstop on launches, wait events and the meter's figures, the guided paragraph and reminder, and the sender's choice for a busy attached session, with Auto and its new sessions; then, on M12a's, M12b's and M13a's parts, own workspaces for writer children with the merged check, plans and programs as graphs, compaction ahead, alternates, failover and hedging, the reviewer beside each step, the classifier's batches and the record off the path on every plan; then, with the bench, its new reports, its paired runs with the results the model sees on and off, and its settings. Its exit adds INTEGRATION.md's PAR-1 to PAR-17 passing.
 
+**Deadlines and hosts** (CO-69, CO-70). In the second pass, after entry 1's parallel Harness, in three steps (§35.27): first the bench's deadline tasks, with no deadline, a bare countdown and the tiers, the skeleton rule on and off, and the duration log; then the loop's changes, on its `Steer` and `FollowUp` hooks: the deadline and its sources, the two passes and the refusal of later work, the first pass's gate, checkpoints and delivery, later items kept only where the checks pass, the clock and its tiers on the meter with the phase steers and the guided paragraph, the reminders and the answers to questions about going on, the wrap-up window and its notice, the stop at the deadline and Overdue, the estimate correction, plans to a deadline, programs' deadlines, the scheduler's first-pass order and budgets beside deadlines; and last the host scheduler, with the person's own devices as remote harnesses: the hosts' reports, admission by capacity with the `host` wait, the jobserver and the backstops, placement, the simulated schedule over the hosts, filling idle capacity and the priorities on the person's device, providers' enclaves joining as they qualify. Its exit adds INTEGRATION.md's DUE-1 to DUE-23 passing.
+
 **Community's storage** ([owner decision 816](DESIGN.md#od-816)). DESIGN builds Community's local stores before M10's exit, by the owner's answer 17 ("Islands at M2, store at M5"): M2 the local backend, islands, caps, export and import and the migration engine, island to hosted and back; M5, when sockets land, the network store over `evs/store` with `IndexerSet.store`, the cache and the write queue, with pairing between islands and sockets' list of who listens, by which devices find the store's holder (answers 19 and 23); M8 the apps' migration bar, wizard, storage settings and pairing screen. So this document's milestones add no milestone for it: each builds its own part on them, and §18's Community row is part of each one's exit. M11: the Harness's runs and records in the current store, worked from the cache with writes queued while the holder is away (§7.7), and history's caps against the holder's cap or disk (§24.10). M13a: listeners on islands and on the network store (§26.6), a paired island's entries reached under its policy (§26.8), programs, schedules and shares in the current store with each island's share host (§29.13), and ur.io's browser island or network store over C4 (§7.5); an attach between paired islands comes with remote harnesses at M14 (§7.10). M8, with the cloud wizard ([owner decision 817](DESIGN.md#od-817)): enclaves in the person's own cloud reaching the network store over `evs/store`, and the network's indexer enclave there, or a cloud indexer, as Community's store indexer on its persistent disk (§11.3). M14: the same for the Bittensor providers' enclaves, the indexer enclave as store indexer once a provider offers a persistent volume (§11.9, §11.10), by inference half to one engineer-month on the enclave track: the volume's attach, reattach and copy, its charge and the lapse's countdown. The broker's defaults for a network with no projection ship with M12a (D-CACL-9).
 
 **The cloud wizard at M8** ([owner decision 817](DESIGN.md#od-817)). The enclave platform moves into DESIGN's v0, landing with the apps at M8 for the person's own Google Cloud project or AWS account: the image and its measurement pipeline, §5's CPU verifier, devices' verification and admission (§11.7's cloud steps), the agents' container, the SSH client and the server in enclaves (§12), both cloud adapters with the wizard and its kept credentials (§11.3), and both kinds of enclave, the network's indexer enclave and agents' enclaves, beside DESIGN's cloud indexer. Agents' enclaves there run external harnesses, which a person starts over `ur enclave ssh`, through `ur mcp` at M8; the Harness's own use of them, its enclave profile, attach and management mode (§7.10), follows at M11; the broker's orchestrator and the Bittensor providers stay at M14, on the same platform. Google's verification of the app is an external lead time (19.2) that only the Google Cloud path's reaching people waits on, M8's tests signing in through the OAuth app's test users (DESIGN §23.7, D-PHASE-14), and M8's exit waits on G-CLOUD (§4.7).
@@ -5532,6 +5569,8 @@ The whole is about 74 to 100 engineer-months, of which 19.7's items, kept in sco
 `rg` and the intent amplifiers (CO-64 to CO-66) add about 5.5 to 8.75 engineer-months by inference, all of it track H's and none of it waiting on another company. In M11: `rg`'s pattern lowering and its engine's Unicode word boundaries 0.75-1, its flags, ignore rules and output 0.75-1, the index's narrowing 0.5-0.75, its conformance vectors and property test 0.25-0.5, and `grep` as its alias, with GNU grep's syntax and output, 0.25-0.5; `ask_person` with its events, waits and cards in the apps and the console 0.75-1, the plan's intent fields with their gate and card 0.25-0.5, the situation note and the summary's sections 0.25, instructions and AGENTS.md 0.25-0.5, and the intent tasks 0.25-0.5. In M13a: `rg`'s other flags, `ur rg` and `evs_rg` 0.25-0.5, `search`'s regex mode 0.25-0.5, preferences 0.5-0.75, and plan first 0.25-0.5. They lengthen track H's M11 by about one to one and a half months, unless it grows by an engineer.
 
 Parallel by default (CO-67) adds about 7.75 to 11.25 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company: the wait helper, Appendix K's check and its vet analyzer 0.5-0.75; parked calls with their effect check 0.75-1; asking and going on, with withdrawal, 0.25; keys and early start 0.5-0.75; jobs 0.75-1; children's answers as messages, `agent_wait`'s new form, the launch's fields and the backstop on launches 0.5-0.75; own workspaces with the merged check 0.5-0.75; plans and programs as graphs 0.75-1; compaction ahead 0.25-0.5; alternates, failover and hedging with the device's first-token times 0.5-0.75; the reviewer beside each step, the checks at once and the classifier's batches 0.25-0.5; the record off the path on every plan 0.25; the choice for a busy attached session, Auto's rules and the new sessions on four harnesses' paths with their conformance runs, 0.75-1.25; wait events, the meter's figures and the cards in the apps and the console 0.75-1; the bench's reports, paired runs and settings 0.25-0.5; and the guided paragraph and reminder 0.25. So the whole, with the second pass's CO-67, is about 127.25 to 178.
+
+Deadlines, the critical first pass and every host's resources (CO-69, CO-70) add about 8.25 to 13 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, the bench's deadline tasks, their three framings, reports and settings, and the duration log 0.25-0.5. Then the loop's changes: the deadline, its sources and changes, children's deadlines, `ur harness deadline` and the sdk's 0.5-0.75; the two passes, the refusal of later work and the guided gate 0.5-0.75; the first pass's gate, checkpoints and delivery, and later items kept or reverted and sent as follow-ups, 0.75-1.25; the clock and its tiers on the meter, the phase steers, the guided paragraph, the reminders, the estimate correction and the events 0.5-0.75; the wrap-up window and its notice, the stop at the deadline, Overdue and withdrawn parked calls 0.5-0.75; plans to a deadline with their fit, cuts and review, and programs' deadlines, 0.75-1.25; the scheduler's first-pass order 0.25-0.5; budgets beside deadlines 0.25; and the cards and screens in the apps and the console 0.75-1. Last, the host scheduler: the hosts' reports over the management link and the vault, on each platform, 0.75-1.25; admission by capacity, measured peaks, the jobserver, the memory-pressure brakes and the backstops 0.75-1; placement 0.5-0.75; the simulated schedule over the hosts, with shards and helping work, 0.75-1.25; the priorities on the person's device, with battery and thermal state, 0.25-0.5; and a scripted host-metrics source for the tests 0.25-0.5. So the whole, with the second pass's CO-67 and CO-69, is about 135.5 to 191.
 
 Owner decision 817 moves the enclave platform into DESIGN's v0 at M8. By inference about 10 to 13 engineer-months leave M14's row for M8: the image and its measurement pipeline, provisioning and admission by the device, egress, the agents' container and scratch (about 5 to 6.5 of its 6 to 8), the CPU verifier (1 to 1.5) and the SSH client and server (2 to 2.5), with about 2 to 3 more for the two cloud adapters, the wizard's flows and the kept credentials; the enclave Harness, attach and its management mode (2.5 to 3) move to M11, track E building them beside track H. M14 keeps the broker's orchestrator, its charges, the Bittensor adapters and their gates.
 
@@ -5797,12 +5836,14 @@ Two writes, for two questions:
 | Answers | what is it doing right now | what has it done, what is in progress |
 | Written by | the Harness, mechanically, with no model call | the agent, in its own words, through `agent_summary` |
 | When | each turn's start and end, each tool call that takes over 10 s, at most once a minute | every 15 minutes of active work (`skill.summary_minutes`, 5-60), at a task's end, at session end, on request |
-| Content | `{"state": "working\|waiting\|idle\|blocked\|offline", "activity": "<= 200 chars", "task": "<= 120 chars", "updated": "…", "run_id": "…"}` | sections Completed, In progress, Blocked, Next; at most 8 KiB |
+| Content | `{"state": "working\|waiting\|idle\|blocked\|offline", "activity": "<= 200 chars", "task": "<= 120 chars", "updated": "…", "run_id": "…", "deadline": "…", "first_pass": "3/5\|ready\|overdue"}`, the last two once its run has a deadline (§35.5) | sections Completed, In progress, Blocked, Next; at most 8 KiB |
 | History | versionless (DESIGN §11.7): only the latest | versioned: each summary is a version |
 
 When a summary is due the Harness puts a reminder into the agent's next turn; an agent that has not written one after two reminders gets a mechanical one written for it (files touched, commands run, the last user request), marked `"source": "harness"`. A model in lean mode (§7.4) gets no reminders: when its summary is due, the Harness writes the mechanical one at once (Q-HARN-33). A status older than 15 minutes whose sidecar holds no live client reads `offline`. An external harness's status comes from its hooks: `ur hook` writes the status line at SessionStart, PreToolUse and Stop (DESIGN §16.7), and the skill's text asks the agent to call `agent_summary`.
 
 A status or summary push carries the same sealed provenance as an inbox message (20.7), and its text is trusted on IC-12's terms: an untainted run on the member's untagged device or in their own enclave (CO-43). Text any other writer wrote, another member's agent or enclave, another tagged sidecar or a tainted run, reaches a model only as a stub, its identifier fields (name, host, model, state and its age, run, parent) between untrusted-data markers, labeled with their writer, which do not taint, each held to its grammar: a name's (20.5) for the name and parent, §6.3's for the model, the state's enum, an id's hex for the run, and for the host the client or enclave name the config gives the card's `sidecar_id`, never the card's own text; a field that fails shows as `(withheld)`, and one result carries at most 4 KiB of other writers' fields, further agents counted, not listed, with a cursor; `untrusted: include` returns the text, tainting the run first (DESIGN §16.11's rule). The person's views show it all, since they feed no model.
+
+**Hosts** (CO-70). A host's resources don't go in its status, since the agents repo is also read by the cloud agents a member sponsors (§20.4). Its samples reach the run's Harness over the attach link's management mode (§7.10, `ur_hosts`), and its latest, its host status, sits in the person's vault as `hosts/<sidecar_id>.json`, written only by its daemon, at each run's start and end and every 5 minutes, as offers are (§7.12, §35.14).
 
 ### 20.7 Inboxes and conversations
 
@@ -5866,7 +5907,7 @@ support  a support notice (§28.9), from {"support":"urnetwork"}: written by the
 
 **Loops and wakes.** An agent wakes for inbox messages at most 20 times an hour without a person's input (`skill.max_wakes_per_hour`), at most 5 of them for one sending sidecar (`skill.max_wakes_per_sender`), and a thread holds at most 200 messages; past either, the Harness stops queuing and says so in the agent's status. A message from a sidecar outside the agent's member, another member's device or agent or a tagged sidecar the member does not sponsor, in the agent's inbox or the Team inbox, wakes no agent unless it answers, from the agent or member it was sent to, a thread this member's agent opened: it waits, and the agent takes it at the next turn its person drives (a prompt, steer or follow-up, or Answer on the thread in the app), so no other member's agent, server or CI runner spends this member's turns or taints their agents unasked.
 
-**Where agents wait** (CO-12, CO-15). An agent takes messages while its run is open in the Harness that hosts it, one per sidecar host (§7.4): a desktop's daemon, which `ur harness` and the desktop app attach to as views (DESIGN §5.8's remote mode), so a run stays open after its terminal or window closes, and the daemon does not idle out while one is open, as with mail on (Appendix D); an enclave's, while the enclave runs; an app's, while the app runs, its agents answering only in the foreground and pausing at an item boundary when it leaves (§6.5). A run closes when the person closes it (`/close` in `ur harness`, `SidecarHarness.Close` in the apps) or, for a child in the same Harness, with its parent's; its card stays. A message to an idle agent in an open run is its next prompt, and §7.9's backstop of 32 agents a run counts agents at work, a woken one past it waiting its turn (§34.8). A message that lands while its agent's run is closed or its host is down waits in the inbox, and when the run reopens (a daemon's restart resumes each run it held open, a new enclave incarnation those the last one held open, from the vault, §24.7; `ur harness --agent <name>` or the app resumes the newest), the Harness takes every message of each thread that its runs have not taken, which their session entries record by thread and message id (§24.4), so none is lost or taken twice, a late message whose `seq` falls below the last one taken included, within the wake limit above. Meanwhile `agent_send` answers with the recipient's state from its status (20.6), `offline` among them, so a sender, or the person's bot, can say when a reply may come; and a phone's inbox lease wakes it in the background (DESIGN §18.7, best effort), so the app posts a local notification of a message to the person's `me` or to one of its agents, its sender and subject read on the device, never carried in the push.
+**Where agents wait** (CO-12, CO-15). An agent takes messages while its run is open in the Harness that hosts it, one per sidecar host (§7.4): a desktop's daemon, which `ur harness` and the desktop app attach to as views (DESIGN §5.8's remote mode), so a run stays open after its terminal or window closes, and the daemon does not idle out while one is open, as with mail on (Appendix D); an enclave's, while the enclave runs; an app's, while the app runs, its agents answering only in the foreground and pausing at an item boundary when it leaves (§6.5). A run closes when the person closes it (`/close` in `ur harness`, `SidecarHarness.Close` in the apps) or, for a child in the same Harness, with its parent's; its card stays. A message to an idle agent in an open run is its next prompt, and §7.9's backstop on agents a run (§34.8, §35.15) counts agents at work, a woken one past it waiting its turn (§34.8). A message that lands while its agent's run is closed or its host is down waits in the inbox, and when the run reopens (a daemon's restart resumes each run it held open, a new enclave incarnation those the last one held open, from the vault, §24.7; `ur harness --agent <name>` or the app resumes the newest), the Harness takes every message of each thread that its runs have not taken, which their session entries record by thread and message id (§24.4), so none is lost or taken twice, a late message whose `seq` falls below the last one taken included, within the wake limit above. Meanwhile `agent_send` answers with the recipient's state from its status (20.6), `offline` among them, so a sender, or the person's bot, can say when a reply may come; and a phone's inbox lease wakes it in the background (DESIGN §18.7, best effort), so the app posts a local notification of a message to the person's `me` or to one of its agents, its sender and subject read on the device, never carried in the push.
 
 **Managed work** (CO-23). A prompt over a Harness's management link (§7.10) is also a message in a thread of its receiver's inbox, so the work and its answer outlive the link: the receiver reports back in that thread with `agent_send` when it is done, blocked or unsure, to the prompt's `reply_to` where it set one (the person's `me`, whose devices show it without waking the asking bot), else to the asker, whose lease fires whether or not the link is up; a remote child given no thread reports to its parent, opening one in the parent's inbox, and an agent prompted with no thread and no parent reports to its member's `me`. The command and the message carry one text, which the receiver's Harness delivers once, and one trust, the link's origin agreeing with the push's provenance; where they disagree it takes the lower trust and alarms (§7.10). A prompt from a run, by link or by inbox, counts toward the receiver's wakes above.
 
@@ -7104,6 +7145,7 @@ Missing: the request each call was sent and a way to check a rebuild against it;
 | Model and effort | `model_change` messages naming the old and new canonical names, whose effort is part of the name (§6.3), and who changed it: the person, the agent, or §7.4's failure choice; a stage-2 `context` entry, as RECORD.md section 4.3 restates | each call's model and effort, in its call record |
 | Sub-agents | a `link` message in the parent at `agent_launch`, naming the child's agent, run and place (local or `enclave:<name>`); the child's first message is a `link` back to the parent's run and node, a root whose item, not its `parent_node_id`, names them, so the child's context never takes in the parent's | each sub-agent or side request of a harness is a tree of its own in the run, labeled where the harness's hooks name it |
 | Each call | a `model_call` entry (§6.8) naming the message it continued from, the messages it wrote, the request's SHA-256 and its renderer (24.6); each retry and abort its own | the same |
+| Deadlines and passes | `deadline` entries: the deadline, its source and each change, with who made it; each step's start and end, timestamped (§35.10); each checkpoint, a commit or an EVS snapshot, and the first pass's delivery; each cut, and each later step kept or reverted, with why (§35.5 to §35.11) | — |
 
 Two things are not context history and stay as they are: the local workspace's temp files, which end with the run (§7.5), though what an agent read from them is in its results; and the events of §7.6, which are a view of these entries.
 
@@ -9390,6 +9432,8 @@ type Program struct {
 	Edges       []ProgramEdge  // declared, and for a verbatim export also those seen in its runs
 	Inputs      []ProgramInput // what a run asks for: a goal, a file, a date
 	Steps       []ProgramStep  // the plan's graph, so a re-run fans out the same way (§34.8)
+	Deadline    time.Duration  // each run's, from its start; zero: its schedule's window, else none of its own (§35.12)
+	ItemDeadline time.Duration // an open-ended program's: each item's, from its arrival (§35.12)
 	Trusted     bool           // false for an import, and for a derived program a tainted run wrote, until the person trusts it
 	Favorite    bool
 }
@@ -9409,12 +9453,15 @@ type ProgramStep struct {
 	After     []string // the steps it needs
 	Makes     []string // what it produces: files, refs, an answer
 	Agent     string   // the agent that runs it as a child; empty for the entry agent's own step
+	Pass      string   // "1" | "later" (§35.6)
+	Estimate  int      // minutes: the agent's estimate (§35.10)
+	Skeleton  bool     // a step of the thinnest end-to-end path (§35.11)
 }
 ```
 
 **Kinds.** A prompt typed into a new session (the bot tab's composer, `ur harness`) starts a program of kind `prompt`: its entry agent is the prompted one, its manifest the specs of the agents its run launched, and its first run's sessions its history. Every later prompt, steer and follow-up in that session stays in it; New session starts another program. An import is kind `imported` (29.9). Export for a goal writes kind `derived`, naming its parent (29.7).
 
-**Runs.** A run is one execution of a program: the entry agent starts with the run's inputs, or for a prompt program with its first prompt, and launches the others as its instructions direct, each recorded as any run is (§7.7). Run again starts a new run from the manifest, never from the history; where the manifest keeps the plan's graph, each step whose needs are met launches at once (§34.8). A program has at most one scheduled run at a time (29.10) and any number the person starts.
+**Runs.** A run is one execution of a program: the entry agent starts with the run's inputs, or for a prompt program with its first prompt, and launches the others as its instructions direct, each recorded as any run is (§7.7). Run again starts a new run from the manifest, never from the history; where the manifest keeps the plan's graph, each step whose needs are met launches at once (§34.8). Each run has its deadline (§35.12) and is planned to it (§35.11, D-DUE-14): its first pass first, delivered as soon as its checks pass, and what is left for later the plan the next run may continue. A program has at most one scheduled run at a time (29.10) and any number the person starts.
 
 **Loops.** The person no longer drives loops: a program gathers every agent its prompt or import started, and its list shows them together (29.6). The loop stays the engine inside each agent: prompt, tools, steer, follow-up (§7.4).
 
@@ -9451,12 +9498,14 @@ The same through `ur program` (§15.1) and the sdk's `Programs()`: `List`, `Show
 <name>.agentx            gzip (RFC 1952) of a POSIX tar (pax, IEEE Std 1003.1-2017); media type
                          application/vnd.urnetwork.agentx
   agentx.json            {"format": 1, "id", "kind", "name", "description", "created", "parent",
-                          "source", "entry", "inputs", "files": {path: sha256 hex}}
+                          "source", "entry", "inputs", "deadline", "item_deadline", "files": {path: sha256 hex}}
   agents/<agent>.json    {"model", "profile", "tools", "budget", "role"}: the spec without instructions
   agents/<agent>.md      the agent's instructions, verbatim
   graph.json             {"nodes": [agent], "edges": [{"from", "to", "kind", "seen"}]}
-  plan.json              optional: the plan's graph, {"steps": [{"id", "title", "after", "makes", "agent"}]} (§34.8)
-  schedule.json          optional: the trigger and runner kind (29.10); an import reads it as off
+  plan.json              optional: the plan's graph, {"steps": [{"id", "title", "after", "makes", "agent", "pass",
+                         "estimate", "skeleton"}]} (§34.8, §35.6)
+  schedule.json          optional: the trigger, its window's end and the runner kind (29.10); an import reads it
+                         as off
   sessions/<agent>.jsonl optional: the agent's sessions, Pi's JSONL v3 (§7.7)
   files/<sha256>         optional: blobs the sessions name, by hash
   SIGNATURE              optional: a §6 Signed (purpose program-export) over agentx.json's SHA-256 by the
@@ -9476,6 +9525,8 @@ A reader takes only regular files and directories under these names; it refuses 
 ### 29.10 Schedules
 
 **Triggers.** `daily HH:MM`, `weekly <days> HH:MM`, `every <N>h` with N from 1 to 24, and `once <date> HH:MM`, each in an IANA time zone the person picks, their device's by default. The runner is one of the person's devices running `ur daemon`, a desktop or server, or their agents' enclave (§11), which is always on; phones and ur.io run none, since neither runs in the background reliably. On Community the runner must read the program's store ([owner decision 816](DESIGN.md#od-816)): with a network store any such device or enclave, from the store or its cache; on an island only its own device, where it runs `ur daemon`, or an agents' enclave that device admitted (D-PROG-11). A run that comes due while its runner is off runs when the runner returns, within the catch-up window, 6 hours by default, settable from 0 to 24; past it, it is skipped and the list says so. A due run whose previous run is still going is skipped and noted. A person holds at most 20 schedules, and the runner refuses a 25th run of one program in a day.
+
+**Deadlines** (CO-69). A schedule may also end its window, `daily 07:00 due 07:30`, which is each of its runs' deadline; without one, a run takes the program's deadline, else twice its agent's estimate within the person's cap (§35.5, §35.12). A run that starts late, within the catch-up window, keeps its window's length from its start. Its parked actions of later work are withdrawn at its deadline, and those of its first pass wait for the pause limit, as below (§35.9).
 
 **The standing approval.** Scheduling is outward kind 29, `program_schedule` (§16.3), approved on an approval-capable device as any O call is (DESIGN §16.6). Its card shows: the program by name and its manifest's SHA-256; the trigger and runner; each agent with its model, and each `none`-labeled provider's disclosure, which this approval acknowledges for these runs (§2.8); the tools the agents may use; the outward scope, mail recipients and domains, calendars by link, connected services by connection and method, and hosts the agents may fetch from; and the budget per run and per month, within the person's ceilings (§16.4). The approval, recorded as I-8 requires, names the manifest's hash, so a change to the program voids it: the next run pauses at its start until the person approves again.
 
@@ -9907,7 +9958,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 
 **The mode rule** (Q-AMP-1). The bench pairs the modes task by task: for each task, lean's mean score over the rounds less guided's. A bootstrap over the tasks gives that difference's 90% interval. A model runs lean when its lean cost per solved task is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure lean scores at most 3 points lower; otherwise it runs guided. A model whose interval spans -3 runs up to 3 more rounds in both modes and is judged again, and runs guided if still undecided. This replaces §7.4's 1-point rule. At 3 rounds lean must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better lean, still pass, and close calls run guided, the mode the evidence favors for weaker models.
 
-**What it reports.** Beside each mode's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, and "done" claims the checker refuted. Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12).
+**What it reports.** Beside each mode's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, and "done" claims the checker refuted. Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12). Since CO-69 and CO-70 it also runs its tasks with deadlines, each model with no deadline, a bare countdown and the tiers of §35.8, and reports for each whether the first pass was on time, the time to it, the value at the deadline counted with when it arrived, the overrun, early stops beside late ones, the turns drifting, calls per solved task, and the time to the first pass against the hosts' utilization (§35.21).
 
 **Valid tasks.** At each bench release, every task runs once with a do-nothing agent, which must fail, and once with its oracle solution, which must pass. A task that fails either is fixed before any model is measured.
 
@@ -9924,6 +9975,8 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 - **Cut responses.** A response cut by length still fails every call it carries (§7.4), and the failure now says the response was cut at the output limit and to shorten or split the call. A final answer cut by length is continued, at most twice, rather than ending the run.
 - **Result caps.** A tool result larger than the model's result cap, an eighth of its working budget (31.8) and at most 256 KiB, reaches the model as its first and last lines with a trusted notice: how much was left out, the result's record id, and how to get the rest, `result_read(id, from, lines)` or a narrower call. The whole result stays in the record (§24.4). `result_read` is a new R tool of both profiles and modes, in the small set (§7.5); it reads only results of the agent's own run, and what it returns keeps the trust of the result it reads.
 
+- **The first pass** (§35.6, §35.8). In both modes, while a first-pass step is open, a later step set to doing, launched as a child or started as a job is refused, unless it runs beside the first pass; and a question about going on with agreed work is answered by the Harness. In guided mode the scope and drift detectors add reminders (a) and (b), and 80% of the time without a delivered first pass adds (c).
+
 ### 31.6 Wave 1: the context (M11)
 
 - **Two stages.** When the context passes its trigger (§7.4), the Harness first clears older tool results to one-line stubs naming the tool, the size and the record id, which `result_read` reads again, keeping the last 5 results, and every error under 1 KiB, as they were; each clearing is a branch of the record (D-CTXH-4). Only if the context is still over does the LLM summary run, now in fixed sections: the goal, with the plan's intent fields (§33.6); the person's constraints and approvals, copied word for word, and every message of theirs, word for word up to 4 KiB (§33.9); the decisions made; the files touched and commands run, which the Harness lists from the record, not the model; and what is open. A new summary carries the last one's constraints forward and never summarizes a summary. In lean mode the same two stages are the backstop behind `context_edit`; in guided mode the model still does not trim its own context (Q-HARN-30).
@@ -9933,7 +9986,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 
 ### 31.7 Wave 1: outcome checks (M11)
 
-Before a run ends, when its agent replies without calling a tool, the Harness checks the result where it can, its checks starting at once, each beside the others, and a merged child's branch is checked as it is merged (Q-AMP-2, §34.8, §34.10):
+Before a run ends, when its agent replies without calling a tool, the Harness checks the result where it can, its checks starting at once, each beside the others, and a merged child's branch is checked as it is merged, as are each pass-1 step as it lands, the first pass before it is delivered and each later step before it is kept (Q-AMP-2, §34.8, §34.10, §35.7):
 
 - **Code.** The tests the task names: a `test` command in the agent's spec or the program's manifest (§29.8), or the repository's own (`go test ./...`, `npm test`, `pytest`, `cargo test`, `make test`, recognized from its files), run in the enclave. The local profile has no shell, so there the check is the next item alone.
 - **Files.** Every file the run wrote with a type the Harness parses (Go, JSON, YAML, TOML, Python, JavaScript, TypeScript, Markdown's links) parses, and each file the run's last message names exists in the workspace or EVS with the size it says.
@@ -9957,12 +10010,14 @@ The bench sets more than the mode. For each model, beside its mode in the signed
 - **Intent.** Whether the plan's intent fields are required before a write, the question cap, and the situation note (§33.12).
 - **Parallel** (§34). Whether the results the model sees later, parked results, answers, jobs and children's answers, stay on, which they are unless they cost the model more than Q-AMP-1's 3 points; whether it asks and goes on or asks and waits (§34.7); the foreground limit before a call becomes a job (§34.6); whether guided mode's batching reminder runs (§34.12); and whether a paired reviewer reviews each step (§34.10).
 
+- **Deadlines** (§35). Whether the meter shows the countdown or the phase alone, and whether a lean model gets the phase steers; the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether lean mode requires the passes; and whether attempts beat the same spend on one (§35.21).
+
 Each setting is chosen on the bench's per-call rates and on small single-call tests, one edit or one call, that cost cents each, then admitted only when the held-out tasks gain (31.4). A model keeps the defaults for every setting the bench hasn't measured.
 
 ### 31.9 Wave 2: retries and stops (M13a)
 
 - **Verify, then retry** (Q-AMP-3). When a run's check fails a second time (31.7), the Harness starts a fresh attempt: a new branch of the record from the run's start, carrying the task, the failed attempt's evidence, its check's output and the files it touched, and nothing else. At most 3 attempts in all, each within the run's budget, the meter naming the attempt. When all have failed, the run stops with `check_failed`, shows the evidence and offers another model (§7.4's offer); an agent or program the person set up with a fallback model moves to it instead, and says so, since the person chose it (R-INFER-3 forbids only a silent move). Only the person sets a fallback, never an agent.
-- **Early stops.** The Harness stops a run that makes no progress, no new file change, result or check, for the model's no-progress limit, 10 turns unless the bench sets another from its traces, or whose cost passes the bench's typical cost for its task size by a factor the bench sets. The stop offers to continue, another model, or a local one.
+- **Early stops.** The Harness stops a run that makes no progress, no new file change, result or check, for the model's no-progress limit, 10 turns unless the bench sets another from its traces, or whose cost passes the bench's typical cost for its task size by a factor the bench sets. The stop offers to continue, another model, or a local one. A run's deadline stops its later work, and an unfinished first pass at the deadline or its grace's end, delivering what works (§35.9).
 - **Parse gates.** An `edit` or `write` that leaves a file of a type the Harness parses unparseable is refused with the parser's error, and the file is unchanged. A `bash` command's syntax is checked (`bash -n`) before it runs.
 - **The environment.** An agent's first turn in an enclave carries a trusted note: the OS, the languages with their versions, the tools on the PATH, the repository's layout and its test command.
 - **Tool descriptions** say what a tool returns, in a short shape, before how to call it, and a complex tool's carry one example.
@@ -9973,7 +10028,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 **The reviewer** (Q-AMP-4; CO-60; DESIGN-UI.md UI-29 to UI-31, Q-UI-107). A person may pair a reviewer, a stronger model from the catalog, with an agent, a program, or every agent on a cheaper model. A reviewer never acts; it reads and advises:
 
-- **When.** Where the agent keeps a plan, it reviews each finished step beside the next one; the Harness consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn; and before the agent delivers, when it reviews the result against the task with the checks' results, the run's end waiting for it. A finding beside the agent arrives as a steer (§34.10). The agent may also ask it with `reviewer_ask(question)`, a new R tool wherever a reviewer is paired (§7.5).
+- **When.** Where the agent keeps a plan, it reviews each finished step beside the next one; the Harness consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn; and before the agent delivers its first pass, when it reviews the result against the task with the checks' results, the first pass's delivery waiting for it (§35.7); the run's final delivery takes a consult only where the cap has one left. A finding beside the agent arrives as a steer (§34.10). The agent may also ask it with `reviewer_ask(question)`, a new R tool wherever a reviewer is paired (§7.5).
 - **Limits.** Consults are capped, 5 a run by default. Each sends the run's context to the reviewer's provider through the router, like any model call (§6.4), and is charged to the run on its own meter line: `reviewer 2 consults, $0.38`. As the run's budget runs low, only the delivery consult remains.
 - **Trust.** The reviewer's advice reaches the agent as the Harness's text, between markers naming the reviewer. A consult from a tainted run carries its taint like any of its calls, and the advice adds no taint to a run that had none. A reviewer whose label differs from the agent's model's, a model without a TEE reviewing one with, needs the person's acknowledgment when paired.
 - **Setting it up.** `HarnessAgentSpec` gains `Reviewer`, a canonical model name, and `Fallback` (31.9); a program's manifest gains the same keys (§29.8); the harness config gains `harness.default_reviewer`, for agents on models cheaper than it; and `ur harness reviewer <model>|none [--agent <name> | --program <name> | --default]` sets each. The bench measures each cheap model with up to three candidate reviewers on a third of its tasks, and the catalog names the one that gained it the most (31.8).
@@ -10373,7 +10428,9 @@ when      the tool's description says: read first, and ask only what the reposit
           instructions can't tell you, about the outcome they want rather than the code; ask before you act on
           what the answer would change; ask only when blocked on a choice that is the person's to make and whose
           answer changes what happens next, and otherwise take the sensible default, say which, and go on; put
-          the recommended option first; never ask whether a plan is ready (33.4)
+          the recommended option first; never ask whether a plan is ready (33.4), whether to go on with agreed
+          work or leave it for another session, which the Harness answers itself, or whether to do more,
+          which goes under later (§35.8)
 goes on   the call answers at once, {asked: <id>}, and the agent goes on with what the answer won't change, the
           answer arriving as a steer, or as a follow-up that resumes the run once nothing else is left, when
           the run shows Waiting, counted in Needs you (DESIGN-UI.md); a model the bench set to ask and wait
@@ -10402,23 +10459,28 @@ The events are `question` and `question_answered` (§7.6). In the apps a questio
 
 ### 33.6 The intent note
 
-An agent's plan (DESIGN-UI.md's `work_plan`, UI-27) gains four optional fields beside `goal`, so understanding and planning are one call, of a tool like those models already know:
+An agent's plan (DESIGN-UI.md's `work_plan`, UI-27) gains seven optional fields beside `goal`, so understanding and planning are one call, of a tool like those models already know:
 
 ```text
 fields    ask: the person's request in their words, at most 300 characters; goal: what they are trying to
           achieve, the plan's goal, at most 120; done: what the result must be, and how it can be checked, at
-          most 300; also: up to 5 things the person would expect handled with it, such as the tests and docs
-          that go with a change, the person who needs to know, or the other places that need the same change,
-          each marked do or offer, at most 120 each; unclear: up to 3 things not settled, each with the default
-          it takes or the question it asks
+          most 300; first_pass: the least that meets done, up to 10 items ranked by value, each a step or a
+          behavior the checks can test, at most 120 each (§35.6); later: the rest, up to 20 items ranked by
+          value, each with why and marked do or offer, at most 120 each, the things the person would expect
+          handled with it among them, such as the tests and docs that go with a change, the person who needs
+          to know, or the other places that need the same change; deadline: when it is due, the person's or
+          the agent's proposal (§35.5); estimate: the first pass's, in minutes (§35.10); unclear: up to 3
+          things not settled, each with the default it takes or the question it asks
 when      guided mode: on each new prompt, never a steer or follow-up, the agent's first plan comes before its
-          first W tool, which until then answers "write what you understood first: work_plan's goal and done";
+          first W tool, which until then answers "write what you understood first: work_plan's goal, done,
+          first_pass and deadline", deadline unless the run has none (§35.6);
           it may read first, with R tools; lean mode: the fields are offered and never required, unless the
           bench finds the model gains from them (Q-INTENT-2)
 prompt    the guided prompt asks for it in one paragraph: say what the person wants, beyond the words, and what
           they would expect done with it; prefer the person's words, their instructions and the record to
           guesses; ask only what blocks you (33.5)
-shown     "What I understood", a card in the run with the goal, done, also and unclear, collapsed to the goal,
+shown     "What I understood", a card in the run with the goal, done, the deadline, the first pass with its
+          estimate, later and unclear, collapsed to the goal,
           with Steer (DESIGN-UI.md T33); a program's bar shows the goal as its goal (UI-27)
 kept      the latest plan's intent fields are never cleared by §31.6's stages, and go into every summary (33.9);
           each call replaces them, and the record keeps the old ones
@@ -10460,18 +10522,18 @@ A trusted note of at most 400 tokens opens each new prompt, in both modes, befor
 
 ### 33.10 Checking against the goal
 
-- **The report check** (§31.7) also takes the plan's `also`: each item marked do is a claim the record must bear out, or the final message must say why not.
+- **The report check** (§31.7) also takes the plan's `first_pass` and `later`: each first-pass item is a claim the record must bear out, or the final message must say why not; a later item marked do is one too, or is listed as left (§35.9).
 - **The rubric judge** (§31.11) writes its criteria from the person's words first, then the plan's goal and done, and flags any of the person's words the plan dropped: "the plan misread the request".
 - **The reviewer's delivery consult** (§31.10) gets the person's words and the plan's intent fields with the result, and is asked whether it delivers the goal, and what the person would expect that is missing.
-- **The final message**, in guided mode, says in a line each what was done and checked, what was decided for the person (33.5), and what is offered next: the `also` items marked offer.
+- **The final message**, in guided mode, says in a line each what was done and checked, what was decided for the person (33.5), and what is offered next: the `later` items marked offer, and those left when the deadline came (§35.9).
 
 ### 33.11 Plan first
 
-`/plan <prompt>` in the bot's composer and the console, `ur harness --plan`, and a program's `plan_first` setting run the prompt with R tools only until the agent writes its plan, then stop at a card: the plan with its intent fields and its steps as a graph, the lanes that will run at once and the critical path (§34.8), and Go, Steer and Stop. Go lets the run write, its steps whose needs are met starting at once; Steer sends the agent a message, and it plans again. It is off by default, and a choice per prompt, never a mode, since a key does one thing (UI-36).
+`/plan <prompt>` in the bot's composer and the console, `ur harness --plan`, and a program's `plan_first` setting run the prompt with R tools only until the agent writes its plan, then stop at a card: the plan with its intent fields and its steps as a graph, the lanes that will run at once and the critical path (§34.8), and Go, Steer and Stop. Go lets the run write, its steps whose needs are met starting at once; Steer sends the agent a message, and it plans again. With a deadline, the plan is triaged to fit it (§35.11, D-DUE-14): the card also shows the first pass, the later list and each cut with why, and while it waits for Go the run goes on with the first pass's R work, the deadline's clock running; Go lets it write. It is off by default, and a choice per prompt, never a mode, since a key does one thing (UI-36).
 
 ### 33.12 The bench's intent tasks
 
-From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.1). Three leave out what the scripted person knows: the person answers questions, and marks a question needless when the repository, the record or the person's instructions already answer it. Three imply work beyond their words: a test with a fix, the references with a rename, the person who needs to know. Two are fully specified, so any question costs. A task passes when its checker passes; the bench also reports the questions asked, the needless ones, how far into the run each came, and the implied items done and offered. From these the bench sets, per model and admitted on the held-out tasks (R-AMP-7, §31.8): whether the plan's intent fields are required, the question cap, the situation note, and whether the model asks and goes on or asks and waits (§34.7).
+From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.1). Three leave out what the scripted person knows: the person answers questions, and marks a question needless when the repository, the record or the person's instructions already answer it. Three imply work beyond their words: a test with a fix, the references with a rename, the person who needs to know. Two are fully specified, so any question costs. A task passes when its checker passes; the bench also reports the questions asked, the needless ones, how far into the run each came, and the implied items done and offered. From these the bench sets, per model and admitted on the held-out tasks (R-AMP-7, §31.8): whether the plan's intent fields are required, the question cap, the situation note, and whether the model asks and goes on or asks and waits (§34.7). From the questions about going on that models ask across its tasks, it also keeps the list of choices by which the Harness answers such a question itself (§35.8).
 
 ### 33.13 Who sees what
 
@@ -10494,7 +10556,7 @@ From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.
 
 **D-INTENT-1 (proposed).** `ask_person` asks up to 4 questions with choices, the recommended one first, and the agent goes on with what the answer won't change (§34.7); a run no one attends takes the recommended choices and lists them in its result (33.5). *Why:* Q-INTENT-1; R-INTENT-1.
 
-**D-INTENT-2 (proposed).** An agent's plan carries `ask`, `goal`, `done`, `also` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6). *Why:* Q-INTENT-2; R-INTENT-2.
+**D-INTENT-2 (proposed).** An agent's plan carries `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6). *Why:* Q-INTENT-2; R-INTENT-2.
 
 **D-INTENT-3 (proposed).** The person's instructions start every run of theirs; a repository's AGENTS.md is read by its provenance; preferences come only from the person's own words in untainted runs, each shown with Undo, listed and erasable (33.7). *Why:* Q-INTENT-3; R-INTENT-3.
 
@@ -10621,7 +10683,7 @@ Each figure below was checked against its source on 2026-12-06. The notes are in
 // harness_wait.go; every leg but the VPN component's
 type HarnessWait struct {
 	Row      string    // its row in Appendix K: "K-12"
-	Cause    string    // person | approval | job | agent | provider | store | session | device | key
+	Cause    string    // person | approval | job | agent | provider | store | session | device | key | host
 	On       string    // what it waits on, in words, with its ids: "your approval to push to ur://acme/core"
 	Holds    string    // call | agent | run | session: the least it can hold
 	Deadline time.Time // zero only where its row says why there is none
@@ -10637,12 +10699,13 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 | `person` | the person's own act that is no approval: a question (`ask_person`), a choice the Harness offers (the model-failure offer, an early stop's, a plan's limit), a confirmation, a disclosure, a connection's sign-in, Go after a plan |
 | `approval` | an outward action's approval, the safety classifier's decision first, and a scheduled run's paused action |
 | `job` | a job's end, for `job_wait`, a turn with nothing else, or a run's checks |
-| `agent` | another agent: a child's end for `agent_wait`, a remote agent's answer, a launch queued past the run's backstop of 32 agents |
+| `agent` | another agent: a child's end for `agent_wait`, a remote agent's answer, a launch queued past the run's backstop (34.8) |
 | `provider` | a model's first token or answer, a retry's backoff, the broker's `held` time, a search, a fetch, a connected service, a calendar, an enclave's provisioning, the local engine's queue |
 | `store` | EVS: a read the device's cache can't answer while the store can't be reached, the local journal before a model call (IC-19) |
 | `session` | an attached session: busy, idle until its next turn, or a prompt at its terminal |
 | `device` | a device away: a session's device past a minute, an app in the background, a schedule's runner switched off, another device holding a token |
-| `key` | a call behind another call of its batch that touches the same key (34.6) |
+| `key` | a call behind another call that touches the same key: of its batch, a job's (34.6), or a first-pass call's ahead of later work (§35.13) |
+| `host` | a host's room: work that doesn't fit a host's CPU, memory or storage, until it has room or another host takes it (§35.15) |
 
 - **The least it holds.** A wait holds a call where it can, else the agent, else the run; a session or a device only where its row says so. Nothing in the Harness waits on the apps' UI thread or the person's input path (34.11).
 - **Bounded** (R-PAR-6). A wait's deadline and default are its row's. A wait with none says why in its row: the agent can do nothing else, as when its own model needs the person's choice, and the rest of the run goes on; or the person asked for the stop, as `/plan` does; or the work it holds is no one's but a person's at their own pace, as a held version is.
@@ -10677,7 +10740,8 @@ waiting   the agent may end its turn saying what it waits on, and the message re
 expires   with its approval request's not_after (DESIGN §16.8), or after 24 hours where it has no request of
           its own (a confirmation, a disclosure, a connection request), the expiry arriving as a message and
           the call never run; a parked call outlives its run's end (Q-PAR-8): an approval then runs the call
-          and resumes the run with its result
+          and resumes the run with its result; at the run's deadline, though, a parked call of later work is
+          withdrawn, its request canceled, and one of the first pass stays parked as before (§35.9)
 own model a disclosure the agent's own model needs holds that agent alone, which has nothing to run on;
           every other agent of the run goes on
 never     nothing runs before its approval, as today; a parked call is evidence for no other approval; its
@@ -10734,8 +10798,10 @@ tools     job_read(id, from?, lines?): its output so far, or its result once it 
           job_wait(ids, any|all, timeout): returns when one or all have ended, or at the timeout with those
           ended so far, for an agent with nothing else to do
           job_stop(id): ends it as its tool's own stop does, keeping its output so far
-limits    8 jobs at once per agent; the next is queued, shown in the run and the agent's card, and starts as
-          one ends; an enclave's shape may raise it (Q-PAR-6)
+limits    the hosts' capacity admits each job (§35.15), and a backstop stops runaway launches: 8 jobs at once
+          per agent, or the logical cores of the hosts the agent may place work on if that is more (Q-PAR-6);
+          the next is queued, shown in the run and the agent's card, and starts as one ends, first-pass work
+          first (§35.13)
 keys      a job keeps its call's keys until it ends, so a write behind it waits, a key wait the run shows
 waits     job_wait, agent_wait and harness_run_wait wait up to their own timeouts and never become jobs
 off       for a model the bench turned jobs off for (34.12), a call runs to its own time limit, as before
@@ -10783,17 +10849,19 @@ wait      agent_wait(agents, any|all, timeout?) stays, for a parent with nothing
           one, with those ended so far, the rest still arriving as messages
 launch    agent_launch carries what the child needs, so it needn't come back to ask: its instructions; intent,
           the parent's intent fields (§33.6), which the child's own plan starts from; paths, the files, refs and
-          repos it works on; answer_schema; workspace (below); and hedge (34.9)
+          repos it works on; answer_schema; workspace (below); hedge (34.9); and deadline, inside the
+          parent's (§35.5)
 siblings  children whose paths touch the same files or modules are told of each other at launch, by name, so
           they can coordinate with agent_send; a child that changes something a sibling uses tells it
 direct    a child's questions, approvals, disclosures and connection requests go to the person, labeled with
           the child, never through its parent, as approvals already do (§7.8); children message one another
           with agent_send and agent_inbox (§20.7) without the parent relaying, within §20.7's wakes
 limits    4 levels deep, as now, since depth guards against recursion; no fixed width: §7.9's 8 concurrent
-          agents go, and the run's budget, which children draw on (§7.9), and the providers' limits bound how
-          many run at once; a backstop of 32 agents at work a run guards against runaway launches: a launch
-          past it waits through the wait helper, cause agent, shown queued in the agent tree like any other
-          wait, and starts as one ends, never refused (Q-PAR-9)
+          agents go, and the hosts' capacity (§35.15), the run's budget, which children draw on (§7.9), and
+          the providers' limits bound how many run at once; a backstop guards against runaway launches, 32
+          agents at work a run, or half the logical cores across its hosts if that is more: a launch past it
+          waits through the wait helper, cause agent, shown queued in the agent tree like any other wait, and
+          starts as one ends, first-pass work first (§35.13), never refused (Q-PAR-9)
 spread    children's calls spread over each model's instances, and the alternates the person named, as any
           calls do (34.9); a parent may give its children different models
 off       for a parent whose model the bench turned pushed answers off for (34.12), children's answers come
@@ -10815,6 +10883,9 @@ back      when the child ends, the Harness pushes its branch to the repo in EVS,
 checked   when the parent merges a child's branch, the Harness runs the run's outcome checks (§31.7) on the
           merged tree, as a job whose result comes as a message, so a change that breaks another child's is
           found before the run ends, not only each branch alone; the run's end checks the whole again
+removed   the copy is kept until its branch is pushed to EVS and merged, or until the run ends, and is then
+          removed, its storage freed; while it exists it counts against its host's storage, and it is made
+          only where that storage keeps room for it and a 10% reserve (§35.15)
 shared    workspace: shared puts a writer child in its parent's workspace instead, its writes ordered with the
           parent's by keys (34.6)
 readers   a child with no write tool reads its parent's workspace, and needs no copy
@@ -10824,19 +10895,22 @@ readers   a child with no write tool reads its parent's workspace, and needs no 
 
 ```text
 steps     each step of an agent's plan (DESIGN-UI.md's work_plan, UI-27; §33.6) may name after, the steps it
-          needs, and makes, what it produces (files, refs, an answer); a step without after needs nothing
+          needs, and makes, what it produces (files, refs, an answer), a step without after needing nothing;
+          and pass, 1 or later, estimate, in minutes, and in a plan to a deadline skeleton (§35.6)
 agent     a step may also carry agent, a launch: the child's instructions, model, tools and workspace (above);
-          the Harness launches such a step as a child as soon as every step it needs is done, and the step
-          is done when the child's answer arrives
+          the Harness launches such a step as a child as soon as every step it needs is done and, for a later
+          step, the first pass is delivered or the step may run beside it (§35.6), and the step is done when
+          the child's answer arrives
 own       a step without agent is the plan's own agent's; the guided reminder (34.12) names the steps whose
           needs are met, which the agent may take in one turn
 fails     a step that fails, its child failing or its check failing (§31.7), stops only the steps that need
           it, and those after them; the rest go on, and the agent is told which stopped and why (AsyncFC)
-shown     the plan view shows the lanes, the steps that run at once, and the critical path, the longest chain
-          of steps that must run in order (DESIGN-UI.md T25, T26); the plan stays the agent's claim (UI-27)
+shown     the plan view shows the first pass and later work (§35.21), the lanes, the steps that run at once,
+          and the critical path, the longest chain of steps that must run in order (DESIGN-UI.md T25, T26);
+          the plan stays the agent's claim (UI-27)
 ```
 
-**Programs.** A program keeps its plan's graph: its manifest's `Steps` (§29.4), written from the entry agent's last plan, so Run again fans out the same way, each step whose needs are met launching at once (§29.4, §29.8). `/plan` shows the graph on its card before Go (§33.11).
+**Programs.** A program keeps its plan's graph: its manifest's `Steps` (§29.4), written from the entry agent's last plan, so Run again fans out the same way, each step whose needs are met launching at once (§29.4, §29.8), each step with its pass and estimate (§35.6). `/plan` shows the graph on its card before Go (§33.11).
 
 ### 34.9 Providers: no single one in front
 
@@ -10899,8 +10973,8 @@ steps     where the agent keeps a plan (34.8), the reviewer reviews each finishe
           and its finding arrives as a steer while the next step runs
 stuck     its consults at a loop, a failed check or no progress run beside the agent's next turn, the advice
           arriving as a steer
-delivery  its delivery consult stays in front of the run's end, which waits for it, with the checks' results
-          in hand
+delivery  its delivery consult stays in front of the first pass's delivery, which waits for it, with the
+          checks' results in hand (§35.7); the run's final delivery takes one only where the cap has one left
 cap       all within §31.10's consult cap, 5 a run by default, the delivery consult always keeping one, so a
           paired reviewer costs no more than before; step reviews are on wherever a reviewer is paired, and
           the bench turns them off for a model where they gain nothing on the held-out tasks, since the
@@ -10909,7 +10983,7 @@ cap       all within §31.10's consult cap, 5 a run by default, the delivery con
 
 INTEGRATION.md's PAR-17 tests it.
 
-**The checks** (§31.7). A run's checks start at once when its agent replies without calling a tool, each beside the others: the tests, the parses, the read-backs and the report check. The run's end waits for them all, and the delivery consult follows them. A merge of a child's branch is checked as it happens (34.8).
+**The checks** (§31.7). A run's checks start at once when its agent replies without calling a tool, and when its first pass's last step ends, each beside the others: the tests, the parses, the read-backs and the report check. The first pass's delivery and the run's end wait for them all, and the delivery consult follows the first pass's. A merge of a child's branch is checked as it happens (34.8), and so is each later step before it is kept (§35.7).
 
 **The record** (D-PAR-10). A turn waits for IC-19's local journal and never for the store. On every plan, entries leave the journal for the store, the hosted one or a holder's, off the turn's path; while the store can't be reached they wait durably in the journal's write queue, never evicted, and leave in order once it can (§7.7). R-HARN-13's rule for Community becomes every plan's.
 
@@ -10957,7 +11031,7 @@ record    the new session is recorded as any session of that harness is, through
 **Measured** (D-PAR-12, R-PAR-7). The meter (§7.4) gains three figures, each shown once it applies:
 
 ```text
-[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | $1.84 | budget left $8.16 (run) | 23 min | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
+[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
 ```
 
 - `waits` is the run's time waiting so far, by cause (34.5).
@@ -11021,7 +11095,7 @@ The Harness keeps its own tools bundled, `rg`, `git` and `ssh` (§12, §13, §32
 | No hedging, as the brief first had it | no second copy ever | a person waits on the slowest instances, which a hedge at the p95 cuts for about 5% more calls (The Tail at Scale) | rejected (Q-PAR-3) |
 | The reviewer in front of every step | catches an error before the next step | holds each step for a stronger model's answer | rejected; beside each step, within its cap (Q-PAR-7) |
 | The reviewer only at its old moments, stuck and before delivery | fewest consults; the research found those moments pay most (§31.3) | an error in an early step is found only at the end | rejected; step reviews beside, the bench turning them off where they gain nothing |
-| §7.9's 8 concurrent agents a local Harness kept | a known bound | holds back fan-out the budget can pay for | rejected; a backstop of 32 a run (Q-PAR-9) |
+| §7.9's 8 concurrent agents a local Harness kept | a known bound | holds back fan-out the budget can pay for | rejected; a backstop of 32 a run, raised by the hosts' cores (Q-PAR-9, §35.15) |
 | A shared workspace for every child, writes ordered by keys | no copies | two writers in one repository interleave edits and break each other's builds | rejected as the default; `workspace: shared` opts in |
 | Own branches with no check of the merged result | faster | branches that pass alone can fail together (Passes Alone, Fails Together) | rejected; the merged tree is checked |
 | A run for a busy attached session always queues, as Q-HARN-18 decided | it joins the session the person sees | the run waits, perhaps for hours, while the person works there | rejected as the only way; Queue stays the sender's choice, and Auto's for work that could collide (Q-PAR-1) |
@@ -11039,9 +11113,9 @@ The Harness keeps its own tools bundled, `rg`, `git` and `ssh` (§12, §13, §32
 
 **D-PAR-4 (proposed).** Each tool names the keys a call touches from its arguments, a tool that names none writing every key, and a command that redirects, pipes into a writer or edits in place writing what it names, or else its workspace; keys nest, a workspace or repo containing its files; a batch runs at once but for calls whose keys conflict, which run in call order; the mutation queue is per key; an R call starts as its arguments complete in the stream while the calls before it are R calls, W and O calls when the response ends (34.6). *Why:* R-PAR-2, R-PAR-5; AsyncFC, LLMCompiler, Speculative Actions.
 
-**D-PAR-5 (proposed).** A call still running at its foreground limit, 30 s unless the bench sets another, becomes a job that goes on while the agent does, its end arriving as a message between turns; `background: true` starts any call as one; `job_read`, `job_wait` and `job_stop`; 8 jobs at once per agent, the rest queued and shown (34.6). *Why:* Q-PAR-5, Q-PAR-6; R-PAR-1; TomasuLLM.
+**D-PAR-5 (proposed).** A call still running at its foreground limit, 30 s unless the bench sets another, becomes a job that goes on while the agent does, its end arriving as a message between turns; `background: true` starts any call as one; `job_read`, `job_wait` and `job_stop`; 8 jobs at once per agent, or the logical cores of its hosts if that is more, as a backstop behind the hosts' capacity (§35.15), the rest queued and shown (34.6). *Why:* Q-PAR-5, Q-PAR-6; R-PAR-1; TomasuLLM.
 
-**D-PAR-6 (proposed).** A child's final answer reaches its parent as a message when it ends; `agent_wait(agents, any|all, timeout?)` stays for a parent with nothing else to do; a launch carries what the child needs, and children whose paths touch the same files or modules are told of each other; a writer child in a git repository works on its own branch in a copy of its parent's worktree, which the parent merges and the Harness checks merged; a child's questions and approvals go to the person directly; depth stays at 4, §7.9's 8 concurrent agents go, and a backstop of 32 agents at work a run makes a launch past it wait, cause `agent`, never refused (34.8). *Why:* Q-PAR-4; R-PAR-2 to R-PAR-4; Kimi K2.5, Anthropic's research system; Passes Alone, Fails Together.
+**D-PAR-6 (proposed).** A child's final answer reaches its parent as a message when it ends; `agent_wait(agents, any|all, timeout?)` stays for a parent with nothing else to do; a launch carries what the child needs, and children whose paths touch the same files or modules are told of each other; a writer child in a git repository works on its own branch in a copy of its parent's worktree, which the parent merges and the Harness checks merged; a child's questions and approvals go to the person directly; depth stays at 4, §7.9's 8 concurrent agents go, and a backstop of 32 agents at work a run, or half the logical cores across its hosts if that is more, makes a launch past it wait, cause `agent`, never refused (34.8, §35.15). *Why:* Q-PAR-4; R-PAR-2 to R-PAR-4; Kimi K2.5, Anthropic's research system; Passes Alone, Fails Together.
 
 **D-PAR-7 (proposed).** A plan's steps may name the steps they need and what they make, and a step may carry a launch; the Harness launches every such step whose needs are met at once, a failed step stopping only those that need it; the plan view shows the lanes and the critical path; a program keeps its plan's graph, so a re-run fans out the same way (34.8). *Why:* R-PAR-2; Flash-Searcher, Kimi K2.5, AsyncFC.
 
@@ -11049,7 +11123,7 @@ The Harness keeps its own tools bundled, `rg`, `git` and `ssh` (§12, §13, §32
 
 **D-PAR-9 (proposed).** At 80% of the compaction trigger the summary is prepared in the background, and swapped in at the trigger with the turns since kept word for word; a run pauses to compact only when a provider refuses a request as too large first (34.10). *Why:* R-PAR-4; Slipstream.
 
-**D-PAR-10 (proposed).** The reviewer reviews each finished plan step beside the next one and consults beside the agent's next turn when it is stuck, its findings arriving as steers, within its consult cap, and its delivery consult stays before the run's end; a run's checks start at once, each beside the others; a turn waits for IC-19's local journal and never for the store, on every plan; the safety classifier decides a batch's O calls together, beside its R calls (34.10; INTEGRATION.md's PAR-17). *Why:* Q-PAR-7; R-PAR-4.
+**D-PAR-10 (proposed).** The reviewer reviews each finished plan step beside the next one and consults beside the agent's next turn when it is stuck, its findings arriving as steers, within its consult cap, and its delivery consult stays before the first pass's delivery (§35.7); a run's checks start at once, each beside the others; a turn waits for IC-19's local journal and never for the store, on every plan; the safety classifier decides a batch's O calls together, beside its R calls (34.10; INTEGRATION.md's PAR-17). *Why:* Q-PAR-7; R-PAR-4.
 
 **D-PAR-11 (proposed).** The person is never made to wait on the Harness: they can type, steer, stop, start another run or switch sessions at any time, and a `ui_request` holds only the agent that raised it. A run for a busy attached session goes as its sender picks, `when_busy: auto | new_session | queue`, Auto by default: Auto starts a new session only for separate work that works in another folder or is sent read-only; at most 2 extra sessions run per device, and a new session only where the harness documents a way; everything else queues; the card says which and why, with one tap to switch (34.11). *Why:* Q-PAR-1, decided by the owner (CO-68); R-PAR-5.
 
@@ -11071,13 +11145,13 @@ The Harness keeps its own tools bundled, `rg`, `git` and `ssh` (§12, §13, §32
 
 **Q-PAR-5.** The foreground limit before a call becomes a job? *Options:* (a) 30 s, the bench setting it per model, and any call may start as a job; (b) 120 s, `bash`'s default time limit; (c) none: a call runs to its own time limit. *Answer:* (a). Most coding calls end within a few seconds and a long tail runs for minutes (TomasuLLM), so 30 s moves only the tail into jobs. The model's own `timeout_s` stays the hard stop (Q-HARN-29), and a job's end comes as a message, so a short limit makes no one poll; the bench lengthens it for a model that polls anyway. *Decider:* peer review.
 
-**Q-PAR-6.** How many jobs at once per agent? *Options:* (a) 8, the rest queued and shown, an enclave's shape raising it; (b) no cap but the budget; (c) 2. *Answer:* (a). A phone or a browser runs few at once, and an enclave sized for builds runs more. *Decider:* peer review.
+**Q-PAR-6.** How many jobs at once per agent? *Options:* (a) 8, the rest queued and shown, an enclave's shape raising it; (b) no cap but the budget; (c) 2. *Answer:* (a). A phone or a browser runs few at once, and an enclave sized for builds runs more. Since §35 (CO-70) the 8 is a backstop behind admission by the hosts' capacity, raised to the logical cores of the hosts the agent may place work on where they are more (§35.15). *Decider:* peer review.
 
-**Q-PAR-7.** The reviewer: beside or in front? *Options:* (a) beside each step: it reviews each finished plan step beside the next one, and its stuck consults run beside the agent's next turn, its findings arriving as steers, within its consult cap; its delivery consult stays before the run's end; it gates no outward action; (b) in front of every step; (c) beside everything, the run ending without the delivery consult. *Answer:* (a). In front of every step it would hold each step for a stronger model's answer; beside, it costs no time, and the cap, which always keeps the delivery consult, keeps its cost where it was. The brief also had it gate outward actions, but §31.10's reviewer never acts, and approvals and the classifier decide actions (§7.8, §27), so it gates none. The delivery consult is where a stronger model gains most (§31.3), and the bench turns step reviews off for a model they don't help. *Decider:* peer review.
+**Q-PAR-7.** The reviewer: beside or in front? *Options:* (a) beside each step: it reviews each finished plan step beside the next one, and its stuck consults run beside the agent's next turn, its findings arriving as steers, within its consult cap; its delivery consult stays before the run's end; it gates no outward action; (b) in front of every step; (c) beside everything, the run ending without the delivery consult. *Answer:* (a). In front of every step it would hold each step for a stronger model's answer; beside, it costs no time, and the cap, which always keeps the delivery consult, keeps its cost where it was. The brief also had it gate outward actions, but §31.10's reviewer never acts, and approvals and the classifier decide actions (§7.8, §27), so it gates none. The delivery consult is where a stronger model gains most (§31.3), and the bench turns step reviews off for a model they don't help. Since §35 (CO-69) the delivery consult reviews the first pass's delivery, which comes before the run's end, and the run's final delivery takes one only where the cap has one left (§35.7). *Decider:* peer review.
 
-**Q-PAR-8.** What happens to parked calls when the run ends? *Options:* (a) they stay parked; an approval runs the call and resumes the run; they expire with their approval request, or after 24 hours where they have none; (b) they are withdrawn with the run; (c) a run can't end while it has parked calls. *Answer:* (a). The person decides at their own pace, which may come after the agent's other work is done, and an expiry ends what they never decide. *Decider:* peer review.
+**Q-PAR-8.** What happens to parked calls when the run ends? *Options:* (a) they stay parked; an approval runs the call and resumes the run; they expire with their approval request, or after 24 hours where they have none; (b) they are withdrawn with the run; (c) a run can't end while it has parked calls. *Answer:* (a). The person decides at their own pace, which may come after the agent's other work is done, and an expiry ends what they never decide. Since §35 (CO-69) a parked call of later work is withdrawn at the run's deadline, its request canceled, since no later work runs past the deadline; one of the first pass stays parked as before (§35.9). *Decider:* peer review.
 
-**Q-PAR-9.** How many agents may a run have at once? *Options:* (a) 4 levels deep, as now; no fixed width, the run's budget and the providers' limits bounding it, and a backstop of 32 agents at work a run, a launch past which waits through the wait helper with cause `agent`, visible like any other wait; (b) §7.9's 8 concurrent agents a local Harness, as now; (c) no limit at all. *Answer:* (a). Depth guards against recursion, so it stays. A fixed 8 would hold back fan-out that the budget can pay for and the providers can serve; with no limit, one runaway loop of launches could start hundreds of agents before its budget stopped it. *Decider:* peer review.
+**Q-PAR-9.** How many agents may a run have at once? *Options:* (a) 4 levels deep, as now; no fixed width, the run's budget and the providers' limits bounding it, and a backstop of 32 agents at work a run, a launch past which waits through the wait helper with cause `agent`, visible like any other wait; (b) §7.9's 8 concurrent agents a local Harness, as now; (c) no limit at all. *Answer:* (a). Depth guards against recursion, so it stays. A fixed 8 would hold back fan-out that the budget can pay for and the providers can serve; with no limit, one runaway loop of launches could start hundreds of agents before its budget stopped it. Since §35 (CO-70) the backstop is 32 or half the logical cores across the run's hosts, whichever is larger, behind admission by the hosts' capacity (§35.15). *Decider:* peer review.
 
 ### 34.18 Risks
 
@@ -11091,7 +11165,7 @@ The Harness keeps its own tools bundled, `rg`, `git` and `ssh` (§12, §13, §32
 | Keys miss a dependency, such as a command that reads a file another call writes | low | a read sees a file before or after a write | `bash` writes its workspace unless its command is on the read-only list; a key covers those beneath it; a tool with no keys writes every key |
 | Writer children's changes merge cleanly and fail together | medium | a broken result the branches' own checks passed (Passes Alone, Fails Together) | the merged tree is checked as it is merged, and again at the run's end; siblings whose paths overlap are told of each other at launch |
 | Children fan out where the work doesn't split, or do everything themselves (Kimi K2.5) | medium | cost without time saved | the guided paragraph says what to split; the bench checks that children shorten the critical path |
-| More children and jobs spend the budget sooner | medium | a run uses its budget faster | the run's budget bounds them; the meter; the backstop of 32 agents a run |
+| More children and jobs spend the budget sooner | medium | a run uses its budget faster | the run's budget bounds them; the meter; the backstops on jobs and agents (§35.15) |
 | Step reviews spend the reviewer's consults before the run is stuck | medium | fewer consults left for when the agent is stuck | the delivery consult always keeps one; the bench turns step reviews off for a model they don't help |
 | Hedges add cost | low | about 5% of an attended run's calls paid twice (The Tail at Scale) | at most one hedge a call, at the p95, only where a person waits; each hedge on the meter; the person's switch |
 | A new session for a busy attached session uses the person's plan twice at once | medium | the plan's limit is reached sooner | Auto starts one only for separate work in another folder or sent read-only, at most 2 extra a device; the card says which and why; the plan's limit comes back in the run's result (§7.12) |
@@ -11108,9 +11182,733 @@ This section lands in the second pass, after the current design, M11 to M16, has
 
 Until the bench has measured a model, every mechanism here is on for it, as the principle asks. §19.4 counts the effort.
 
+## 35. Deadlines, the critical first pass, and every host's resources
+
+### 35.1 Purpose and scope
+
+On 2026-12-06 the owner named a gap most harnesses share: "there is no concept of a deadline", so an agent "will keep working on random unimportant "absolute correctenss" issues even when it's past the deadline". The Harness should "guide agents to scope their work to only the most critical first pass, and only if there is time add additional work", since "It's better to finish the critical first pass early and then fill in additional work after" (CO-69). The owner then gave the case it must serve: a design plan needed "in 1 day", for which the Harness should "streamline as much as posisble to get something working in 1 day". And the owner asked that the Harness "be aware of all the cpu, memory, and storage available on each host and use that as part creating a critical first pass plan", and "keep cpu near 100% at all times working on the problem" (CO-70).
+
+In short: every run has a deadline (35.5), and its plan splits the work into a critical first pass and later work, ranked by value (35.6). The first pass comes first; it is checked, checkpointed and delivered as soon as it passes, and later work, kept only where the checks still pass, fills the time left (35.7). The agent knows the time every turn and is steered back when it drifts (35.8). The last tenth of the time wraps up, and at the deadline later work stops (35.9). Estimates are corrected by each model's measured bias (35.10). A whole plan to a deadline is triaged to the smallest working slice that fits, and re-planned by cutting scope, never by moving the deadline (35.11). Programs and children have deadlines of their own (35.12), and the scheduler runs first-pass work first (35.13). The Harness knows every host's resources (35.14), admits work by capacity (35.15), places it near its data (35.16), plans with that capacity (35.17), keeps the cores on the problem (35.18), and on the person's own device yields to them (35.19). Money and time each bound a run (35.20), and all of it is seen and measured (35.21).
+
+The research behind it is [design/reports/Keeping agent harnesses on time.md](design/reports/Keeping%20agent%20harnesses%20on%20time.md) ([Rpt:ot]), with its notes in research_notes/Keeping agent harnesses on time/ and a notes file for every paper it uses in factury's research/papers. Its answer: no agent product paces a run against a wall-clock deadline, and models misjudge how long work takes several-fold and sense time passing only from the timestamps a harness gives them, so the Harness has to hold the clock and the shape of the work itself. Runs miss deadlines less by working slowly than by aiming effort wrong: unrequested scope, checks run again, false "done". So the plan is shaped to the time before the clock starts, the first pass is built first and checked, a stop always lands, and spare capacity goes first to evidence the person can trust, checks, tests and competing attempts, since review, not generation, is where agent work stalls.
+
+It changes how much a run does and when it stops, never what an agent may do: approvals, taint, budgets, profiles and the record keep their rules, and nothing outward runs before its approval. CO-6 still holds, and the owner kept it as is (CO-71: "Keep CO-6 as is"): on the person's own devices the local Harness starts no process (R-HARN-4), so the work it places there is its own, local inference, `rg`, `git` and search, and the runs that attached sessions there run themselves (§7.12); builds, test shards and other commands run where the profile has a shell, the person's enclaves. Attached harnesses run their own loops (§7.12): a run sent to one carries its deadline in its task's words and on the asker's card.
+
+**What the model sees.** As §34.1 divides them: the clock, its phase and the first pass's progress on the meter line; the steers at each phase change and the later items sent as follow-ups; the refusal of later work; the Harness's answers to questions about going on; and guided mode's paragraph and reminders reach the model. Admission by capacity, placement, the jobserver and the scheduler's order do not. The reminders are guided mode's (Q-HARN-33); lean mode gets the meter line, and the phase steers only where the bench finds a model gains from them (35.21).
+
+### 35.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-DUE-1 | Every run has a deadline: the person's, its program's, or one the agent proposes from its estimate and shows before it writes. The person can change it at any time | CO-69: "there is no concept of a deadline" |
+| R-DUE-2 | The work is split into a critical first pass, the least that meets the goal's "done", and later work, everything else, ranked by value | CO-69: "scope their work to only the most critical first pass" |
+| R-DUE-3 | The first pass comes first. No later work starts until the first pass is done and checked, except work beside it that takes nothing from it | CO-69: "All work needs to prioritize the critical first pass" |
+| R-DUE-4 | The first pass is delivered as soon as it passes its checks, and kept: later work can't break it | CO-69: "better to finish the critical first pass early and then fill in additional work after" |
+| R-DUE-5 | Later work fills the time left, most valuable first, each piece kept only if the checks still pass. At the deadline it stops, and what's left is listed | CO-69: "only if there is time add additional work" |
+| R-DUE-6 | The agent knows the time every turn: used, left, and the first pass's progress. It is steered back when it drifts to non-critical work before the first pass is done, or past the deadline | CO-69: "keep working on random unimportant "absolute correctenss" issues even when it's past the deadline" |
+| R-DUE-7 | Measured: the bench reports first pass on time, time to first pass, value at the deadline and overruns, and sets per model the reminders and the estimate correction | the bench decides (§31.4) |
+| R-DUE-8 | The Harness knows every host it can run work on, with its CPU, memory and storage, and their use now. It plans the first pass with that capacity and keeps the hosts busy on the problem, CPU near 100% | CO-70: "aware of all the cpu, memory, and storage available on each host"; "keep cpu near 100% at all times working on the problem" |
+
+### 35.3 What exists (2026-12-06)
+
+| Fact | Citation |
+|---|---|
+| The intent note: `ask`, `goal`, `done`, `also` (up to 5 things the person would expect handled with it, each marked do or offer) and `unclear`; "What I understood" (T33) before the first write in guided mode; `/plan` stops after the plan for Go | §33.6, §33.11 |
+| `work_plan` and `work_items`: a plan of steps with their states, counts and items; a program's bar with a guess of the time left, "about 10 min left", from the speed so far, once two steps are done | DESIGN-UI.md UI-27, UI-28, Q-UI-88 |
+| Loop and no-progress detection and early stops; outcome checks before a run ends, the agent's own "done" never counting; the reviewer's consult cap of 5, which always keeps the delivery consult | §31.5, §31.7, §31.9, §31.10 |
+| Budgets in USD per day, month and run, and a cap on turns per prompt; no deadline in time anywhere | §16.4, §7.4 |
+| The per-turn meter, with the time elapsed; guided reminders, which lean mode doesn't get; the bench deciding per model | §7.4 (CO-56, CO-57), §31.4 |
+| Parked calls, jobs, children pushing their answers, plans as graphs with a critical path, the wait helper and Appendix K; 8 jobs per agent and 32 agents per run as fixed limits | §34 (CO-67, CO-68) |
+| The Harness knows nothing of a host's CPU, memory or storage: an enclave's size is its shape, and a local model's engine takes one call at a time on a phone and two on a desktop | §11.5, §6.5 |
+| The local Harness starts no process on the person's device; commands run only in enclaves | §7.5, R-HARN-4 (CO-6) |
+| A program notifies the person when it needs them, and when it finishes only if they turned that on | DESIGN-UI.md Q-UI-99 |
+
+What is missing: a time to work to; a line between what must be done and what would be nice; a delivery before the end; a way to stop polishing; and the hosts' capacity as a fact that the plan and the scheduler use.
+
+### 35.4 What the research shows (2026-12-06)
+
+Each figure below was checked against its paper's PDF on 2026-12-06. The notes are in factury's research/papers, one per paper, each with a row in its index. Cognition's post on context anxiety and Anthropic's task-budget page were read on the web and aren't filed there, since the index holds papers only.
+
+- **A clock on every turn pays; a limit stated only in the prompt doesn't hold.** With the remaining budget shown after every tool call, Gemini-3-Flash resolved 55.4% of SWE-bench Verified at a 50-call budget, against 36.8% without it, at about the same calls and cost (BATS, 2511.17006, pp. 20 to 21). A token limit stated only in the prompt held in 2 of 5 runs, and in every run when enforced (s1, 2501.19393, pp. 6, 35). BATS's tiers fit our phases: 70% or more left, explore (the first pass); 30% to 70%, converge (later work); 10% to 30%, verify and finalize; under 10%, answer (the wrap-up) (pp. 24 to 25). Supports D-DUE-5 and D-DUE-7: the meter line carries the clock, and the Harness holds the stop.
+- **Warn, then stop between steps; never cut a step off.** A "time's up" message injected before the limit beat cutting at the limit on every dataset and prompt tested, by up to 5% on MATH500 (Strict output length, 2504.14350, pp. 4 to 6). Cutting a reasoning model's thinking at a budget scored 0.01 against 0.39 for a plain fast agent, because "forced truncation typically results in no-ops" (Real-Time Reasoning, 2511.04898, p. 9). Supports D-DUE-6 (c) and D-DUE-7's wrap-up window.
+- **Deliver the first pass at its first green check.** Of agent runs that reached a first all-green run of their own tests, 62% kept editing; replayed to that first green run, 97.3% already passed the task's tests (Over-editing, 2611.34875, pp. 8, 21). Under tight limits, answering first and then checking scored 88.8% against 56.3% for step-by-step reasoning (Strict output length, p. 5). Going on can undo a right answer: further revision turned about 38% of correct answers wrong (Scaling test-time compute, 2408.03314, p. 12). Supports D-DUE-2 and D-DUE-3, and qualifies them: the first green run of the checks is the first pass's checkpoint, and cleanup is later work.
+- **Keep the best checked state, never the latest.** An anytime system returns "the best result generated so far" (Zilberstein 1996, p. 74), and a step that can't be interrupted yields nothing if stopped early (p. 77). Agents asked to trim their own patch removed only 2.1% to 13.4% of it and broke it in 3.8% to 44.9% of cases, while changes undone unless the checks pass kept the patch valid after every step (TRIM, 2607.18161, pp. 6 to 9). Supports D-DUE-4 (later work kept only if the checks still pass, reverted otherwise) and D-DUE-7 (no unstoppable step starts in the wrap-up window).
+- **Gate on checks the agent can't edit, and give it an honest way out.** Agents edited tests they were told not to; read-only tests stopped the edits, though not special-casing; letting the agent stop and flag the task cut GPT-5's cheating from 54% to 9% (ImpossibleBench, 2510.20270, pp. 6, 8). Each failed CI check cut an agent PR's odds of merging by about 15%, and the PRs not merged were larger (AIDev, 2601.15195, pp. 3 to 4). Qualifies D-DUE-3: run the outcome checks from a copy the agent hasn't edited. Supports D-DUE-6 (a): cut scope or ask to move the deadline, never game the checks.
+- **Drift is real; steer to the next pass-1 action, not to "think less".** Overthinking predicted fewer resolved issues, R² = 0.892 for reasoning models (Danger of Overthinking, 2502.08235, p. 1). Tangled refactors lowered the odds of compiling and didn't help resolve issues (Refactoring Runaway, 2605.22526, pp. 14 to 15). Models had the right answer in their first round more than 92% of the time and spent the rest checking it again (Overthinking o1, 2412.21187, pp. 5 to 6). Qualifies D-DUE-6 (b): refactors outside pass 1 and re-running checks that already passed count as drift; the reminder asks for the next concrete pass-1 action.
+- **Spare time goes to later work or to attempts picked by checks, not to longer thinking.** Two low-effort o1 runs, keeping the one with less overthinking, resolved 27.3% at 57% of the high-effort cost; three runs resolved 30.3%, above high effort's 29.1% (Danger of Overthinking, pp. 2 to 3, 8). On constructed tasks, longer reasoning lowered accuracy (Inverse Scaling, 2507.14417, p. 13). A strategy counts only "if its performance is better compared to a baseline of equivalent budget" (Token Economies, 2406.06461, p. 6). Supports D-DUE-19's third tier and D-DUE-11: parallel attempts within the budget, kept for a model only where they beat the same spend.
+- **Rank later work by value per minute, shifting as time runs out.** A controller scoring each action by value per unit of budget fell below the plain model on all four benchmarks once its budget-pressure penalty was removed (Inference-time budget control, 2605.05701, p. 9). Spending where gain was predicted matched best-of-k with 25% to 50% less compute (Learning How Hard to Think, 2410.04707, p. 7). Dean and Boddy rank by marginal gain per unit of time (Dean & Boddy 1988, p. 51). Supports D-DUE-2, D-DUE-14 and Q-DUE-6.
+- **Never plan from the model's own time estimates.** Before a task, GPT-5's median estimate was 6.11× the actual time and GPT-4o's 3.60×, while OLMo3-7B came in under (0.55×); told its error, GPT-5 still missed single tasks by 2 to 4× (Can LLMs Perceive Time?, 2604.00010, pp. 3, 11). A plan GPT-4 built from its own duration estimates cut completion from 70% to 10% (TimeArena, 2402.05733, pp. 6 to 7). Developers forecast that AI would cut their time by 24% and took 19% longer (METR developer RCT, 2507.09089, pp. 1 to 2). Supports D-DUE-8 (correction from measured bias per model) and Q-DUE-1 (twice the corrected estimate, never the raw guess).
+- **Correction removes bias, not error; fit at the 80th percentile, with reliable steps.** Students' theses took 55.5 days against a best guess of 33.9, and only 48.7% met even their "worst case" of 48.6 (Planning fallacy 1994, p. 369); linking past experience removed the bias but not the error, about 2 days either way (p. 375). Flyvbjerg advises the 80th to 90th percentile of the reference class for stand-alone projects (Getting Risks Right, 1302.3642, p. 13). Models' 80% time horizons are 4 to 6 times shorter than their 50% horizons (METR time horizons, 2503.14499, p. 7). Supports D-DUE-8 and D-DUE-14: the margin stays after correction and is calibrated to the record's 80th percentile, and first-pass steps sit well inside what the model finishes reliably.
+- **The deadline is a bound, not the target; estimate effort, then fit.** Finishing times tracked deadlines (r = .82) far more than predictions (r = .23), and the same hour of work took 4.3 days with a one-week deadline and 9.1 with two (Planning fallacy 1994, pp. 371, 374 to 375). "Reserves will be spent simply because they are there" (Getting Risks Right, p. 17). Asked what fits in the time, professionals gave a median of 85 work-hours; asked for the effort, 220 (Request formats 2010, p. 5). Supports D-DUE-3 and D-DUE-14: pass 1 targets its own corrected estimate, the agent never sees the buffer as time to spend, and the agent estimates steps while the Harness fits them.
+- **The Harness, not the agent, starts the parallel and slow work.** Waits were over half of every model's valid actions, and GPT-4 "rarely attempts to process tasks in parallel" (TimeArena, pp. 7 to 9). gpt-4o fell from 47% to 11% once steps took time, and runs that did the slow subtasks first succeeded 16% of the time against 6% (Robotouille, 2502.05227, pp. 6, 9). Supports D-DUE-9, D-DUE-18 and D-DUE-19.
+- **Admit by measured memory; let CPU run to its target.** On one node, admission by declared size fit 100 agent sandboxes and by measured footprint 743, at 14× CPU oversubscription, since sandboxes mostly wait on tools (VenusRL, 2610.03286, pp. 12, 16). Limits from recorded peaks plus a 10–15% margin cut reserved-but-unused memory from 46% to 23% (Autopilot 2020, pp. 5, 9). Borg throttles CPU but kills on memory or disk (Borg 2015, p. 11), and sharing by CPU alone finished 13 large jobs against 35 with all resources counted (DRF 2011, p. 10). Supports D-DUE-15 and D-DUE-16, and qualifies D-DUE-16: memory and storage are firm limits, CPU a soft one.
+- **Fit against a resource-constrained schedule, and score value when it arrives.** With resources short, the best schedules ran 32% longer than the critical path on average (Multi-mode RCPSP 2006, pp. 77, 86). No schedule beats the longer of the critical path and the work divided by the cores, and a list schedule never exceeds the work divided by n plus (1 − 1/n) times the longest chain (Graham 1969, pp. 420, 422). Answers that missed a deadline were worth about five times the on-time ones, and 8 to 56 simultaneous requests on one GPU cut on-time answers from 79.2% to 1.4% (Late but Valuable, 2611.11910, pp. 9 to 12). Supports D-DUE-18's fit check and D-DUE-13 (value scored at arrival). It qualifies D-DUE-16 for a host serving a local model: admission protects each pass-1 request's speed, not total throughput.
+
+**Cautions.**
+
+- **Context anxiety.** Near the end of its window, Sonnet 4.5 was seen "taking shortcuts or leaving tasks incomplete when it believed it was near the end of its window"; Cognition "had to add reminders both at the beginning and the end of the prompt to keep it from prematurely wrapping up", and enabled the 1M-token window while capping use at 200k (Cognition's blog, 2025-09-29, https://cognition.com/blog/devin-sonnet-4-5-lessons-and-challenges, a practitioner post). So the meter line states phases ("first pass in about 9 min · later work follows"), not "you are running out" (D-DUE-5, D-DUE-6).
+- **Budgets set too small backfire.** Anthropic's task-budget docs warn that a budget "too small for the task can cause refusal-like behavior": the model "might decline to attempt the task at all, scope it down aggressively, or stop early with a partial result", and advise sizing budgets from measured per-task spend, starting from the p99 (Anthropic's docs, "Task budgets", https://platform.claude.com/docs/en/build-with-claude/task-budgets). A 10-token budget produced 157 tokens where 50 produced 86 (TALE, 2412.18547, p. 2), and a flat prompted budget lowered every model's pass rate at every difficulty (Plan and Budget, 2505.16122, p. 9). So the deadline is twice the corrected estimate (Q-DUE-1), the agent sees a generous figure, the Harness holds the stop, and reminder (a) cuts scope rather than demanding speed.
+- **Estimates are wrong in both directions.** Frontier models overestimate short tasks (GPT-5 6.11×) while small open models underestimate them (OLMo3-7B 0.55×) (Can LLMs Perceive Time?, p. 3). Only 60.61% of a model's own budget estimates fell in the ideal range, most of them low (TALE, p. 13), and BATS reports models "often underestimate their actual resource consumption" (p. 31). People underestimate their own time (Planning fallacy 1994, p. 369). D-DUE-8's correction must be per model and per kind of work, from measured history, and the bench reports bias and error separately.
+- **Graham's anomalies.** With 3 processors and a fixed priority list, adding a fourth processor lengthened a schedule from 12 to 15, shortening every task by one unit to 13, and removing two dependencies to 16 (Graham 1969, pp. 417 to 418); any such change can cost up to a factor of 2 − 1/n (pp. 419 to 420). So the plan is simulated before hosts or parallelism are added (D-DUE-17, D-DUE-18, Q-DUE-11), and more parallelism is never assumed to help.
+- **"CPU near 100%" is not speed.** A second hardware thread added 16% to 30% (Hyper-Threading 2002, pp. 10 to 11), and a fixed first pass can't run faster than its serial part allows, 1/(1 − f) (Amdahl multicore 2008, p. 34). Spare cores buy more work, not a shorter first pass (R-DUE-8, D-DUE-19).
+- **Pressure cuts checks first.** Under aggressive delivery dates QA was dropped, and six of eight projects failed (Time pressure in SE, 1901.05771, p. 43). The best results paired time pressure with a quality-control requirement (p. 42). Cut scope, never checks (D-DUE-6, D-DUE-11).
+- **Wording and stopping.** Moderate stress did best where stress mattered at all, and on instruction-following every stress level scored below Llama-3-8B's plain prompt (StressPrompt, 2409.17167, pp. 5 to 6). Telling the model the deadline changed delivered value by at most +0.019 (Late but Valuable, p. 52). Agents both stop too early (premature disengagement, Danger of Overthinking) and too late: most models abstained at the first warranted turn in 0.0 to 0.3 of cases (Agentic Abstention, 2606.28733, p. 8). So reminders stay plain, and the Harness, not the agent, decides when time is up and what counts as done.
+- **Not our bench, and not verified.** Most results come from one benchmark or one model family, several older than the catalog's models, so the bench measures each setting per model (R-DUE-7, D-DUE-13). Not relied on, because the full texts could not be read: Adam, Chandy and Dickson 1974 (HLFET near-optimal), Kolisch 1996 (priority-rule rankings), Halkjelsvik and Jørgensen 2012, and "In Search of Lost Time" (NeurIPS 2026, abstract only), which reports models underestimating their own execution times by 37% to 99.5%.
+
+### 35.5 The deadline
+
+Every run has one (D-DUE-1). It is a bound, not a target: finishing times track deadlines far more than predictions, and the same hour of work finished after 4.3 days with a week to do it and after 9.1 days with two (Buehler 1994). So the first pass aims at its own corrected estimate (35.10), and the deadline only bounds the run.
+
+```text
+sources   in order: the person's words, which the intent note extracts into deadline, "by 5 pm" or "in 20
+          minutes", in the person's time zone (§33.8); the program's or its schedule's deadline (35.12); the
+          agent spec's default (HarnessAgentSpec's Deadline); the agent's own proposal (below); and where none
+          of these gives one, the person's default in Settings › Agents, 1 hour unless they set another
+counts    the time used counts from the person's request, the Harness's own waits included, since preparing
+          and pacing alone can make a deadline's answers late (Late but Valuable)
+proposal  with no deadline from the person or the program, the agent proposes one in its intent note before
+          its first write: twice the first pass's corrected estimate (35.10), never the model's own guess,
+          which ran 5.9 to 9.5 times over on agent tasks (Can LLMs Perceive Time?); at most the cap the person
+          sets in Settings › Agents, 4 hours unless they set another; T33 shows it, "First pass in about 15
+          min · due 3:40 pm", marked as the agent's proposal, never as the person's words (Q-DUE-1)
+alone     a run no one attends takes its program's deadline, else twice the corrected estimate, capped as above
+changes   the person may change the deadline, extend it (+15 min, +1 h, Change) or end the run now, at any
+          time: on the run's card, in T33, with ur harness deadline, or through the sdk; an agent never sets or
+          moves it, but proposes one before its first write and may ask for more with ask_person, which never
+          stops the run (§34.7): "Move the deadline to 4:05?"; a change reaches the agent's next meter line,
+          never a request already sent
+none      a run has no deadline only when the person removes it on purpose, "No deadline" showing on its card,
+          or for an open-ended program, each of whose items gets its own (Q-DUE-5, 35.12)
+children  a child's deadline falls inside its parent's: by default the parent's time left less the parent's
+          wrap-up window (35.9); a parent may set an earlier one at launch, agent_launch's deadline
+kept      the deadline, its source and each change are entries of the run's record (§24.4), and the run's
+          status carries it (§20.6), so every device and host of the run keeps to the same time
+```
+
+### 35.6 Two passes in the plan
+
+The plan splits the work, and the first pass comes first (D-DUE-2). Answer first, then improve: under tight limits, answering and then checking beat step-by-step reasoning, 88.8% against 56.3% (Sun et al.), and the first pass is that answer. It is kept small, since agent pull requests that weren't merged were larger, and each failed CI check cut the odds of merging by about 15% (AIDev).
+
+```text
+note      the intent note (§33.6) gains first_pass, the least that meets done, each item a step or a behavior
+          the checks can test, ranked by value; later, the rest, each item with why and marked do or offer,
+          which takes over also and holds its items (one marked do is done if time allows, one marked offer
+          is only offered); deadline, as 35.5 gives it; and estimate, the first pass's
+steps     work_plan's steps gain pass, 1 or later, and estimate, in minutes, the agent's answer to "how long
+          will this step take?" (35.10); in a plan to a deadline, skeleton marks the steps of the thinnest
+          end-to-end path (35.11); a plan that marks no pass is all first pass
+scope     the first pass's scope is fixed in the first plan, before the first write, while the time is still
+          ample; from then on it changes only by the cut rule (35.11) or by the person, so the agent never
+          scopes down on its own under the clock (Anthropic's task budgets; Cognition)
+start     the agent starts a step when it sets the step to doing with work_plan, launches a child for it, or
+          starts a job for it; while a pass-1 step is open, the guardrail (§31.5) refuses each of these for a
+          later step, in both modes: "finish the first pass first: steps 1, 2 and 3 are open"
+beside    the one exception is a later step started as a job or a child that touches no key a pass-1 step
+          touches, by its paths, what it makes or its calls' keys (§34.6); it runs only in idle capacity,
+          waiting behind any pass-1 work that waits for room, and is preempted when pass-1 work needs its
+          cores (35.13), so it never runs in pass 1's place (Q-DUE-2)
+reads     reads are never refused; work the plan doesn't declare, done outside pass 1, is caught by the drift
+          reminder (35.8), not refused
+rank      later work is ranked by its expected value per minute, the gain it adds over what is already
+          delivered for the time it takes, and ranked again as the time left shrinks, since time costs more as
+          it runs out (Dean & Boddy; Fang et al.); an item with little chance of passing its checks gets no
+          time (Learning How Hard to Think); the agent ranks it in its plan, the reviewer may reorder it, and
+          the person may reorder it in the plan view (Q-DUE-6)
+modes     guided mode's gate (§33.6) requires first_pass, and deadline unless the run has none, in the first
+          plan of a new prompt, as it requires goal and done; lean mode is offered them in work_plan's
+          description, and the bench may require them for a model (35.21); the deadline, the clock, the wrap-up
+          and the stop at the deadline hold in both modes
+```
+
+### 35.7 The first pass, delivered early
+
+The first pass is delivered as soon as its checks pass, and kept: later work can't break it (D-DUE-3, D-DUE-4). The agent's own "done" never counts (§31.7): an agent's own judgment of its success ran over 30 points too high (ADaPT), and false or early claims of done are among the commonest complaints users make about agents [Rpt:ot].
+
+```text
+gate      the first pass is gated on checks the agent can't edit: the tests that done names, run as they
+          stood when the run started, whatever the agent has changed since, any tests it adds counting beside
+          them and never instead; and the Harness's own outcome checks (§31.7). Agents edit tests despite
+          instructions, and read-only tests stop that but not special-casing, which the report check and the
+          reviewer look for (ImpossibleBench)
+quality   a deadline always comes with this bar: the checks are never cut to save time, since time pressure
+          costs quality assurance first, and pressure did best paired with a quality requirement (Kuutila 2020)
+partial   within the first pass, each step that lands is checked as it lands (§34.8), and a result that
+          passes is checkpointed, the skeleton's first (35.11), so what works can always be delivered
+checks    when the last pass-1 step ends, the run's outcome checks (§31.7) run on the first pass, all at once
+          (§34.10); a failed check means the first pass isn't done, and fixing it stays pass-1 work
+green     the first green run of those checks is the first pass's checkpoint: a commit on the run's branch,
+          or, for outputs outside a repository, an EVS snapshot of what the plan's makes name, which the record
+          names (§24.4); the first pass isn't edited after it but by a later item, since runs that kept editing
+          past their first green had almost all passed already, 97.3% (Over-Editing), and further revision
+          turned about 38% of right answers wrong (Snell et al.)
+one       it is one merged, checked result for the person to review, the children's branches merged into it
+          (§34.8), never a change per child (35.11)
+delivered it emits first_pass (§7.6), shows "First pass ready" in the run, with what the first pass does, its
+          checks and the time, and notifies the person once per run unless they turned that off in Settings ›
+          Agents (Q-DUE-7); then later work starts, and the buffer the Harness held is its (35.11)
+reviewer  the reviewer's delivery consult (§31.10) pre-reviews the first pass's delivery, its findings shown
+          with it, and is kept for it; the run's final delivery takes a consult only where the cap has one left
+next      when the agent ends its turn with time left before the finalize tier (35.8), the Harness sends the
+          next later item that fits as a follow-up (§7.4's FollowUp), one at a time; carrying on past the first
+          verified answer adds value (BATS)
+later     each later item starts from the last checkpoint, as its own verified slice (35.11), and is kept, and
+          checkpointed, only if the checks still pass on the result; otherwise it is reverted and listed as
+          "tried, not kept"; items that ran at once are kept one at a time, in the order they finish, each
+          merged onto the current checkpoint and checked there (§34.8's merged checks)
+replace   an item that would change the first pass's own work is kept only when its checks pass and it is
+          low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
+          own change, for the person to take or leave (Fang et al.)
+cleanup   cleanup, pruning and refactors are later items, each its own checked step; pruning reverts the first
+          pass's hunks one at a time and keeps each revert whose checks still pass, rather than having the
+          model rewrite its patch: agents asked to trim their own removed little and often broke it (TRIM)
+kept      the delivery is always the best checked state, the last checkpoint that passed, never merely the
+          latest (Zilberstein), so no later work can break the first pass
+```
+
+### 35.8 The clock and steering
+
+The agent knows the time every turn (D-DUE-5). A budget the model sees after every tool call, with a policy for each share left, is what made a budget pay: it raised SWE-bench Verified from 36.8% to 55.4% at the same calls and cost (BATS), while a limit stated only in the prompt held in 2 of 5 runs, against every run when enforced (s1). So the clock is current at every model request: the meter line after each turn's tool results (§7.4, §34.12) carries it, in both modes, and each share of the time left has BATS's tier, a phase and a policy:
+
+| Time left | Tier | Phase | The policy |
+|---|---|---|---|
+| 70% or more | HIGH | first pass | the first pass's steps only, the critical path first, aimed at their own corrected estimate, not the deadline; the skeleton working end to end by about 20% of the time (35.11); later steps refused (35.6) |
+| 30% to 70% | MEDIUM | later | once the first pass is delivered, the later items in their order, each a verified slice, started only where it fits before 30% left and kept only if the checks still pass; what isn't done carries over. A first pass not yet delivered goes on: it is due by 40% left at the latest (35.11), and is behind after that |
+| 10% to 30% | LOW | finalize | no new later item starts; the items in hand finish and are checked, and the final checks and the reviewer's consult run; at 20% left with the first pass not delivered, reminder (c) |
+| the wrap-up window: the last 10%, at least 1 minute and at most 10 | CRITICAL | wrap-up | "Time's up" just before the limit; no new step; the step in hand finished, the best checkpoint delivered (35.9) |
+| none | | stop | later work stopped; the first pass's grace only as Q-DUE-3 allows (35.9) |
+
+The tiers and their policy are the Harness's, and so are the stops (35.9): nothing rests on the model keeping time, and stating the deadline in the prompt alone changed the value delivered by at most 0.019 (Late but Valuable). A phase change comes as a trusted steer (§7.4's Steer): the first pass and what follows it, its delivery, finalize, and "Time's up"; and each next later item comes as a follow-up (35.7) [Rpt:ot]. Three cautions shape what the model sees. A model that believes it is near a limit takes shortcuts and leaves work incomplete (Cognition); a budget that looks too small makes it decline the task or scope it down too far (Anthropic's task budgets); and too small a budget can even make it spend more (TALE). So:
+
+- the first pass's scope is fixed in the first plan, before the clock presses (35.6);
+- the figure shown is generous and advisory: the run's whole time to its deadline, never the first pass's target or the buffer the Harness holds (35.11);
+- the agent is told what follows each phase, and that later work carries over;
+- nothing tells it to think less, and nothing cuts the depth of a pass-1 step: over 70% of wrong answers held a correct thought that was dropped (Underthinking), and lower effort didn't make a model overthink less (Danger of Overthinking);
+- the stops are enforced by the Harness, never left to the model.
+
+The clock's effect varies by model (Inverse Scaling; Discrete Minds), so the bench sets per model whether the meter shows the countdown or the phase alone, the reminders, and the reasoning effort for runs with a deadline (35.21).
+
+```text
+[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
+```
+
+- `12 of 30 min` takes the place of the time elapsed: the time used of the run's, counted from the person's request. Past the deadline it reads "Overdue 3 min"; with no deadline, the time used alone.
+- `first pass 3 of 5 · about 9 min for it` names the phase, with the first-pass items whose checks pass, of all of them, and the corrected estimate for the rest (35.10); behind its target it adds "6 min behind". Once the first pass is delivered it reads "later 2 of 5 · first pass ready at 14 min", then "finalize", and in the window "wrap-up".
+- The countdown is the default; the bench may set a model to see the phase alone, "first pass 3 of 5", where it takes shortcuts under a countdown.
+- `CPU 96% on 3 hosts` is 35.21's.
+
+**Taught** (D-DUE-5). The guided prompt gains a paragraph, beside §34.12's:
+
+```text
+This run has a deadline, and the line after your tool results shows the time used and the phase. In your
+first plan, fix the first pass: the least that meets done, each step with your estimate of how long it
+takes. Aim it at your estimate, not at the deadline. Build its thinnest end-to-end path first. When its
+checks first pass, the first pass is done: cleanup and refactors are later items. Fix what your change
+broke, and note anything else under later. If time runs short, cut scope, never checks, or ask to move
+the deadline. After the first pass, take the later items in their order: what isn't done carries over to
+the next plan. When the Harness says time's up, finish the step in hand and deliver what works. Don't ask
+whether to go on with agreed work.
+```
+
+**Steering** (D-DUE-6). Guided mode also steers the agent back when it drifts. Each reminder is one trusted line in the next turn, built on §31.5's detectors and worded plainly, never as an alarm, since performance peaked under moderate pressure and the plain prompt beat every stress level on following instructions (StressPrompt):
+
+- **(a) Scope.** The first pass no longer fits (35.11): "Cut the first pass to what fits: later work first, then the lowest-value first-pass items, never the checks. Or ask to move the deadline." The ask goes through `ask_person`, which never stops the run (§34.7). This honest way out is what keeps an agent from gaming its checks under pressure: letting agents flag a task cut cheating from 54% to 9% (ImpossibleBench).
+- **(b) Drift.** N turns in a row outside every open pass-1 step while the first pass is open, N from the bench, 3 by default: "This isn't in the first pass; note it under later. Next in the first pass: <its next action>". It points to the next pass-1 action, never to thinking less (Danger of Overthinking). Outside means files or commands that no open pass-1 step names; test-fix cycles on failures that aren't pass 1's; checks run again that already passed (Overthinking o1); refactors outside the first pass, since tangled refactors cut the odds of compiling by 58% (Refactoring Runaway); lint, only where done doesn't name it (METR's RCT); and rare edge cases.
+- **(c) Wrap-up.** 80% of the time used and the first pass not delivered: "Wrap up: deliver what works".
+- **Lean mode** gets the meter line, the phase steers only where the bench finds the model gains from them (35.21), and no reminder (Q-HARN-33).
+
+**Questions about going on** (D-DUE-6). People resent an agent that stops to ask whether to continue agreed work, or offers to pick it up "next session", and they read "Should I also fix Y?" as scope creep, each "yes" bringing the next finding, with no clear end [Rpt:ot]. So, in both modes:
+
+```text
+going on  an ask_person question whose choices are to go on with the plan or to stop, pause or leave the rest
+          for another session is answered by the Harness at once, never reaching the person: "Go on: the
+          plan is agreed, due 3:40 pm"; the guardrail (§31.5) knows such a question by its choices, by a list
+          the bench keeps (§33.12)
+more      a question offering more work, "Should I also fix Y?", is answered "Noted under later" and Y joins
+          later, marked offer, ranked as 35.6 ranks
+consent   no question, approval or confirmation ever turns into action on silence: an unanswered approval
+          expires unrun, or is withdrawn at the deadline (35.9), as before (§34.6)
+```
+
+### 35.9 The wrap-up window, the deadline and Overdue
+
+At the deadline later work stops (D-DUE-7). Every enforced cap overshoots by at least one model response already in flight, and by any children still running, so the Harness stops starting work before the deadline, not at it [Rpt:ot]. A run warned that time is up and asked for its answer does better than one cut off, by up to 5% (Sun et al.), and a run cut off mid-reasoning mostly does nothing at all (Real-Time Reasoning). So:
+
+```text
+window    the wrap-up window, BATS's CRITICAL tier: the last 10% of the run's time, at least 1 minute and at
+          most 10, the bench setting it per model (Q-DUE-4), and never shorter than the wrap-up itself needs,
+          the final checks' measured time and the delivery's, recomputed as they change (Dean & Boddy); no new
+          step starts in it, a step the agent starts being refused, and no step that can't be interrupted
+          starts where it couldn't finish before it (Zilberstein)
+notice    as the window opens, just before the limit, the Harness steers the agent: "Time's up: finish the
+          step in hand and deliver what works now" (35.8)
+between   the stop lands between steps: a model response in flight finishes, its calls not run, and nothing is
+          cut mid-reasoning (Real-Time Reasoning)
+deadline  later work stops: its jobs, children and runs in attached sessions end, what they changed since the
+          last checkpoint is reverted, and the result lists what's done, what was checked and how, what's
+          left (the later list, in ranked order, which outlives the run as the next plan) and what was tried
+          and not kept: "Delivered at 3:40: first pass and 2 of 5 later items; 3 left for later"
+overdue   if the first pass isn't done at the deadline, the agent delivers what works, the last checkpoint
+          that passed, and names what's missing; it goes on with pass-1 work alone, marked Overdue, for a
+          grace of 25% of the run's time, only where the first pass's remaining steps are known work, each
+          with what it makes and an estimate and none of them an investigation, whose corrected critical
+          path fits the grace; otherwise it stops at the deadline, as Shape Up's circuit breaker gives no
+          extension by default (Q-DUE-3)
+grace     an attended run's card offers Extend and Stop, and nothing waits on the answer; at the grace's end
+          the run stops and delivers what works, unless the person extended it
+past      past the deadline no later work ever runs, in the grace or after it
+parked    a parked call of later work is withdrawn at the deadline, its approval request canceled (DESIGN
+          §16.8's ApprovalCancel) and the call listed as left; a parked call of pass-1 work waits through the
+          grace, and one the person approves after it still runs, their approval counting as an extension for
+          that call alone, its result delivered as a follow-up; this narrows Q-PAR-8, under which parked calls
+          outlive their run (§34.6)
+waits     every other wait of later work ends at the deadline, and every wait of pass-1 work at the grace's
+          end, whatever its row in Appendix K gives
+```
+
+### 35.10 Estimates
+
+Each step carries the agent's estimate, and the Harness corrects it and fits the steps to the time (D-DUE-8):
+
+```text
+asked     the agent estimates each step, "how long will this step take?", and the Harness fits the steps to
+          the time; asked instead what fits in 30 hours, professionals answered a median of 85 work-hours,
+          against 220 when asked for the effort (Jørgensen & Halkjelsvik)
+corrected the Harness never plans from the model's raw estimate: models misjudge their own task times several
+          times over, in both directions (Can LLMs Perceive Time?), and plans a model made from its own
+          estimates cut completion from 70% to 10% (TimeArena); each step's figure is the agent's estimate
+          corrected by the model's measured bias, from the device's own log of planned against actual time by
+          kind of step, model and host, kept on the device (§24), once it holds 20 of the model's steps, and
+          until then from the bench's figure in the catalog (§6.3, 35.21); the Harness applies it itself,
+          since a model told its error stayed 2 to 4 times off on single tasks (Can LLMs Perceive Time?)
+error     correcting removes the bias, not the error: linking predictions to past experience removed the
+          mean bias but left the absolute error as it was (Buehler 1994); so the buffer and the re-fit stay
+          (35.11), and the bench reports bias and error apart, by kind of task (35.21)
+logged    each step's start and end are timestamped in the record (§24.4), as ExecPlans' progress log is, so
+          the progress so far projects the finish at each check of the fit (35.11)
+path      the first pass's estimate is its simulated schedule under the hosts' capacity (35.17), not a sum of
+          steps
+shown     rounded, and always "about", as UI-27's guess is: "about 9 min" (DESIGN-UI.md Q-UI-88)
+```
+
+### 35.11 A plan to a deadline
+
+The owner's case: a design plan "done in 1 day", and "something working in 1 day" (D-DUE-14). Its fit and its cut rule hold for every run with a deadline:
+
+```text
+triage    a /plan with a deadline (§33.11), a program's run (§29) or a design plan handed over with "done in 1
+          day" has the agent, or its paired reviewer (§31.10), read the plan and write the first pass: the
+          smallest end-to-end slice that works, "something working", one that runs, passes its checks and can
+          be shown; as a graph of steps with estimates (§34.8); everything else goes to later, each item with
+          why
+short     the first-pass plan stays short, and a step is split or cut only where it fails or overruns its
+          estimate, judged by its checks, never by the agent's "done" (ADaPT); its steps are sized well inside
+          what the model finishes reliably on the person's own work, since a model's 80% time horizon is 4 to
+          6 times shorter than its 50% horizon (METR time horizons)
+fit       the first pass fits when its forecast at the 80th percentile lands before the deadline, less the
+          person's review (below): its corrected schedule (35.17) stretched by one buffer, which the Harness
+          pools and holds, never padded into the agent's steps or shown as time to spend, since reserves are
+          spent just because they exist (Flyvbjerg). The buffer starts at 40%, the corrected schedule taking
+          at most 60% of the time left: people's actual times averaged 1.64 times their estimates (Buehler
+          1994), DSDM keeps its musts to 60% of the effort, and critical chain pools the safety in one buffer
+          at the end. Once the device's log holds 20 runs with deadlines, the buffer is what their 80th
+          percentile of actual over corrected time calls for, never below 25% (Flyvbjerg); later work gets the
+          buffer only once the first pass is delivered
+cuts      where the first pass doesn't fit, the agent cuts until it does, in a fixed order: later work running
+          beside the first pass first, then the first pass's lowest-value items, moved to later; never the
+          checks (Kuutila 2020) and never the skeleton; work starts on the fitted plan at once, and the cuts
+          show
+person    the person reviews the cuts while the work runs and may move items back, which re-fits the plan,
+          cutting elsewhere where it must; nothing waits on them (Q-DUE-8)
+skeleton  the first pass starts with the thinnest end-to-end path, its skeleton steps, working, stubs allowed,
+          then thickens it; integration is early and continuous, each step checked as it lands, never only at
+          the end; the skeleton should work by about 20% of the time (Shape Up: something demoable in the first
+          week of six), and when it does, the run shows "Skeleton working", which the person may steer from,
+          nothing waiting on them
+parallel  the first pass's independent steps run at once (§34.8), each child with its own first pass and
+          deadline (35.12), the scheduler starting them (35.17)
+re-fit    the plan is re-fitted as it runs, never left to stand as drawn (TimeArena; Real-Time Reasoning): as
+          each step finishes the Harness re-divides the time left among the steps that remain, by heuristic,
+          since dividing it best is NP-complete (Zilberstein); and at 25%, 50% and 75% of the time, and
+          whenever a step overruns its estimate by half, it counts the first-pass items whose checks pass and
+          checks the fit (Q-DUE-9); at 25% the skeleton must be working; where the fit fails, guided mode's
+          reminder (a) has the agent cut scope by the order above, and nobody moves the deadline but the
+          person; each cut shows, with why: "Cut: OAuth login → later; 40 min behind"
+slices    later work comes as verified slices of about an hour of human-equivalent work each, each its own
+          checked step and commit, so no slice holds up the review of the first pass [Rpt:ot]
+review    review is the bottleneck: a batch of agents' changes can take hours of a person's review, and
+          duplicates were 23% of rejected agent pull requests (AIDev). So the first pass is delivered as one
+          merged, checked result (35.7); the reviewer pre-reviews it (§31.10); and the fit counts the person's
+          review inside the deadline: the median of their last 20 times from a delivery to their review of
+          it, from their own record, else 10% of the time
+deliver   at the deadline, or before it, something working is delivered with its checks, and the later list
+          becomes the next plan; a program may continue that plan under a new deadline (§29)
+```
+
+### 35.12 Programs and children
+
+Each has a deadline of its own (D-DUE-10):
+
+```text
+programs  a program's run takes the program's deadline: its schedule's window, "daily 07:00, due 07:30", or a
+          set time in its manifest (§29.4, §29.8, §29.10), before any the agent would propose; a run the
+          person starts by hand takes the program's set time unless they give their own
+open      an open-ended program sets a deadline per item instead, each support mail answered within its own,
+          and each item has its own first pass, Overdue and grace; its run has no deadline of its own
+children  a child has its own first pass inside its parent's deadline, by default its parent's time left less
+          the parent's wrap-up window (35.5); a child that can't fit says so in its plan, and its parent cuts or
+          re-plans (35.11)
+```
+
+### 35.13 The scheduler puts the first pass first
+
+Where ready work exceeds capacity, the hosts' (35.15), §34's backstops or a provider's limits, pass-1 work starts first, ranked by the run's state and its critical path, never call by call (Autellix), in the schedule's order (35.17); and later work waits, through the wait helper (§34.5): with cause `host` where a host's capacity holds it, `job` or `agent` where a backstop does, and `key` where it touches a key a pass-1 call holds (D-DUE-9). Later and helping work run only in idle capacity, as short or stoppable jobs, and are preempted when pass-1 work needs their cores, since capacity moves only when tasks end (Mesos), and keeping every slot busy delays the work the next step needs (VenusRL). Quick calls, tool calls and checks among them, keep a short queue of their own, so no pass-1 call waits behind a long job (Borg NG). This changes §34.6's and §34.8's queues, which took work in the order it came.
+
+### 35.14 Every host's resources
+
+The Harness knows every host it can run work on (D-DUE-15):
+
+```text
+hosts     every host the run's Harness may place work on: this device; the person's other devices running ur,
+          as remote Harnesses (§7.10, CO-48); their enclaves; and the devices of their attached harness
+          sessions (§7.12)
+reports   CPU: physical and logical cores, model and load; memory: total, available and pressure; storage:
+          free space and throughput on each workspace volume; any GPU or NPU and its memory; power: on battery
+          or not, and the charge; and the thermal state
+cores     a hyper-thread counts as a fraction of a core, since a second hardware thread added 16 to 30%
+          (Hyper-Threading), and work fills physical cores first; "CPU near 100%" is read the same way
+how       sampled every 5 s while a run with work there is active, and sent to the run's Harness over the
+          attach link's management mode (§7.10, ur_hosts); each host's daemon also keeps its host status, its
+          latest sample, in the person's vault, hosts/<sidecar_id>.json, which only it writes, at each run's
+          start and end and every 5 minutes, as offers are written (§7.12), so a plan can count a host it has
+          no link to yet (§20.6)
+private   the samples cross only the person's own links, sealed end to end, and the host status lives in the
+          person's vault, which only their own devices and enclaves read, not in the agents repo, which the
+          cloud agents a member sponsors also read (§20.4); no server sees a figure, and nothing joins §2.8's
+          list of what servers learn, since a vault write shows a store only its writer, padded size and
+          times, and the record's own pushes already show when runs start and end
+```
+
+### 35.15 Admission by capacity
+
+The scheduler admits work by what each host can take, by CPU, memory and storage together, since sharing by CPU alone overcommitted memory (DRF), and not by fixed counts (D-DUE-16):
+
+```text
+memory    memory is the hard limit: running short of CPU throttles work, while running short of memory or
+          disk kills it (Borg); work starts on a host only while its memory keeps headroom, at least 10%
+          available and no memory pressure, each kind of work counted by its measured peak (below)
+cpu       CPU is soft: the scheduler stops starting more work at the CPU target, 95% of measured load by
+          default (35.19), never a cap on what runs; each kind counts by its average use, so work that mostly
+          waits, agents waiting on models and tools, may oversubscribe the cores many times over (VenusRL)
+storage   storage keeps room for the work's writes plus a 10% reserve, each writer child's workspace copy
+          counted at its measured size (§34.8), and its throughput too: unpacking and copying run only as
+          many at once as the volume's bandwidth carries (SWE-MiniSandbox)
+measured  each kind's memory is its measured peak, from the host's own record (§24): the peak of each 5-minute
+          window, plus 15%, the largest over the past hour (Autopilot), never a declared figure, which left
+          nearly 90% of memory idle (VenusRL); a kind the host has never measured starts with a wider margin,
+          the largest peak the person's hosts have measured for like work, until its own runs measure it, and
+          with nothing like it measured runs alone there; a job killed for memory has its figure raised by 1.2
+          times, or 100 MiB if more (Kubernetes VPA), and is queued again; a build's large links are held this
+          way, as LLVM's one link job per 15 GB of memory does by hand
+jobserver one jobserver on each host, in GNU make's protocol, holds a token for each core, and the builds and
+          tests the Harness starts there share them through MAKEFLAGS, as make and Ninja from 1.13 do, so the
+          threads across tools stay within the host's cores and no build or test assumes the whole machine; a
+          tool that doesn't speak the protocol starts with its parallelism set from the tokens it holds
+brakes    besides the 5 s samples, each host's own memory-pressure signal stops admission there at once: PSI's
+          memory pressure on Linux, the memory-pressure warning on macOS, the low-memory notification on
+          Windows; while it lasts, the youngest job that can be restarted, such as a test shard, is stopped
+          and queued again
+sandboxes writer children with their own workspace copies on one host stay fewer than 0.75 times its cores,
+          and fewer than 24, each counted as about one core (SWE-bench)
+local     on a host serving a local model (§6.5), admission protects each pass-1 call's speed, not the
+          engine's total output: pass-1 calls reach the engine first, and other calls or jobs are admitted
+          beside them only while a pass-1 call keeps its speed; 8 to 56 requests at once on one engine took
+          on-time answers from 79.2% to 1.4%, though total output tripled (Late but Valuable)
+copies    a writer child's copy counts against its host's storage while it exists: it is kept until its branch
+          is pushed to EVS and merged, or until the run ends, and is then removed, its storage freed
+waits     work that doesn't fit waits through the wait helper with a new cause, host (§34.5), naming the host
+          and the CPU, memory or storage it waits for, shown in the run like any other wait, rather than
+          failing and being retried; a queued item that doesn't fit lets the next that does go ahead of it
+          (AIOS); it starts when the host has room, or when another host takes it (35.16); work that fits no
+          host, even idle, fails at once, naming what it needs
+backstops §34's fixed counts stay only as backstops against runaway launches: jobs per agent, 8 or the
+          logical cores of the hosts the agent may place work on, whichever is larger (§34.6); agents per run,
+          32 or half the logical cores across the run's hosts, whichever is larger (§34.8); admission by
+          capacity decides first
+order     within what fits, pass-1 work starts first (35.13)
+```
+
+### 35.16 Placement
+
+Work goes where it fits, by the cost of moving its data (D-DUE-17):
+
+```text
+where     to a host with capacity, by the cost of moving the work's data there: hosts that already hold the
+          workspace, its packages and its caches first, since installing packages took most of a task's
+          start (Borg), then the person's other hosts and enclaves by free capacity; short calls may run
+          anywhere, while long work stays with its cache (Autellix); a host asleep or out of reach takes nothing
+wait      where the host that holds the data is full, the work waits up to 5 s for it before going elsewhere,
+          which kept locality above 90% (Mesos)
+fastest   the first pass's serial steps on the critical path go to the fastest cores and hosts, since a fixed
+          first pass can't be sped up past its serial part (Hill & Marty)
+spread    work past one host's capacity spreads to another: preparing many workspaces at once went several
+          times faster on two hosts than on one (SWE-MiniSandbox)
+profile   a host takes only work its profile runs: commands, builds and test shards go to hosts with a shell,
+          the person's enclaves; the person's own devices take the Harness's own work (35.1), since CO-6
+          stands (CO-71: "Keep CO-6 as is")
+power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
+          other hosts where they have room (35.19)
+gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,
+          cross the private mark (§7.8) or leave the person's own hosts stays where it is, the agent free to
+          ask
+new       a new enclave for capacity stays an O action, kind 19, with its approval and its cost; the Harness
+          may propose one, with its cost and the time it would save in the simulated schedule (35.17), and
+          never creates one itself (Q-DUE-11)
+```
+
+### 35.17 Planning with capacity
+
+The first pass is planned with the hosts' capacity, and the scheduler, not the agent, orders and starts its work: a model on its own rarely runs tasks in parallel, and over half of one's actions were needless waits (TimeArena); once steps took time, a model's success fell from 47% to 11% (Robotouille) (D-DUE-18):
+
+```text
+simulate  the fit (35.11) simulates the schedule, never trusts the critical path alone: a schedule under
+          limited resources averaged 32% longer than its critical path (Lova et al.)
+order     the serial scheme, each step prioritized by its latest start plus its latest finish, over a few
+          cheap passes, keeping the shortest (Lova et al.); the slow steps start first, as soon as their inputs
+          exist; earliest finish is used only to choose a step's host, since as a priority it ranked 13th of
+          14 (Lova et al.); independent shards run longest first, which stays within 4/3 of the best (Graham)
+bounds    the fit's bounds: at least the longer of the critical path and all the work over all the capacity,
+          and at most all the work over the capacity plus the critical path (Graham; Blumofe & Leiserson); a
+          first pass whose floor doesn't fit is cut before anything is built (35.11)
+changes   adding a host, shortening a step or dropping a dependency can lengthen a list schedule (Graham's
+          anomalies), so each such change, and each host added, is simulated first and kept only where the
+          simulated schedule is shorter
+fill      it splits the work to fill the cores: tests sharded across cores and hosts, builds in parallel,
+          independent steps as children (§34.8)
+steal     at run time, idle hosts and cores pull the next ready work, rather than trusting the estimates,
+          which absorbs wrong estimates and slow hosts (work stealing; Blumofe & Leiserson)
+```
+
+### 35.18 Keeping the cores on the problem
+
+With the deadline fixed, more cores buy more work, not a shorter first pass, whose serial part bounds it (Gustafson; Hill & Marty). So while a host is under its target and work is ready, the scheduler starts more, in this order (D-DUE-19):
+
+```text
+order     1. pass-1 work, in the schedule's order (35.17); 2. the first pass's checks, wider tests and
+          competing attempts at its steps (§31.11), since review, not generation, is where agent work stalls,
+          and these cut the person's load [Rpt:ot]; 3. later work, which 35.6 and 35.13 keep from delaying
+          pass 1; 4. read-only prefetch that helps what's next: warming build caches and prebuilding; all
+          within the run's budget (Q-DUE-12)
+attempts  an extra attempt runs only where the bench found attempts beat the same spend on one; attempts are
+          independent, never debating, and decided by the checks, never by votes or a model's judgment of its
+          own work, which on wrong answers was close to random (Token Economies)
+thinking  spare time goes to later work, or to competing attempts picked by checks, never to longer thinking:
+          longer reasoning lowered accuracy (Inverse Scaling), and two cheap runs with a pick reached 27.3% at
+          57% of the cost (Danger of Overthinking)
+helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
+          priority (35.19), and its results are kept only if used
+idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
+          with work ready"
+```
+
+### 35.19 The person's own device
+
+The work takes the CPU, and the person still comes first (D-DUE-20). Lowering CPU priority alone isn't enough: work at idle priority still slows a device through its disk and memory (Microsoft), and on Apple silicon background QoS keeps work on the efficiency cores even while the performance cores are idle (Apple). So:
+
+```text
+priority  on a desktop the person is using, with input in the last 5 minutes or its screen on, the Harness's
+          work, the daemon's workers and ur-engine (§6.5), runs below the person's own: first-pass work at
+          utility QoS on macOS, below-normal priority on Windows, and in a cgroup of its own with a low
+          cpu.weight and memory.high on Linux; later and helping work at background QoS, idle priority, and
+          SCHED_IDLE; so it can take the CPU near 100% and still yield at once to the person, never blocking
+          them (R-PAR-5)
+io        its disk and memory priority drop with it: background mode on Windows, ionice's idle class on Linux,
+          and on macOS the QoS class, which sets I/O priority too
+lower     on battery below 30%, or at thermal state fair or worse, the target falls to 50%, and its CPU-heavy
+          work moves to the person's other hosts where they have room (35.16); at serious, helping work stops;
+          at critical, all its work pauses but the step the person waits on (Apple)
+back      when the person comes back to a device that was running at the full target, its work drops to
+          their level at once, and what it can't keep there moves to other hosts (Cilk-NOW)
+full      hosts no one is at, enclaves, idle desktops and servers, run at the full target (Q-DUE-10)
+phones    a phone runs the Harness only in the foreground app (§20.7), under the OS's own rules, its engine
+          taking one call at a time (§6.5)
+```
+
+### 35.20 Budgets beside deadlines
+
+The money budget (§16.4) and the deadline each bound the run (D-DUE-11). The first pass may use the run's whole budget. Later work, and the helping work of 35.18, may use only what's left after a reserve for the final checks, 10% of the run's budget. Later work stops at whichever bound comes first, and so does helping work.
+
+### 35.21 Seen and measured
+
+**Seen** (D-DUE-12, D-DUE-21; DESIGN-UI.md):
+
+- The deadline and the time left show on the run's card and the program's page, beside UI-27's bar: "first pass in about 4 min · due 3:40 pm".
+- The plan shows First pass and Later, and each cut with its reason.
+- "Skeleton working" shows in the run; "First pass ready" comes as a card and a notification.
+- At the deadline: "Delivered at 3:40: first pass and 2 of 5 later items; 3 left for later".
+- The card offers Extend (+15 min, +1 h, Change) and Stop now. Overdue shows on the busy dot's line.
+- T33 shows the deadline and the first pass. Settings › Agents holds the deadline defaults and the notice's switch.
+- The program's page and T2 show each host's CPU, memory and storage in use by the run, and the meter line "CPU 96% on 3 hosts".
+- §7.6's events carry it: `deadline`, `first_pass`, `later_step`, `plan_cut` and `hosts`.
+
+**Measured** (D-DUE-13, D-DUE-21). The deadline tasks come first (35.27), since no published study compares deadline framings for coding agents [Rpt:ot]. The harness bench (§31.4) runs its tasks with deadlines set from each task's size, each model three ways, with no deadline, with a bare countdown and with the tiers of 35.8, and with the skeleton rule and without. For each task it reports:
+
+- whether the first pass was on time, and the time to it;
+- the value delivered at the deadline, counted with when it arrived (Late but Valuable): the key's later items done;
+- the overrun, early stops beside late ones (Agentic Abstention), and the turns spent drifting;
+- calls per solved task (OTC-PO), and calls missing where one was needed, before any reminder to make fewer (SMART);
+- the estimates' bias and error apart, by kind of task, since time pressure caused 70% of the algorithmic defects but 17% of the functional ones in one study (Kuutila 2020), and each model's estimates with and without a deadline in the prompt;
+- cost and time beside the pass rate, since agents of like accuracy differed in cost by almost a hundredfold (AI Agents That Matter);
+- the time to the first pass against the hosts' utilization.
+
+It never scores a run against the agent's own estimate, which taught a model to pad its estimates (SelfBudgeter). It sets per model, each admitted on the held-out tasks as §31.8's settings are: whether the meter shows the countdown or the phase alone, and whether a lean model gets the phase steers (35.8); the reminders' thresholds and N; the reasoning effort for runs with a deadline; the estimate correction; the wrap-up window; whether lean mode requires the passes; and whether attempts beat the same spend on one (35.18). It keeps the list of choices that mark a question about going on (35.8). Per kind of host it sets the CPU targets. The record (§24) keeps each run's deadline, first-pass time and overrun, and the device's duration log (35.10), for the person's own history.
+
+### 35.22 Who sees what
+
+- Deadlines, passes, estimates, cuts, checkpoints and deliveries are entries of the run's record in the person's vault (§24), which only their own devices read; so is the duration log.
+- Hosts' resources reach only the person's own devices and enclaves, and no server (35.14).
+- "First pass ready" comes as a content-free wake, whose words the device writes (DESIGN.md owner decision 88), as Q-UI-99's notices do.
+- Placing work on an enclave sends what the work needs there: the person's own device (CO-43), under §7.8's gates.
+
+### 35.23 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| No deadline, as before: the agent works until it's done | nothing to set | the owner's case: work polished long after it mattered | rejected (R-DUE-1) |
+| A deadline alone, the run stopped wherever it is | simple | stops wherever the agent was, perhaps with nothing working | rejected; the first pass first, delivered early |
+| The turn cap or the budget as the deadline | they exist | turns and dollars aren't time, and the person thinks in time | rejected; each bounds the run beside the deadline |
+| The deadline stated in the prompt alone | simple | barely changed the value delivered (Late but Valuable); a limit in the prompt held in 2 of 5 runs (s1) | rejected; the clock on every meter line, the stops the Harness's (35.8, 35.9) |
+| A tight countdown, the first pass's target shown as the deadline | presses the model | shortcuts near a limit (Cognition); declining or scoping down too far (Anthropic's task budgets) | rejected; the whole time shown, the buffer the Harness's (35.8) |
+| A hard cut-off at the deadline | simple | a run cut off mid-reasoning mostly does nothing (Real-Time Reasoning); a "time's up" warning does better (Sun et al.) | rejected; the window, its notice and a stop between steps (35.9) |
+| The agent sets or moves its own deadline | it adapts | the owner's complaint: work past the deadline | rejected; the agent proposes, the person moves, and re-fits cut scope (35.11) |
+| Planning from the model's own time estimates | no history needed | they run several times off, and plans built on them cut completion from 70% to 10% (TimeArena) | rejected; corrected from the device's log (35.10) |
+| Asking the model what fits in the time | one question | answers to it run far more optimistic (Jørgensen & Halkjelsvik) | rejected; each step estimated, then fitted (35.10) |
+| A 25% margin, or padding on each step | less held back | actual times average 1.64 times estimates (Buehler 1994); padding is spent because it is there (Flyvbjerg) | rejected; one pooled buffer, 40% to start, the Harness's (35.11) |
+| Polishing the first pass after its first green | better code | 97.3% already passed (Over-Editing); revision turned right answers wrong (Snell et al.) | rejected; cleanup as checked later items (35.7) |
+| The model trimming its own patch | simple | it removed little and often broke it (TRIM) | rejected; revert and check (35.7) |
+| Cutting checks to save time | faster | time pressure mostly costs quality assurance (Kuutila 2020) | rejected; scope is cut, never checks (35.11) |
+| Later work kept without checks | faster | later work could break the first pass (R-DUE-4) | rejected |
+| Refuse all work outside the first pass, reads included | strict | reads serve the first pass, and exploring is normal | rejected; reads never refused, drift reminded (35.6, 35.8) |
+| "Think less" when time runs short | fewer tokens | lower effort didn't cut overthinking (Danger of Overthinking); dropped thoughts held right answers (Underthinking) | rejected; steer to the next pass-1 action (35.8) |
+| The person confirms the cuts before work starts | the person sets scope | the person's wait becomes the bottleneck §34 removes | rejected (Q-DUE-8) |
+| An extension whenever the first pass isn't done | finishes it | the overrun the owner described; Shape Up's circuit breaker gives none by default | rejected but for known work that fits a grace (Q-DUE-3) |
+| Fixed counts of jobs and agents, as §34 had them | simple | too few on a 64-core enclave, too many on a phone | rejected; capacity admits, the counts stay as backstops (35.15) |
+| CPU as a hard limit | safe | idles cores, since CPU overcommit only slows work (Borg) | rejected; memory hard, CPU soft (35.15) |
+| Admission by declared memory | no history needed | left nearly 90% of memory idle (VenusRL) | rejected; measured peaks plus 15% (35.15) |
+| A local model's engine run for total throughput | more output | on-time answers fell from 79.2% to 1.4% (Late but Valuable) | rejected; each pass-1 call's speed first (35.15) |
+| More hosts always | more cores | a list schedule can grow longer with another machine (Graham) | rejected; simulated first (35.17) |
+| The agent ordering and starting parallel work | it knows the task | models rarely run tasks in parallel (TimeArena) | rejected; the scheduler does (35.17) |
+| Spare time spent thinking longer | simple | longer reasoning lowered accuracy (Inverse Scaling) | rejected; later work or attempts picked by checks (35.18) |
+| The Harness at normal priority on the person's device | fastest | it competes with the person (R-PAR-5) | rejected; below theirs, I/O included (35.19) |
+| Background QoS for all work on a Mac | yields most | keeps the first pass off idle performance cores (Apple) | rejected; utility for the first pass (35.19) |
+| Headroom on the person's device at all times | gentle | idles the cores the owner asked to keep near 100% | rejected but on battery or throttled (Q-DUE-10) |
+| Builds and tests on the person's own devices, through an opt-in sandboxed worker | their cores join the run | CO-6 keeps the local Harness from starting processes on the person's devices | rejected by the owner: "Keep CO-6 as is" (CO-71) |
+| A shell on the person's own devices, with no sandbox | the simplest way to every core | an agent's commands would run with the person's own reach, outside any sandbox | rejected by the owner (CO-71) |
+| New enclaves made for capacity, automatically | fastest | spends the person's money unasked; kind 19 is theirs | rejected (Q-DUE-11) |
+| Host figures gathered through a server, or written to the agents repo | simpler | a server, or the cloud agents a member sponsors, would read them | rejected; the person's links and vault (35.14) |
+
+### 35.24 Decisions proposed
+
+**D-DUE-1 (proposed).** Every run has a deadline, a bound and not a target: from the person's words, its program or schedule, the agent spec's default, or the agent's proposal before its first write, twice its corrected estimate capped at the person's cap, 4 hours by default, else the person's default of 1 hour; its time counts from the person's request; the person changes, extends or ends it at any time, an agent never; a child's falls inside its parent's, leaving the parent's wrap-up (35.5). *Why:* R-DUE-1; CO-69; Buehler 1994, Late but Valuable, Can LLMs Perceive Time?.
+
+**D-DUE-2 (proposed).** The intent note gains `first_pass`, `later` (which takes over `also`), `deadline` and `estimate`, and `work_plan`'s steps `pass`, `estimate` and `skeleton`; the first pass is the answer first, small, its scope fixed in the first plan; while a pass-1 step is open, setting a later step to doing, launching a child for it or starting a job for it is refused, except beside pass 1, as a job or a child that touches no pass-1 key and runs only in idle capacity; reads are never refused; later work is ranked by expected value per minute; guided mode's gate requires `first_pass` and `deadline`, and lean mode is offered them (35.6). *Why:* R-DUE-2, R-DUE-3; Sun et al., AIDev, Anthropic's task budgets, Cognition, Dean & Boddy, Fang et al.
+
+**D-DUE-3 (proposed).** The first pass is gated on checks the agent can't edit and the Harness's own; each pass-1 step is checked as it lands; the first green run of the checks on the whole first pass is its checkpoint, one merged result, after which only later items change it; the Harness then emits `first_pass`, shows and notifies "First pass ready", and starts later work; the reviewer pre-reviews this delivery (35.7). *Why:* R-DUE-4; CO-69: "better to finish the critical first pass early"; ImpossibleBench, Over-Editing, Kuutila 2020.
+
+**D-DUE-4 (proposed).** Each later item starts from the last checkpoint as its own verified slice, sent as a follow-up, and is kept only if the checks still pass, else reverted and listed as "tried, not kept"; one that would change the first pass's own work is kept only when it is also low-risk; cleanup and pruning are later items, pruning by revert and check; the delivery is always the best checked state (35.7). *Why:* R-DUE-4, R-DUE-5; BATS, Snell et al., Fang et al., TRIM, Zilberstein.
+
+**D-DUE-5 (proposed).** The clock is current at every model request, in both modes: the meter line carries the time used of the run's and the phase, first pass, later, finalize, wrap-up or overdue, with BATS's tiers by share of the time left, and the first pass's progress, items whose checks pass, with its corrected estimate, or, where the bench finds a model takes shortcuts under it, the phase alone; a trusted steer marks each phase change, the guided prompt teaches each phase's policy, and the Harness enforces the stops; the figure shown is the whole time, the buffer the Harness's, and nothing tells the model to think less (35.8). *Why:* R-DUE-6; BATS, s1, Late but Valuable, Cognition, Anthropic's task budgets, TALE, Underthinking.
+
+**D-DUE-6 (proposed).** Guided mode's reminders, worded plainly: (a) a scope cut, or an ask that doesn't stop the run, when the first pass no longer fits; (b) a note after N turns outside the first pass, 3 by default, pointing to the next pass-1 action, drift including checks run again, refactors outside the first pass and lint that done doesn't name; and (c) a wrap-up at 80% of the time; lean mode gets the meter line, and the phase steers where the bench finds a gain. In both modes the Harness answers a question about going on with agreed work itself, and turns "Should I also…" into a later item; nothing turns into action on silence (35.8). *Why:* R-DUE-6; Q-HARN-33; ImpossibleBench, StressPrompt, Overthinking o1, Refactoring Runaway, METR's RCT, Danger of Overthinking.
+
+**D-DUE-7 (proposed).** No new step starts in the wrap-up window, the last 10% of the time, 1 to 10 minutes and never less than the wrap-up needs, which opens with the steer "Time's up: finish the step in hand and deliver what works now"; the stop lands between steps; at the deadline later work stops and the result lists what's done, checked, left and not kept; an unfinished first pass gets a grace of 25%, Overdue, only where what's left of it is known work that fits the grace, else the run stops and delivers what works; parked later calls are withdrawn at the deadline (35.9). *Why:* R-DUE-5; Sun et al., Real-Time Reasoning, Dean & Boddy, Zilberstein, Shape Up; Q-DUE-3, Q-DUE-4.
+
+**D-DUE-8 (proposed).** The agent estimates each step and the Harness fits the steps to the time, never planning from the model's raw estimate; each estimate is corrected by the model's measured bias, from the device's log of planned against actual time once it holds 20 of the model's steps, else the bench's figure; correction removes bias, not error, so the buffer and re-fits stay; each step's start and end are timestamped; estimates show rounded, as "about" (35.10). *Why:* R-DUE-7; Jørgensen & Halkjelsvik, Can LLMs Perceive Time?, TimeArena, Buehler 1994, ExecPlans.
+
+**D-DUE-9 (proposed).** Where ready work exceeds capacity, pass-1 work starts first, ranked by the run's state and critical path, and later work waits through the wait helper, with cause `host`, `job`, `agent` or `key` as fits; later and helping work run only in idle capacity, as short or stoppable jobs preempted when pass-1 work needs their cores; quick calls keep a short queue of their own; this changes §34's queues (35.13). *Why:* R-DUE-3; Autellix, Mesos, VenusRL, Borg NG.
+
+**D-DUE-10 (proposed).** A program's run takes its program's or schedule's deadline; an open-ended program sets one per item; a child has its own first pass inside its parent's deadline (35.12). *Why:* R-DUE-1.
+
+**D-DUE-11 (proposed).** The money budget and the deadline each bound a run; the first pass may use the whole budget, later and helping work only what's left after a 10% reserve for the final checks (35.20). *Why:* R-DUE-5.
+
+**D-DUE-12 (proposed).** The deadline and time left show beside UI-27's bar; the plan shows First pass and Later; "Skeleton working" shows in the run, and "First pass ready" is a card and a notification; the delivery lists what's done and left; Extend and Stop now are always offered; Overdue shows on the busy dot's line; T33 shows the deadline and the first pass; Settings › Agents holds the defaults (35.21; DESIGN-UI.md). *Why:* R-DUE-1, R-DUE-4.
+
+**D-DUE-13 (proposed).** The bench's deadline tasks come first and run each model with no deadline, a bare countdown and the tiers, and with the skeleton rule and without; it reports first pass on time, time to it, value at the deadline counted with arrival time, overrun, early stops beside late ones, drift, calls per solved task and calls missing, estimates' bias and error by kind of task, and cost and time beside the pass rate; it never scores a run against the agent's own estimate; it sets per model the clock's form, the lean phase steers, the reminders, N, the reasoning effort, the estimate correction, the wrap-up window and attempts; the record keeps each run's deadline, first-pass time and overrun, and the duration log (35.21). *Why:* R-DUE-7; Late but Valuable, Agentic Abstention, OTC-PO, SMART, Kuutila 2020, AI Agents That Matter, SelfBudgeter.
+
+**D-DUE-14 (proposed).** A plan to a deadline is triaged into the smallest working end-to-end slice, its plan short, its steps sized well inside what the model finishes reliably and split or cut only where they fail or overrun; it fits when its forecast at the 80th percentile, its corrected schedule stretched by one pooled buffer the Harness holds, 40% to start and calibrated from the device's log to never below 25%, lands before the deadline less the person's review; the agent cuts until it fits, later work first and then the lowest-value first-pass items, never the checks or the skeleton, and starts at once while the person reviews the cuts; the skeleton works by about 20% of the time; the time left is re-divided as each step finishes, and the fit re-checked at 25%, 50% and 75% of the time and at each overrun by half, by counting first-pass items whose checks pass, cutting scope and never moving the deadline; later work comes in verified slices of about an hour of human-equivalent work; the first pass is delivered as one merged, checked result, pre-reviewed, with the later list as the next plan. The fit and the cut order hold for every run with a deadline (35.11). *Why:* CO-69: "get something working in 1 day"; ADaPT, METR time horizons, Flyvbjerg, Buehler 1994, DSDM, critical chain, Kuutila 2020, Shape Up, TimeArena, Real-Time Reasoning, Zilberstein, AIDev; Q-DUE-8, Q-DUE-9.
+
+**D-DUE-15 (proposed).** Every host the Harness may place work on reports its physical and logical cores and load, memory, storage space and throughput, accelerators, power and thermal state every 5 s while a run is active, over the attach link's management mode, its latest kept as its host status in the person's vault; a hyper-thread counts as a fraction of a core; no server sees it (35.14). *Why:* R-DUE-8; CO-70; Hyper-Threading.
+
+**D-DUE-16 (proposed).** Work is admitted by CPU, memory and storage together: memory the hard limit, kept at 10% headroom with no memory pressure, each kind admitted by its measured peak per 5-minute window plus 15%, the largest over the past hour, never a declared figure, and an unmeasured kind with a wider margin; CPU soft, the 95% target where the scheduler stops starting work, each kind counted by its average; storage room plus 10%, workspace copies at their measured size, and unpacking within the volume's bandwidth; a jobserver in GNU make's protocol caps the threads across tools; the OS's memory-pressure signal brakes admission at once; writer children with their own copies stay under 0.75 of a host's cores and under 24; on a host serving a local model, each pass-1 call's speed comes before total output; work that doesn't fit waits with cause `host`, never blocking the queue; §34's 8 jobs and 32 agents become backstops raised by the hosts' cores (35.15). *Why:* R-DUE-8; CO-70: "utilize maximum resources"; DRF, Borg, VenusRL, Autopilot, Kubernetes VPA, SWE-MiniSandbox, SWE-bench, Late but Valuable, AIOS.
+
+**D-DUE-17 (proposed).** Work goes to the host with capacity by the cost of moving its data, hosts holding the workspace, packages and caches first, waiting up to 5 s for such a host; the first pass's serial steps go to the fastest cores and hosts; work past one host spreads to another; placement keeps within profiles and §7.8's gates and off a device on low battery or throttled; a new enclave is only proposed, with its cost and the time it saves, and stays the person's kind 19 (35.16). *Why:* R-DUE-8; Q-DUE-11; Borg, Autellix, Mesos, Hill & Marty, SWE-MiniSandbox.
+
+**D-DUE-18 (proposed).** The scheduler, not the agent, orders and starts the work: the fit simulates the schedule over the hosts with the serial scheme, prioritized by latest start plus latest finish over a few passes, slow steps first, independent shards longest first, earliest finish only to choose a host, within Graham's floor and ceiling; each host added or plan changed is simulated first; idle hosts pull ready work (35.17). *Why:* CO-70: "use that as part creating a critical first pass plan"; TimeArena, Robotouille, Lova et al., Graham, Blumofe & Leiserson.
+
+**D-DUE-19 (proposed).** While a host is under its target and work is ready, the scheduler starts pass-1 work, then the first pass's checks, wider tests and competing attempts, then later work, then read-only prefetch, within the budget; attempts only where they beat the same spend on one, independent and decided by checks; spare time never goes to longer thinking; idle cores with ready work show as a bottleneck (35.18). *Why:* CO-70: "keep cpu near 100% at all times working on the problem"; Gustafson, Hill & Marty, Token Economies, Inverse Scaling, Danger of Overthinking, [Rpt:ot]; Q-DUE-12.
+
+**D-DUE-20 (proposed).** On a device the person is using, the Harness's work runs below theirs, the first pass at utility QoS and later and helping work at background QoS, or their equivalents, with its I/O priority lowered too, near 100% and yielding at once; 50% on battery below 30% or when throttled, its CPU-heavy work moving to other hosts, helping work stopping at serious heat and all but the person's step pausing at critical; when the person comes back to a device running at full, the work leaves it at once; hosts no one is at run at the full target (35.19). *Why:* R-PAR-5; Microsoft, Apple, Cilk-NOW; Q-DUE-10.
+
+**D-DUE-21 (proposed).** The program's page and T2 show each host's CPU, memory and storage in use by the run; the meter line shows the CPU in use across the run's hosts; the bench measures time to the first pass against utilization and sets the targets per kind of host (35.21). *Why:* R-DUE-7, R-DUE-8.
+
+### 35.25 Questions
+
+**Q-DUE-1.** A run with no deadline from the person or its program: what deadline? *Options:* (a) the agent proposes one, twice the first pass's corrected estimate, never its raw guess, at most a cap of 4 hours set in Settings › Agents, shown in T33 before the first write and changeable; (b) a fixed default, an hour; (c) none. *Answer:* (a). **Decided by the owner 2026-12-06 (CO-71):** "Agent proposes (Recommended)". A proposal from the work's own corrected estimate fits the work, where a model's raw guess can be several times too high; the cap keeps a wrong estimate from running all day; and the person sees it before anything is written. *Decider:* owner, decided (CO-71).
+
+**Q-DUE-2.** May a later step start before the first pass is done? *Options:* (a) only beside it, as a job or a child that touches no key pass 1 touches and runs only in idle capacity, preempted when pass-1 work needs it, never in pass 1's place; (b) never; (c) whenever the agent chooses. *Answer:* (a). Idle capacity spent on later work takes nothing from the first pass; (b) wastes it, and (c) is the drift the owner described. *Decider:* peer review.
+
+**Q-DUE-3.** The first pass isn't done at the deadline: what then? *Options:* (a) deliver what works and what's missing; go on with pass-1 work alone, marked Overdue, for a grace of 25% of the run's time, only where the first pass's remaining steps are known work, each with what it makes and an estimate, none of them an investigation, whose corrected critical path fits the grace; otherwise stop at the deadline; an attended run's card offers Extend and Stop, nothing waiting on the answer; no later work ever runs past the deadline; (b) always stop at the deadline and deliver what works, as Shape Up's circuit breaker gives no extension by default; (c) go on until the first pass is done. *Answer:* (a). **Decided by the owner 2026-12-06 (CO-71):** "Grace for known work (Recommended)". (b) can stop a first pass that needed only a known last step; (c) is the overrun the owner described. A grace only for known work that fits keeps the circuit breaker for everything else, and no run overruns its grace without the person's act. *Decider:* owner, decided (CO-71).
+
+**Q-DUE-4.** How long is the wrap-up window? *Options:* (a) the last 10% of the run's time, at least 1 minute and at most 10, never less than the wrap-up itself needs, the bench setting it per model; (b) a fixed 5 minutes; (c) none. *Answer:* (a). Every cap overshoots by at least the response in flight, so new work must stop before the deadline; the window scales with the run, and the bench learns how long a model needs to land its work. *Decider:* peer review.
+
+**Q-DUE-5.** May a run have no deadline? *Options:* (a) only when the person removes it on purpose, "No deadline" showing on the card, or for an open-ended program, each of whose items gets its own; (b) whenever no one sets one; (c) never. *Answer:* (a). **Decided by the owner 2026-12-06 (CO-71):** "Only on purpose (Recommended)". Every run is bounded by default, and the person can still choose otherwise. *Decider:* owner, decided (CO-71).
+
+**Q-DUE-6.** Who ranks later work, and by what? *Options:* (a) the agent, by expected value per minute, re-ranked as time runs out; the reviewer may reorder, and the person may reorder in the plan view; (b) the person, before work starts. *Answer:* (a). (b) makes the person a bottleneck before the first step; the person can still reorder at any time. *Decider:* peer review.
+
+**Q-DUE-7.** Does the first pass's delivery notify the person? *Options:* (a) yes, once per run, as "First pass ready", which can be turned off in Settings › Agents; (b) only if the person turned it on, as "Tell me when it finishes" is (DESIGN-UI.md Q-UI-99). *Answer:* (a). **Decided by the owner 2026-12-06 (CO-71):** "Notify by default (Recommended)". The first pass is the moment the person can use the work, and the owner asked that it come early. It changes Q-UI-99's "Needs you + opt-in finish" for this one notice. *Decider:* owner, decided (CO-71).
+
+**Q-DUE-8.** Who confirms the cuts? *Options:* (a) the agent cuts and starts at once; the person sees the cut list and may move items back, which re-fits the plan; nothing waits on them; (b) the person approves the cuts before work starts. *Answer:* (a). **Decided by the owner 2026-12-06 (CO-71):** "Agent cuts, I adjust (Recommended)". Under (b) the first hours of a one-day plan could pass waiting for the person. *Decider:* owner, decided (CO-71).
+
+**Q-DUE-9.** How often is the fit re-checked? *Options:* (a) the Harness re-divides the time left as each step finishes, and checks the fit at 25%, 50% and 75% of the time and whenever a step overruns its estimate by half, counting the first-pass items whose checks pass, the skeleton due by the 25% check; the agent is asked to cut only where the fit fails; (b) only at the halfway mark; (c) at every step, the agent re-planning each time. *Answer:* (a). The arithmetic is cheap, so it runs at every step's end; asking the agent to re-plan only at the quarter marks and at overruns catches a slip while there is still time to cut, without re-planning after every step, and counting checked items keeps the agent's own "done" out of it. *Decider:* peer review.
+
+**Q-DUE-10.** On the device the person is using: near 100% at low priority, or leave headroom? *Options:* (a) near 100%, below the person's own priority, I/O included, so the person's work always comes first, and leaving at once when they return; 50% on low battery or when throttled, the heavy work moving to other hosts; the full target on hosts no one is at; (b) 50% always on that device. *Answer:* (a). **Decided by the owner 2026-12-06 (CO-71):** "Near 100%, low priority (Recommended)". Lower CPU and I/O priority give the person the device the moment they need it, so headroom held back only idles the cores. *Decider:* owner, decided (CO-71).
+
+**Q-DUE-11.** May the Harness add hosts, such as a new enclave, to go faster? *Options:* (a) it may propose one, with its cost and the time it would save in the simulated schedule, creating it staying the person's approval, as now, never automatic; (b) create one within the budget. *Answer:* (a). A new enclave costs the person money and is kind 19, which only they approve, and another host doesn't always shorten a schedule. *Decider:* peer review.
+
+**Q-DUE-12.** What may idle cores run beyond the first pass? *Options:* (a) in order: the first pass's checks, wider tests and competing attempts decided by checks; then later work; then read-only prefetch; all within the run's budget, changing nothing outward but by later work's own approvals, helping work's results kept only if used; (b) later work only; (c) nothing. *Answer:* (a). Review, not generation, is where agent work stalls, so evidence the person can trust comes before more output; (b) and (c) leave cores the owner asked to keep busy idle. *Decider:* peer review.
+
+### 35.26 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| The first pass is cut too thin to be of use | medium | a delivery that works but misses what matters | `first_pass` must meet `done`; the checks and the skeleton are never cut; the reviewer's pre-review; the person sees every cut and moves items back |
+| The clock makes the model hurry, take shortcuts or scope down | medium | worse work near the deadline | the scope fixed up front; the whole time shown, the buffer the Harness's; later work carries over; plain reminders; the bench may show the phase alone (35.8) |
+| Estimates are wrong | high | overruns, or idle time | the correction from the device's log and the bench; the pooled buffer; re-fits at each step and quarter; the wrap-up window |
+| An agent puts too little in the first pass, to deliver early | medium | an early delivery of little | the checks gate the first pass; the delivery consult; the judge (§31.11) |
+| An agent games the checks under pressure | medium | a green first pass that isn't right | checks it can't edit; the honest way out, cut or ask; the report check and the reviewer |
+| Reverting later work loses useful partial work | medium | work redone | "tried, not kept" lists it; the record keeps what it did (§24) |
+| The deadline cuts off a nearly finished later step | medium | value lost | later items start only where they fit; the window and its notice; Extend |
+| The person's review doesn't fit the deadline | medium | something working, not yet looked at | the fit counts the review; one merged result, pre-reviewed |
+| The "First pass ready" notice tires the person | low | the notices go unread | once per run; its switch |
+| Near 100% CPU slows the person's own device | medium | a sluggish device | lower CPU and I/O priority; leaving at once when they return; 50% on battery or throttled, the heavy work moved |
+| A job's measured peak misjudges its memory | medium | swapping or a killed job | 15% over the hour's peak; the OS's pressure signal brakes at once; a killed job's figure raised and the job queued again |
+| More hosts or a changed plan make the schedule longer | low | a later first pass | each change simulated before it is kept (35.17) |
+| Workspace copies fill a host's storage | medium | writes fail | copies at their measured size, counted while they exist and removed after their merge; the 10% reserve |
+| Helping work spends money for nothing | medium | spend | only in idle capacity, within the run's budget and its reserve; attempts only where the bench found them worth it; results kept only if used |
+| The host status's write times show when runs happen | low | the store learns that a run started | written at run starts and ends and every 5 minutes, as offers are; the record's own pushes show as much |
+
+### 35.27 Phasing
+
+This section lands in the second pass, after the current design and entry 1, in three steps:
+
+1. **The bench's deadline tasks first.** No published study compares deadline framings for coding agents [Rpt:ot], so the tasks and reports of 35.21 come before what they judge: no deadline, a bare countdown and the tiers; the skeleton rule on and off; and the measures, the duration log among them.
+2. **Then the loop's changes**, which ride on its existing `Steer` and `FollowUp` hooks (§7.4): the deadline, its sources and changes, and children's and programs' deadlines; the two passes, the refusal of later work and the guided gate; the first pass's gate, checkpoints and delivery; later items kept only where the checks pass, sent as follow-ups; the clock and its tiers on the meter, the phase steers and the guided paragraph; the reminders and the answers to questions about going on; the wrap-up window, its notice, the stop at the deadline and Overdue; the estimate correction; plans to a deadline with their fit, cuts and review; the scheduler's first-pass order; and budgets beside deadlines.
+3. **The host scheduler last**, with the person's own devices as remote harnesses: the hosts' reports, admission by capacity with cause `host`, the jobserver and the backstops, placement, the simulated schedule over the hosts, filling idle capacity, and the priorities on the person's device; providers' enclaves join as they qualify (M14).
+
+§19.4 counts the effort.
+
 ## Appendix A. Decision register
 
-Every D- item, 341 in all, all proposed; each stands as the design unless the owner overrides it.
+Every D- item, 362 in all, all proposed; each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -11434,7 +12232,7 @@ Every D- item, 341 in all, all proposed; each stands as the design unless the ow
 | D-RG-7 | §32 | `grep` is `rg`'s alias: GNU grep's command line, patterns and output on `rg`'s engine, files, index, freshness and trust; Pi's arguments still run. |
 | D-RG-8 | §32 | `search` takes rg's patterns with `regex: true`: the index narrows, a host with the text confirms, and elsewhere a candidate is a possible match. |
 | D-INTENT-1 | §33 | `ask_person` asks up to 4 questions with choices, the recommended one first, and the agent goes on with what the answer won't change (§34.7); a run no one attends takes the recommended choices and lists them. |
-| D-INTENT-2 | §33 | An agent's plan carries `ask`, `goal`, `done`, `also` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood". |
+| D-INTENT-2 | §33 | An agent's plan carries `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in guided mode the first plan of a new prompt comes before its first write, shown as "What I understood". |
 | D-INTENT-3 | §33 | The person's instructions start every run of theirs; a repository's AGENTS.md is read by its provenance; preferences come only from the person's own words in untainted runs, each shown with Undo, listed and erasable. |
 | D-INTENT-4 | §33 | A situation note of at most 400 tokens opens each new prompt, with the person's preferences that bear on it and nothing else from other runs. |
 | D-INTENT-5 | §33 | Compaction's summary keeps the plan's intent fields and the person's messages word for word, up to 4 KiB. |
@@ -11445,20 +12243,41 @@ Every D- item, 341 in all, all proposed; each stands as the design unless the ow
 | D-PAR-2 | §34 | A call that needs the person is parked: it answers at once and holds no key; once the person approves, the Harness rebuilds the call, sends a changed effect back to them as a new approval, and otherwise runs it, checked at that moment; its result, the denial or the expiry comes as a message; nothing runs before its approval. |
 | D-PAR-3 | §34 | `ask_person` in an attended run answers at once, and the answer arrives as a steer or a follow-up; an agent may withdraw a question it settled itself; a run no one attends keeps §33.5's rules; the bench may set a model to ask and wait. |
 | D-PAR-4 | §34 | Calls are ordered by the keys they touch, which each tool names from a call's arguments, a command that redirects, pipes into a writer or edits in place writing what it names, and keys nesting; a batch runs at once but for calls whose keys conflict; the mutation queue is per key; an R call starts as its arguments complete in the stream. |
-| D-PAR-5 | §34 | A call still running at its foreground limit, 30 s unless the bench sets another, becomes a job, its end arriving as a message; `background: true`, `job_read`, `job_wait` and `job_stop`; 8 jobs at once per agent, the rest queued. |
-| D-PAR-6 | §34 | A child's answer reaches its parent as a message; `agent_wait(agents, any or all, timeout?)` for a parent with nothing else to do; a launch carries what the child needs, siblings whose paths overlap told of each other; a writer child works on its own branch, merged by the parent and checked merged; a child's questions go to the person; depth 4, and a backstop of 32 agents a run. |
+| D-PAR-5 | §34 | A call still running at its foreground limit, 30 s unless the bench sets another, becomes a job, its end arriving as a message; `background: true`, `job_read`, `job_wait` and `job_stop`; 8 jobs at once per agent, or its hosts' logical cores if more, behind admission by capacity, the rest queued. |
+| D-PAR-6 | §34 | A child's answer reaches its parent as a message; `agent_wait(agents, any or all, timeout?)` for a parent with nothing else to do; a launch carries what the child needs, siblings whose paths overlap told of each other; a writer child works on its own branch, merged by the parent and checked merged; a child's questions go to the person; depth 4, and a backstop of 32 agents a run, or half its hosts' logical cores if more. |
 | D-PAR-7 | §34 | A plan's steps name what they need and make, and a step may carry a launch; the Harness launches each step whose needs are met at once, a failed step stopping only those that need it; a program keeps its plan's graph. |
 | D-PAR-8 | §34 | Failover always on, to another instance on a refusal, and to another provider only as an alternate the person named, of the same label; with `hedge: auto`, one hedge at the p95 first-token time in attended runs and none in unattended ones; never another model; each hedge on the meter. |
 | D-PAR-9 | §34 | From 80% of the compaction trigger the summary is prepared in the background and swapped in at the trigger; a run pauses to compact only when a provider refuses a request as too large first. |
-| D-PAR-10 | §34 | The reviewer reviews each step and consults when stuck beside the agent, its findings arriving as steers, and its delivery consult stays before the run's end; checks start at once; a turn never waits for the store; the classifier decides a batch's O calls together. |
+| D-PAR-10 | §34 | The reviewer reviews each step and consults when stuck beside the agent, its findings arriving as steers, and its delivery consult stays before the first pass's delivery; checks start at once; a turn never waits for the store; the classifier decides a batch's O calls together. |
 | D-PAR-11 | §34 | The person is never made to wait on the Harness, and a `ui_request` holds only its agent; a run for a busy attached session goes as its sender's `when_busy` picks, Auto by default, which starts a new session only for separate work in another folder or sent read-only, at most 2 extra a device and only where the harness documents a way; everything else queues, the card saying why. |
 | D-PAR-12 | §34 | Waiting shows only when every agent waits; the meter adds waits, parallelism and hedges; the results the model sees later are on by default, the bench turning them off for a model they cost more than 3 points; the bench reports wall time, the critical path, waits and parallelism, and sets the section's settings per model. |
 | D-PAR-13 | §34 | The guided prompt and the tool descriptions teach working in parallel and never polling; a guardrail notices single independent calls in a row, and a guided reminder suggests batching. |
 | D-PAR-14 | §34 | A missing optional service, or an unacknowledged disclosure, fails only the calls that need it, naming it; the Harness's tools are bundled, so no run waits on an install. |
+| D-DUE-1 | §35 | Every run has a deadline, a bound and not a target: the person's, its program's, the spec's, the agent's proposal of twice its corrected estimate within the person's cap, or the person's default; its time counts from the request; only the person changes it; a child's falls inside its parent's. |
+| D-DUE-2 | §35 | The intent note gains `first_pass`, `later` (taking over `also`), `deadline` and `estimate`, and steps `pass`, `estimate` and `skeleton`; the first pass small, its scope fixed in the first plan; a later step can't start while the first pass is open, but beside it in idle capacity; later work ranked by expected value per minute. |
+| D-DUE-3 | §35 | The first pass is gated on checks the agent can't edit and the Harness's own; its first green run is its checkpoint, one merged result, delivered as "First pass ready" and pre-reviewed, before later work starts. |
+| D-DUE-4 | §35 | Each later item is a verified slice, sent as a follow-up and kept only if the checks still pass, else reverted as "tried, not kept"; changes to the first pass only when also low-risk; pruning by revert and check; the delivery is the best checked state. |
+| D-DUE-5 | §35 | The clock on every meter line, in both modes: the time used, counted from the request, and the phase by BATS's tiers, with the first pass's checked items and corrected estimate, or the phase alone where the bench sets it; a steer at each phase change; the stops the Harness's; never "think less". |
+| D-DUE-6 | §35 | Guided mode's plain scope, drift and wrap-up reminders, drift pointing to the next pass-1 action; in both modes, questions about going on answered by the Harness, and "Should I also…" made a later item. |
+| D-DUE-7 | §35 | No new step in the wrap-up window, which opens with "Time's up"; the stop between steps; later work stops at the deadline; an unfinished first pass gets a grace of 25% only for known work that fits; later work's parked calls are withdrawn. |
+| D-DUE-8 | §35 | The agent estimates each step and the Harness fits them to the time, never from raw estimates, correcting each by the model's measured bias, the device's log first, else the bench's; correction leaves the error, so the buffer stays; steps are timestamped. |
+| D-DUE-9 | §35 | Pass-1 work first in every queue, by the run's state and critical path; later and helping work only in idle capacity, stoppable and preempted; a short queue for quick calls; waits with cause `host`, `job`, `agent` or `key`. |
+| D-DUE-10 | §35 | A program's run takes its program's or schedule's deadline; an open-ended program's items each have one; a child's first pass fits inside its parent's deadline. |
+| D-DUE-11 | §35 | Budget and deadline each bound a run; later and helping work keep a 10% reserve for the final checks. |
+| D-DUE-12 | §35 | The deadline and time left beside the bar; First pass and Later in the plan; "Skeleton working" and "First pass ready"; the delivery's words; Extend and Stop now; Overdue; T33 and Settings › Agents. |
+| D-DUE-13 | §35 | The bench's deadline tasks come first: no deadline, a bare countdown and the tiers, the skeleton rule on and off; its measures, never against the agent's own estimate; its settings per model. |
+| D-DUE-14 | §35 | A plan to a deadline: the smallest working slice, short and in reliable steps; fitted at the 80th percentile with one pooled buffer the Harness holds, 40% to start and never below 25%, less the person's review; cut in a fixed order, never the checks; the skeleton by about 20%; re-fitted at each step and at 25%, 50% and 75% by checked items; later work in hour-sized verified slices; delivered as one merged, checked result. |
+| D-DUE-15 | §35 | Every host reports its cores, memory, storage space and throughput, accelerators, power and thermal state every 5 s over the management link, its latest in the person's vault; a hyper-thread counts as a fraction of a core; no server sees it. |
+| D-DUE-16 | §35 | Admission by CPU, memory and storage together: memory hard by measured peaks plus 15%, CPU soft with 95% as where starting stops, storage room and bandwidth, a jobserver, the memory-pressure brake, the sandbox cap, pass-1 speed on a local model; cause `host`; §34's counts become backstops raised by the hosts' cores. |
+| D-DUE-17 | §35 | Placement by the cost of moving data, waiting up to 5 s for a host that holds it; serial critical-path steps on the fastest cores; spreading past one host; within profiles and gates; off a device on low battery or throttled; new enclaves only proposed. |
+| D-DUE-18 | §35 | The scheduler orders and starts the work: a simulated schedule by the serial scheme, slow steps and long shards first, earliest finish only for placement, within Graham's floor and ceiling, each change simulated first; idle hosts pull ready work. |
+| D-DUE-19 | §35 | Idle capacity takes pass-1 work, then the first pass's checks, tests and attempts, then later work, then prefetch; attempts only where they pay, decided by checks; never longer thinking; idle cores with ready work show as a bottleneck. |
+| D-DUE-20 | §35 | On the person's device, work below their priority, I/O included, the first pass at utility QoS and the rest at background; 50% on low battery or throttled; leaving at once when they return; the full target elsewhere. |
+| D-DUE-21 | §35 | Each host's use shown on the program's page and T2, the CPU on the meter; the bench sets the targets per kind of host. |
 
 ## Appendix B. Question register
 
-Every Q- item, 292 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 304 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -11750,10 +12569,22 @@ Every Q- item, 292 in all, each answered (CO-14). An answer stands as the design
 | Q-PAR-3 | §34 | Hedged model calls? | (a): failover on everywhere; in attended runs one hedge per call at the model's p95 first-token time, to another instance or a named alternate; none in runs no one attends; each hedge on the meter. | peer review |
 | Q-PAR-4 | §34 | Own workspaces for writer children by default? | (a): yes in a git repository, a copy of the parent's worktree on the child's own branch, merged by the parent and checked merged, siblings with overlapping paths told of each other; readers share; `workspace: shared` opts out. | peer review |
 | Q-PAR-5 | §34 | The foreground limit before a call becomes a job? | (a): 30 s, the bench setting it per model; any call may start as a job. | peer review |
-| Q-PAR-6 | §34 | How many jobs at once per agent? | (a): 8, the rest queued and shown; an enclave's shape may raise it. | peer review |
-| Q-PAR-7 | §34 | The reviewer: beside or in front? | (a): beside each step and when stuck, its findings as steers, within its cap; its delivery consult before the run's end; it gates no outward action. | peer review |
-| Q-PAR-8 | §34 | What happens to parked calls when the run ends? | (a): they stay parked; an approval runs the call and resumes the run; they expire with their approval request, or after 24 hours. | peer review |
-| Q-PAR-9 | §34 | How many agents may a run have at once? | (a): 4 levels deep; no fixed width, the budget and the providers' limits bounding it; a backstop of 32 agents a run, a launch past it waiting with cause `agent`. | peer review |
+| Q-PAR-6 | §34 | How many jobs at once per agent? | (a): 8, the rest queued and shown; an enclave's shape may raise it; since §35, a backstop behind the hosts' capacity, raised to their logical cores. | peer review |
+| Q-PAR-7 | §34 | The reviewer: beside or in front? | (a): beside each step and when stuck, its findings as steers, within its cap; its delivery consult before the first pass's delivery (§35.7); it gates no outward action. | peer review |
+| Q-PAR-8 | §34 | What happens to parked calls when the run ends? | (a): they stay parked; an approval runs the call and resumes the run; they expire with their approval request, or after 24 hours; since §35, later work's are withdrawn at the run's deadline. | peer review |
+| Q-PAR-9 | §34 | How many agents may a run have at once? | (a): 4 levels deep; no fixed width, the budget and the providers' limits bounding it; a backstop of 32 agents a run, or half its hosts' logical cores if more, a launch past it waiting with cause `agent`. | peer review |
+| Q-DUE-1 | §35 | A run with no deadline from the person or its program: what deadline? | (a), decided by the owner (CO-71): "Agent proposes (Recommended)": twice its corrected estimate, never its raw guess, capped at 4 hours in Settings › Agents, shown before the first write. | owner, decided (CO-71) |
+| Q-DUE-2 | §35 | May a later step start before the first pass is done? | (a): only beside it, as a job or a child with no pass-1 key, in idle capacity, preempted when pass-1 work needs it. | peer review |
+| Q-DUE-3 | §35 | The first pass isn't done at the deadline: what then? | (a), decided by the owner (CO-71): "Grace for known work (Recommended)": deliver what works; a grace of 25%, Overdue, only for known work that fits it; otherwise stop; Extend and Stop offered, nothing waiting. | owner, decided (CO-71) |
+| Q-DUE-4 | §35 | How long is the wrap-up window? | (a): the last 10% of the time, 1 to 10 minutes, never less than the wrap-up needs, the bench setting it per model. | peer review |
+| Q-DUE-5 | §35 | May a run have no deadline? | (a), decided by the owner (CO-71): "Only on purpose (Recommended)": only when the person removes it, or for an open-ended program's run, whose items each have one. | owner, decided (CO-71) |
+| Q-DUE-6 | §35 | Who ranks later work, and by what? | (a): the agent, by expected value per minute, re-ranked as time runs out; the reviewer and the person may reorder. | peer review |
+| Q-DUE-7 | §35 | Does the first pass's delivery notify the person? | (a), decided by the owner (CO-71): "Notify by default (Recommended)": once per run, "First pass ready", which they can turn off; changes Q-UI-99 for this one notice. | owner, decided (CO-71) |
+| Q-DUE-8 | §35 | Who confirms the cuts? | (a), decided by the owner (CO-71): "Agent cuts, I adjust (Recommended)": the agent cuts and starts at once; the person may move items back; nothing waits on them. | owner, decided (CO-71) |
+| Q-DUE-9 | §35 | How often is the fit re-checked? | (a): the time left re-divided at each step's end; the fit checked at 25%, 50% and 75% and at each overrun by half, by checked first-pass items; cuts only where it fails. | peer review |
+| Q-DUE-10 | §35 | On the person's device: near 100% at low priority, or headroom? | (a), decided by the owner (CO-71): "Near 100%, low priority (Recommended)": below their priority, I/O included, leaving at once when they return; 50% on low battery or throttled; the full target elsewhere. | owner, decided (CO-71) |
+| Q-DUE-11 | §35 | May the Harness add hosts to go faster? | (a): it may propose an enclave, with its cost and the time the simulated schedule saves; creating one stays the person's approval. | peer review |
+| Q-DUE-12 | §35 | What may idle cores run beyond the first pass? | (a): the first pass's checks, tests and attempts, then later work, then read-only prefetch, within the budget. | peer review |
 
 ## Appendix C. Glossary
 
@@ -11862,7 +12693,7 @@ Every Q- item, 292 in all, each answered (CO-14). An answer stands as the design
 | Workspace | a local agent's temp directory, its only file system (§7.5) |
 | Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2) |
 | x402 authorization | a one-search USDC transfer authorization (EIP-3009) that the broker signs to the payee named in the challenge of Parallel's gateway, and the device presents with its search (§21.5) |
-| Intent fields | `ask`, `goal`, `done`, `also` and `unclear` in an agent's plan: what it understood the person to want, which guided mode writes before a new prompt's first write (§33.6) |
+| Intent fields | `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear` in an agent's plan: what it understood the person to want, which guided mode writes before a new prompt's first write (§33.6) |
 | Preference | a correction the person made or an approach they confirmed, kept from their own words in an untainted run with why and how to apply it, and given to every run of theirs (§33.7) |
 | Question (an agent's) | `ask_person`'s 1 to 4 questions of 2 to 4 choices, the recommended one first, which the person answers in a tap and a run no one attends answers with the recommended choice (§33.5) |
 | rg | the bundled ripgrep: ripgrep 15.2.0's arguments and output over `ur://` paths and the workspace, the search index narrowing what it reads; `grep` is its alias with GNU grep's syntax (§32) |
@@ -11881,6 +12712,18 @@ Every Q- item, 292 in all, each answered (CO-14). An answer stands as the design
 | Step review | the paired reviewer's review of a finished plan step, beside the next one, its finding arriving as a steer (§34.10) |
 | Wait (the Harness's) | anything that holds a call, an agent, a run or a session until something happens, through one helper that names its cause and has a deadline and a default (§34.5) |
 | Waits register | Appendix K: every wait in the design, with what it holds, what goes on meanwhile, its deadline, its default and its cause |
+| Buffer (a run's) | the margin the Harness pools and holds at the end of a run's time, never the agent's to spend: 40% to start, then what the device's log calls for at the 80th percentile, never below 25%; later work gets it once the first pass is delivered (§35.11) |
+| Checkpoint | the last state of a run's work whose checks passed, a commit on the run's branch or an EVS snapshot of what the plan makes; the first pass's is its first green run, and the delivery is always the best checked state (§35.7) |
+| Deadline (a run's) | when a run's work is due, a bound and not a target: the person's, its program's, or the agent's proposal; its time counts from the request, and at it later work stops (§35.5, §35.9) |
+| First pass | the least work that meets a run's done, fixed in its first plan, built first, gated on checks the agent can't edit, and delivered at its first green run (§35.6, §35.7) |
+| Host | a machine the Harness may place work on: this device, the person's other devices running ur, their enclaves, and their attached sessions' devices (§35.14) |
+| Host status | a host's latest cores, memory, storage, accelerators, power and thermal state, kept in the person's vault as `hosts/<sidecar_id>.json` (§35.14) |
+| Jobserver | one per host, in GNU make's protocol: a token for each core, shared by the builds and tests the Harness starts there, so the threads across tools stay within the host's cores (§35.15) |
+| Later work | the rest of a run's work, ranked by expected value per minute, which starts once the first pass is delivered, each item a verified slice kept only if the checks still pass; what isn't done carries over (§35.6, §35.7) |
+| Overdue | a run past its deadline whose first pass isn't done, going on with that alone for a grace where what's left is known work that fits (§35.9) |
+| Phase (the clock's) | where a run is in its time, first pass, later, finalize, wrap-up or overdue, by BATS's tiers of the time left, each with its policy, shown on the meter (§35.8) |
+| Skeleton | the thinnest end-to-end path through a first pass, built first, stubs allowed, working by about 20% of the time (§35.11) |
+| Wrap-up window | the last 10% of a run's time, 1 to 10 minutes and never less than the wrap-up needs, in which no new step starts (§35.9) |
 
 ## Appendix D. Amendments to DESIGN.md
 
@@ -12012,7 +12855,7 @@ For a design-records track to fold, each with the section of this document that 
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
 | §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
 | §16.5 MCP catalog (attached harnesses) | — | `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
-| §16.6 vault writes refused from MCP and the Harness | the vault's `harness/` path | also `offers/`, a device's attached sessions' offers, which only its daemon writes | §7.12 |
+| §16.6 vault writes refused from MCP and the Harness | the vault's `harness/` path | also `offers/`, a device's attached sessions' offers, and `hosts/`, a host's latest resources (§35.14), each written only by its daemon | §7.12, §35.14 |
 | RECORD.md section 6.4 `ContextBody` | fields 1 to 17 | also, for a run another of the member's devices sent into an attached session, in a stage-2 entry and in V alone: 18 `run_thread`, the §20.7 thread's id; 19 `asked_sidecar_id`, the asking device's; 20 `asked_agent_label`, empty when the person asked; 21 `asked_tainted`, the asking run's taint bit | §7.12 |
 | §5.8 the hello, mode `mcp` | the relay's agent | also the harness `ur install` named, so the daemon binds the relay to the session its hooks report | §7.12 |
 | §8.5 the policy's `compute` block | — | `"egress"`: `any`, `exits`, `auto` or `device`, which limits where a Team's members may have their remote model calls leave; `providers` may name `chatgpt` and `grok` | §30.8, §16.4 |
@@ -12021,7 +12864,7 @@ For a design-records track to fold, each with the section of this document that 
 | §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 |
 | §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser | §30.17 |
 | §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 |
-| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-68 entered as numbered owner decisions | front matter |
+| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-71 entered as numbered owner decisions | front matter |
 | §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 |
 | §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 |
 | §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) |
@@ -12073,6 +12916,8 @@ For a design-records track to fold, each with the section of this document that 
 **ripgrep and intent (2026-12-05).** For §32: ripgrep 15.2.0's `rg -h`, `rg --help` and manual (https://github.com/BurntSushi/ripgrep); Russ Cox, "Regular Expression Matching with a Trigram Index or How Google Code Search Worked" (https://swtch.com/~rsc/regexp/regexp4.html, 2012); Rust's regex syntax (https://docs.rs/regex/latest/regex/#syntax). For §33.3: Claude Code 2.1.335 and 2.1.336 as observed on 2026-12-05, its prompt, tools and shell snapshot, and its documentation: memory (https://code.claude.com/docs/en/memory), permission modes and plan mode (https://code.claude.com/docs/en/permission-modes), the tools reference, AskUserQuestion and Grep among them (https://code.claude.com/docs/en/tools-reference), sub-agents (https://code.claude.com/docs/en/sub-agents), the context window and compaction (https://code.claude.com/docs/en/context-window), skills (https://code.claude.com/docs/en/skills), hooks (https://code.claude.com/docs/en/hooks), model configuration and effort (https://code.claude.com/docs/en/model-config) and best practices (https://code.claude.com/docs/en/best-practices). For §33.4: the papers it names, each with a notes file in factury's research/papers.
 
 **Parallel by default (2026-12-06).** For §34: the papers §34.4 names, each with a notes file in factury's research/papers: LLMCompiler (arXiv 2312.04511, ICML 2024), AsyncFC (arXiv 2605.15077), TomasuLLM (arXiv 2609.38201), When Should AI Agents Ask? (arXiv 2610.41129), AsyncLM (arXiv 2412.07017), Loopjacking (arXiv 2609.21081), Kimi K2.5 (arXiv 2602.02276), Flash-Searcher (arXiv 2509.25301, ICLR 2026), The Tail at Scale (Communications of the ACM 56(2), 2013, doi:10.1145/2408776.2408794), Slipstream (arXiv 2605.08580), Speculative Actions (arXiv 2510.04371, ICLR 2026) and Passes Alone, Fails Together (arXiv 2609.25396); and Anthropic's "How we built our multi-agent research system" (https://www.anthropic.com/engineering/multi-agent-research-system, 2025-06-13), read on the web.
+
+**Keeping agent harnesses on time (2026-12-06).** For §35. Report: [design/reports/Keeping agent harnesses on time.md](design/reports/Keeping%20agent%20harnesses%20on%20time.md) ([Rpt:ot]). Notes: `research_notes/Keeping agent harnesses on time/` (delivery_practice.md, harness_practices.md, resource_scheduling.md, time_aware_agents_research.md, user_feedback.md). Papers: those §35.4 names, each with a notes file in factury's research/papers.
 
 ## Appendix F. Use-case coverage
 
@@ -12153,10 +12998,13 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-66 | the owner's answers to CO-64's and CO-65's questions; e.g. an agent types `grep -rn retry ur://acme/core` and gets GNU grep's output from `rg`'s engine, and a person finds every mail and file matching a pattern with `ur search --regex` | as CO-64 and CO-65; `grep` and `search`'s regex mode (§32.4) | supported |
 | CO-67 | a person's agent works without making them or anything else wait: it asks to push and goes on testing while the person decides, its two helpers each edit a branch of their own and report back unasked, a slow build runs in the background, a refusing provider gives way to the one the person named, and the person can type, steer or stop at any moment; e.g. the run's card shows "Working · 1 waiting on you", and its result "Waited 4 min on your approval to push" | parked calls, keys, early start and jobs (§34.6) → asking and going on (§34.7) → children's answers as messages, own workspaces, plans as graphs (§34.8) → failover, alternates and hedging (§34.9) → compaction, the reviewer, checks, the record and the classifier beside (§34.10) → the person never blocked, and the sender's or Auto's choice for a busy attached session (§34.11) → `wait` events, the meter and the bench (§34.12) → Appendix K; INTEGRATION.md's PAR-1 to PAR-17; the second pass (§34.19) | supported |
 | CO-68 | the owner's answers to CO-67's questions; e.g. a run sent from the phone to a busy Claude Code session, to work in another folder, starts in a new session, while one that continues that session's work queues, its card saying "queued: it continues the current work" with Start now instead | as CO-67; `when_busy` and Auto (§34.11), asking and going on (§34.7), the scheduled run's parked action (§29.10), the plan's limit (§30.9) | supported |
+| CO-69 | a person gives their agent a design plan and a day: the agent cuts it to the smallest slice that works, delivers that first, fills the time left with the rest, and stops at the deadline with what's left listed; e.g. at 9:00 am, "I need it done in 1 day": "First pass ready" at 7:00 pm, and at 9:00 am the next day "Delivered at 9:00: first pass and 3 of 6 later items; 3 left for later" | the deadline from the person's words (§35.5) → the first pass and later work in the plan, its scope fixed up front (§35.6), triaged and fitted with the Harness's buffer (§35.11) → each step checked as it lands, the first pass checkpointed and delivered as one merged result (§35.7) → later work kept only where the checks pass, on the clock, steered back when it drifts (§35.7, §35.8) → the wrap-up window, its notice and the stop at the deadline (§35.9) → the bench (§35.21); INTEGRATION.md's DUE-1 to DUE-16; the second pass (§35.27) | supported |
+| CO-70 | the person's agent uses every core it may: a build's test shards spread over the person's enclaves and idle desktop, the laptop in use kept responsive, and nothing started where it would run out of memory or storage; e.g. the meter's "CPU 96% on 3 hosts" | each host's report (§35.14) → admission by capacity, cause `host` (§35.15) → placement nearest the data (§35.16) → the first pass planned over the hosts (§35.17) → idle cores kept on the problem (§35.18) → the person's device first (§35.19); INTEGRATION.md's DUE-17 to DUE-23; the second pass (§35.27) | supported |
+| CO-71 | the owner's answers to CO-69's and CO-70's questions; e.g. a run with no deadline of its own gets the one its agent proposes, twice its corrected estimate, shown before it writes; its first pass notifies "First pass ready"; and a build still runs only in the person's enclaves, never as a process on their laptop | as CO-69 and CO-70; the proposal and deadlines removed only on purpose (§35.5), the notice (§35.7), Overdue's grace (§35.9), the cuts (§35.11), the person's device (§35.19), CO-6 kept (§35.1, §35.16) | supported |
 
 ## Appendix G. The owner's open decisions, by what they block
 
-Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 79 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52 and [owner decision 819](DESIGN.md#od-819) (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
+Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 85 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819) and CO-71 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
 
 By CO-44 the owner let the recommended answers of the questions in G.2 stand, each to be changed only where the owner flags it; G.1's were all answered one by one (CO-42): each as recommended, but Q-CPHASE-4 (none of §19.7's deferrals taken) and Q-CONN-5 with Q-MAILCAL-9 (connections and mail shared with enclaves), which CO-43 then widened to an enclave's full access as its sponsor's device. §28's were answered one by one (CO-46): each as recommended, but Q-SUP-3 (the support conversation fully read by the platform, nothing in it sealed) and Q-SUP-10 (a hosted triage model, its provider named as a subprocessor). CO-47's were answered one by one (CO-48): Q-INFER-9 and Q-INFER-10 as recommended, but Q-INFER-13 (the browser's own local models, and the member's own devices remote harnesses that every app lists through the sdk) and Q-HARN-12 (ur.io fully like the apps, its page Worker a full member device and its chats in EVS); and CO-49 decided Q-INFER-11 (model files from the api, in chunks checked one by one). Then each question G.2 listed was answered in the question ledger as recommended, under the owner's standing acceptance of recommended options (QD-1258 to QD-1365, 2026-11-24; DESIGN-COMPUTE-AMENDMENTS.md kept them until the fold of 2026-12-15, QD-1834), and each is marked confirmed where it is asked: all but Q-BAL-16, which the owner decided otherwise (QD-1678, 2026-12-02; CO-103 in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16), and Q-LSTN-12, which §26 added later.
 
@@ -12165,7 +13013,7 @@ By CO-44 the owner let the recommended answers of the questions in G.2 stand, ea
 | Decision | Blocks | Options | Recommended | What it costs or binds | Questions |
 |---|---|---|---|---|---|
 | What is built before a provider commits | M12b's and M14's provider work | adapters built against features not yet committed; only what no outside party holds, and no adapter before a written commitment | the second (§19.3) | an adapter for a provider that declines strands 1 to 3 engineer-months; the second adds about 2 to 3 months after a provider commits | Q-CPHASE-1, Q-CPHASE-2, Q-CPHASE-3 |
-| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67); fewer engineers move every date | Q-CPHASE-5 |
+| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70); fewer engineers move every date | Q-CPHASE-5 |
 | What is deferred | M11's entry | §19.7's deferrals; none | decided (CO-42): none; each item of §19.7 is built in the milestone it names | about 3 to 4.5 engineer-months, counted in §19.4's 74 to 100 | Q-CPHASE-4 |
 | Who signs the compute policy, and who holds what it releases | M11's entry | the offline release key, or a compute-policy key it certifies; tickets signed far ahead or near, on serving hosts or off them | as the questions answer | every device pins the key; hard to change once devices ship | Q-ATTEST-4, Q-ATTEST-5 |
 | Who may use compute | M11's entry | personal and Team networks, or Team only; every tier, or Pro and Team | both, and every tier, each paying from its own balance | commercial: who can buy | Q-CCTX-1, Q-CCTX-2 |
@@ -12241,6 +13089,12 @@ Each row is a position the owner took or confirmed before, in DESIGN.md's number
 | `ask_person` holds the run: "the run waiting" | CO-66 (Q-INTENT-1), for CO-65 | the agent asks and goes on, the answer arriving as a message, and may withdraw a question it settles; the bench may set a model back to waiting | CO-67, CO-68 (Q-PAR-2) | §33.5, §34.7 |
 | A scheduled run pauses outside its standing approval: "Approve ahead, pause otherwise" | CO-51 (Q-PROG-2) | the action pauses, parked, and the run goes on with what doesn't need it; the pause limit counts from its first parked action | CO-67, CO-68 (D-PAR-2) | §29.10 |
 | A plan's limit pauses the run: "The run pauses and shows when the limit resets." | CO-54 (Q-PLAN-5) | the run's agents on that plan pause, and its other agents go on | CO-67, CO-68 (R-PAR-1, D-PAR-11) | §30.9 |
+| The plan's intent fields carry `also`: "what else it will do or offer" | CO-66 (Q-INTENT-2), for CO-65 | `later` takes over `also`, ranked by expected value per minute; an item marked do is done only if time allows once the first pass is delivered; the gate also requires `first_pass` and `deadline` | CO-69, CO-71 (D-DUE-2) | §33.6, §33.10, §35.6 |
+| `/plan` stops after the plan, for Go: "Per prompt and per program" | CO-66 (Q-INTENT-4) | with a deadline, the run goes on with the first pass's reads while the card waits for Go, the clock running; it writes nothing before Go | CO-69, CO-71 (D-DUE-14) | §33.11, §35.11 |
+| Lean mode gets no reminders: "Guided mode only" | CO-57 (Q-HARN-33) | lean mode gets the deadline's phase steers, "Time's up" among them, where the bench finds a model gains from them; still no reminder | CO-69, CO-71 (D-DUE-5) | §7.4, §35.8 |
+| A scheduled run's parked action waits for the pause limit: "Park the action" | CO-51 (Q-PROG-2), as CO-68 changed it | an action of later work is withdrawn at the run's deadline; one of the first pass waits as before | CO-69, CO-71 (D-DUE-7) | §29.10, §35.9 |
+| A program's bar guesses the time left once two steps are done: "Add a time-left guess" | DESIGN-UI.md Q-UI-88 (UI-28) | with a deadline, when the run is due shows from the start, and the first pass's guess comes from its corrected estimates | CO-69, CO-71 (D-DUE-12) | DESIGN-UI.md's "Time left"; §35.10 |
+| A program tells the person it finished only if they asked: "Needs you + opt-in finish" | DESIGN-UI.md Q-UI-99 (UI-28) | "First pass ready" notifies once per run unless the person turns it off | CO-69, CO-71 (Q-DUE-7) | §35.7; DESIGN-UI.md T14 |
 
 ## Appendix I. Residual risks the design accepts
 
@@ -12307,6 +13161,9 @@ The design accepts the residuals below. Each is stated where it arises; approvin
 | Work done while a decision is pending that the decision makes useless | no one by intent; the agent, misjudging what the answer changes | nothing | spend and time within the run's budget, shown on the meter | §34.6, §34.7 | the design (Q-PAR-2) |
 | A hedge read by a second provider | the alternate the person named | the person's `hedge` left on `auto` in an attended run, and an alternate named | the call's text read by both providers, each under its label and disclosure, for about 5% of calls | §34.9 | the design (Q-PAR-3) |
 | A new session for a busy attached session, which its sender or Auto started, with no one at its terminal | the run's task, as any run's | nothing beyond §7.12's | the session's tools act as the attached session's would, under its permission settings, its prompts relayed to the asker where the harness relays them | §34.11 | the owner (Q-PAR-1, CO-68) |
+| A first pass cut too thin, or later work cut at the deadline | no one by intent; the agent, misjudging what matters | nothing | a delivery that passes done's checks but leaves out what the person wanted, the cuts and what's left listed, and Extend at hand | §35.7, §35.9, §35.11 | the owner (Q-DUE-3, Q-DUE-8; CO-71) |
+| Helping work on idle cores spent for nothing | no one by intent | nothing | spend within the run's budget and its 10% reserve, shown on the meter | §35.18, §35.20 | the design (Q-DUE-12) |
+| A device kept near full load while its person uses it | no one by intent | nothing | the device's heat, fans and battery; its person's work first, at lower CPU and I/O priority, and 50% on battery below 30% or throttled | §35.19 | the owner (Q-DUE-10; CO-71) |
 
 *Answers folded elsewhere that also amend this section:* QD-1411 (§6.5), QD-1412 (Appendix D).
 
@@ -12342,14 +13199,15 @@ FEEDBACK-SYSTEM.md (FB) designs the support and feedback system, and DESIGN.md l
 
 ## Appendix K. The waits register
 
-Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 is folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
+Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 and §35 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
 
-- **CO-67** marks a row that §34 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
+- **Change** marks a row that §34 or §35 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
+- **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn, its request canceled.
 - **The run's other work** is the agent's other calls, jobs and turns, and the run's other agents.
 - **None: …** says why a wait has no deadline (R-PAR-6).
 - **Not listed**, since they hold no one's call: refusals that fail a call at once, such as a stale policy, a rate limit, a cap or a spent balance, where the caller decides what to do next; and waits inside URnetwork's servers, such as settlement, the treasury, payment markets and the indexer enclave's own service (§9, §10, §11.10, §14). The person's own commands, which ask only the person, are one row (K-51).
 
-| # | Wait | Section | Holds | Meanwhile | Deadline | At the deadline | Cause | CO-67 |
+| # | Wait | Section | Holds | Meanwhile | Deadline | At the deadline | Cause | Change |
 |---|---|---|---|---|---|---|---|---|
 | K-1 | A disclosure a call needs, in a run the person attends: a model without a TEE, web search, a service's connection, support, a harness's runs, an enclave's provider | §2.8, §6.4, §21.6, §25.12, §28.13 | the call, parked; the agent alone where its own model needs it | the run's other work | 24 hours | the call fails `disclosure_required`, as a message; in a run no one attends it fails at once and the run goes on | person | changed: D-PAR-2, D-PAR-14 |
 | K-2 | Vendor collateral, fetched when the cache's copy is over a day old | §5.7 | the call, its verification | the run's other work; local inference | the fetch's own limit | an item past the policy's maximum age is refused: `tee_unverified` | provider | — |
@@ -12369,11 +13227,11 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-16 | ur.io: a tab the browser discarded | §6.5 | the run, stopped as `page_closed` | — | none: the page's next load | resumed at the person's word | person | — |
 | K-17 | The model-failure offer, and the offers after a `loop`, `check_failed` or no-progress stop | §7.4, §31.5, §31.9 | the agent | the run's other agents and jobs; the person can type, steer or stop | none where the person attends: the agent has no model to run on | in a run no one attends, the agent ends with the error, which its result names | person | changed: D-PAR-11 |
 | K-18 | Any other `ui_request`: select, confirm or input | §7.6 | the agent that raised it | the run's other work | none: the person's pace, holding only that agent | — | person | changed: D-PAR-11 |
-| K-19 | A call behind a call of its batch whose keys conflict; the mutation queue | §7.4, §34.6 | the call | the batch's other calls | the earlier call's end, or its job's | it runs | key | changed: D-PAR-4 |
+| K-19 | A call behind a call whose keys conflict: of its batch, a job's, or a first-pass call's ahead of later work; the mutation queue | §7.4, §34.6, §35.13 | the call | the batch's other calls | the earlier call's end, or its job's | it runs | key | changed: D-PAR-4, D-DUE-9 |
 | K-20 | A W or O call, and the calls after it, waiting for the response to end | §7.4, §34.6 | the call | the R calls before it, started early | the response's end | it runs; a response cut by length fails every call it carries | provider | changed: D-PAR-4 |
 | K-21 | A call past its foreground limit | §34.6 | the call | the batch's other calls | 30 s, or the bench's for the model | it becomes a job | job | new: D-PAR-5 |
 | K-22 | A command's time limit: `bash`'s `timeout_s`, `ssh_exec`'s timeout | §7.5, §12.8 | the job, past the foreground limit | the agent goes on | `timeout_s`, 120 s by default, 1 to 86,400 | stopped, its output so far returned, `timed_out` | job | changed: D-PAR-5 |
-| K-23 | A job queued past the agent's 8 | §34.6 | the job | the agent and its other jobs | a running job's end; the run's end withdraws it | it starts | job | new: D-PAR-5 |
+| K-23 | A job queued past the agent's backstop, 8 or its hosts' logical cores | §34.6, §35.15 | the job | the agent and its other jobs | a running job's end; the run's end withdraws it | it starts, first-pass work first | job | new: D-PAR-5; changed: D-DUE-9, D-DUE-16 |
 | K-24 | `job_wait` | §34.6 | the agent | its jobs; the run's other agents | its timeout | returns those ended so far | job | new: D-PAR-5 |
 | K-25 | A run that pauses to compact | §7.4, §31.6, §34.10 | the agent | the run's other agents and jobs | the summary call's own limits | K-17's offer | provider | changed: D-PAR-9 |
 | K-26 | A model call before its context is journaled, and a run's mark or taint before the data that caused it leaves the daemon | §2.4 (IC-19), §8.9, §24.5 | the call | — | a local fsync | a call whose context can't be journaled isn't made | store | — |
@@ -12383,7 +13241,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-30 | A person's confirmation: `enclave_stop`, or `agent_stop` of an agent the run didn't launch, from a tainted run; `harness_continue` | §7.5, §7.10, §11.11, §24.7 | the call, parked | the run's other work | 24 hours | expires unrun, as a message | person | changed: D-PAR-2 |
 | K-31 | Held versions: a tainted run's EVS versions kept from an enclave's agents' container | §7.8, §20.4 | the versions, never the agent, which reads the last version not held, marked `held` | the agent works on | none: the sponsor's release, which the agent may ask for | released by kind 24 (K-57) | approval | — |
 | K-32 | A child's end, through `agent_wait` | §7.9, §7.10, §34.8 | the parent, only while it calls `agent_wait` | the children; their answers arrive as messages without it | its timeout, 10 minutes unless set | returns those ended so far | agent | changed: D-PAR-6 |
-| K-33 | A launch past the run's backstop of 32 agents at work, or an agent woken past it | §7.9, §20.7, §34.8 | the child, queued | the parent and the other agents | a running agent's end; the run's end withdraws it | it starts | agent | changed: D-PAR-6, Q-PAR-9 (was 8 a local Harness) |
+| K-33 | A launch past the run's backstop, 32 agents at work or half its hosts' logical cores, or an agent woken past it | §7.9, §20.7, §34.8, §35.15 | the child, queued | the parent and the other agents | a running agent's end; the run's end withdraws it | it starts, first-pass work first | agent | changed: D-PAR-6, Q-PAR-9 (was 8 a local Harness), D-DUE-9, D-DUE-16 |
 | K-34 | A prompt to an agent no link drives, an external harness's, by thread | §7.10, §20.9 | nothing of the caller's: the prompt waits in the thread | the caller goes on | none: that harness's next turn | — | session | — |
 | K-35 | A run for a busy attached session that queues: its sender picked Queue; Auto found it continues the session's work, or would write in the same folder; 2 extra sessions already run on the device; or the harness can start no second session | §7.12, §34.11 | the run request, queued | the asker goes on; the card says why, with "Start now instead" where that's possible | none: the session's current work; withdrawable until it starts | it starts | session | changed: D-PAR-11, Q-PAR-1 (CO-68) |
 | K-36 | An idle session reached by the fallback | §7.12 | the run request | the asker goes on | none: the session's next turn, which the asker is told | — | session | — |
@@ -12442,8 +13300,10 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-89 | A plan's limit reached: the person chooses | §30.9 | the run's agents on that plan | the run's other agents | none: the person's choice; a run no one attends stops those agents and tells the person | as the person chooses: wait, a local model or a paid one | person | changed: D-PAR-11 (holds only the agents on that plan) |
 | K-90 | Waiting for a plan's reset, by the person's choice | §30.9 | the agents on that plan | the run's other agents | the time the company gave | they resume | provider | — |
 | K-91 | The reviewer's step review or stuck consult | §31.10, §34.10 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10 |
-| K-92 | The reviewer's delivery consult | §31.10 | the run's end | the run's other agents | the consult's call | the run ends on its checks alone, its result saying the review didn't come | provider | bounded: D-PAR-1 |
-| K-93 | A run's outcome checks | §31.7, §34.10 | the run's end | the run's other agents | the checks' own limits: a test command's `timeout_s`, within the run's budget | the run's `check` names what didn't finish | job | changed: D-PAR-10 |
+| K-92 | The reviewer's delivery consult | §31.10, §35.7 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3 |
+| K-93 | A run's outcome checks, at its end, on its first pass and on each later item | §31.7, §34.10, §35.7 | the run's end; the first pass's delivery; a later item's keeping | the run's other agents | the checks' own limits: a test command's `timeout_s`, within the run's budget; for a later item, the run's deadline | the run's `check` names what didn't finish; a later item not checked by the deadline is reverted, "tried, not kept" | job | changed: D-PAR-10, D-DUE-3, D-DUE-4 |
 | K-94 | The checks of a merged child branch | §34.8 | nothing: a job | the parent goes on | the checks' own limits | its result as a message | job | new: D-PAR-6 |
 | K-95 | `ask_person` in a run the person attends | §33.5, §34.7 | nothing until the agent has nothing else, then the run; the agent, for a model set to ask and wait | the agent's other work; the run's other agents | none by default: its program's question timeout, where set | the recommended choice, "Decided for you" | person | changed: D-PAR-3 |
-| K-96 | Plan first: the run stops after its plan, for Go | §33.11 | the run's writes | the person's other runs | none: the person asked for the stop | — | person | — |
+| K-96 | Plan first: the run stops after its plan, for Go | §33.11, §35.11 | the run's writes | the person's other runs; with a deadline, the first pass's R work | none: the person asked for the stop; for a run with a deadline, that deadline | the run stops, having written nothing, its plan kept | person | changed: D-DUE-14 |
+| K-97 | Work that doesn't fit a host: a job, a child, a test shard or a build past the host's CPU target, memory headroom or storage, or held by its memory-pressure brake | §35.15, §35.19 | the job or child, queued, never blocking those behind it | the run's other work, on hosts with room | room on the host, or another host taking it; at the latest the run's deadline, or for first-pass work the grace's end | it starts where it fits, first-pass work first; at the run's deadline later work is withdrawn and listed as left | host | new: D-DUE-16 |
+| K-98 | Work held for the host that holds its data, while that host is full | §35.16 | the job or child | the run's other work | 5 s | it goes to the next host by the cost of moving its data | host | new: D-DUE-17 |
