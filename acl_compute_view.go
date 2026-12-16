@@ -16,6 +16,8 @@
 //	disclosures   the network's acknowledgments, none by default (§2.8, CO-41), CTRUST-M12-02's to verify
 //	history       a member's share of the network's storage, auto (Q-CTXH-16)
 //	budgets       the policy's own; the defaults are BudgetSettings', which apply whatever the block says (§16.4)
+//	programs      who may see a member's shared program: anyone, unless the block narrows it to the team or turns it
+//	              off (§29.12; QD-1521), which program_team.go turns into a share's audience and kind 28's refusal
 //
 // Sidecar.ComputePolicy reads the block the device's verified head compiled. A device that has not read its head yet
 // answers ErrComputePolicyUnread rather than the defaults, so a block that narrows is never read as wide before it
@@ -339,6 +341,15 @@ func (self *ComputePolicyView) Budgets() []AclComputeBudget {
 		return []AclComputeBudget{}
 	}
 	return slices.Clone(self.block.Budgets)
+}
+
+// programs.share as this device reads it (§29.12; QD-1521): anyone where the network has no block or its block names
+// none, else as the block names it, read through ProgramsShareModeOf as every reader reads it. Never unspecified.
+func (self *ComputePolicyView) ProgramsShare() protocol.ProgramsShareMode {
+	if self.block == nil || self.block.Programs == nil {
+		return protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	}
+	return ProgramsShareModeOf(self.block.Programs.Share)
 }
 
 // The network's floor and providers for INFER's router (InferComputeBlockSource), read at each check.

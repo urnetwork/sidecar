@@ -1,6 +1,12 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
+
+// PROG-M13-14: a Team's programs.share (DESIGN-COMPUTE §29.12; QD-1521). The signed rows carrying each mode keep every
+// Program record owner-bound (the other developer's fixture, sidecar 96d23924, its field now typed), the block's key
+// compiles into AclComputeRows.programs_share as every reader compiles it, a network that sets none reads anyone, a
+// value no reader names reads off, and each mode gives the share page's audience. The daemon's own reads are
+// program_team_daemon_test.go's. Synthetic values only.
 
 import (
 	"bytes"
@@ -24,8 +30,9 @@ type testProgramSharePolicyLogs struct {
 	networkOwnerVaultId Id
 }
 
-// The verified projection retains a proposed Programs mode's bytes without granting anyone access to another
-// member's vault or moving any of the three owner-bound Program record kinds into a Team log.
+// The verified projection retains each Programs mode's signed bytes, and reads them as every reader does, without
+// granting anyone access to another member's vault or moving any of the three owner-bound Program record kinds into a
+// Team log. A value no reader names (unknown-wire) is retained alike and reads off.
 func TestProgramSharePolicyRowsKeepProgramsOwnerBound(t *testing.T) {
 	net := newTestConfigNetOf(t, "program share policy")
 	memberId, member := net.consentedMember("program member")
@@ -84,11 +91,13 @@ func TestProgramSharePolicyRowsKeepProgramsOwnerBound(t *testing.T) {
 		name   string
 		mode   uint64
 		signer testConfigDevice
+		reads  protocol.ProgramsShareMode
 	}{
-		{name: "field-absent", signer: net.owner},
-		{name: "anyone-wire", mode: 1, signer: admin},
-		{name: "team-wire", mode: 2, signer: admin},
-		{name: "off-wire", mode: 3, signer: net.owner},
+		{name: "field-absent", signer: net.owner, reads: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE},
+		{name: "anyone-wire", mode: 1, signer: admin, reads: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE},
+		{name: "team-wire", mode: 2, signer: admin, reads: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM},
+		{name: "off-wire", mode: 3, signer: net.owner, reads: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF},
+		{name: "unknown-wire", mode: 9, signer: admin, reads: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF},
 	} {
 		reader := net.apiAtTip()
 		rows, computeBytes := testProgramShareProjection(t, template, legacyAcl, legacyCompute, c.mode)
@@ -135,6 +144,9 @@ func TestProgramSharePolicyRowsKeepProgramsOwnerBound(t *testing.T) {
 		if err != nil || acl.ComputeRows() == nil || !acl.ComputeRows().GetSearchEnabled() ||
 			!bytes.Equal(testConfigMarshal(t, acl.ComputeRows()), computeBytes) {
 			t.Fatalf("%s: the checked ACL lost its legacy block or exact Programs mode bytes: %v", c.name, err)
+		}
+		if got := ProgramsShareOfRows(acl.ComputeRows()); got != c.reads || uint64(acl.ComputeRows().GetProgramsShare()) != c.mode {
+			t.Fatalf("%s: the verified rows read %s (%d on the wire), want %s", c.name, got, acl.ComputeRows().GetProgramsShare(), c.reads)
 		}
 		testProgramShareOwnerRoutes(t, c.name, newConfigRecordAuth(after, aclTime(after.TimeMs())), logs, member, net.owner, admin)
 	}
@@ -255,4 +267,159 @@ func testProgramShareOwnerRoutes(t *testing.T, label string, auth RecordAuthView
 func testProgramRouteHasOnlyVaultEntry(routes *recordRoutes, vaultId Id) bool {
 	return routes != nil && routes.vaultEntry && routes.vault != nil && routes.vault.logId == vaultId &&
 		!routes.vault.deposit && !routes.copy && routes.team == nil && routes.directory == nil && len(routes.ledgers) == 0
+}
+
+// The rows and local policy a head holding record as its block-alone compute record compiles to over net's tip, under
+// features, as every reader compiles it.
+func testProgramsShareCompile(t *testing.T, net *testConfigNet, record string, features AuthFeature) (*protocol.AclRows, *AclLocalPolicy, error) {
+	t.Helper()
+	state := net.log.State()
+	rows := state.Rows()
+	statements := &protocol.AclRows{}
+	if err := proto.Unmarshal(rows.GetAcl(), statements); err != nil {
+		t.Fatal(err)
+	}
+	input := &AclCompileInput{
+		NetworkId:    net.networkId,
+		HeadTimeMs:   state.TimeMs(),
+		Members:      rows.GetMembers(),
+		Sidecars:     rows.GetSidecars(),
+		Statements:   statements,
+		AuthFeatures: features,
+	}
+	if record != "" {
+		input.ComputeRecord = []byte(record)
+	}
+	acl, err := CompileAcl(input)
+	if err != nil {
+		return nil, nil, err
+	}
+	local, err := CompileAclLocal(input)
+	if err != nil {
+		return nil, nil, err
+	}
+	return acl, local, nil
+}
+
+// The block's key compiles into AclComputeRows.programs_share as written, 1 for an explicit anyone, and the device's
+// local policy holds the same mode; a block naming no key compiles to the bytes it compiled to before the field
+// existed; one block compiles to one encoding; and the key needs compute_policy, as the block does.
+func TestProgramsShareCompiledIntoProjection(t *testing.T) {
+	net := newTestConfigNetOf(t, "programs share compile")
+	for text, want := range map[string]protocol.ProgramsShareMode{
+		"anyone": protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
+		"team":   protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+		"off":    protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+	} {
+		record := `{"compute": {"search": {"enabled": true}, "programs": {"share": "` + text + `"}}}`
+		acl, local, err := testProgramsShareCompile(t, net, record, AuthFeatureComputePolicy)
+		if err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		if acl.GetComputeRows().GetProgramsShare() != want || ProgramsShareOfRows(acl.GetComputeRows()) != want ||
+			NewComputePolicyView(local.Compute, true).ProgramsShare() != want {
+			t.Errorf("%s compiled to %s, the device reading %s", text, acl.GetComputeRows().GetProgramsShare(),
+				NewComputePolicyView(local.Compute, true).ProgramsShare())
+		}
+		wantBytes := protowire.AppendVarint(protowire.AppendTag([]byte{0x28, 1}, 8, protowire.VarintType), uint64(want))
+		if got := testConfigMarshal(t, acl.GetComputeRows()); !bytes.Equal(got, wantBytes) {
+			t.Errorf("%s: compute rows %x, want %x", text, got, wantBytes)
+		}
+		again, _, err := testProgramsShareCompile(t, net, record, AuthFeatureComputePolicy)
+		if err != nil || !bytes.Equal(testConfigMarshal(t, again), testConfigMarshal(t, acl)) {
+			t.Errorf("%s: a second compile of the same head differs: %v", text, err)
+		}
+	}
+	legacy, local, err := testProgramsShareCompile(t, net, `{"compute": {"search": {"enabled": true}}}`, AuthFeatureComputePolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testConfigMarshal(t, legacy.GetComputeRows()); !bytes.Equal(got, []byte{0x28, 1}) || local.Compute.Programs != nil {
+		t.Errorf("a block naming no programs key compiled to %x", got)
+	}
+	if _, _, err := testProgramsShareCompile(t, net, `{"compute": {"programs": {"share": "off"}}}`, 0); !errors.Is(err, ErrAclCompile) {
+		t.Errorf("a programs key while compute_policy is off: %v", err)
+	}
+	if _, _, err := testProgramsShareCompile(t, net, `{"compute": {"programs": {"share": "nobody"}}}`, AuthFeatureComputePolicy); !errors.Is(err, ErrAclPolicyInvalid) {
+		t.Errorf("an unknown share: %v", err)
+	}
+}
+
+// A network that sets no key reads anyone: with no feature, with no block (this personal network's), with a block
+// naming no programs key, and with rows that carry none; every reader reads a value it does not name as off.
+func TestProgramsShareDefaultAnyone(t *testing.T) {
+	anyone := protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	net := newTestConfigNetOf(t, "programs share default")
+	if logs := newConfigRecordAuth(net.log.State(), aclTime(net.log.State().TimeMs())).Logs(); logs != nil && logs.Team {
+		t.Fatal("the fixture's network is not a personal one")
+	}
+	noBlock, local, err := testProgramsShareCompile(t, net, "", AuthFeatureComputePolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noBlock.GetComputeRows() != nil || local.Compute != nil || ProgramsShareOfRows(noBlock.GetComputeRows()) != anyone {
+		t.Errorf("a personal network with no block: %v", noBlock.GetComputeRows())
+	}
+	for name, view := range map[string]*ComputePolicyView{
+		"no feature":  NewComputePolicyView(nil, false),
+		"no block":    NewComputePolicyView(nil, true),
+		"no key":      NewComputePolicyView(testComputeBlockParsed(t, `{"compute": {"search": {"enabled": false}}}`), true),
+		"empty block": NewComputePolicyView(testComputeBlockParsed(t, `{"compute": {}}`), true),
+	} {
+		if got := view.ProgramsShare(); got != anyone {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	for _, rows := range []*protocol.AclComputeRows{nil, {}, {SearchEnabled: true}} {
+		if got := ProgramsShareOfRows(rows); got != anyone {
+			t.Errorf("rows %v: %s", rows, got)
+		}
+	}
+	for mode, want := range map[protocol.ProgramsShareMode]protocol.ProgramsShareMode{
+		0: anyone, 1: anyone,
+		2:       protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+		3:       protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+		4:       protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+		-1:      protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+		1 << 20: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+	} {
+		if got := ProgramsShareModeOf(mode); got != want {
+			t.Errorf("mode %d read %s, want %s", mode, got, want)
+		}
+		if got := ProgramsShareOfRows(&protocol.AclComputeRows{ProgramsShare: mode}); got != want {
+			t.Errorf("rows of mode %d read %s, want %s", mode, got, want)
+		}
+	}
+}
+
+// Each mode's audience for a share's signed-in routes (§29.12, DESIGN §13.7): anyone keeps the share's own choice,
+// accounts or members; team gives members whatever the share asked; off refuses every share with programs_share_off;
+// an audience no share names is refused under every mode.
+func TestProgramsShareTeamGivesMembers(t *testing.T) {
+	accounts, members := protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS
+	for _, c := range []struct {
+		mode     protocol.ProgramsShareMode
+		asked    uint32
+		audience protocol.AclAudience
+		err      error
+	}{
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_UNSPECIFIED, asked: ProgramShareAudienceAnyone, audience: accounts},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, asked: ProgramShareAudienceAnyone, audience: accounts},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, asked: ProgramShareAudienceTeam, audience: members},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, asked: ProgramShareAudienceAnyone, audience: members},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, asked: ProgramShareAudienceTeam, audience: members},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF, asked: ProgramShareAudienceAnyone, err: ErrProgramsShareOff},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF, asked: ProgramShareAudienceTeam, err: ErrProgramsShareOff},
+		{mode: 7, asked: ProgramShareAudienceAnyone, err: ErrProgramsShareOff},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, asked: 0, err: ErrProgramShareAudienceUnknown},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, asked: 3, err: ErrProgramShareAudienceUnknown},
+	} {
+		audience, err := ProgramShareAudience(c.mode, c.asked)
+		if audience != c.audience || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
+			t.Errorf("mode %d asking %d: %s, %v; want %s, %v", c.mode, c.asked, audience, err, c.audience, c.err)
+		}
+	}
+	if !strings.HasPrefix(ErrProgramsShareOff.Error(), ProgramsShareOffCode+":") || ProgramsShareOffCode != "programs_share_off" {
+		t.Errorf("the off refusal's code: %v", ErrProgramsShareOff)
+	}
 }
