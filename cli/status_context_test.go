@@ -18,7 +18,7 @@ func TestUrStatusNamesHarnessNotOnGateway(t *testing.T) {
 	printUrStatusContextReply(cli, reply)
 	text := stdout.String()
 	if strings.Count(text, "\n") != 1 || !strings.Contains(text, "network "+networkId.String()+": claude-code calls its own provider") ||
-		!strings.Contains(text, "context_partial, run "+runId.String()) || !strings.Contains(text, "`ur install-harness claude-code --gateway`") {
+		!strings.Contains(text, "context_partial, run "+runId.String()) || !strings.Contains(text, "`ur install claude-code --gateway`") {
 		t.Errorf("the lines:\n%s", text)
 	}
 }
