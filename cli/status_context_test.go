@@ -12,13 +12,13 @@ import (
 
 func TestUrStatusNamesHarnessNotOnGateway(t *testing.T) {
 	networkId, runId := sidecar.NewId(), sidecar.NewId()
-	reply := &urStatusContextReply{Lines: urStatusContextLines(networkId, []*sidecar.SessionGatewayPartial{{Harness: "claude-code", RunId: runId, Millis: 1}})}
+	reply := &urStatusContextReply{Lines: urStatusContextLines(networkId, []*sidecar.SessionGatewayPartial{{Harness: "claude", RunId: runId, Millis: 1}})}
 	reply.Lines = append(reply.Lines, urStatusContextLines(sidecar.NewId(), nil)...)
 	cli, stdout, _ := newTestUrCli("")
 	printUrStatusContextReply(cli, reply)
 	text := stdout.String()
-	if strings.Count(text, "\n") != 1 || !strings.Contains(text, "network "+networkId.String()+": claude-code calls its own provider") ||
-		!strings.Contains(text, "context_partial, run "+runId.String()) || !strings.Contains(text, "`ur install-harness claude-code --gateway`") {
+	if strings.Count(text, "\n") != 1 || !strings.Contains(text, "network "+networkId.String()+": claude calls its own provider") ||
+		!strings.Contains(text, "context_partial, run "+runId.String()) || !strings.Contains(text, "`ur install claude --gateway`") {
 		t.Errorf("the lines:\n%s", text)
 	}
 }

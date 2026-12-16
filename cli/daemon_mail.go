@@ -16,6 +16,9 @@
 //	mail.vault.used_at   an entry's Used at
 //	mail.codes           the one-time codes since a time, the vault's TOTP and mail's, newest first
 //
+// An entry answers its passkey's public parts, never its private key; daemon_mail_passkey.go's mail.vault.passkey
+// methods make a passkey and sign with it (AN-8).
+//
 // Beside them, the methods for its Burner inbox (UI-HANDOFF.md section 5.4's sdk-mail-read; MailClient's
 // mail_inbox.go calls, whose types are the replies):
 //
@@ -167,6 +170,17 @@ type urMailVaultEntry struct {
 	UpdatedMs int64       `json:"updated_ms,omitempty"`
 	// live or burned.
 	State string `json:"state"`
+	// The site's passkey without its private key; none where the entry holds none.
+	Passkey *urMailVaultPasskey `json:"passkey,omitempty"`
+}
+
+// An entry's passkey as the vault methods answer it: its public parts (§15.8; mail_passkey.go).
+type urMailVaultPasskey struct {
+	CredentialId []byte `json:"credential_id"`
+	RpId         string `json:"rp_id"`
+	UserHandle   []byte `json:"user_handle"`
+	UserName     string `json:"user_name,omitempty"`
+	CreatedMs    int64  `json:"created_ms,omitempty"`
 }
 
 // mail.vault.ls's reply.
@@ -400,7 +414,7 @@ func urMailTotpAlgorithmOf(word string) (protocol.VaultTotpAlgorithm, bool) {
 	return protocol.VaultTotpAlgorithm_VAULT_TOTP_ALGORITHM_UNSPECIFIED, false
 }
 
-// An entry as the methods answer it: no TOTP secret, and no earlier password.
+// An entry as the methods answer it: no TOTP secret, no earlier password, and no passkey's private key.
 func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 	reply := &urMailVaultEntry{
 		Address:   entry.GetAddress(),
@@ -416,6 +430,12 @@ func urMailVaultEntryOf(entry *protocol.VaultEntry) *urMailVaultEntry {
 	}
 	if entryId, err := sidecar.IdFromBytes(entry.GetEntryId()); err == nil {
 		reply.EntryId = &entryId
+	}
+	if passkey := entry.GetPasskey(); passkey != nil {
+		reply.Passkey = &urMailVaultPasskey{
+			CredentialId: passkey.GetCredentialId(), RpId: passkey.GetRpId(), UserHandle: passkey.GetUserHandle(),
+			UserName: passkey.GetUserName(), CreatedMs: urMailMillisOf(passkey.GetCreated()),
+		}
 	}
 	return reply
 }

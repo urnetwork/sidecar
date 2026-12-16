@@ -502,7 +502,7 @@ func TestCopilotMcpEntryDigestFollowsOnlyItsEntry(t *testing.T) {
 
 // What the install and `ur status` say of Copilot CLI: nothing more of its organization's settings (the server
 // instructions are the backstop), its own models (GitHub's), the fail-closed form's limit as for Codex, no exporter,
-// and no gateway at this release, which ur uninstall-harness copilot answers too.
+// and no gateway at this release, which ur uninstall copilot --gateway answers too.
 func TestCopilotInstallSays(t *testing.T) {
 	if note := HarnessInstallNote(copilotHookHarness); note != "" {
 		t.Errorf("the install says more: %q", note)

@@ -14,6 +14,16 @@ const FakeHarnessAgy = "agy"
 // The model an Antigravity fixture's conversation runs on, synthetic.
 const fakeAgyModel = "fixture-model"
 
+// Registers Antigravity's kind. It names no session end: its SessionEnd is a missed event.
+func init() {
+	registerFakeHarnessKind(FakeHarnessAgy, &fakeHarnessKind{
+		payload:      fakeAgyPayload,
+		sessionStart: fakeSourceSessionStart,
+		sessionEnd:   fakeReasonSessionEnd,
+		toolPayload:  fakeAgyToolPayload,
+	})
+}
+
 // An Antigravity payload's common fields, its event's name among them.
 func fakeAgyPayload(payload map[string]any, sessionId string, cwd string, event string) {
 	payload["conversationId"] = sessionId
@@ -24,7 +34,7 @@ func fakeAgyPayload(payload map[string]any, sessionId string, cwd string, event 
 }
 
 // An Antigravity tool event's name and fields: PreToolUse before the tool runs, PostToolUse after.
-func fakeAgyToolPayload(pre bool, toolName string, toolInput map[string]any) (string, map[string]any) {
+func fakeAgyToolPayload(sessionId string, pre bool, toolName string, toolInput map[string]any) (string, map[string]any) {
 	event := "PostToolUse"
 	if pre {
 		event = "PreToolUse"

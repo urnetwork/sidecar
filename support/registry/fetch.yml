@@ -1,2 +1,11 @@
 # fetch owns identifiers 27000–27999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: completed, number: 27000, severity: info}
+  - {code: refused, number: 27001, severity: degraded}
+  - {code: timeout, number: 27002, severity: degraded}
+  - {code: rate_limited, number: 27003, severity: degraded}
+  - {code: content_refused, number: 27004, severity: degraded}
+  - {code: unavailable, number: 27005, severity: degraded}
+  - {code: failed, number: 27006, severity: degraded}

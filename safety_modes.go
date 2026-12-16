@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -232,30 +233,32 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
 	}
 
-	writeCtx, cancel := context.WithCancel(ctx)
+	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil,
+		safetyApprovalModeChange(mode))
+	return err
+}
+
+// Binds the confirmed edit to one scope (the native replica's, or the daemon's follower and EVS component) during the
+// read, each signing call and each send. observeSource, where set, checks the EVS client's own view at each binding
+// check; withReview, where set, holds a native review's signed policy across each check and signing call.
+func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope safetyApprovalScope, store *MemberHarnessConfig,
+	place *memberHarnessConfigPlace, observeSource, checkScope func(safetyApprovalScope) error,
+	withReview func(func() error) error, change MemberHarnessConfigChange) (bool, error) {
+	writeCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
 	defer cancel()
-	go func() {
-		select {
-		case <-scope.instanceChanged:
-		case <-scope.followerChanged:
-		case <-scope.lifetime.Done():
-		case <-self.ctx.Done():
-		case <-writeCtx.Done():
-		}
-		cancel()
-	}()
 	check := func() error {
 		if observeSource != nil {
 			if err := observeSource(scope); err != nil {
 				return err
 			}
 		}
-		return self.withSafetyApprovalWriteBinding(writeCtx, scope, checkScope, nil)
+		return self.withSafetyApprovalWriteBinding(writeCtx, scope, checkScope, withReview, nil)
 	}
 	if err := check(); err != nil {
-		return err
+		return false, err
 	}
 	pin := scope.state.Pin()
+	var admittedSends atomic.Uint64
 	guard := &evsFileWriteGuard{
 		sign: func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error) {
 			if plan.RepoId != place.vaultId || plan.SignerSidecarId != place.sidecarId ||
@@ -263,7 +266,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 				return nil, ErrHarnessConfigUnavailable
 			}
 			var signed *bridge.Signed
-			err := self.withSafetyApprovalWriteBinding(writeCtx, scope, checkScope, func() error {
+			err := self.withSafetyApprovalWriteBinding(writeCtx, scope, checkScope, withReview, func() error {
 				var err error
 				signed, err = sign()
 				return err
@@ -279,13 +282,61 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 				cancel()
 				return err
 			}
+			admittedSends.Add(1)
 			return nil
 		},
 	}
-	_, err = store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	var edited bool
+	_, err := store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}
+		edits, err := change(config)
+		edited = len(edits) != 0
+		return edits, err
+	}, guard)
+	if withReview == nil {
+		return edited, err
+	}
+	if err != nil {
+		if sends := admittedSends.Load(); sends != 0 {
+			// A refusal can settle a sole submission. A lost answer or an earlier submission may have committed.
+			refusal, refused := EvsErrorOf(err)
+			definitiveRefusal := (refused && !refusal.OutcomeUnknown) || errors.Is(err, ErrSafetyApprovalSettingsChanged)
+			if sends != 1 || !definitiveRefusal {
+				return false, fmt.Errorf("%w: %w", ErrSafetyApprovalSettingsUnconfirmed, err)
+			}
+		}
+		return false, err
+	}
+	if err := check(); err != nil {
+		if edited {
+			return true, fmt.Errorf("%w: %w", ErrSafetyApprovalSettingsCommitted, err)
+		}
+		return false, err
+	}
+	return edited, nil
+}
+
+// Ends an operation when the owner or any part of its captured lifetime ends.
+func (self *Sidecar) safetyApprovalOperationContext(ctx context.Context, scope safetyApprovalScope) (context.Context, context.CancelFunc) {
+	operation, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-scope.instanceChanged:
+		case <-scope.followerChanged:
+		case <-scope.lifetime.Done():
+		case <-self.ctx.Done():
+		case <-operation.Done():
+		}
+		cancel()
+	}()
+	return operation, cancel
+}
+
+// Edits only the approvals key and skips a write where the preference already matches.
+func safetyApprovalModeChange(mode string) MemberHarnessConfigChange {
+	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		previous, err := safetyApprovalMode(config)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
@@ -296,13 +347,12 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		return []*MemberHarnessConfigEdit{{
 			Path: []string{harnessApprovalsKey}, Value: json.RawMessage(`{"mode":"` + mode + `"}`),
 		}}, nil
-	}, guard)
-	return err
+	}
 }
 
 // Checks the same binding across local signing. Vault reads and network sends take place outside enrollLock.
 func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope safetyApprovalScope,
-	checkScope func(safetyApprovalScope) error, sign func() error) error {
+	checkScope func(safetyApprovalScope) error, withReview func(func() error) error, sign func() error) error {
 	if !self.enrollLock.TryLock() {
 		return ErrHarnessConfigUnavailable
 	}
@@ -310,6 +360,11 @@ func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope s
 	check := func() error {
 		if !self.safetyApprovalBindingMatches(scope.identity) {
 			return ErrHarnessConfigUnavailable
+		}
+		if withReview != nil {
+			if err := withReview(nil); err != nil {
+				return err
+			}
 		}
 		if err := checkScope(scope); err != nil {
 			return err
@@ -319,7 +374,13 @@ func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope s
 	if err := check(); err != nil || sign == nil {
 		return err
 	}
-	if err := sign(); err != nil {
+	var err error
+	if withReview == nil {
+		err = sign()
+	} else {
+		err = withReview(sign)
+	}
+	if err != nil {
 		return err
 	}
 	return check()
@@ -476,11 +537,16 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 	}
-	ack := readComputeDisclosureAcks(config)
 	return &SafetyApprovalSettings{
 		Preference: preference, DisclosureVersion: version,
-		Acknowledged: ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version,
+		Acknowledged: safetyApprovalAcknowledged(config, version),
 	}, nil
+}
+
+// The personal acknowledgment matches exactly. A version in grace applies to other disclosure checks.
+func safetyApprovalAcknowledged(config *MemberHarnessConfigRead, version uint32) bool {
+	ack := readComputeDisclosureAcks(config)
+	return ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version
 }
 
 // Returns the stored preference, or its default where the key is absent.

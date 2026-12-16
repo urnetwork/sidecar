@@ -193,18 +193,39 @@ type SupportFile struct {
 // A file's type by its bytes, or the refusal: PNG and JPEG by their signatures, else UTF-8 text with no NUL, which the
 // scan reads whole, else refused.
 func supportFileType(file *SupportFile, maxByteCount int64) (uint32, error) {
-	if file == nil || file.Name == "" || strings.ContainsAny(file.Name, "/\\\x00") || maxByteCount < int64(len(file.Data)) {
+	if file == nil || !supportFileNameAccepted(file.Name) || maxByteCount < int64(len(file.Data)) {
 		return 0, supportRefused(SupportRefusalFileRefused)
 	}
-	switch {
-	case bytes.HasPrefix(file.Data, []byte("\x89PNG\r\n\x1a\n")):
-		return supportFileTypePng, nil
-	case bytes.HasPrefix(file.Data, []byte{0xFF, 0xD8, 0xFF}):
-		return supportFileTypeJpeg, nil
-	case utf8.Valid(file.Data) && !bytes.ContainsRune(file.Data, 0):
-		return supportFileTypeText, nil
+	if fileType, ok := supportFileTypeOf(file.Data, utf8.Valid(file.Data) && !bytes.ContainsRune(file.Data, 0)); ok {
+		return fileType, nil
 	}
 	return 0, supportRefused(SupportRefusalFileRefused)
+}
+
+// The signatures that name a file's type by its first bytes (§28.7's PNG and JPEG).
+var (
+	supportPngSignature  = []byte("\x89PNG\r\n\x1a\n")
+	supportJpegSignature = []byte{0xFF, 0xD8, 0xFF}
+)
+
+// Whether name may stand as a file's name in a body and on a card: a base name, not empty, with no separator or NUL.
+func supportFileNameAccepted(name string) bool {
+	return name != "" && !strings.ContainsAny(name, "/\\\x00")
+}
+
+// A file's type from its first bytes, at least the longer signature's where it has them, and whether all its bytes
+// are UTF-8 with no NUL: PNG and JPEG by their signatures, else text; false for none. supportFileType reads bytes in
+// memory through it, and a file read from storage its stream (support_send_files.go), so both type alike.
+func supportFileTypeOf(head []byte, text bool) (uint32, bool) {
+	switch {
+	case bytes.HasPrefix(head, supportPngSignature):
+		return supportFileTypePng, true
+	case bytes.HasPrefix(head, supportJpegSignature):
+		return supportFileTypeJpeg, true
+	case text:
+		return supportFileTypeText, true
+	}
+	return 0, false
 }
 
 // A file type's word, as a body and a card name it.
@@ -226,6 +247,16 @@ type SupportSecretSource interface {
 // The first secret in text and in each text file, by matcher and extra's forms: its class, its offset and which file,
 // -1 for the text; nil for none.
 func supportScan(matcher *SecretMatcher, extra *SecretMatcher, text string, files []*SupportFile, fileTypes []uint32) *SupportRefusalError {
+	refused, _ := supportScanFiles(matcher, extra, text, fileTypes, func(index int) ([]byte, func(), error) {
+		return files[index].Data, func() {}, nil
+	})
+	return refused
+}
+
+// supportScan's work over files read by index, in the message's order: read answers a text file's bytes whole, which
+// the scan reads whole (§28.7), and a release the scan calls once it is done with them, so a file read from storage
+// is held one at a time; read's error ends the scan with it. An image the scan cannot read is never read.
+func supportScanFiles(matcher *SecretMatcher, extra *SecretMatcher, text string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) (*SupportRefusalError, error) {
 	scan := func(data []byte, fileIndex int) *SupportRefusalError {
 		for _, each := range []*SecretMatcher{matcher, extra} {
 			if each == nil {
@@ -238,16 +269,22 @@ func supportScan(matcher *SecretMatcher, extra *SecretMatcher, text string, file
 		return nil
 	}
 	if refused := scan([]byte(text), -1); refused != nil {
-		return refused
+		return refused, nil
 	}
-	for i, file := range files {
-		if fileTypes[i] != supportFileTypeText {
+	for i, fileType := range fileTypes {
+		if fileType != supportFileTypeText {
 			// an image the scan cannot read, which is why a file always asks the person (§28.7)
 			continue
 		}
-		if refused := scan(file.Data, i); refused != nil {
-			return refused
+		data, release, err := read(i)
+		if err != nil {
+			return nil, err
+		}
+		refused := scan(data, i)
+		release()
+		if refused != nil {
+			return refused, nil
 		}
 	}
-	return nil
+	return nil, nil
 }

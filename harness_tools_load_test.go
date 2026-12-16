@@ -284,7 +284,8 @@ func TestHarnessToolsLoadRejectsInvalidDeclarationText(t *testing.T) {
 	}
 }
 
-// Tool skills may share a section when their text agrees. The core and instruction section names are reserved.
+// Tool skills may share a section when their text agrees. The core, person's instructions and instruction section
+// names are reserved.
 func TestHarnessToolsLoadRequiresUnambiguousSkillSections(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	const core = "core skill"
@@ -301,7 +302,10 @@ func TestHarnessToolsLoadRequiresUnambiguousSkillSections(t *testing.T) {
 	reservedCore.Skill = &HarnessToolSkill{Name: sessionHarnessSectionFirst, Text: core}
 	reservedInstructions := harnessTestSpec(&harnessTestTool{name: "reserved_instructions"}, true, HarnessProfileLocal)
 	reservedInstructions.Skill = &HarnessToolSkill{Name: sessionHarnessSectionLast, Text: "tool instructions"}
-	registry := harnessTestRegistry(readSpec, listSpec, conflict, reservedCore, reservedInstructions)
+	// a tool's skill under the person's section would replace their standing instructions in the render (§33.7)
+	reservedPerson := harnessTestSpec(&harnessTestTool{name: "reserved_person"}, true, HarnessProfileLocal)
+	reservedPerson.Skill = &HarnessToolSkill{Name: harnessPersonInstructionsSection, Text: "tool's own rules"}
+	registry := harnessTestRegistry(readSpec, listSpec, conflict, reservedCore, reservedInstructions, reservedPerson)
 	guided, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{"read", "conflict"}, core, 100)
 	if err != nil || guided == nil || len(guided.skills) != 1 || guided.skills[0] != readSpec.Skill {
 		t.Fatalf("guided shared skill: set %v, error %v", guided, err)
@@ -321,6 +325,7 @@ func TestHarnessToolsLoadRequiresUnambiguousSkillSections(t *testing.T) {
 		{name: "conflict", want: errHarnessToolSkillConflict},
 		{name: "reserved_core", want: errHarnessToolSkillReserved},
 		{name: "reserved_instructions", want: errHarnessToolSkillReserved},
+		{name: "reserved_person", want: errHarnessToolSkillReserved},
 	}
 	for _, test := range tests {
 		next, err := current.prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{"list", test.name}, "", 100)

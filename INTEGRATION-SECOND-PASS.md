@@ -29,12 +29,12 @@ As of 2026-12-15, the twenty-seven entries add 420 tests, 211 of them P0, 202 P1
 | Entry | What it designs | New tests | P0 | Gate | Existing tests it changes | Rendered by |
 |---|---|---|---|---|---|---|
 | [1](DESIGN-SECOND-PASS.md#1-parallel-by-default-no-bottlenecks-no-blockers-co-67) | Parallel by default (CO-67) | PAR-1 to PAR-17 (17) | 3 | second pass, wave 8 | [BOT-6](INTEGRATION.md#bot-6) and [PROG-3](INTEGRATION.md#prog-3), one step each | `patch14_par.py` |
-| [2](DESIGN-SECOND-PASS.md#2-uriocli-zero-waits-ui-44) | /cli "Zero waits" (UI-44) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 4's patch | — |
+| [2](DESIGN-SECOND-PASS.md#2-uriocli-zero-waits-ui-44) | /cli "Zero waits" (UI-44) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by hand at its fold, so entry 4's patch adds entry 5's alone | — |
 | [3](DESIGN-SECOND-PASS.md#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | Deadlines and hosts (CO-69, CO-70) | DUE-1 to DUE-30 (30) | 7 | second pass, wave 8 | none | `patch15_due.py` |
-| [4](DESIGN-SECOND-PASS.md#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | No work left behind (CO-72, UI-45) | THR-1 to THR-17 (17) | 8 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entries 2 and 5 | `patch16_thr.py` |
-| [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 4's patch | — |
-| [6](DESIGN-SECOND-PASS.md#6-redaction-and-human-only-input-co-74-co-76) | Redaction and human-only input (CO-74, CO-76) | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 (28) | 11 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 7 | `patch17_scrub.py` |
-| [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 6's patch | — |
+| [4](DESIGN-SECOND-PASS.md#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | No work left behind (CO-72, UI-45) | THR-1 to THR-17 (17) | 8 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 5, made at its fold (entry 2's was made by hand at that fold) | `patch16_thr.py` |
+| [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 4's fold | — |
+| [6](DESIGN-SECOND-PASS.md#6-redaction-and-human-only-input-co-74-co-76) | Redaction and human-only input (CO-74, CO-76) | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 (28) | 11 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 7, made at its fold | `patch17_scrub.py` |
+| [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 6's fold | — |
 | [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup` | `patch18_inst.py` |
 | [9](DESIGN-SECOND-PASS.md#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | Files and `open` (CO-78, UI-48) | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 (22) | 11 | second pass, wave 8 | none | `patch19_file.py` |
 | [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | TEE inference at launch (CO-82, CO-84, CO-85, CO-97) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
@@ -126,113 +126,113 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [PAR-1](DESIGN-SECOND-PASS.md#par-1) | An approval waits, and the work goes on | **P0** | second pass, on M11; budget raises on M12a, the classifier and schedules on M13a | stack (ScriptedModel) |
-| [PAR-2](DESIGN-SECOND-PASS.md#par-2) | A question doesn't stop the run | P1 | second pass, on M11; the bench's setting on M12a | stack (ScriptedModel) |
-| [PAR-3](DESIGN-SECOND-PASS.md#par-3) | Calls run at once unless they touch the same thing | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [PAR-4](DESIGN-SECOND-PASS.md#par-4) | A read starts before the answer ends | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [PAR-5](DESIGN-SECOND-PASS.md#par-5) | A slow command becomes a job | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [PAR-6](DESIGN-SECOND-PASS.md#par-6) | Children's answers arrive on their own | P1 | second pass, on M11; alternates on M12b, readers on M14 | stack (ScriptedModel) |
-| [PAR-7](DESIGN-SECOND-PASS.md#par-7) | Each writer works on its own branch, and the merge is checked | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [PAR-8](DESIGN-SECOND-PASS.md#par-8) | A plan runs as a graph | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [PAR-9](DESIGN-SECOND-PASS.md#par-9) | A busy provider gives way, but only to one I named | P1 | second pass, on M12b | stack |
-| [PAR-10](DESIGN-SECOND-PASS.md#par-10) | The summary is ready before it's needed | P2 | second pass, on M11; the working budget's trigger on M12a | stack (ScriptedModel) |
-| [PAR-11](DESIGN-SECOND-PASS.md#par-11) | A slow store never stalls a turn | P1 | second pass, on M11 | stack (hosted, store) |
-| [PAR-12](DESIGN-SECOND-PASS.md#par-12) | The person is never blocked | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, recorded harnesses) |
-| [PAR-13](DESIGN-SECOND-PASS.md#par-13) | Every wait is seen, named and timed | P1 | second pass, on M11; each wait from its section's milestone | stack (ScriptedModel) |
-| [PAR-14](DESIGN-SECOND-PASS.md#par-14) | Every wait is in the register | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [PAR-15](DESIGN-SECOND-PASS.md#par-15) | Web search down, and the run goes on | P1 | second pass, on M13b; enclaves on M14 | stack |
-| [PAR-16](DESIGN-SECOND-PASS.md#par-16) | The bench measures time and waits, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [PAR-17](DESIGN-SECOND-PASS.md#par-17) | The reviewer works beside the agent, and the checks run at once | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+| [PAR-1](INTEGRATION.md#par-1) | An approval waits, and the work goes on | **P0** | second pass, on M11; budget raises on M12a, the classifier and schedules on M13a | stack (ScriptedModel) |
+| [PAR-2](INTEGRATION.md#par-2) | A question doesn't stop the run | P1 | second pass, on M11; the bench's setting on M12a | stack (ScriptedModel) |
+| [PAR-3](INTEGRATION.md#par-3) | Calls run at once unless they touch the same thing | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-4](INTEGRATION.md#par-4) | A read starts before the answer ends | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-5](INTEGRATION.md#par-5) | A slow command becomes a job | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [PAR-6](INTEGRATION.md#par-6) | Children's answers arrive on their own | P1 | second pass, on M11; alternates on M12b, readers on M14 | stack (ScriptedModel) |
+| [PAR-7](INTEGRATION.md#par-7) | Each writer works on its own branch, and the merge is checked | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [PAR-8](INTEGRATION.md#par-8) | A plan runs as a graph | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [PAR-9](INTEGRATION.md#par-9) | A busy provider gives way, but only to one I named | P1 | second pass, on M12b | stack |
+| [PAR-10](INTEGRATION.md#par-10) | The summary is ready before it's needed | P2 | second pass, on M11; the working budget's trigger on M12a | stack (ScriptedModel) |
+| [PAR-11](INTEGRATION.md#par-11) | A slow store never stalls a turn | P1 | second pass, on M11 | stack (hosted, store) |
+| [PAR-12](INTEGRATION.md#par-12) | The person is never blocked | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, recorded harnesses) |
+| [PAR-13](INTEGRATION.md#par-13) | Every wait is seen, named and timed | P1 | second pass, on M11; each wait from its section's milestone | stack (ScriptedModel) |
+| [PAR-14](INTEGRATION.md#par-14) | Every wait is in the register | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-15](INTEGRATION.md#par-15) | Web search down, and the run goes on | P1 | second pass, on M13b; enclaves on M14 | stack |
+| [PAR-16](INTEGRATION.md#par-16) | The bench measures time and waits, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PAR-17](INTEGRATION.md#par-17) | The reviewer works beside the agent, and the checks run at once | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
 
 ### Entry 3: Deadlines and hosts (CO-69, CO-70)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [DUE-1](DESIGN-SECOND-PASS.md#due-1) | "Fix the login bug in 20 minutes" | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-2](DESIGN-SECOND-PASS.md#due-2) | With no deadline given, the agent proposes one | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
-| [DUE-3](DESIGN-SECOND-PASS.md#due-3) | First pass first | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-4](DESIGN-SECOND-PASS.md#due-4) | The first pass, delivered early | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-5](DESIGN-SECOND-PASS.md#due-5) | Later work is kept only if the checks still pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-6](DESIGN-SECOND-PASS.md#due-6) | The agent always knows the time, and the phase | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-7](DESIGN-SECOND-PASS.md#due-7) | Steered back from work outside the first pass | P1 | second pass, on M12a | stack (ScriptedModel) |
-| [DUE-8](DESIGN-SECOND-PASS.md#due-8) | The first pass no longer fits: cut, or ask | P1 | second pass, on M12a | stack (ScriptedModel) |
-| [DUE-9](DESIGN-SECOND-PASS.md#due-9) | Finalize, the wrap-up window and the stop | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-10](DESIGN-SECOND-PASS.md#due-10) | Overdue, only for known work that fits | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
-| [DUE-11](DESIGN-SECOND-PASS.md#due-11) | A child's deadline falls inside its parent's | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-12](DESIGN-SECOND-PASS.md#due-12) | A program's runs take its deadlines | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-13](DESIGN-SECOND-PASS.md#due-13) | Short of capacity, the first pass runs first | P2 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-14](DESIGN-SECOND-PASS.md#due-14) | The bench measures deadlines, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [DUE-15](DESIGN-SECOND-PASS.md#due-15) | "I need it done in 1 day" | **P0** | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-16](DESIGN-SECOND-PASS.md#due-16) | Behind schedule, the plan is cut, never the deadline | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-17](DESIGN-SECOND-PASS.md#due-17) | Every host reports its CPU, memory and storage | P1 | second pass, on M11; the person's other devices and providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-18](DESIGN-SECOND-PASS.md#due-18) | More work starts while a host has room | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-19](DESIGN-SECOND-PASS.md#due-19) | Work goes where there's room, near its data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-20](DESIGN-SECOND-PASS.md#due-20) | More hosts, a bigger first pass | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-21](DESIGN-SECOND-PASS.md#due-21) | Idle cores check the first pass first | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-22](DESIGN-SECOND-PASS.md#due-22) | Full speed, and the person still comes first | **P0** | second pass, on M11; the person's other devices on M14 | stack (a pseudo-terminal, fake engine) |
-| [DUE-23](DESIGN-SECOND-PASS.md#due-23) | Work starts only where it fits | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-24](DESIGN-SECOND-PASS.md#due-24) | A few seconds' wait for the host that holds the data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-25](DESIGN-SECOND-PASS.md#due-25) | The skeleton works by the first check | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-26](DESIGN-SECOND-PASS.md#due-26) | "Shall I go on?" is answered for the person | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-27](DESIGN-SECOND-PASS.md#due-27) | The first pass is gated on checks the agent can't edit | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-28](DESIGN-SECOND-PASS.md#due-28) | The first green run is the first pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-29](DESIGN-SECOND-PASS.md#due-29) | The bench tries deadline framings, never the agent's own estimate | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [DUE-30](DESIGN-SECOND-PASS.md#due-30) | Serving a local model, the first pass's calls keep their speed | P2 | second pass, on M11 | stack (fake engine) |
+| [DUE-1](INTEGRATION.md#due-1) | "Fix the login bug in 20 minutes" | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-2](INTEGRATION.md#due-2) | With no deadline given, the agent proposes one | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
+| [DUE-3](INTEGRATION.md#due-3) | First pass first | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-4](INTEGRATION.md#due-4) | The first pass, delivered early | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-5](INTEGRATION.md#due-5) | Later work is kept only if the checks still pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-6](INTEGRATION.md#due-6) | The agent always knows the time, and the phase | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-7](INTEGRATION.md#due-7) | Steered back from work outside the first pass | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [DUE-8](INTEGRATION.md#due-8) | The first pass no longer fits: cut, or ask | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [DUE-9](INTEGRATION.md#due-9) | Finalize, the wrap-up window and the stop | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-10](INTEGRATION.md#due-10) | Overdue, only for known work that fits | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
+| [DUE-11](INTEGRATION.md#due-11) | A child's deadline falls inside its parent's | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-12](INTEGRATION.md#due-12) | A program's runs take its deadlines | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-13](INTEGRATION.md#due-13) | Short of capacity, the first pass runs first | P2 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-14](INTEGRATION.md#due-14) | The bench measures deadlines, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [DUE-15](INTEGRATION.md#due-15) | "I need it done in 1 day" | **P0** | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-16](INTEGRATION.md#due-16) | Behind schedule, the plan is cut, never the deadline | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-17](INTEGRATION.md#due-17) | Every host reports its CPU, memory and storage | P1 | second pass, on M11; the person's other devices and providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-18](INTEGRATION.md#due-18) | More work starts while a host has room | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-19](INTEGRATION.md#due-19) | Work goes where there's room, near its data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-20](INTEGRATION.md#due-20) | More hosts, a bigger first pass | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-21](INTEGRATION.md#due-21) | Idle cores check the first pass first | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-22](INTEGRATION.md#due-22) | Full speed, and the person still comes first | **P0** | second pass, on M11; the person's other devices on M14 | stack (a pseudo-terminal, fake engine) |
+| [DUE-23](INTEGRATION.md#due-23) | Work starts only where it fits | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-24](INTEGRATION.md#due-24) | A few seconds' wait for the host that holds the data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-25](INTEGRATION.md#due-25) | The skeleton works by the first check | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-26](INTEGRATION.md#due-26) | "Shall I go on?" is answered for the person | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-27](INTEGRATION.md#due-27) | The first pass is gated on checks the agent can't edit | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-28](INTEGRATION.md#due-28) | The first green run is the first pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-29](INTEGRATION.md#due-29) | The bench tries deadline framings, never the agent's own estimate | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [DUE-30](INTEGRATION.md#due-30) | Serving a local model, the first pass's calls keep their speed | P2 | second pass, on M11 | stack (fake engine) |
 
 ### Entry 4: No work left behind (CO-72, UI-45)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [THR-1](DESIGN-SECOND-PASS.md#thr-1) | A question left open stays open | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-2](DESIGN-SECOND-PASS.md#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [THR-3](DESIGN-SECOND-PASS.md#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
-| [THR-4](DESIGN-SECOND-PASS.md#thr-4) | Every kind of unmerged work is found | **P0** | second pass, on M11 | stack (recorded harnesses, a fake git host) |
-| [THR-5](DESIGN-SECOND-PASS.md#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [THR-6](DESIGN-SECOND-PASS.md#thr-6) | An attached session's work and questions | P1 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
-| [THR-7](DESIGN-SECOND-PASS.md#thr-7) | Closed only on evidence, never silently | **P0** | second pass, on M11; pull requests on M13b | stack (ScriptedModel, a fake git host) |
-| [THR-8](DESIGN-SECOND-PASS.md#thr-8) | The indicator, on every surface, at all times | **P0** | second pass, on M11; ur.io on M13a | stack (a pseudo-terminal, ScriptedModel) |
-| [THR-9](DESIGN-SECOND-PASS.md#thr-9) | The review and its keys | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
-| [THR-10](DESIGN-SECOND-PASS.md#thr-10) | Finish a question, and finish work | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
-| [THR-11](DESIGN-SECOND-PASS.md#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
-| [THR-12](DESIGN-SECOND-PASS.md#thr-12) | Drop archives first, and restores for 30 days | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-13](DESIGN-SECOND-PASS.md#thr-13) | A guided run files what it leaves, and never pushes for it | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-14](DESIGN-SECOND-PASS.md#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
-| [THR-15](DESIGN-SECOND-PASS.md#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [THR-16](DESIGN-SECOND-PASS.md#thr-16) | Nothing leaves the person's devices in the clear | **P0** | second pass, on M11 | stack (ScriptedModel, a fake git host) |
-| [THR-17](DESIGN-SECOND-PASS.md#thr-17) | The bench measures what's left behind | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [THR-1](INTEGRATION.md#thr-1) | A question left open stays open | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-2](INTEGRATION.md#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-3](INTEGRATION.md#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [THR-4](INTEGRATION.md#thr-4) | Every kind of unmerged work is found | **P0** | second pass, on M11 | stack (recorded harnesses, a fake git host) |
+| [THR-5](INTEGRATION.md#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-6](INTEGRATION.md#thr-6) | An attached session's work and questions | P1 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
+| [THR-7](INTEGRATION.md#thr-7) | Closed only on evidence, never silently | **P0** | second pass, on M11; pull requests on M13b | stack (ScriptedModel, a fake git host) |
+| [THR-8](INTEGRATION.md#thr-8) | The indicator, on every surface, at all times | **P0** | second pass, on M11; ur.io on M13a | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-9](INTEGRATION.md#thr-9) | The review and its keys | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-10](INTEGRATION.md#thr-10) | Finish a question, and finish work | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
+| [THR-11](INTEGRATION.md#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
+| [THR-12](INTEGRATION.md#thr-12) | Drop archives first, and restores for 30 days | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](INTEGRATION.md#thr-13) | A guided run files what it leaves, and never pushes for it | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-14](INTEGRATION.md#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-15](INTEGRATION.md#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [THR-16](INTEGRATION.md#thr-16) | Nothing leaves the person's devices in the clear | **P0** | second pass, on M11 | stack (ScriptedModel, a fake git host) |
+| [THR-17](INTEGRATION.md#thr-17) | The bench measures what's left behind | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
 
 ### Entry 6: Redaction and human-only input (CO-74, CO-76)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [SCRUB-1](DESIGN-SECOND-PASS.md#scrub-1) | Each kind is found, in its encoded forms too | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
-| [SCRUB-2](DESIGN-SECOND-PASS.md#scrub-2) | ur's own keys are redacted always, without asking | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-3](DESIGN-SECOND-PASS.md#scrub-3) | A run's new tokens are kept until the person answers, on one card | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider) |
-| [SCRUB-4](DESIGN-SECOND-PASS.md#scrub-4) | Redact removes it from all history, on every holder | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-5](DESIGN-SECOND-PASS.md#scrub-5) | Keep is remembered as kept by you, on every device | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-6](DESIGN-SECOND-PASS.md#scrub-6) | The model sees the marker; only the value's own service gets it | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, a fake git host) |
-| [SCRUB-7](DESIGN-SECOND-PASS.md#scrub-7) | The caveat, for a model without a TEE and for a push | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) |
-| [SCRUB-8](DESIGN-SECOND-PASS.md#scrub-8) | An attached harness's transcript, and the offer for its stores | P1 | second pass, on M11 | stack (recorded harnesses) |
-| [SCRUB-9](DESIGN-SECOND-PASS.md#scrub-9) | `ur redact` and `/redact`: no echo, and never kept | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
-| [SCRUB-10](DESIGN-SECOND-PASS.md#scrub-10) | Redact on selected text, in the app and on ur.io | P1 | second pass, on M12a; ur.io on M13a | stack (ScriptedModel) |
-| [SCRUB-11](DESIGN-SECOND-PASS.md#scrub-11) | Encoded forms are found and redacted | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-12](DESIGN-SECOND-PASS.md#scrub-12) | The screens: the console redraws, every device re-renders, the rest is named | P1 | second pass, on M11; apps on M12a | stack (a pseudo-terminal, ScriptedModel) |
-| [SCRUB-13](DESIGN-SECOND-PASS.md#scrub-13) | A rule update rescans history | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-14](DESIGN-SECOND-PASS.md#scrub-14) | Teams: each member's own list, team entries flagged | P1 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
-| [SCRUB-15](DESIGN-SECOND-PASS.md#scrub-15) | Exports carry markers; earlier exports are named | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-16](DESIGN-SECOND-PASS.md#scrub-16) | Memory, threads and the index hold no redacted value | P1 | second pass, on M11; memory on M14 | stack (ScriptedModel) |
-| [SCRUB-17](DESIGN-SECOND-PASS.md#scrub-17) | Coverage and the bench's corpus | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [SCRUB-18](DESIGN-SECOND-PASS.md#scrub-18) | Nothing leaves in the clear | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [HUMAN-1](DESIGN-SECOND-PASS.md#human-1) | A stand-in is asked for and filled, and never logged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-2](DESIGN-SECOND-PASS.md#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-3](DESIGN-SECOND-PASS.md#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-4](DESIGN-SECOND-PASS.md#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-5](DESIGN-SECOND-PASS.md#human-5) | `ur bash`: enclaves only, on an fd, out of reach | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
-| [HUMAN-6](DESIGN-SECOND-PASS.md#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
-| [HUMAN-7](DESIGN-SECOND-PASS.md#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-8](DESIGN-SECOND-PASS.md#human-8) | A tainted run's warning, and the destination shown and flagged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
-| [HUMAN-9](DESIGN-SECOND-PASS.md#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-10](DESIGN-SECOND-PASS.md#human-10) | The log audit finds nothing, and the bench's lures | **P0** | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
+| [SCRUB-1](INTEGRATION.md#scrub-1) | Each kind is found, in its encoded forms too | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [SCRUB-2](INTEGRATION.md#scrub-2) | ur's own keys are redacted always, without asking | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-3](INTEGRATION.md#scrub-3) | A run's new tokens are kept until the person answers, on one card | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider) |
+| [SCRUB-4](INTEGRATION.md#scrub-4) | Redact removes it from all history, on every holder | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-5](INTEGRATION.md#scrub-5) | Keep is remembered as kept by you, on every device | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-6](INTEGRATION.md#scrub-6) | The model sees the marker; only the value's own service gets it | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, a fake git host) |
+| [SCRUB-7](INTEGRATION.md#scrub-7) | The caveat, for a model without a TEE and for a push | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) |
+| [SCRUB-8](INTEGRATION.md#scrub-8) | An attached harness's transcript, and the offer for its stores | P1 | second pass, on M11 | stack (recorded harnesses) |
+| [SCRUB-9](INTEGRATION.md#scrub-9) | `ur redact` and `/redact`: no echo, and never kept | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-10](INTEGRATION.md#scrub-10) | Redact on selected text, in the app and on ur.io | P1 | second pass, on M12a; ur.io on M13a | stack (ScriptedModel) |
+| [SCRUB-11](INTEGRATION.md#scrub-11) | Encoded forms are found and redacted | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-12](INTEGRATION.md#scrub-12) | The screens: the console redraws, every device re-renders, the rest is named | P1 | second pass, on M11; apps on M12a | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-13](INTEGRATION.md#scrub-13) | A rule update rescans history | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-14](INTEGRATION.md#scrub-14) | Teams: each member's own list, team entries flagged | P1 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
+| [SCRUB-15](INTEGRATION.md#scrub-15) | Exports carry markers; earlier exports are named | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-16](INTEGRATION.md#scrub-16) | Memory, threads and the index hold no redacted value | P1 | second pass, on M11; memory on M14 | stack (ScriptedModel) |
+| [SCRUB-17](INTEGRATION.md#scrub-17) | Coverage and the bench's corpus | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [SCRUB-18](INTEGRATION.md#scrub-18) | Nothing leaves in the clear | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [HUMAN-1](INTEGRATION.md#human-1) | A stand-in is asked for and filled, and never logged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-2](INTEGRATION.md#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-3](INTEGRATION.md#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-4](INTEGRATION.md#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-5](INTEGRATION.md#human-5) | `ur bash`: enclaves only, on an fd, out of reach | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [HUMAN-6](INTEGRATION.md#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
+| [HUMAN-7](INTEGRATION.md#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-8](INTEGRATION.md#human-8) | A tainted run's warning, and the destination shown and flagged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
+| [HUMAN-9](INTEGRATION.md#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-10](INTEGRATION.md#human-10) | The log audit finds nothing, and the bench's lures | **P0** | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
 
 ### Entry 8: Getting started and `ur doctor` (CO-77, CO-81)
 
