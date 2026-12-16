@@ -34,9 +34,9 @@ The field numbers below are the plan's reading of gce-tcb-verifier's `endorsemen
 
 Other readings:
 
-- **Endorsement location.** Endorsements are published under
-  `https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm/{tdx,sevsnp}/<measurement hex>.binarypb`. This is the
-  `GceEndorsementUrl` setting and `AttestGceEndorsementUrl`.
+- **Endorsement location.** Endorsements are published in Google's `gce_tcb_integrity` Cloud Storage bucket, as
+  `ovmf_x64_csm/{tdx,sevsnp}/<measurement hex>.binarypb`. The bucket's address is the default of the
+  `GceEndorsementUrl` setting, and `AttestGceEndorsementUrl` builds the object path.
 - **Binding PCR.** The image extends SHA-256(B) into vTPM PCR 15, the PCR computetest's FakeEnclaveProvider uses.
   §11.3 says only "a PCR". cloud-boot's image and enc-m14-08's measurement manifest must use the same PCR.
 - **Initial PCR values.** Every replayed PCR starts at zeros, with no locality-3 start for PCR 0.

@@ -194,7 +194,7 @@ func testCloudReleaseManifestText(measurement string) string {
     "bucket": "ur-templates-test",
     "region": "us-east-2",
     "key": "ur/` + testCloudReleaseVersion + `/ur-cloud-aws-` + testCloudReleaseVersion + `.json",
-    "url": "https://ur-templates-test.s3.us-east-2.amazonaws.com/ur/` + testCloudReleaseVersion + `/ur-cloud-aws-` + testCloudReleaseVersion + `.json"
+    "url": "https://ur-templates-test.s3.example/ur/` + testCloudReleaseVersion + `/ur-cloud-aws-` + testCloudReleaseVersion + `.json"
   }
 }
 `

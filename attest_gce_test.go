@@ -524,21 +524,23 @@ func TestAttestGcePolicyEndorsementFormat(t *testing.T) {
 	}
 }
 
-// Where Google publishes the endorsement of a measurement, by CPU type.
+// Where Google publishes the endorsement of a measurement, by CPU type, under the settings' location.
 func TestAttestGceEndorsementUrl(t *testing.T) {
+	settings := DefaultAttestSettings()
+	settings.GceEndorsementUrl = "https://endorsements.example/gce_tcb_integrity"
 	measurement := bytes.Repeat([]byte{0xab}, attestRtmrByteCount)
-	tdx, err := AttestGceEndorsementUrl(ComputePolicyCpuTdx, measurement, nil)
-	if err != nil || tdx != "https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm/tdx/"+hex.EncodeToString(measurement)+".binarypb" {
+	tdx, err := AttestGceEndorsementUrl(ComputePolicyCpuTdx, measurement, settings)
+	if err != nil || tdx != settings.GceEndorsementUrl+"/ovmf_x64_csm/tdx/"+hex.EncodeToString(measurement)+".binarypb" {
 		t.Fatalf("%s, %v", tdx, err)
 	}
-	snp, err := AttestGceEndorsementUrl(ComputePolicyCpuSnp, measurement, nil)
-	if err != nil || snp != "https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm/sevsnp/"+hex.EncodeToString(measurement)+".binarypb" {
+	snp, err := AttestGceEndorsementUrl(ComputePolicyCpuSnp, measurement, settings)
+	if err != nil || snp != settings.GceEndorsementUrl+"/ovmf_x64_csm/sevsnp/"+hex.EncodeToString(measurement)+".binarypb" {
 		t.Fatalf("%s, %v", snp, err)
 	}
-	if _, err := AttestGceEndorsementUrl(ComputePolicyCpuTdx, measurement[:32], nil); err == nil {
+	if _, err := AttestGceEndorsementUrl(ComputePolicyCpuTdx, measurement[:32], settings); err == nil {
 		t.Error("a 32-byte measurement has a url")
 	}
-	if _, err := AttestGceEndorsementUrl("sgx", measurement, nil); err == nil {
+	if _, err := AttestGceEndorsementUrl("sgx", measurement, settings); err == nil {
 		t.Error("an unknown CPU type has a url")
 	}
 }
