@@ -2,10 +2,12 @@
 // EvsObjectsReply, QD-1558): a page of a repo's objects, by logical key in the sealed mirror layout's names
 // (evs_mirror_layout.go), ascending, at most EvsSettings.ObjectListPageCount (1,000), each with its size and the
 // SHA-256 of its bytes as served, which the migration engine compares across stores. Admin, on a placed repo in any
-// state that holds a migration's objects: at the source active, moving (the cut-over's last versions are listed too)
-// and moved until its frees (shred.go), so a verify after the completion reads what is left; at the destination
-// arriving, so the engine verifies the copy before it activates the repo. Keying, deleted and past answer their
-// refusal (a deleted repo moves deleted by the engine's own reads, never this list).
+// state that holds a migration's objects: at the source active or moving, the cut-over's last versions listed too; at
+// the destination arriving, a merge's or a whole move's arrival included, so the engine verifies the copy before it
+// activates the repo. repo/ is read from the cluster, never the cache, so a source that has gone moved answers 409
+// MOVED naming the destination's mode, as every route of a moved repo does (§11.12's Migration): the engine verifies
+// before the completion, and a moved source's objects are the frees' (shred.go). Keying, deleted and past answer
+// their refusal (a deleted repo moves deleted by the engine's own reads, never this list).
 //
 // The families listed, in their logical keys' byte order:
 //
@@ -47,9 +49,6 @@ import (
 
 // The route's template.
 const evsObjectsListRouteTemplate = "GET /evs/v1/repos/{repo_id}/objects"
-
-// The design's bound on one page of a list route (§11.12's list and store rows).
-const evsObjectListMaxCount = 1000
 
 // One listed family: its logical name, the stored prefix a repo's keys sit under, and its cluster.
 type evsListFamily struct {
@@ -110,12 +109,12 @@ func (self *EvsEngine) objectsListRoutes() []*EvsRoute {
 
 // See the file header.
 func (self *EvsEngine) serveObjectsList(request *EvsRequest) {
-	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
+	read, err := self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
 	if !self.answerTransition(request, err) {
 		return
 	}
 	switch read.Object.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED,
+	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING,
 		protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
 		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 	default:
@@ -167,7 +166,7 @@ func parseObjectsAfter(after string) (familyIndex int, rest string, ok bool) {
 
 // One page from familyIndex on, after rest in that family.
 func (self *EvsEngine) listRepoObjects(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, familyIndex int, afterRest string) (*protocol.EvsObjectsReply, error) {
-	pageCount := min(self.settings.ObjectListPageCount, evsObjectListMaxCount)
+	pageCount := min(self.settings.ObjectListPageCount, self.settings.ObjectListMaxCount)
 	buffer := make([]byte, self.settings.ObjectStreamChunkByteCount)
 	reply := &protocol.EvsObjectsReply{}
 	for i := familyIndex; i < len(evsListFamilies); i += 1 {

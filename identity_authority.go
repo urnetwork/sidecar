@@ -151,6 +151,9 @@ type SidecarAuthority interface {
 type SidecarIndexerDesignation struct {
 	// network: every member's searches and mirrors; member: its member's own.
 	Scope protocol.IndexerScope
+	// IndexerSet.store: the designation holds a Community network's store (owner decision 816; D-TEAM-35), which goes
+	// only with the store's move (D-CORE-23).
+	Store bool
 }
 
 // An authority that also answers §7.9's IndexerSet designations: TEAM's adapter once ConfigState applies them (FS-82).

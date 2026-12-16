@@ -81,6 +81,7 @@ barrier bridge_file.standing.after bridge_file.go
 barrier bridge_file.standing.before bridge_file.go
 barrier bridge_forward.compile.hand bridge_forward_compile.go
 barrier bridge_forward.compile.head bridge_forward_compile.go
+barrier bridge_forward.compile.head_keys bridge_forward_compile.go
 barrier bridge_forward.compile.judge bridge_forward_compile.go
 barrier bridge_forward.compile.record bridge_forward_compile.go
 barrier bridge_forward.compile.state bridge_forward_compile.go
@@ -164,6 +165,14 @@ barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
 barrier compute.catalog.publish.before computeservice/broker_catalog.go
+barrier compute.chutes_usdc.balance.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.balance.before computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.release.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.release.before computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.reserve.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.reserve.before computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.settle.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.settle.before computeservice/chutes_usdc_store.go
 barrier compute.collateral.store.after computeservice/collateral.go
 barrier compute.collateral.store.before computeservice/collateral.go
 barrier compute.direct.record.after computeservice/broker_authorize.go
@@ -854,6 +863,10 @@ barrier posture_store.rename.after device/posture_store.go
 barrier posture_store.rename.before device/posture_store.go
 barrier posture_store.sync.after device/posture_store.go
 barrier posture_store.sync.before device/posture_store.go
+barrier program.finish.commit.after program_progress_notifications.go
+barrier program.finish.commit.before program_progress_notifications.go
+barrier program.finish.remove.after program_progress_notifications.go
+barrier program.finish.remove.before program_progress_notifications.go
 barrier prover_load.wait smtpproof/prover_load.go
 barrier pushservice.hint.after pushservice/hint_writer.go
 barrier pushservice.hint.before pushservice/hint_writer.go
@@ -1123,6 +1136,7 @@ barrier storage_join.authority.before_publish sidecar_config_follower.go
 barrier storage_join.restore.before_publish storage_join_anchor.go
 barrier storage_memory.sequence_ceiling.after storage_memory_script.go
 barrier storage_memory.sequence_ceiling.before storage_memory_script.go
+barrier storage_migrate.publish.after storage_migrate.go
 barrier storage_push.hint.after storage_push.go
 barrier storage_push.hint.before storage_push.go
 barrier storage_quota.count.after storage_quota.go

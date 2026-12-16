@@ -1,6 +1,6 @@
 // The daemon's telemetry listener (§16.18's harness OpenTelemetry; I-17; QD-822; mcp's ingest_telemetry.go) as ur
 // reaches it: status.telemetry, which `ur status` prints as the listener's port and whether it serves, and
-// telemetry.reload, which `ur install-harness` calls once it seals a telemetry pair, so a daemon already running serves
+// telemetry.reload, which `ur install` calls once it seals a telemetry pair, so a daemon already running serves
 // it at once. Neither carries the token: a reply names the port, the address, why it serves nothing and the receiver's
 // counts. Reload only reads the instance's own pair again, so it asks no confirmation.
 
