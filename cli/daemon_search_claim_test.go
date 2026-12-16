@@ -68,7 +68,7 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 	}
 	agentText := sidecar.EvsKeyId(agent)
 	run := sidecar.NewId()
-	if err := runs.Create(world.ctx, &sidecar.RunFile{RunId: run, Harness: "claude-code"}); err != nil {
+	if err := runs.Create(world.ctx, &sidecar.RunFile{RunId: run, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	record, err := writer.Record()

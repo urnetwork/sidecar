@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -75,6 +76,13 @@ type signingKeyRecords interface {
 	Open(name string) (io.ReadCloser, error)
 	Create(name string) (SidecarStoreWriter, error)
 	Remove(name string) error
+}
+
+// Records that also write a key durable only at their store's next sync (ForwarderBatchStore's CreateBatched), as the
+// Forwarder's do, so a head's keys take one flush (keepBatched).
+type signingKeyBatchRecords interface {
+	signingKeyRecords
+	CreateBatched(name string) (SidecarStoreWriter, error)
 }
 
 // One network's signing keys by hash. Safe for concurrent use.
@@ -168,11 +176,40 @@ func (self *SigningKeyStore) Keep(publicKey []byte) ([bridge.SigningKeyHashSize]
 	}
 	keyHash := bridge.SigningKeyHash(publicKey)
 	if self.remember(keyHash, publicKey) && self.disk != nil {
-		if err := self.writeDisk(keyHash, publicKey); err != nil {
+		if err := self.writeDisk(keyHash, publicKey, false); err != nil {
+			// memory holds no key the disk failed to keep, so the next Keep or keepBatched writes it again
+			self.forget(keyHash)
 			return keyHash, err
 		}
 	}
 	return keyHash, nil
+}
+
+// Keeps a key a caller has checked against keyHash, as Keep does but on disk whether or not memory holds it, through
+// the records' CreateBatched where they batch (signingKeyBatchRecords): the record is then durable only at the
+// caller's sync of the store, which the Forwarder makes once for all of a head's keys before it records the head
+// (keepHeadKeys; QD-1837). Also how a record that does not read is replaced.
+func (self *SigningKeyStore) keepBatched(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) error {
+	self.remember(keyHash, publicKey)
+	if self.disk == nil {
+		return nil
+	}
+	if err := self.writeDisk(keyHash, publicKey, true); err != nil {
+		self.forget(keyHash)
+		return err
+	}
+	return nil
+}
+
+// Takes keyHash's key out of memory, if memory holds it.
+func (self *SigningKeyStore) forget(keyHash [bridge.SigningKeyHashSize]byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, ok := self.memory[keyHash]; !ok {
+		return
+	}
+	delete(self.memory, keyHash)
+	self.order = slices.DeleteFunc(self.order, func(held [bridge.SigningKeyHashSize]byte) bool { return held == keyHash })
 }
 
 // Puts publicKey in memory, the oldest going past MemoryKeyCount. False when memory held it already.
@@ -292,9 +329,17 @@ func (self *SigningKeyStore) readDisk(keyHash [bridge.SigningKeyHashSize]byte) (
 	return data, nil
 }
 
-// Seals publicKey at its hash's name.
-func (self *SigningKeyStore) writeDisk(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte) error {
-	writer, err := self.disk.Create(hex.EncodeToString(keyHash[:]))
+// Seals publicKey at its hash's name, durable at its Commit, or where batched and the records batch, at their store's
+// next sync (keepBatched).
+func (self *SigningKeyStore) writeDisk(keyHash [bridge.SigningKeyHashSize]byte, publicKey []byte, batched bool) error {
+	name := hex.EncodeToString(keyHash[:])
+	var writer SidecarStoreWriter
+	var err error
+	if batchRecords, ok := self.disk.(signingKeyBatchRecords); ok && batched {
+		writer, err = batchRecords.CreateBatched(name)
+	} else {
+		writer, err = self.disk.Create(name)
+	}
 	if err != nil {
 		return err
 	}
