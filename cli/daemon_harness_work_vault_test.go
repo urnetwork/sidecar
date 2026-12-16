@@ -52,7 +52,7 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 		}
 	})
 
-	world, engines, pairs := newDaemonSearchReaderWorld(t, 1, false)
+	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
 	pair := pairs[0]
 	writer, reader := pair.writer, pair.reader
 	writerId := writer.Identity().SidecarId

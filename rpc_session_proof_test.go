@@ -171,10 +171,10 @@ func TestSessionProofRefusesEachCheckAlone(t *testing.T) {
 		{
 			name: "another signed type",
 			edit: func(t testing.TB, s sides, signer *testRpcSide, peer *testRpcSide, sessionProof []byte) []byte {
-				resigned := testResignSessionProof(t, sessionProof, signer.identitySeed, "agent-cert",
-					bridge.SignedType_SIGNED_AGENT_CERT, nil)
+				resigned := testResignSessionProof(t, sessionProof, signer.identitySeed, "binding-identity",
+					bridge.SignedType_SIGNED_SIDECAR_BINDING, nil)
 				return testEditSessionProofSigned(t, resigned, func(signed *bridge.Signed) {
-					signed.Type = uint32(bridge.SignedType_SIGNED_AGENT_CERT)
+					signed.Type = uint32(bridge.SignedType_SIGNED_SIDECAR_BINDING)
 				})
 			},
 		},

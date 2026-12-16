@@ -493,6 +493,9 @@ func testReadFences(t *testing.T) *testFences {
 	for _, finding := range testApplyReservedAdditions(fences, testFenceReservedAdditions) {
 		t.Error(finding)
 	}
+	for _, finding := range testApplyEnumReservedAdditions(fences, testFenceEnumReservedAdditions) {
+		t.Error(finding)
+	}
 	for _, addition := range testFenceValueAdditions {
 		findings := testApplyValueAdditions(fences, []testFenceValueAddition{addition})
 		for _, finding := range findings {
@@ -641,6 +644,52 @@ func TestFenceReservedAdditionsJoinOnlyWhatTheDesignLeavesOut(t *testing.T) {
 	} {
 		if findings := testApplyReservedAdditions(planted(), []testFenceReservedAddition{addition}); len(findings) != 1 {
 			t.Errorf("%s %v: %v", addition.message, addition.numbers, findings)
+		}
+	}
+}
+
+// Joins each number to the reservations of the enum it extends, and says which cannot join: an enum no fence writes, or
+// a number its fence now writes as a value or reserves itself, whose line should leave the list.
+func testApplyEnumReservedAdditions(fences *testFences, additions []testFenceEnumReservedAddition) []string {
+	findings := []string{}
+	for _, addition := range additions {
+		enum := fences.enums[addition.enum]
+		if enum == nil {
+			findings = append(findings, fmt.Sprintf("%s reserves %v by %s, and no fence writes that enum", addition.enum, addition.numbers, addition.question))
+			continue
+		}
+		for _, number := range addition.numbers {
+			written := slices.Contains(slices.Collect(maps.Values(enum.values)), number)
+			if written || slices.Contains(enum.reservedNumbers, number) {
+				findings = append(findings, fmt.Sprintf("the design now writes or reserves %s's %d: drop it from testFenceEnumReservedAdditions (%s)", addition.enum, number, addition.question))
+				continue
+			}
+			enum.reservedNumbers = append(enum.reservedNumbers, number)
+		}
+	}
+	return findings
+}
+
+// The enum reserved-number list's own checks, on fences planted for it: a number joins the reservations, and one the
+// fence already writes as a value or reserves, or an enum no fence writes, is a finding rather than a second copy.
+func TestFenceEnumReservedAdditionsJoinOnlyWhatTheDesignLeavesOut(t *testing.T) {
+	planted := func() *testFences {
+		return &testFences{messages: map[string]*testFenceMessage{}, enums: map[string]*testFenceEnum{
+			"Planted": {path: "protocol/types.proto", values: map[string]int32{"PLANTED_NONE": 0, "PLANTED_KEPT": 1}, reservedNumbers: []int32{9}},
+		}}
+	}
+	fences := planted()
+	findings := testApplyEnumReservedAdditions(fences, []testFenceEnumReservedAddition{{enum: "Planted", numbers: []int32{2, 3}, question: "q"}})
+	if enum := fences.enums["Planted"]; len(findings) != 0 || !slices.Equal(enum.reservedNumbers, []int32{9, 2, 3}) || len(enum.values) != 2 {
+		t.Errorf("new numbers: %v, %+v", findings, enum)
+	}
+	for _, addition := range []testFenceEnumReservedAddition{
+		{enum: "Planted", numbers: []int32{1}, question: "q"},
+		{enum: "Planted", numbers: []int32{9}, question: "q"},
+		{enum: "Unwritten", numbers: []int32{2}, question: "q"},
+	} {
+		if findings := testApplyEnumReservedAdditions(planted(), []testFenceEnumReservedAddition{addition}); len(findings) != 1 {
+			t.Errorf("%s %v: %v", addition.enum, addition.numbers, findings)
 		}
 	}
 }

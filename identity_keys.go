@@ -75,6 +75,13 @@ func (self *SidecarIdentity) clone() *SidecarIdentity {
 	return &clone
 }
 
+// Whether other holds the same ids, generation and public keys: every field.
+func (self *SidecarIdentity) equal(other *SidecarIdentity) bool {
+	return self.NetworkId == other.NetworkId && self.SidecarId == other.SidecarId && self.ClientId == other.ClientId &&
+		self.Generation == other.Generation && bytes.Equal(self.IdentityPublicKey, other.IdentityPublicKey) &&
+		bytes.Equal(self.ClientPublicKey, other.ClientPublicKey)
+}
+
 // The identity key and the ClientKey of one client generation, as seeds, in memory: the identity key's one seed holds
 // both its halves. Erase zeroes both. Not safe for concurrent use.
 type sidecarIdentityKeys struct {

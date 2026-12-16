@@ -63,23 +63,15 @@ type testOpenStreamEntry struct {
 	version      uint32
 }
 
-// The agent's certificate under the writer's identity key.
+// The agent's certificate naming the writer, with no signature of its own: the header's double signature covers it
+// (owner decision 821).
 func (self *testOpenStreamWorld) cert(t *testing.T) []byte {
 	t.Helper()
-	body, err := proto.Marshal(&protocol.AgentCert{
+	cert, err := proto.Marshal(&protocol.AgentCert{
 		SidecarId:  self.writerId.Bytes(),
 		AgentId:    self.agentId.Bytes(),
 		PublicKey:  self.subkey.Public().(ed25519.PublicKey),
 		NotAfterMs: self.time.Add(24 * time.Hour).UnixMilli(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert, err := proto.Marshal(&bridge.Signed{
-		Body:      body,
-		SignerId:  self.writerId.Bytes(),
-		Signature: testRecordSigningKey(self.identity).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
-		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
 		t.Fatal(err)

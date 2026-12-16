@@ -639,6 +639,85 @@ func TestHarnessStandingInstructionsDaemonBoundary(t *testing.T) {
 	t.Fatal("missing instructions write method")
 }
 
+// The desktop daemon opens no member replica. A member daemon reads and edits the person's standing instructions
+// through its standing follower and attached EVS component, as approvals.settings and approvals.mode do, so every
+// run on it starts with them (§33.7, D-INTENT-3) and the daemon's show and confirmed set methods reach the vault.
+// A lost authority reads nothing.
+func TestHarnessStandingInstructionsDaemonFollower(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	const original = "Daemon's standing instructions."
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+original+`"}`)
+	if world.core.MemberReplica() != nil {
+		t.Fatal("the daemon's composition opened a member replica")
+	}
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}
+	if text, err := harness.standingInstructions(t.Context()); err != nil || text != original || world.vault.reads == 0 {
+		t.Fatalf("a daemon run's snapshot: %q, %v, %d reads", text, err, world.vault.reads)
+	}
+
+	var show, set *DaemonMethod
+	for _, method := range HarnessInstructionsDaemonMethods(func(context.Context, *DaemonCall) bool { return false }) {
+		switch method.Name {
+		case HarnessDaemonMethodInstructionsShow:
+			show = method
+		case HarnessDaemonMethodInstructionsSet:
+			set = method
+		}
+	}
+	if show == nil || set == nil {
+		t.Fatal("missing an instructions method")
+	}
+	hello := &DaemonHello{Mode: DaemonModeControl, PeerPid: 42}
+	answer, err := show.Handler(t.Context(), &DaemonCall{Sidecar: world.core, Hello: hello})
+	read, _ := answer.(*HarnessInstructions)
+	if err != nil || read == nil || read.Text != original || read.VaultId != world.vault.repoId {
+		t.Fatalf("the daemon's show: %+v, %v", answer, err)
+	}
+
+	server := newEvsTestPushServer(t, world.vault)
+	server.know(MemberHarnessConfigPath)
+	evs := world.core.EvsClient()
+	evs.args.Gkm = newEvsTestWriteGkm()
+	evs.args.Sign = world.core.Sign
+	evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: server})
+	const updated = "Edited on the desktop.\n"
+	before, err := json.Marshal(read.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := `{"vault":"` + read.VaultId.String() + `","before":` + string(before) + `,"text":` + string(text) + `}`
+	if _, err := set.Handler(t.Context(), &DaemonCall{Sidecar: world.core, Hello: hello, Confirmed: true, Params: json.RawMessage(params)}); err != nil {
+		t.Fatalf("the daemon's confirmed set: %v", err)
+	}
+	if len(server.postedStatements) != 1 {
+		t.Fatalf("the confirmed set pushed %d statements", len(server.postedStatements))
+	}
+	statement, err := ParseEvsStatement(server.postedStatements[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := world.core.Identity()
+	if err := statement.Verify(identity.IdentityPublicKey); err != nil || !proto.Equal(statement.Push.GetAuth(), world.config.log.Pin()) ||
+		!bytes.Equal(statement.Push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+		!bytes.Equal(statement.Push.GetClientId(), identity.ClientId.Bytes()) ||
+		!bytes.Equal(statement.Push.GetRepoId(), world.vault.repoId.Bytes()) {
+		t.Fatalf("the push did not bind the daemon's device, pin and the member's vault: %v", err)
+	}
+	if text, err := harness.standingInstructions(t.Context()); err != nil || text != updated {
+		t.Fatalf("the next daemon run's snapshot: %q, %v", text, err)
+	}
+
+	world.core.InstallAuthority(nil)
+	reads := world.vault.reads
+	if text, err := harness.standingInstructions(t.Context()); text != "" || !errors.Is(err, ErrHarnessConfigUnavailable) || world.vault.reads != reads {
+		t.Fatalf("a daemon without its authority read %q, %v, %d reads after %d", text, err, world.vault.reads, reads)
+	}
+}
+
 // The person's standing instructions are theirs, not the skill (§7.4, §33.7): the rendered tool budget recheck counts
 // the skill sections alone, and a lean tools_load replay expects the person's section the run started with, no other.
 func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {

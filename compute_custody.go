@@ -6,7 +6,9 @@
 // never-returned row, §27.7's secret rule and §28.6's secret scan rely on that matcher, so compute's credentials must be
 // in it beside the identity seeds and the bearer token. Each area that holds one registers a ComputeCustodySource for
 // its kind on its Sidecar, from its own file: SSH the device's SSH key, MAILCAL calendar links' secrets, CONN
-// connections' OAuth credentials and access tokens, ENC an incarnation's provisioning key while it holds it.
+// connections' OAuth credentials and access tokens, ENC an incarnation's provisioning key while it holds it, and, once
+// §37 is built, SCRUB the member's redaction key and HUMAN their saved human-only values; no file registers those two
+// yet, so a matcher holds them only from the build that keeps them.
 // Sidecar.SecretMatcher reads every registered source each time it builds a matcher, so a matcher holds what the device
 // holds at that moment.
 //
@@ -50,6 +52,12 @@ const (
 	ComputeCustodyKindConnectionCredential ComputeCustodyKind = 4
 	// An enclave incarnation's provisioning key while its VM holds it (§11.7): ENC's.
 	ComputeCustodyKindEnclaveProvisioningKey ComputeCustodyKind = 5
+	// The member's redaction key, K_r, each epoch's that its devices and agents' enclaves keep to match their entries
+	// (§37.6): SCRUB's.
+	ComputeCustodyKindRedactionKey ComputeCustodyKind = 6
+	// A saved human-only value, in its own secret repo and in a device's memory or an enclave's daemon during the call
+	// it fills (§37.18): HUMAN's.
+	ComputeCustodyKindHumanOnlyValue ComputeCustodyKind = 7
 )
 
 // The kind's name, as an error names it: never a value.
@@ -63,6 +71,10 @@ func (self ComputeCustodyKind) String() string {
 		return "connection_credential"
 	case ComputeCustodyKindEnclaveProvisioningKey:
 		return "enclave_provisioning_key"
+	case ComputeCustodyKindRedactionKey:
+		return "redaction_key"
+	case ComputeCustodyKindHumanOnlyValue:
+		return "human_only_value"
 	}
 	return fmt.Sprintf("compute_custody_kind(%d)", int(self))
 }
