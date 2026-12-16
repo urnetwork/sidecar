@@ -83,6 +83,10 @@ type CloudSettings struct {
 	SignInLifetime time.Duration
 	// The most setup sign-ins open at once on this device.
 	SignInMaxCount int
+	// The GCP adapter's own settings (cloud_gcp.go): its OAuth client, the release's images, the zones of each region,
+	// the confidential type and disk types per family, the kept token's and leaf's lifetimes and its call bounds; it
+	// reads GCP's kinds, regions, shapes, disk bounds and endpoints from Clouds[CloudGcp].
+	Gcp *CloudGcpSettings
 	// The certificate bounds of the stack CA (cloud_ca.go): a leaf of at most 390 days.
 	Ca *CloudCaSettings
 }
@@ -109,11 +113,17 @@ func DefaultCloudSettings() *CloudSettings {
 				},
 				DataDiskMaxGiB: 64 * 1024,
 				DataDiskMinGiB: 10,
+				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize and token endpoints (cloud_gcp.go)
 				EndpointUrls: map[string]string{
-					"compute":      "https://compute.googleapis.com",
-					"iam":          "https://iam.googleapis.com",
-					"sts":          "https://sts.mtls.googleapis.com",
-					"cloudbilling": "https://cloudbilling.googleapis.com",
+					CloudGcpServiceCompute:         "https://compute.googleapis.com",
+					CloudGcpServiceIam:             "https://iam.googleapis.com",
+					CloudGcpServiceSts:             "https://sts.mtls.googleapis.com",
+					CloudGcpServiceIamCredentials:  "https://iamcredentials.googleapis.com",
+					CloudGcpServiceCloudBilling:    "https://cloudbilling.googleapis.com",
+					CloudGcpServiceServiceUsage:    "https://serviceusage.googleapis.com",
+					CloudGcpServiceResourceManager: "https://cloudresourcemanager.googleapis.com",
+					CloudGcpServiceOauthAuthorize:  "https://accounts.google.com",
+					CloudGcpServiceOauthToken:      "https://oauth2.googleapis.com",
 				},
 			},
 			CloudAws: {
@@ -152,6 +162,7 @@ func DefaultCloudSettings() *CloudSettings {
 		TokenLifetime:            900 * time.Second,
 		SignInLifetime:           10 * time.Minute,
 		SignInMaxCount:           4,
+		Gcp:                      DefaultCloudGcpSettings(),
 		Ca:                       DefaultCloudCaSettings(),
 	}
 }

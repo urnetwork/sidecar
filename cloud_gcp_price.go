@@ -448,7 +448,7 @@ func (self *cloudGcpPricePage) tier() CloudGcpPriceTier {
 // SKU visited, following nextPageToken for at most ListPageMaxCount pages. A token that repeats is refused, so a page
 // never loops back. token is the setup's or the kept credential's: the catalog is public to any of Google's tokens.
 func (self *cloudGcpApi) readCatalog(ctx context.Context, token []byte, visit func(CloudGcpPriceSku) error) error {
-	base, err := self.settings.endpoint(CloudGcpServiceCloudBilling)
+	base, err := self.endpoint(CloudGcpServiceCloudBilling)
 	if err != nil {
 		return err
 	}

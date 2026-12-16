@@ -60,11 +60,11 @@ func newCloudGcpSignIn(api *cloudGcpApi, oauth *OauthSettings, redirectUri strin
 	if api.settings.OauthClientId == "" {
 		return nil, fmt.Errorf("%w: no oauth client in this build", errCloudGcpSettings)
 	}
-	authorize, err := api.settings.endpoint(CloudGcpServiceOauthAuthorize)
+	authorize, err := api.endpoint(CloudGcpServiceOauthAuthorize)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := api.settings.endpoint(CloudGcpServiceOauthToken); err != nil {
+	if _, err := api.endpoint(CloudGcpServiceOauthToken); err != nil {
 		return nil, err
 	}
 	request, err := newConnectRequest(oauth, api.clock.Now())
@@ -310,4 +310,14 @@ func (self *cloudGcpApi) billingEnabled(ctx context.Context, token []byte, proje
 		return false, err
 	}
 	return read.BillingEnabled, nil
+}
+
+// Whether the token is held and has not lapsed at now.
+func (self *cloudGcpSetupToken) live(now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.token != nil && now.Before(self.expiresAt)
 }

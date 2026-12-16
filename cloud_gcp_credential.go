@@ -164,7 +164,7 @@ func (self *cloudGcpKeptCredential) exchange(ctx context.Context) ([]byte, error
 	form.Set("requested_token_type", cloudGcpTokenTypeAccessToken)
 	form.Set("subject_token", string(subjectToken))
 	form.Set("subject_token_type", cloudGcpTokenTypeMtls)
-	base, err := self.api.settings.endpoint(CloudGcpServiceSts)
+	base, err := self.api.endpoint(CloudGcpServiceSts)
 	if err != nil {
 		return nil, err
 	}
