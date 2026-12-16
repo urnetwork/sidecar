@@ -64,7 +64,7 @@ func fakeAwsTestLink(t *testing.T, templateUrl string, stackId sidecar.Id, regio
 	if change != nil {
 		change(values)
 	}
-	return "https://console.aws.amazon.com/cloudformation/home?region=" + region + "#" + fakeAwsQuickCreateRoute + "?" + values.Encode()
+	return "https://console.aws.example/cloudformation/home?region=" + region + "#" + fakeAwsQuickCreateRoute + "?" + values.Encode()
 }
 
 // The console makes a stack from a link the template allows, answering its Return to the app link with the stack's
@@ -175,8 +175,8 @@ func TestFakeCloudAwsRefusesUnsignedCalls(t *testing.T) {
 	}); response.StatusCode != http.StatusForbidden || response.Header.Get("X-Amzn-ErrorType") != "AccessDeniedException" {
 		t.Errorf("a session for a CA of no anchor: %d", response.StatusCode)
 	}
-	if _, err := client.Post("https://ec2.us-east-2.amazonaws.com/", "application/x-www-form-urlencoded", strings.NewReader(query)); err == nil {
-		t.Error("the fake answered a real AWS host")
+	if _, err := client.Post("https://ec2.us-east-2.elsewhere.example/", "application/x-www-form-urlencoded", strings.NewReader(query)); err == nil {
+		t.Error("the fake answered a host that is not its own")
 	}
 	calls := aws.Calls()
 	if len(calls) != 4 {

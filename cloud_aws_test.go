@@ -63,7 +63,7 @@ func cloudAwsTestVerifyQuery(t *testing.T, request *http.Request) url.Values {
 // An EC2 GetConsoleOutput answer for instanceId carrying output.
 func cloudAwsTestConsoleAnswer(instanceId string, output []byte) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<GetConsoleOutputResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/">
+<GetConsoleOutputResponse xmlns="http://ec2.aws.example/doc/2016-11-15/">
     <requestId>00000000-0000-4000-8000-000000000000</requestId>
     <instanceId>%s</instanceId>
     <timestamp>2015-08-30T12:35:00.000Z</timestamp>
@@ -351,7 +351,7 @@ func TestCloudAwsConsoleCreateAndSignIn(t *testing.T) {
 		t.Fatalf("a sign-in for a malformed region: %v", err)
 	}
 	outputs, err := adapter.BeginSignIn(ctx, &CloudSignInBeginArgs{Cloud: CloudAws, StackId: stackId, Region: "us-east-2"})
-	if err != nil || outputs.Url != "https://console.aws.amazon.com/cloudformation/home?region=us-east-2#/stacks/outputs?stackId=ur-"+stackId.String() {
+	if err != nil || outputs.Url != DefaultCloudAwsSettings().ConsoleUrl+"?region=us-east-2#/stacks/outputs?stackId=ur-"+stackId.String() {
 		t.Fatalf("the outputs page: %+v, %v", outputs, err)
 	}
 }

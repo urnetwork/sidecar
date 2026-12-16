@@ -135,7 +135,7 @@ func TestCloudAwsSigV4SigningKeyVectors(t *testing.T) {
 // A session's token travels inside the signature, never beside it, and IAM's example canonical request hashes to the
 // value IAM publishes for it.
 func TestCloudAwsSigV4SessionTokenIsSigned(t *testing.T) {
-	request, err := http.NewRequest("POST", "https://ec2.us-east-2.amazonaws.com/", nil)
+	request, err := http.NewRequest("POST", "https://ec2.us-east-2.aws.example/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestCloudAwsSigV4RefusesPathsNeedingNormalization(t *testing.T) {
 	credentials := &cloudAwsCredentials{accessKeyId: cloudAwsTestAccessKeyId,
 		secretAccessKey: cloudAwsTestSecretAccessKey}
 	for _, path := range []string{"/a/../b", "/a/./b", "/a//b", "/trustanchor/", "/a%2Fb", "/a b"} {
-		request, err := http.NewRequest("GET", "https://rolesanywhere.us-east-2.amazonaws.com"+path, nil)
+		request, err := http.NewRequest("GET", "https://rolesanywhere.us-east-2.aws.example"+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +181,7 @@ func TestCloudAwsSigV4RefusesPathsNeedingNormalization(t *testing.T) {
 			t.Errorf("%s: %v, Authorization %q", path, err, request.Header.Get("Authorization"))
 		}
 	}
-	request, err := http.NewRequest("GET", "https://rolesanywhere.us-east-2.amazonaws.com/trustanchor/abc-123", nil)
+	request, err := http.NewRequest("GET", "https://rolesanywhere.us-east-2.aws.example/trustanchor/abc-123", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func cloudAwsTestVerifyX509(request *http.Request, body []byte, region string, n
 // A CreateSession request as cloud_aws_credential.go sends one.
 func cloudAwsTestSessionRequest(t *testing.T, body []byte) *http.Request {
 	t.Helper()
-	request, err := http.NewRequest("POST", "https://rolesanywhere.us-east-2.amazonaws.com/sessions",
+	request, err := http.NewRequest("POST", "https://rolesanywhere.us-east-2.aws.example/sessions",
 		bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

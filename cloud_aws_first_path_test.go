@@ -71,7 +71,8 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 		t.Fatalf("the first create: %+v, %+v", created, record)
 	}
 	link, err := url.Parse(created.SignIn.Url)
-	if err != nil || link.Host != "console.aws.amazon.com" || link.Query().Get("region") != "us-east-2" ||
+	console, _ := url.Parse(sidecar.DefaultCloudAwsSettings().ConsoleUrl)
+	if err != nil || link.Host != console.Host || link.Query().Get("region") != "us-east-2" ||
 		!strings.Contains(link.Fragment, "stackName=ur-"+record.StackId.String()) {
 		t.Fatalf("the quick-create link: %q", created.SignIn.Url)
 	}

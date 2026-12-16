@@ -58,7 +58,7 @@ func TestCloudAwsLinkCarriesNoCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, fragment, found := strings.Cut(link, "#")
-	if !found || page != "https://console.aws.amazon.com/cloudformation/home?region=us-east-2" {
+	if !found || page != settings.ConsoleUrl+"?region=us-east-2" {
 		t.Fatalf("the link's page part carries more than the console and region: %s", page)
 	}
 	route, rawQuery, found := strings.Cut(fragment, "?")

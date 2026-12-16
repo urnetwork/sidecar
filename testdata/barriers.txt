@@ -1298,6 +1298,8 @@ secret by_jwt api_token_source.go
 secret cache_salt infer_cache_salt.go
 secret calendar_link_secret calendar_link_store.go
 secret close api_routes_core.go
+secret cloud_aws_session_secret cloud_aws_credential.go
+secret cloud_aws_session_token cloud_aws_credential.go
 secret cloud_device_key cloud_key.go
 secret cloud_invite cloud_invite.go
 secret commit_secret mls_treekem.go
