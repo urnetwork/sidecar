@@ -236,8 +236,11 @@ func TestParseBridgeRulesRefusesEachMalformedRow(t *testing.T) {
 		{"services other than the block's first /24", func(rules *bridge.BridgeRules) { rules.Entries[1].Prefix = prefix(block|0x0100, 24) }},
 		{"link's client id short", func(rules *bridge.BridgeRules) { link(rules).TargetClientId = link(rules).TargetClientId[:15] }},
 		{"link's sidecar id missing", func(rules *bridge.BridgeRules) { link(rules).TargetSidecarId = nil }},
-		{"link's key short", func(rules *bridge.BridgeRules) {
-			link(rules).TargetIdentityPublicKey = link(rules).TargetIdentityPublicKey[:31]
+		{"link's key hash short", func(rules *bridge.BridgeRules) {
+			link(rules).TargetIdentityKeySha256 = link(rules).TargetIdentityKeySha256[:31]
+		}},
+		{"link's whole key in place of its hash", func(rules *bridge.BridgeRules) {
+			link(rules).TargetIdentityKeySha256 = bytes.Repeat([]byte{0x5a}, bridge.SigningPublicKeySize)
 		}},
 		{"link's member id short", func(rules *bridge.BridgeRules) { link(rules).TargetMemberId = []byte{1} }},
 		{"link's rule id short", func(rules *bridge.BridgeRules) { link(rules).RuleId = link(rules).RuleId[:16] }},
@@ -247,9 +250,6 @@ func TestParseBridgeRulesRefusesEachMalformedRow(t *testing.T) {
 		}},
 		{"link's pinned client key all zero", func(rules *bridge.BridgeRules) {
 			link(rules).TargetClientPublicKey = make([]byte, 32)
-		}},
-		{"link's pinned client key the identity key", func(rules *bridge.BridgeRules) {
-			link(rules).TargetClientPublicKey = bytes.Clone(link(rules).TargetIdentityPublicKey)
 		}},
 		{"link draining backwards", func(rules *bridge.BridgeRules) {
 			link(rules).DrainingSince = bridgeRulesTestTimeMs

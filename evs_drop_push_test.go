@@ -21,12 +21,14 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Records every one-part push and seal posted, then hands it on.
@@ -101,6 +103,26 @@ func newEvsTestDropPusher(t *testing.T) (*evsTestWriter, *evsTestDropServer, *ev
 	writer.test.client.args.Transport = &evsTestTransport{handler: capture}
 	writer.test.client.http.transport = wrapSidecarApiTransport(writer.test.client.args.Transport)
 	return writer, server, capture
+}
+
+// Changes only the capability in a synthetic authority view. No admission statement is involved.
+func evsTestDropSignerEnclave(state *evsTestConfig, signer Id, enclave bool) {
+	state.stateLock.Lock()
+	defer state.stateLock.Unlock()
+	if state.rows == nil {
+		state.rows = map[Id]*bridge.SidecarRow{}
+	}
+	row := &bridge.SidecarRow{SidecarId: signer.Bytes()}
+	if prior := state.rows[signer]; prior != nil {
+		row = proto.Clone(prior).(*bridge.SidecarRow)
+	}
+	bit := uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	if enclave {
+		row.Capabilities |= bit
+	} else {
+		row.Capabilities &^= bit
+	}
+	state.rows[signer] = row
 }
 
 // Writes path count times, each version a little different, and asks the stand-in to expect its list.
@@ -222,6 +244,34 @@ func TestEvsDropHistoryRefusesWhatThePersonDidNotConfirm(t *testing.T) {
 	writer.world.config.repo.Admins = nil
 	if _, err := writer.repo.DropHistory(context.Background(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"}); !errors.Is(err, ErrEvsDropRefused) {
 		t.Fatalf("a non-admin's drop: %v", err)
+	}
+}
+
+func TestEvsDropAuthoringRefusesAnEnclaveSigner(t *testing.T) {
+	writer, server, capture := newEvsTestDropPusher(t)
+	evsTestDropHistory(t, writer, server, "a.txt", 500, 2)
+	preview, err := writer.repo.DropHistoryPreview(t.Context(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.repo.dropSigner(false); err != nil {
+		t.Fatal(err)
+	}
+	evsTestDropSignerEnclave(writer.world.config, writer.world.signer.sidecarId, true)
+	var signed atomic.Int64
+	sign := writer.test.client.args.Sign
+	writer.test.client.args.Sign = func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+		signed.Add(1)
+		return sign(purpose, signedType, body, agentId)
+	}
+	if _, err := writer.repo.DropHistory(t.Context(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"}); !errors.Is(err, ErrEvsDropRefused) {
+		t.Fatalf("an enclave's drop: %v", err)
+	}
+	if _, err := writer.repo.CancelDrop(t.Context(), &EvsCancelDropArgs{DropId: evsTestId("pending drop")}); !errors.Is(err, ErrEvsDropRefused) {
+		t.Fatalf("an enclave's cancel: %v", err)
+	}
+	if signed.Load() != 0 || len(capture.drops(t)) != 0 {
+		t.Fatal("a refused enclave signed or sent a DROP statement")
 	}
 }
 

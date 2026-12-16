@@ -38,7 +38,7 @@ func pageMemberTestBindingFor(t *testing.T, world *testCleanupWorld, target, cli
 		t.Fatal(err)
 	}
 	running.sidecarApi.setTransport(&testBrowserLookup{mode: BrowserAdmissionPage, fallback: world.api, reply: &sidecarIdentityReply{
-		SidecarId: &target, Status: "active", IdentityAlg: configIdentityAlgEd25519, IdentityPublicKey: binding.IdentityPublicKey,
+		SidecarId: &target, Status: "active", IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: binding.IdentityPublicKey,
 		Binding: signed, BrowserAdmission: BrowserAdmissionPage,
 	}})
 	return &SidecarIdentity{NetworkId: world.net.networkId, SidecarId: target, ClientId: client, IdentityPublicKey: binding.IdentityPublicKey}

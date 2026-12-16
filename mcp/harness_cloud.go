@@ -12,7 +12,7 @@
 //	              copy read is erased, the closed direction. The caller erases what it is handed once the enrollment
 //	              has it.
 //	hook          HarnessCloudConnectCommand is the committed SessionStart step, `ur connect --token-file <path>
-//	              --ephemeral`, which runs before any other `ur` step of a cloud session. `ur install-harness
+//	              --ephemeral`, which runs before any other `ur` step of a cloud session. `ur install
 //	              --project --cloud-key-file <path>` writes it (harness_install.go's cloud row) as the head of the
 //	              session-start hook's one command, HarnessCloudStartCommand: a harness runs one event's hooks side
 //	              by side, so only one command orders the enrollment before ur hook. The connect step reads nothing

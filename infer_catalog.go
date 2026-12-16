@@ -28,6 +28,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,41 @@ const (
 	// A search endpoint, not a model (§21).
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
+
+// How the Harness runs a model (§7.4), as measured by the Harness bench.
+type HarnessMode string
+
+const (
+	HarnessModeGuided HarnessMode = "guided"
+	HarnessModeLean   HarnessMode = "lean"
+)
+
+// Whether the value names a mode.
+func (self HarnessMode) valid() bool {
+	return self == HarnessModeGuided || self == HarnessModeLean
+}
+
+// The mode a model runs, with guided as the default.
+func (self HarnessMode) effective() HarnessMode {
+	if self == HarnessModeLean {
+		return self
+	}
+	return HarnessModeGuided
+}
+
+// A present mode must name one of the two values. An omitted field keeps its zero value for encoding.
+func (self *HarnessMode) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	mode := HarnessMode(text)
+	if !mode.valid() {
+		return errors.New("the harness mode must be guided or lean")
+	}
+	*self = mode
+	return nil
+}
 
 // The device classes §6.5's defaults name.
 type InferDeviceClass string
@@ -171,6 +207,17 @@ type InferSearchEndpoint struct {
 	NanoUsdPerSearch int64 `json:"nano_usd_per_search"`
 }
 
+// The exact signed selection behind a joined remote entry. Immutable and shared by the entry's copies.
+type inferCatalogPolicyModel struct {
+	policy          *ComputePolicy
+	provider        string
+	model           string
+	kind            InferCatalogKind
+	label           ComputeLabel
+	providerModelId string
+	harnessMode     HarnessMode
+}
+
 // One entry of §6.3's catalog: a model, or a search endpoint.
 type InferCatalogEntry struct {
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
@@ -194,6 +241,8 @@ type InferCatalogEntry struct {
 	// The tokens a request's tool schemas and the skill may take (§7.4): its window over the settings'
 	// ToolBudgetWindowDivisor, a quarter. The catalog sets it from the window, whatever an entry given to it held.
 	ToolBudget int64 `json:"tool_budget,omitempty"`
+	// The effective Harness mode from the release manifest or verified compute policy. Empty for a search endpoint.
+	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -208,9 +257,11 @@ type InferCatalogEntry struct {
 	Search *InferSearchEndpoint `json:"search,omitempty"`
 	// Why this device may not use it; empty when it may.
 	Unavailable string `json:"unavailable,omitempty"`
+	// The signed remote selection. Never part of a catalog's JSON.
+	policyModel *inferCatalogPolicyModel
 }
 
-// A copy sharing nothing.
+// A copy with its own model fields. The signed selection, when present, is immutable and shared.
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
 	clone.Efforts = slices.Clone(self.Efforts)
@@ -226,6 +277,24 @@ func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 		clone.Search = &searchClone
 	}
 	return &clone
+}
+
+// Whether the entry still matches the signed selection. A caller can edit the model fields of a copied entry.
+func (self *InferCatalogEntry) matchesPolicyModel() bool {
+	signed := self.policyModel
+	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
+		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
+		self.HarnessMode == signed.harnessMode
+}
+
+// Whether a remote entry's pin and mode must be resolved again under the current policy.
+func (self *InferCatalogEntry) policyChanged(policy *ComputePolicy) bool {
+	signed := self.policyModel
+	if signed == nil || signed.policy == policy {
+		return false
+	}
+	return policy == nil || len(policy.signature) == 0 || signed.policy.Version != policy.Version ||
+		!bytes.Equal(signed.policy.document, policy.document)
 }
 
 // The canonical name of the model at effort, <provider>-<model>-<effort>; empty for a search endpoint.
@@ -284,7 +353,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" {
+		if self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.HarnessMode != "" {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()
@@ -333,6 +402,9 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		}
 	default:
 		return "the entry " + name + " of an unknown kind"
+	}
+	if self.HarnessMode != "" && !self.HarnessMode.valid() {
+		return "the entry " + name + " with an unknown harness mode"
 	}
 	if len(self.Efforts) == 0 {
 		return "the entry " + name + " with no effort"
@@ -434,6 +506,11 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			catalog.entries = append(catalog.entries, entry)
 			continue
 		}
+		entry.HarnessMode = entry.HarnessMode.effective()
+		if entry.remote() && !entry.matchesPolicyModel() {
+			entry.HarnessMode = HarnessModeGuided
+			entry.policyModel = nil
+		}
 		entry.ToolBudget = 0
 		if 0 < settings.ToolBudgetWindowDivisor {
 			entry.ToolBudget = entry.ContextWindow / settings.ToolBudgetWindowDivisor
@@ -528,6 +605,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 			ContextWindow:    model.ContextWindow,
 			MaxOutput:        model.MaxOutput,
 			Tools:            model.Tools,
+			HarnessMode:      model.HarnessMode,
 			StructuredOutput: model.StructuredOutput,
 			Modalities:       model.Modalities,
 			License:          model.License,
@@ -760,9 +838,8 @@ func (self *InferCatalog) Limit(assurance *ComputeAssurance) *InferCatalog {
 }
 
 // A catalog of this one's entries, each replaced by what replace returns for it, or left out where that is nil, its
-// device and reasons kept. A replacement is the entry itself or a copy differing in Unavailable alone, so every one
-// stays whole and distinct as this catalog's entries are, and the indexes carry over: nothing can fail. A catalog
-// never changes an entry it holds, so catalogs share the entries not replaced.
+// device and reasons kept. A replacement is the entry itself or a copy with the same names, so the indexes carry
+// over. A catalog never changes an entry it holds, so catalogs share the entries not replaced.
 func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCatalogEntry) *InferCatalog {
 	catalog := &InferCatalog{
 		entries:           []*InferCatalogEntry{},

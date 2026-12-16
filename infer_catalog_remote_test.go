@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -76,6 +79,13 @@ func testInferCatalogAnswerModel(provider string, part string, kind protocol.Inf
 	}
 }
 
+// A portable clock at a signed fixture's observation time.
+func newTestInferCatalogClock(at time.Time) *testEnvelopeClock {
+	clock := newTestEnvelopeClock()
+	clock.Advance(at.Sub(clock.Now()))
+	return clock
+}
+
 // A remote catalog over fetcher and policy, on clock.
 func newTestInferRemoteCatalog(t *testing.T, fetcher *testInferCatalogFetcher, policy *ComputePolicy, clock Clock) *inferRemoteCatalog {
 	t.Helper()
@@ -108,62 +118,110 @@ func testInferJoinedEntry(entries []*InferCatalogEntry, provider string, part st
 	return entries[index]
 }
 
-// A model the policy does not cover, in a TEE or not, is listed unusable and never resolves to run; a covered one takes
-// its label and its provider's id from the policy, and with no current policy none is usable.
-func TestRemoteCatalogUncoveredEntryUnusable(t *testing.T) {
-	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
-		testInferCatalogAnswerModel("chutes", "qwen3.8-27b-tee", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1"),
-		testInferCatalogAnswerModel("chutes", "uncovered-tee", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP"),
-		testInferCatalogAnswerModel("saygm", "unlisted", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT, "none"),
-		testInferCatalogAnswerModel("engy", "deepseek-v4.1-flash", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT, "none"),
-	}}
-	catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, testInferCatalogPolicy(), newTestEnvelopeClock())
-	entries, err := catalog.Entries(context.Background())
+// Remote rows outside the signed TEE policy are absent. Direct rows keep their existing unavailable presentation.
+func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
+	policy, err := testAttestVerify(t, "policy.json.sig", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	covered := testInferJoinedEntry(entries, "chutes", "qwen3.8-27b-tee")
+	const tee = protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE
+	const direct = protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT
+	provider := policy.Provider("teetest")
+	coveredModel := testInferCatalogAnswerModel(provider.Id, "test-model-27b", tee, "A1")
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
+		coveredModel,
+		testInferCatalogAnswerModel(provider.Id, "uncovered-tee", tee, "AP"),
+		testInferCatalogAnswerModel("fixtureabsent", "absent-model", tee, "AP"),
+		testInferCatalogAnswerModel("fixturedirect", "unlisted", direct, "none"),
+		testInferCatalogAnswerModel("directtest", "test-model-35b", direct, "none"),
+	}}
+	catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(testAttestNow))
+	entries, err := catalog.Entries(t.Context())
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("the catalog has %d entries: %v", len(entries), err)
+	}
+	covered := testInferJoinedEntry(entries, provider.Id, coveredModel.Model)
 	if covered == nil || covered.Unavailable != "" {
 		t.Fatalf("the covered TEE model: %+v", covered)
 	}
-	// the policy's label, never the catalog's A1, and the policy's id and profiles
-	if covered.Label != ComputeLabelAp || covered.Remote.ProviderModelId != "chute-0001" || !slices.Equal(covered.Remote.Profiles, []string{"profile-a"}) {
-		t.Errorf("the covered TEE model's fields: %s %q %v", covered.Label, covered.Remote.ProviderModelId, covered.Remote.Profiles)
+	if covered.Label != ComputeLabelAp || !covered.Remote.ServingCodeUnmeasured ||
+		covered.Remote.ProviderModelId != provider.ProviderModelId(coveredModel.Model) ||
+		covered.Remote.ProviderModelId == coveredModel.ProviderModelId ||
+		!slices.Equal(covered.Remote.Profiles, []string{provider.Profiles[0].Id}) {
+		t.Errorf("the covered TEE model's fields: %s %+v", covered.Label, covered.Remote)
 	}
-	for _, part := range []string{"uncovered-tee", "unlisted"} {
-		provider := "chutes"
-		if part == "unlisted" {
-			provider = "saygm"
+	if entry := testInferJoinedEntry(entries, "fixturedirect", "unlisted"); entry == nil || entry.Unavailable == "" {
+		t.Errorf("an uncovered direct row lost its refusal: %+v", entry)
+	}
+	joined, err := NewInferCatalog(entries, DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"teetest-uncovered-tee-high", "fixtureabsent-absent-model-high"} {
+		if _, err := joined.Resolve(name, ""); !errors.Is(err, ErrInferModelUnknown) {
+			t.Errorf("an uncovered TEE model was present: %v", err)
 		}
-		entry := testInferJoinedEntry(entries, provider, part)
-		if entry == nil || entry.Unavailable == "" {
-			t.Errorf("%s-%s is listed usable: %+v", provider, part, entry)
-		}
 	}
-	local, err := newInferCatalog(nil, nil, "", DefaultInferSettings())
-	if err != nil {
-		t.Fatal(err)
+	encoded, err := json.Marshal(joined.Entries())
+	if err != nil || strings.Contains(string(encoded), "fixtureabsent") || strings.Contains(string(encoded), "uncovered-tee") {
+		t.Errorf("uncovered TEE content appeared in the entries: %v", err)
 	}
-	joined, err := local.Join(entries)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := joined.Resolve("chutes-uncovered-tee-high", ""); !errors.Is(err, ErrInferModelUnavailable) {
-		t.Errorf("an uncovered model resolved to run: %v", err)
-	}
-	if resolution, err := joined.Resolve("chutes-qwen3.8-27b-tee-high", ""); err != nil || resolution.Entry.Remote.ProviderModelId != "chute-0001" {
-		t.Errorf("the covered model: %v, %v", resolution, err)
-	}
-	// no current policy: nothing usable, each saying why
-	unpoliced := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, nil, newTestEnvelopeClock())
-	entries, err = unpoliced.Entries(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	unpoliced := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, nil, newTestInferCatalogClock(testAttestNow))
+	entries, err = unpoliced.Entries(t.Context())
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("the catalog without policy has %d entries: %v", len(entries), err)
 	}
 	for _, entry := range entries {
-		if entry.Unavailable == "" {
-			t.Errorf("%s-%s is usable with no policy", entry.Provider, entry.Model)
+		if entry.Kind != InferCatalogKindDirect || entry.Unavailable == "" {
+			t.Errorf("an entry was present without the right policy: %+v", entry)
 		}
+	}
+	expired := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(policy.NotAfter()))
+	entries, err = expired.Entries(t.Context())
+	if err != nil || len(entries) != 2 || testInferJoinedEntry(entries, provider.Id, coveredModel.Model) != nil {
+		t.Errorf("the stale signed policy yielded %d entries: %v", len(entries), err)
+	}
+
+	measuredDocument := testAttestPolicyEdit(t, `"label": "AP"`, `"label": "A1"`)
+	measuredPolicy, err := testAttestVerifyDocument(t, measuredDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmeasuredBrokerModel := testInferCatalogAnswerModel(provider.Id, coveredModel.Model, tee, "AP")
+	unmeasuredBrokerModel.ServingCodeUnmeasured = true
+	measuredAnswer := &protocol.InferCatalogAnswer{Version: 2, Models: []*protocol.InferCatalogModel{unmeasuredBrokerModel}}
+	measuredCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{measuredAnswer}}, measuredPolicy, newTestInferCatalogClock(testAttestNow))
+	entries, err = measuredCatalog.Entries(t.Context())
+	if err != nil || len(entries) != 1 || entries[0].Label != ComputeLabelA1 || entries[0].Remote.ServingCodeUnmeasured {
+		t.Errorf("the unsigned measurement claim replaced the policy: %+v, %v", entries, err)
+	}
+}
+
+// Duplicate or malformed broker TEE rows never expose the raw name through the device fetch diagnostics.
+func TestRemoteCatalogDoesNotEchoMalformedTEENames(t *testing.T) {
+	const provider = "fixtureprivate"
+	malformed := testInferCatalogAnswerModel(provider, "fixture-model", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "none")
+	duplicate := testInferCatalogAnswerModel(provider, "fixture-model", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP")
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{malformed, duplicate, duplicate}}
+	log := &testSearchCacheLogger{}
+	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
+		Ctx:      t.Context(),
+		Fetcher:  &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}},
+		Policy:   func() (*ComputePolicy, error) { return nil, ErrComputePolicyNotCurrent },
+		Settings: DefaultInferSettings(),
+		Clock:    newTestEnvelopeClock(),
+		Log:      log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := catalog.Entries(t.Context())
+	if !errors.Is(err, ErrInferCatalogAnswer) || len(entries) != 0 {
+		t.Fatalf("the malformed catalog returned %d entries and %v", len(entries), err)
+	}
+	if diagnostic := log.text(); strings.Contains(err.Error(), provider) || strings.Contains(diagnostic, provider) ||
+		!strings.Contains(diagnostic, "left out 1 entries") {
+		t.Error("the device should report a fault count without the catalog's raw name")
 	}
 }
 
@@ -207,6 +265,120 @@ func TestRemoteCatalogDirectFieldsFromPolicyOnly(t *testing.T) {
 		if entry := direct(change); entry.Unavailable == "" || !strings.Contains(entry.Unavailable, "policy") {
 			t.Errorf("a catalog naming %s left the model usable: %q", name, entry.Unavailable)
 		}
+	}
+}
+
+// Neither a broker row nor a policy decoded without verification can select lean.
+func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
+	legacy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	unknown := protowire.AppendTag(nil, 99, protowire.BytesType)
+	model.ProtoReflect().SetUnknown(protowire.AppendString(unknown, "lean"))
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+	remote := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, legacy, newTestEnvelopeClock())
+	entries, err := remote.Entries(t.Context())
+	if err != nil || len(entries) != 1 || entries[0].HarnessMode != HarnessModeGuided || entries[0].Unavailable != "" {
+		t.Fatalf("the broker changed the signed legacy policy's guided default: %+v, %v", entries, err)
+	}
+
+	const pin = `"provider_model_id": "chute-test-0001"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	var unsigned ComputePolicy
+	if err := json.Unmarshal(document, &unsigned); err != nil {
+		t.Fatal(err)
+	}
+	if unsigned.Provider("teetest").Model("test-model-27b").HarnessMode != HarnessModeLean {
+		t.Fatal("unsigned fixture did not decode lean")
+	}
+	unsignedCatalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, &unsigned, newTestInferCatalogClock(testAttestNow))
+	entries, err = unsignedCatalog.Entries(t.Context())
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("an unsigned policy made a TEE model visible: %d entries, %v", len(entries), err)
+	}
+	parsed, faults, err := InferCatalogAnswerEntries(answer, DefaultInferSettings())
+	if err != nil || len(parsed) != 1 || len(faults) != 0 {
+		t.Fatalf("could not read the broker fixture: %v, %v", faults, err)
+	}
+	parsed[0].Entry.HarnessMode = HarnessModeLean
+	if entry := inferJoinCatalogEntry(parsed[0], &unsigned, testAttestNow); entry != nil {
+		t.Fatal("an unsigned policy made a TEE model visible")
+	}
+	verified, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := inferJoinCatalogEntry(parsed[0], verified, testAttestNow)
+	if measured.HarnessMode != HarnessModeLean {
+		t.Fatalf("a verified row did not select lean: %s", measured.HarnessMode)
+	}
+	data, err := json.Marshal(measured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded InferCatalogEntry
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := NewInferCatalog([]*InferCatalogEntry{&decoded}, DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rebuilt.Entries()[0].HarnessMode; got != HarnessModeGuided {
+		t.Fatalf("decoded catalog JSON authorized a mode: %s", got)
+	}
+}
+
+// An exported entry can keep its measured mode through a clone. Edits to what the signature vouches for drop it.
+func TestRemoteCatalogHarnessModeRecompositionBindsSignedSelection(t *testing.T) {
+	const pin = `"provider_model_id": "chute-test-0001"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	lean, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guided, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	raw := &InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}
+	settings := DefaultInferSettings()
+	compose := func(entry *InferCatalogEntry) *InferCatalogEntry {
+		t.Helper()
+		catalog, err := NewInferCatalog([]*InferCatalogEntry{entry}, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog.Entries()[0]
+	}
+	measured := compose(inferJoinCatalogEntry(raw, lean, testAttestNow))
+	if restored := compose(measured); restored.HarnessMode != HarnessModeLean || !restored.matchesPolicyModel() {
+		t.Fatalf("an unchanged copy lost the signed mode: %+v", restored)
+	}
+	for _, edit := range []struct {
+		name  string
+		apply func(entry *InferCatalogEntry)
+	}{
+		{name: "provider", apply: func(entry *InferCatalogEntry) { entry.Provider = "anothertee" }},
+		{name: "model", apply: func(entry *InferCatalogEntry) { entry.Model = "another-model" }},
+		{name: "provider pin", apply: func(entry *InferCatalogEntry) { entry.Remote.ProviderModelId = "another-pin" }},
+		{name: "label", apply: func(entry *InferCatalogEntry) { entry.Label = ComputeLabelA1 }},
+	} {
+		copy := measured.clone()
+		edit.apply(copy)
+		if restored := compose(copy); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
+			t.Errorf("an edited %s kept the signed mode: %+v", edit.name, restored)
+		}
+	}
+	populated := compose(inferJoinCatalogEntry(raw, guided, testAttestNow))
+	if err := json.Unmarshal([]byte(`{"harness_mode":"lean"}`), populated); err != nil {
+		t.Fatal(err)
+	}
+	if restored := compose(populated); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
+		t.Fatalf("decoding into a populated copy conferred a signed mode: %+v", restored)
 	}
 }
 

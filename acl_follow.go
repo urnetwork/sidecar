@@ -82,6 +82,8 @@ type AclFollowerArgs struct {
 	// Raises refused and head_alarm. Nil drops them.
 	Emit     SidecarEventFunction
 	Settings *AclSettings
+	// A foreground-only host parks pending acks and head reads between items.
+	beforeWork sidecarWorkWait
 }
 
 // What a follower has done since it started.
@@ -107,6 +109,8 @@ type aclFollowerLocal struct {
 	headSha256 [sha256.Size]byte
 	head       *ConfigHead
 	local      *AclLocalPolicy
+	preview    *aclImplicitTagProjection
+	previewAt  *configClientLocalHead
 }
 
 // One sidecar's acl follower in one network.
@@ -315,7 +319,12 @@ func (self *AclFollower) watchKeys() {
 		if waits {
 			if configRepoId, ok := aclFollowerConfigRepoId(self.args.Source.State()); ok {
 				_, keyTaken = self.args.RepoKeyHeld(configRepoId)
+				release, err := self.args.beforeWork.begin(self.ctx)
+				if err != nil {
+					return
+				}
 				self.readWaitingGrants()
+				release()
 			}
 		}
 		select {
@@ -354,8 +363,15 @@ func (self *AclFollower) run() {
 	for {
 		position, changed := self.installed.Get()
 		if sent < position.version {
+			release, err := self.args.beforeWork.begin(self.ctx)
+			if err != nil {
+				return
+			}
+			// An install while the app was paused may have advanced the pending ack.
+			position, _ = self.installed.Get()
 			sent = position.version
 			self.ack(position)
+			release()
 			if 0 < self.settings.AckInterval {
 				select {
 				case <-self.ctx.Done():
@@ -401,13 +417,23 @@ func (self *AclFollower) readHeads() {
 	for {
 		wanted, changed := self.wantedHead.Get()
 		if wanted != read && wanted != ([sha256.Size]byte{}) {
+			release, err := self.args.beforeWork.begin(self.ctx)
+			if err != nil {
+				return
+			}
+			wanted, _ = self.wantedHead.Get()
+			if wanted == read || wanted == ([sha256.Size]byte{}) {
+				release()
+				continue
+			}
 			read = wanted
-			if local, head, err := self.compileLocal(wanted); err != nil {
+			if local, err := self.compileLocalHead(wanted, true); err != nil {
 				self.log.Warningf("[acl]a config head's local policy did not compile, ports stay closed for its new rules: %v", err)
 			} else {
-				self.local.Store(&aclFollowerLocal{headSha256: wanted, head: head, local: local})
+				self.local.Store(local)
 				self.apply()
 			}
+			release()
 			continue
 		}
 		select {
@@ -418,12 +444,20 @@ func (self *AclFollower) readHeads() {
 	}
 }
 
-// The local policy of the config head the source's newest base names, when that base still names headSha256, and the
-// head.
+// The local policy and exact head the source's newest base names.
 func (self *AclFollower) compileLocal(headSha256 [sha256.Size]byte) (*AclLocalPolicy, *ConfigHead, error) {
+	compiled, err := self.compileLocalHead(headSha256, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return compiled.local, compiled.head, nil
+}
+
+// The policy and head, with optional preview data for the follower's published local state.
+func (self *AclFollower) compileLocalHead(headSha256 [sha256.Size]byte, retainPreview bool) (*aclFollowerLocal, error) {
 	state := self.args.Source.State()
 	if state == nil || state.Base() == nil || !bytes.Equal(state.Base().GetConfigHeadSha256(), headSha256[:]) {
-		return nil, nil, errors.New("the base moved on before its head was read")
+		return nil, errors.New("the base moved on before its head was read")
 	}
 	ctx := self.ctx
 	if 0 < self.settings.AckTimeout {
@@ -431,19 +465,35 @@ func (self *AclFollower) compileLocal(headSha256 [sha256.Size]byte) (*AclLocalPo
 		ctx, cancel = context.WithTimeout(self.ctx, self.settings.AckTimeout)
 		defer cancel()
 	}
-	head, err := self.args.Heads.ReadConfigHead(ctx, state.Base().GetConfigVersion(), headSha256[:])
+	version := state.Base().GetConfigVersion()
+	head, err := self.args.Heads.ReadConfigHead(ctx, version, headSha256[:])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	input, err := NewAclCompileInput(head, ConfigCompileRowsOf(state))
+	compiled := &aclFollowerLocal{headSha256: headSha256, head: head}
+	var observeTags func(Id, bool, []byte, *protocol.ConfigAtomTable)
+	if source, ok := self.args.Source.(interface {
+		implicitTagProjectionHead(*ConfigHead, uint64, [sha256.Size]byte) *configClientLocalHead
+	}); retainPreview && ok {
+		checked := source.implicitTagProjectionHead(head, version, headSha256)
+		if checked != nil {
+			observeTags = func(networkId Id, present bool, raw []byte, table *protocol.ConfigAtomTable) {
+				compiled.preview = newAclImplicitTagProjection(networkId, present, raw, table)
+				if compiled.preview != nil {
+					compiled.previewAt = checked
+				}
+			}
+		}
+	}
+	input, err := newAclCompileInput(head, ConfigCompileRowsOf(state), observeTags)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	local, err := CompileAclLocal(input)
+	compiled.local, err = compileAclLocal(input, compiled.preview)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return local, head, nil
+	return compiled, nil
 }
 
 // ur://acl/grants's data: the installed state as ids, nil before the first install. The caller must not change it.

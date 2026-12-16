@@ -266,9 +266,8 @@ func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) 
 	return result, nil
 }
 
-// Whether this device may sign a DROP on the repo, on its newest verified state: a repo admin; in an owner-bound repo
-// a consented device of its owner; for a drop, no lock standing. A local check only: evs and every reader judge the
-// statement at its own auth pin.
+// Whether this device may sign a DROP or cancel on the repo in its newest verified state. It must be a repo admin
+// outside an enclave and, in an owner-bound repo, a consented device of its owner. A drop also needs no standing lock.
 func (self *EvsRepo) dropSigner(cancel bool) error {
 	state, err := self.client.verifier.config()
 	if err != nil {
@@ -283,6 +282,8 @@ func (self *EvsRepo) dropSigner(cancel bool) error {
 		return fmt.Errorf("%w: a config or mailcfg repo takes no drop", ErrEvsDropRefused)
 	case !evsRepoAdmin(state, repo, signerId):
 		return fmt.Errorf("%w: not a repo admin", ErrEvsDropRefused)
+	case configRowEnclave(state.SidecarRow(signerId)):
+		return fmt.Errorf("%w: an enclave cannot sign a DROP", ErrEvsDropRefused)
 	case aclRepoKindOwnerBound(repo.GetKind()) && !evsDropOwnerDevice(state, repo, signerId):
 		return fmt.Errorf("%w: an owner-bound repo's drop is its owner's consented device's", ErrEvsDropRefused)
 	case !cancel && repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED:

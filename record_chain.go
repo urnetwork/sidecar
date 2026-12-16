@@ -37,7 +37,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -529,6 +528,9 @@ func (self *RecordChainStore) Pending(logId Id) ([]*RecordSealedEntry, error) {
 		return nil, err
 	}
 	pending := func(seq uint64) bool {
+		// Acknowledge publishes a removal only after it succeeds. Wait for that publication on a missing file.
+		chain.headLock.Lock()
+		defer chain.headLock.Unlock()
 		chain.stateLock.Lock()
 		defer chain.stateLock.Unlock()
 		_, ok := chain.pendingSeqLeafs[seq]
@@ -551,7 +553,6 @@ func (self *RecordChainStore) Pending(logId Id) ([]*RecordSealedEntry, error) {
 			return nil, err
 		}
 		if content == nil {
-			// an acknowledgment takes a seq out of the pending set before it removes its record
 			if !pending(seq) {
 				continue
 			}
@@ -642,20 +643,16 @@ func (self *RecordChainStore) Acknowledge(logId Id, seqs []uint64) error {
 			return err
 		}
 	}
-	// out of the pending set first, so a Pending racing the removal skips a record it finds gone; a removal that
-	// fails leaves a record the next life replays, and an entry already committed is only found there again
-	func() {
-		chain.stateLock.Lock()
-		defer chain.stateLock.Unlock()
-		for _, seq := range held {
-			delete(chain.pendingSeqLeafs, seq)
-			delete(chain.pendingBodySeqs, seq)
-		}
-	}()
+	// Retire only files actually removed. An interrupted batch must retry every remaining removal before the
+	// writer can drop its plan, including when the same process retries without reloading the journal.
 	for _, seq := range held {
 		if err := self.store.Remove(recordJournalName(logId, seq)); err != nil {
 			return fmt.Errorf("record chain: %w", err)
 		}
+		chain.stateLock.Lock()
+		delete(chain.pendingSeqLeafs, seq)
+		delete(chain.pendingBodySeqs, seq)
+		chain.stateLock.Unlock()
 	}
 	// a record's body file stays for removeBodies, so a committed push sent again still finds its bodies
 	return nil
@@ -748,6 +745,8 @@ type recordWriterStreamRead struct {
 	writerSidecarId Id
 	identityKey     []byte
 	localHead       RecordChainHead
+	// A fresh reconciliation after adoption visits verified own entries without retaining old versions.
+	restored func(seq uint64, leaf [sha256.Size]byte, entry []byte)
 
 	counter        uint64
 	head           *RecordChainHead
@@ -764,6 +763,10 @@ func (self *recordWriterStreamRead) file(counter uint64, entry []byte) error {
 	}
 	seq, leaf, ok := recordStreamEntryOf(entry, self.logId, self.writerSidecarId, self.identityKey)
 	if !ok {
+		return nil
+	}
+	if self.restored != nil {
+		self.restored(seq, leaf, entry)
 		return nil
 	}
 	if seq == self.localHead.Seq && leaf != self.localHead.Leaf {
@@ -822,7 +825,7 @@ func RecordStreamChainHead(ctx context.Context, streams RecordStreams, logId Id,
 
 // Recovers the writer's signed head. Every removed file must be covered by that head's counter or the committed counter.
 func readRecordWriterChain(ctx context.Context, streams RecordStreams, logId Id, writerSidecarId Id, identityKey []byte, localHead RecordChainHead, committedCounter uint64) (*recordWriterStreamRead, error) {
-	if len(identityKey) != ed25519.PublicKeySize {
+	if len(identityKey) != bridge.SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: invalid record writer identity key", ErrRecordDraftInvalid)
 	}
 	read := &recordWriterStreamRead{logId: logId, writerSidecarId: writerSidecarId, identityKey: identityKey, localHead: localHead}
@@ -871,7 +874,7 @@ func recordStreamEntryOf(entryBytes []byte, logId Id, writerSidecarId Id, identi
 		!bytes.Equal(entry.GetHeader().GetSignerId(), writerSidecarId[:]) {
 		return 0, [sha256.Size]byte{}, false
 	}
-	err = bridge.VerifySigned(entry.GetHeader(), RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, identityKey)
+	err = bridge.VerifySigned(entry.GetHeader(), RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, identityKey)
 	if err != nil {
 		return 0, [sha256.Size]byte{}, false
 	}

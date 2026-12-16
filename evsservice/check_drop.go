@@ -3,7 +3,7 @@
 //
 //	refs      first, at every stage: a config or mailcfg repo 409 DROP_KIND; a git-mode ref, an overlay or a
 //	          creates-only ref (a record-class stream, a deposit ref, the erasure ref) 409 REF_MODE; both final. Below
-//	          the admin scope 403 SCOPE, recorded (CheckDropRefs)
+//	          the admin scope or with an enclave signer 403 SCOPE, recorded (CheckDropRefs)
 //	part      a part runs those and §19.11's gate (check_refs.go), and its entries' 5g and 5h as any part's: no body,
 //	          list, consent or boundary rule and no evs_drops_per_day count, since only the seal reads every part
 //	          (10.2.5's part row)
@@ -55,6 +55,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What step 4 read for a DROP's own rules beside the view's paths (push_drop.go).
@@ -145,6 +146,13 @@ func CheckDropRefs(view *PushView) *EvsCheckRefusal {
 	}
 	if !view.Rights.Has(sidecar.AclEvsAdmin) {
 		return newEvsCheckRefusal(EvsCheckReasonScope, "a DROP below admin")
+	}
+	// The authentication check binds TokenSidecarId to the signature. During reseed it is the original signer.
+	// A historical reseed with no retained auth pin leaves the signer's authority unjudged (QD-1178).
+	_, unjudged := view.Auth.(*reseedUnjudgedAuth)
+	if view.Auth != nil && !unjudged &&
+		view.Auth.SidecarRow(view.TokenSidecarId).GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) != 0 {
+		return newEvsCheckRefusal(EvsCheckReasonScope, "a DROP by an enclave")
 	}
 	return nil
 }

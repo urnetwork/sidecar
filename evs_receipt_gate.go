@@ -18,6 +18,7 @@
 //	         read, bound to no run and no session, whose receipt seals tainted by section 5.3's unbound row, the
 //	         closed side
 //	re-reads a receipt committed for an object this UTC day covers every later read of it for that purpose
+//	         in the same remote Community store
 //	         (RecordReceipts' day), so a re-read deposits nothing; this client keeps no plaintext, and whatever caches
 //	         decrypted bytes (§5.9's caches) reads them without reaching the gate again
 //	objects  what the read decrypts: each chain's segments and slots; a listing names none, since a name table is no
@@ -30,7 +31,6 @@ package sidecar
 import (
 	"context"
 	"fmt"
-	"slices"
 )
 
 // Deposits a read receipt naming objectIds of a read of repoId's refId and returns once evs committed it, or with why
@@ -48,8 +48,19 @@ func NewEvsReceiptGate(client *EvsClient, deposit EvsReceiptDepositFunction) Evs
 		if deposit == nil {
 			return ErrEvsReceiptGate
 		}
+		if client.http != nil {
+			ctx, _ = client.http.withQueueEndpoint(ctx)
+			if _, err := client.http.endpointFor(ctx); err != nil {
+				return fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+			}
+		}
 		if err := deposit(ctx, repoId, refId, objectIds); err != nil {
 			return fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+		}
+		if client.http != nil {
+			if _, err := client.http.endpointFor(ctx); err != nil {
+				return fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+			}
 		}
 		return nil
 	}
@@ -58,20 +69,6 @@ func NewEvsReceiptGate(client *EvsClient, deposit EvsReceiptDepositFunction) Evs
 // Installs the receipt gate over deposit (SetPreDecrypt).
 func (self *EvsClient) SetReceiptDepositor(deposit EvsReceiptDepositFunction) {
 	self.SetPreDecrypt(NewEvsReceiptGate(self, deposit))
-}
-
-// Whether a read of repoId by this sidecar needs a receipt: an owner-bound repo it does not write, by the newest
-// verified state.
-func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
-	state, err := self.verifier.config()
-	if err != nil {
-		return false, err
-	}
-	repo := state.Repo(repoId)
-	if repo == nil {
-		return false, fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
-	}
-	return aclRepoKindOwnerBound(repo.GetKind()) && !slices.Contains(state.RepoWriters(repoId), self.args.Identity().SidecarId), nil
 }
 
 // What a read's receipt says of it beside its objects: §16.8's ReadBody purpose, and the run whose taint the receipt

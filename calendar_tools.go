@@ -19,8 +19,11 @@
 // refused as invalid_source. §22.5's listed-URL rule is FETCH's: until a run's list is given, every URL in a tainted
 // run's text is flagged. The tainted flag is the caller's: a Harness run's own taint, and for MCP every session
 // (Q-CONN-14, MAILCAL-M13-11). A link reached through a connection (google, microsoft) waits on its service's
-// disclosure, connect:<service> (§25.12), which the caller's check holds every call to before the link is opened: MCP's
-// answers disclosure_required, since MCP never prompts (§15.2), and a caller with no check is refused such a link. A
+// disclosure, connect:<service> (§25.12), which the caller's check holds every call to before the link is opened: a
+// Harness run's asks the attached person as the connection's own tools do (calendarHarnessDisclosed), MCP's answers
+// disclosure_required, since MCP never prompts (§15.2), and a caller with no check is refused such a link. Where the
+// connection is not yet usable on this device, a Harness run raises the connect request and any other caller gets
+// connect_on_device (calendar_oauth_link.go). A
 // caller that answers at once, as MCP does, gets an outward write's batch back pending with its request's id while the
 // person decides, and the same call again spends the decision (DESIGN §16.6). Safe for concurrent use.
 
@@ -29,6 +32,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -55,6 +59,8 @@ var (
 	errCalendarToolNoGate = errors.New("calendar: an outward write has no approval to wait on here")
 	// A link reached through a connection, where the caller reads no disclosure.
 	errCalendarToolNoDisclosure = errors.New("calendar: a link reached through a connection waits on its service's disclosure, which nothing here reads")
+	// A link through a connection whose model rule marks its reads, where nothing can mark the caller's run.
+	errCalendarToolNoMark = errors.New("calendar: a read of this connection's calendar marks its run limited_use, which nothing here can mark")
 )
 
 // The member's links as the tools read them: CalendarLinkStore, or a test's.
@@ -166,6 +172,26 @@ type CalendarToolEnv struct {
 	// connection is opened: nil where the use is covered, else the refusal the caller answers (MCP's
 	// DisclosureRequiredError). Nil refuses every such link.
 	Disclosure func(ctx context.Context, id string) error
+	// Gives the run the limited_use mark, fsynced, before a call through a connection whose definition's model rule is
+	// not any returns anything of its provider (§25.10, §25.13's Models row; MarkServiceRead's rule). Nil refuses every
+	// such link.
+	MarkRead func(ctx context.Context) error
+	// Raises a ui_request in the caller's run, which a person attached to it answers: a link's connection not yet
+	// usable on this device asks for Use on this device (§25.13's On each device row, ConnectionTokenArgs.Ask). Nil,
+	// where no person can answer, answers connect_on_device at once.
+	Ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
+}
+
+// A call through a connection held to its definition's model rule (CalendarToolEnv.MarkRead): the run marked first,
+// where the rule is not any; refused where nothing can mark it.
+func calendarToolMarked(ctx context.Context, env *CalendarToolEnv, call *calendarToolCall) error {
+	if call.definition == nil || call.definition.ModelRule == ServiceModelAny {
+		return nil
+	}
+	if env.MarkRead == nil {
+		return calendarRefusal(CalendarCodeUnreachable, errCalendarToolNoMark)
+	}
+	return env.MarkRead(ctx)
 }
 
 // The disclosure a link's calls wait on (§25.12): connect:<service> for a link reached through a connection; "" for
@@ -232,25 +258,46 @@ type calendarToolCall struct {
 	opened *CalendarLinkOpened
 	http   *CalendarHttp
 	client CalendarClient
+	// an OAuth form's: ends its connection's session and clears its token
+	release func()
+	// an OAuth form's: its connection's definition, whose model rule a read is held to; the connection's issuer and
+	// subject, which the link's target binds; and the API host it reaches, which an action names as its host
+	definition *ServiceDefinition
+	account    *CalendarConnectionAccount
+	host       string
 }
 
-// Ends the call's path and clears the link's secret.
+// Ends the call's path and clears the link's secret, or the connection's token.
 func (self *calendarToolCall) close() {
 	if self.http != nil {
 		self.http.Close()
+	}
+	if self.release != nil {
+		self.release()
 	}
 	if self.opened != nil {
 		self.opened.Clear()
 	}
 }
 
-// entry opened for one call through transport.
-func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *CalendarTransport, entry *CalendarLinkEntry) (*calendarToolCall, error) {
+// entry opened for one call through transport: a google or microsoft link through its connection
+// (calendar_oauth_link.go), ask raising the connect request where it is not usable here, every other form through the
+// calendar's own egress.
+func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *CalendarTransport, entry *CalendarLinkEntry, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) (*calendarToolCall, error) {
 	opened, err := links.Open(ctx, entry.RepoId)
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, err)
 	}
 	call := &calendarToolCall{entry: entry, opened: opened}
+	if opened.Link != nil && opened.Link.Form.Oauth() {
+		oauth, err := transport.openOauth(ctx, opened, ask)
+		if err != nil {
+			call.close()
+			return nil, err
+		}
+		call.client, call.release, call.definition, call.account, call.host = oauth.client, oauth.release, oauth.definition, oauth.account, oauth.host
+		return call, nil
+	}
 	call.http, err = transport.Open(ctx, opened)
 	if err != nil {
 		call.close()
@@ -343,58 +390,135 @@ type calendarHarnessTool struct {
 	schema      []byte
 	tier        string
 	core        func() (*CalendarTools, error)
+	// The Sidecar's disclosure check, which a link reached through a connection waits on.
+	disclosures func() (calendarDisclosureChecker, error)
+
+	proposalHarness *Harness
+	proposalSidecar *Sidecar
 }
 
-// The core of the Sidecar harness runs on; off on a Harness no Sidecar hosts.
-func calendarHarnessCore(harness *Harness) (func() (*CalendarTools, error), error) {
+// The core of the Sidecar harness runs on, and its disclosure check; off on a Harness no Sidecar hosts.
+func calendarHarnessCore(harness *Harness) (func() (*CalendarTools, error), func() (calendarDisclosureChecker, error), error) {
 	if harness == nil {
-		return nil, ErrHarnessToolOff
+		return nil, nil, ErrHarnessToolOff
 	}
 	network, ok := harness.network.(*harnessSidecarNetwork)
 	if !ok || network == nil || network.sidecar == nil {
-		return nil, ErrHarnessToolOff
+		return nil, nil, ErrHarnessToolOff
 	}
-	return network.sidecar.CalendarTools, nil
+	sidecar := network.sidecar
+	disclosures := func() (calendarDisclosureChecker, error) {
+		check, err := sidecar.ComputeDisclosureCheck()
+		if err != nil {
+			return nil, err
+		}
+		if check == nil {
+			return nil, errCalendarToolNoDisclosure
+		}
+		return check, nil
+	}
+	return sidecar.CalendarTools, disclosures, nil
+}
+
+// What a disclosure check answers for one id (ComputeDisclosureCheck.Check).
+type calendarDisclosureChecker interface {
+	Check(ctx context.Context, id string) (*ComputeDisclosureVerdict, error)
+}
+
+// A Harness run's call held to disclosure id, as a connection's own tools hold theirs (§25.12, §25.13's On each device
+// row; ServiceComponent.disclosed): acknowledged at its current version, the call goes on; else the person attached to
+// the run is asked through ask, and their acknowledgment must have landed, "Not now" failing the call; with no one to
+// ask, it goes on under the previous version's grace, and past it, or with none, answers disclosure_required with
+// nothing sent. A Sidecar with no check, or one that cannot read, refuses.
+func calendarHarnessDisclosed(ctx context.Context, checkOf func() (calendarDisclosureChecker, error), id string, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) error {
+	if checkOf == nil {
+		return errCalendarToolNoDisclosure
+	}
+	check, err := checkOf()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errCalendarToolNoDisclosure, err)
+	}
+	unread := func(err error) error {
+		return &DisclosureRequiredError{Id: id, cause: err}
+	}
+	verdict, err := check.Check(ctx, id)
+	if err != nil {
+		return unread(err)
+	}
+	if !verdict.Asks || verdict.Version <= verdict.Acknowledged {
+		return nil
+	}
+	if ask != nil && verdict.Scope == ComputeDisclosureScopePerson {
+		_, askErr := ask(ctx, &HarnessUiRequest{
+			Method:            HarnessUiDisclosure,
+			DisclosureId:      verdict.Id,
+			DisclosureVersion: verdict.Version,
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		declined := &InferError{}
+		switch {
+		case askErr == nil:
+			// the answer's word is not taken: the acknowledgment must have landed
+			verdict, err = check.Check(ctx, id)
+			if err != nil {
+				return unread(err)
+			}
+			if verdict.Version <= verdict.Acknowledged {
+				return nil
+			}
+			return verdict.Required("")
+		case errors.As(askErr, &declined) && declined.Reason == InferDisclosureReasonDeclined:
+			return fmt.Errorf("%w: %w", verdict.Required(""), askErr)
+		}
+		// no one could be asked after all: as for any other caller
+	}
+	if verdict.Covered {
+		return nil
+	}
+	return verdict.Required("")
 }
 
 // calendar_list for harness.
 func newCalendarListHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	core, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolList, description: calendarListDescription, schema: calendarListSchema,
-		tier: HarnessToolTierRead, core: core}, nil
+		tier: HarnessToolTierRead, core: core, disclosures: disclosures}, nil
 }
 
 // calendar_add for harness.
 func newCalendarAddHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	core, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolAdd, description: calendarAddDescription, schema: calendarAddSchema,
-		tier: HarnessToolTierWrite, core: core}, nil
+		tier: HarnessToolTierWrite, core: core, disclosures: disclosures, proposalHarness: harness,
+		proposalSidecar: harness.network.(*harnessSidecarNetwork).sidecar}, nil
 }
 
 // calendar_update for harness.
 func newCalendarUpdateHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	core, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolUpdate, description: calendarUpdateDescription, schema: calendarUpdateSchema,
-		tier: HarnessToolTierWrite, core: core}, nil
+		tier: HarnessToolTierWrite, core: core, disclosures: disclosures}, nil
 }
 
 // calendar_delete for harness.
 func newCalendarDeleteHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, err := calendarHarnessCore(harness)
+	core, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolDelete, description: calendarDeleteDescription, schema: calendarDeleteSchema,
-		tier: HarnessToolTierWrite, core: core}, nil
+		tier: HarnessToolTierWrite, core: core, disclosures: disclosures}, nil
 }
 
 // See HarnessTool.
@@ -446,6 +570,14 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 			return run.Taint(ctx, RunTaintUntrustedData)
 		},
 		Authorize: run.Authorize,
+		// a link reached through a connection waits on its service's disclosure, the attached person asked
+		Disclosure: func(ctx context.Context, id string) error {
+			return calendarHarnessDisclosed(ctx, self.disclosures, id, call.Ask)
+		},
+		MarkRead: func(ctx context.Context) error {
+			return run.Mark(ctx, HarnessMarkLimitedUse)
+		},
+		Ask: call.Ask,
 	}
 	if self.name == CalendarToolList {
 		return core.List(ctx, env, args)

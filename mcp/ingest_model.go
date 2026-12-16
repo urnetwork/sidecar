@@ -4,7 +4,7 @@
 // model_call entry, source hook, in the author's vault, per call a harness reports, each harness's calls from one place
 // alone, so no call counts twice in RECORD.md 13.1's sums:
 //
-//   - Codex's PostModelRequest hook, its one source (QD-835): ur install-harness hooks it (harness_install_codex.go),
+//   - Codex's PostModelRequest hook, its one source (QD-835): ur install hooks it (harness_install_codex.go),
 //     the hook path reads it as any event (HookEventModelCall), and Ingest captures one entry per call beside it, with
 //     its request id, tokens and duration, the Coverage naming hooks. The payload's fields are the plan's names until
 //     the live conformance run in review pins them (hook_codex.go);
@@ -29,7 +29,7 @@
 // gap on the runs of its harness, or on every live run when the harness is unknown, since a lost call may hide cost.
 // A Codex record is no call here: Codex's calls come from its PostModelRequest hook alone (QD-835), which reports
 // each with its request id and tokens, while its api_request record carries no tokens and counts retries. ur
-// install-harness writes Codex no exporter settings and removes those an earlier install wrote, so a Codex record that
+// install writes Codex no exporter settings and removes those an earlier install wrote, so a Codex record that
 // reaches the receiver anyway, from an exporter a person set up by hand or an earlier install's table not yet
 // removed, is passed over, and an export holding nothing else is refused 401 as one holding no model call.
 // Off unless Ingest.ModelCalls is set: M6's capture, off by default.
@@ -259,6 +259,12 @@ type otlpValue struct {
 	StringValue *string          `json:"stringValue"`
 	IntValue    *json.RawMessage `json:"intValue"`
 	DoubleValue *float64         `json:"doubleValue"`
+	// Keep the other arms for type attribution without interpreting their contents.
+	BoolValue          *json.RawMessage `json:"boolValue"`
+	BytesValue         *json.RawMessage `json:"bytesValue"`
+	ArrayValue         *json.RawMessage `json:"arrayValue"`
+	KvlistValue        *json.RawMessage `json:"kvlistValue"`
+	ProfileStringIndex *json.RawMessage `json:"stringValueStrindex"`
 }
 
 func (self *otlpValue) text() string {
@@ -307,18 +313,15 @@ func otlpFirst(values map[string]*otlpValue, keys ...string) *otlpValue {
 	return nil
 }
 
-// The harness a resource's service.name names, "" for none ur hooks.
+// The harness named by a resource's service.name when its only populated AnyValue arm is a string.
 func otlpHarness(resource map[string]*otlpValue) string {
-	name := strings.ToLower(otlpFirst(resource, "service.name").text())
-	switch {
-	case strings.Contains(name, "claude"):
-		return claudeHookHarness
-	case strings.Contains(name, "codex"):
-		return codexHookHarness
-	case strings.Contains(name, "cursor"):
-		return cursorHookHarness
+	service := resource["service.name"]
+	if service == nil || service.StringValue == nil || service.IntValue != nil || service.DoubleValue != nil ||
+		service.BoolValue != nil || service.BytesValue != nil || service.ArrayValue != nil || service.KvlistValue != nil ||
+		service.ProfileStringIndex != nil {
+		return ""
 	}
-	return ""
+	return harnessOfOtlpName(*service.StringValue)
 }
 
 // One record's call and session, false for a record that is no model call.
@@ -362,8 +365,8 @@ func otlpExportCalls(export *otlpLogsExport) []*otlpExportCall {
 	calls := []*otlpExportCall{}
 	for _, resourceLogs := range export.ResourceLogs {
 		harness := otlpHarness(otlpAttributes(resourceLogs.Resource.Attributes))
-		if harness == codexHookHarness {
-			// Codex's calls come from its PostModelRequest hook alone (QD-835)
+		if mcpHarnesses[harness].otlpPassedOver {
+			// its calls come from its own hook alone, such as Codex's PostModelRequest (QD-835)
 			continue
 		}
 		for _, scopeLogs := range resourceLogs.ScopeLogs {

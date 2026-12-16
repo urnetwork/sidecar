@@ -165,7 +165,7 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 	}
 
 	// through the reader's open, each signed body under a certificate the identity key signs for this subkey
-	identityKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, ed25519.SeedSize))
+	identityKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, bridge.SigningSeedByteCount))
 	writerId := Id(bytes.Repeat([]byte{0x11}, len(Id{})))
 	const timeMillis = 1762387200000
 	certBody, err := proto.Marshal(&protocol.AgentCert{
@@ -177,7 +177,7 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 	cert, err := proto.Marshal(&bridge.Signed{
 		Body:      certBody,
 		SignerId:  writerId.Bytes(),
-		Signature: ed25519.Sign(identityKey, bridge.SignedBytes(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, certBody)),
+		Signature: testRecordSigningKey(identityKey).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, certBody),
 		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
@@ -196,7 +196,7 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityPublicKey := identityKey.Public().(ed25519.PublicKey)
+	identityPublicKey := testIdentityPublicKey(identityKey)
 	for _, vector := range computed.Vectors {
 		body := vector.body()
 		changed := append(bytes.Clone(body), '!')

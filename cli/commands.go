@@ -131,6 +131,19 @@ type urSettings struct {
 	// How long one of ur harness's harness.events calls asks the daemon to wait for an event: the daemon's own cap,
 	// HarnessSettings.DaemonViewWait's 25 s, under CallTimeout (cmd_harness.go). Non-positive polls without waiting.
 	HarnessEventsWait time.Duration
+	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
+	// calendar_list's 92-day window. Positive.
+	CalendarListWindow time.Duration
+	// How often ur storage export asks its job again while it runs, the daemon answering at once (storage.export): 1 s,
+	// a line a second at most. Non-positive asks again at once.
+	StorageExportPollInterval time.Duration
+	// How long one of ur storage migrate's events calls asks the daemon to wait for a storage event while a migration
+	// moves: the daemon's own cap, SidecarLocalSettings.EventWaitTimeout's 25 s, under CallTimeout
+	// (cmd_storage_migrate.go). Non-positive polls without waiting.
+	StorageEventsWait time.Duration
+	// A cloud VM's first start under ur daemon --cloud-boot: its metadata read's bounds and the serial port its boot
+	// record goes to (cloud_boot.go).
+	CloudBoot *cloudBootSettings
 }
 
 // The defaults, a fresh value each call.
@@ -154,7 +167,12 @@ func defaultUrSettings() *urSettings {
 		SearchTerminalWait:         10 * time.Second,
 		SearchPageCount:            64,
 		// the daemon's own cap on a harness.events wait, so the two have one default
-		HarnessEventsWait: sidecar.DefaultHarnessSettings().DaemonViewWait,
+		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
+		CalendarListWindow:        7 * 24 * time.Hour,
+		StorageExportPollInterval: 1 * time.Second,
+		// the daemon's own cap on an events wait, so the two have one default
+		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
+		CloudBoot:         defaultCloudBootSettings(),
 	}
 }
 
@@ -176,6 +194,8 @@ type urCli struct {
 	stdoutIsTerminal func() bool
 	// opens the controlling terminal for a pass or a confirmation, never stdin
 	openTty func() (urTty, error)
+	// The full-screen entry requires the terminal and session owners to register together.
+	harnessConsole *urHarnessConsole
 	// the instance's socket or pipe
 	socketPath func(instance string) (string, error)
 	// dials the daemon and sends the hello
@@ -284,12 +304,21 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	}
 
 	if len(rest) == 0 {
-		if self.stdinIsTerminal() {
-			self.printHelp(self.stdout)
-			return urExitOk
+		if !self.stdinIsTerminal() {
+			// A harness spawned bare ur on a pipe speaks MCP (owner decision 57).
+			return self.runCommand(ctx, urCommands["mcp"], []string{"mcp"})
 		}
-		// a harness spawned bare ur on a pipe: speak MCP (owner decision 57)
-		return self.runCommand(ctx, urCommands["mcp"], []string{"mcp"})
+		if !self.stdoutIsTerminal() {
+			return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
+		}
+		if handled, err := self.tryHarnessConsole(ctx, urHarnessConsoleArgs{}); handled {
+			return self.commandExit("harness", err)
+		}
+		self.printHelp(self.stdout)
+		return urExitOk
+	}
+	if len(rest) == 1 && rest[0] == "--plain" {
+		return self.runCommand(ctx, urCommands["harness"], []string{"harness", "--plain"})
 	}
 	switch rest[0] {
 	case "--version", "version":
@@ -327,9 +356,14 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", command.usage)
 		return urExitUsage
 	}
-	if err := command.run(ctx, self, options); err != nil {
+	return self.commandExit(command.name, command.run(ctx, self, options))
+}
+
+// Reports a command's error after its view has returned and released its terminal.
+func (self *urCli) commandExit(name string, err error) int {
+	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		fmt.Fprintf(self.stderr, "ur %s: %s\n", command.name, sidecar.RedactAuthKey(err.Error()))
+		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, sidecar.RedactAuthKey(err.Error()))
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		var exit *urExitError
 		if errors.As(err, &exit) {

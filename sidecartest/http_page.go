@@ -413,8 +413,8 @@ func (self *TestHttpPage) SidecarId() sidecar.Id {
 }
 
 // The public half of the page's identity key, which its admission names.
-func (self *TestHttpPage) IdentityPublicKey() ed25519.PublicKey {
-	return self.identityKey.Public().(ed25519.PublicKey)
+func (self *TestHttpPage) IdentityPublicKey() []byte {
+	return IdentityPublicKeyOf(self.identityKey)
 }
 
 // The page's current token.

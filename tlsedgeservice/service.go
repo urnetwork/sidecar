@@ -14,9 +14,9 @@
 // the process on its own key for the day.
 //
 // The connection path itself, §13.5's steps in order, is conn.go's and splice.go's, with lease.go's
-// accounting and records.go's connection records; drain.go ends the engine. A fourth loop, charge_revoke.go's,
-// reads api's chg- keys and the revocation marks of the grants bound here, for the front's charge binds
-// (charge_rpc.go, charge_payer.go; owner decisions 812 and 813).
+// accounting and records.go's connection records; drain.go ends the engine. The charge loops in charge_revoke.go
+// read api's chg- keys and revocation marks for the front's charge binds (charge_rpc.go, charge_payer.go;
+// owner decisions 812 and 813).
 //
 // Every wait is on the host's clock, never a socket deadline or a sleep. Safe for concurrent use.
 
@@ -83,11 +83,13 @@ type TlsEdgeService struct {
 	// (charge_revoke.go)
 	chargeKeys     atomic.Pointer[sidecar.TlsChargeGrantKeys]
 	chargeKeysLoad func() (*sidecar.TlsChargeGrantKeys, error)
-	// Wakes the charge loop for a revocation's key event or a resync.
-	chargeWake chan struct{}
-	// Rise at each finished key load, failed or not, and at each finished pass of the charge loop.
-	chargeKeyLoadCount *sidecar.MonitorValue[uint64]
-	chargePassCount    *sidecar.MonitorValue[uint64]
+	// Wake the worker for a live key event or the maintenance worker for a resync.
+	chargeEventWake chan struct{}
+	chargeSweepWake chan struct{}
+	// Rise at each finished key load and each finished pass of the respective worker.
+	chargeKeyLoadCount   *sidecar.MonitorValue[uint64]
+	chargeSweepPassCount *sidecar.MonitorValue[uint64]
+	chargeEventPassCount *sidecar.MonitorValue[uint64]
 
 	loopGroup       sync.WaitGroup
 	connectionGroup sync.WaitGroup
@@ -110,7 +112,7 @@ type TlsEdgeService struct {
 	connectionIdSplices map[sidecar.Id]*tlsEdgeConnection
 	// charge bindings pending or live, by grant, which a revocation ends
 	grantIdBindings map[sidecar.Id]map[*tlsChargeBinding]bool
-	// grants a {tcr_} event named whose marks the charge loop reads next, and a resync of every bound grant's
+	// grants a {tcr_} event named whose marks the event worker reads next, and a resync of every bound grant's
 	chargePendingGrantIds map[sidecar.Id]bool
 	chargeResyncPending   bool
 }
@@ -196,9 +198,11 @@ func NewTlsEdgeServiceWithDeps(
 		connectionEndCount:     sidecar.NewMonitorValue(uint64(0)),
 		spliceAddCount:         sidecar.NewMonitorValue(uint64(0)),
 		chargeKeysLoad:         deps.ChargeKeys,
-		chargeWake:             make(chan struct{}, 1),
+		chargeEventWake:        make(chan struct{}, 1),
+		chargeSweepWake:        make(chan struct{}, 1),
 		chargeKeyLoadCount:     sidecar.NewMonitorValue(uint64(0)),
-		chargePassCount:        sidecar.NewMonitorValue(uint64(0)),
+		chargeSweepPassCount:   sidecar.NewMonitorValue(uint64(0)),
+		chargeEventPassCount:   sidecar.NewMonitorValue(uint64(0)),
 		killPendingNetworkIds:  map[sidecar.Id]bool{},
 		liveListeners:          map[net.Listener]bool{},
 		liveConnections:        map[net.Conn]bool{},
@@ -209,13 +213,14 @@ func NewTlsEdgeServiceWithDeps(
 		chargePendingGrantIds:  map[sidecar.Id]bool{},
 	}
 	self.leases = newTlsEdgeLeases(cancelCtx, host.Quota, usage, settings, clock, self.resetSpent)
-	self.loopGroup.Add(3)
+	self.loopGroup.Add(4)
 	go func() {
 		defer self.loopGroup.Done()
 		self.limits.run(cancelCtx)
 	}()
 	go self.runVisitorKeys()
-	go self.runCharges()
+	go self.runChargeMaintenance()
+	go self.runChargeEvents()
 	if store != nil {
 		self.loopGroup.Add(3)
 		go self.runNames()

@@ -80,9 +80,9 @@ func TestTlsChargeRevocationRefusesAPendingBinding(t *testing.T) {
 	}
 	// the mark lands, and its event, while the bind holds its lease uncommitted
 	world.revoke(t, claims.GrantId)
-	passes := world.service.ChargePassCountForTest().Value()
+	passes := world.service.ChargeEventPassCountForTest().Value()
 	world.service.ChargeGrantRevoked(claims.GrantId)
-	world.awaitChargePass(t, passes)
+	world.awaitChargeEventPass(t, passes)
 	release()
 	select {
 	case status := <-answered:

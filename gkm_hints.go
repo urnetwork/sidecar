@@ -99,6 +99,8 @@ type GkmHints struct {
 	waiting *MonitorValue[int]
 	// passes the run loop has finished, each a drain of the wakes and any resync
 	passCount *MonitorValue[int]
+	// Connected app-role permission, installed before its group's handlers.
+	beforeWork sidecarWorkWait
 }
 
 // What NewGkmHints takes.
@@ -150,6 +152,13 @@ func NewGkmHints(ctx context.Context, args *GkmHintsArgs) (*GkmHints, error) {
 	}
 	go self.run()
 	return self, nil
+}
+
+// Associates the group's work permission before adding its handlers.
+func (self *GkmHints) setWorkWait(beforeWork sidecarWorkWait) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.beforeWork = beforeWork
 }
 
 // Sets the handler of one kind, replacing an earlier one; nil removes it.
@@ -277,7 +286,7 @@ func (self *GkmHints) signalWithLock() {
 }
 
 // Takes the pending wakes and whether a resync was asked for, leaving none.
-func (self *GkmHints) takePending() ([]*GkmHintWake, bool, map[protocol.GkmHintKind]GkmHintHandler, []GkmResyncHandler) {
+func (self *GkmHints) takePending() ([]*GkmHintWake, bool, map[protocol.GkmHintKind]GkmHintHandler, []GkmResyncHandler, sidecarWorkWait) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	wakes := make([]*GkmHintWake, 0, len(self.keyOrder))
@@ -292,7 +301,7 @@ func (self *GkmHints) takePending() ([]*GkmHintWake, bool, map[protocol.GkmHintK
 	for kind, handler := range self.kindHandlers {
 		kindHandlers[kind] = handler
 	}
-	return wakes, resync, kindHandlers, append([]GkmResyncHandler(nil), self.resyncHandlers...)
+	return wakes, resync, kindHandlers, append([]GkmResyncHandler(nil), self.resyncHandlers...), self.beforeWork
 }
 
 // The loop: at each signal it drains the wakes into their handlers and runs a resync asked for, and at each
@@ -302,16 +311,23 @@ func (self *GkmHints) run() {
 	resyncAt := self.clock.After(self.settings.ResyncInterval)
 	for {
 		_, signal := self.waiting.Get()
-		wakes, resync, kindHandlers, resyncHandlers := self.takePending()
-		for _, wake := range wakes {
-			if handler, ok := kindHandlers[wake.Kind]; ok {
-				handler(self.ctx, wake)
+		wakes, resync, kindHandlers, resyncHandlers, beforeWork := self.takePending()
+		if resync || len(wakes) != 0 {
+			release, err := beforeWork.begin(self.ctx)
+			if err != nil {
+				return
 			}
-		}
-		if resync {
-			for _, handler := range resyncHandlers {
-				handler(self.ctx)
+			for _, wake := range wakes {
+				if handler, ok := kindHandlers[wake.Kind]; ok {
+					handler(self.ctx, wake)
+				}
 			}
+			if resync {
+				for _, handler := range resyncHandlers {
+					handler(self.ctx)
+				}
+			}
+			release()
 		}
 		self.passCount.Update(func(count int) int { return count + 1 })
 		select {

@@ -14,9 +14,9 @@
 //	          chain_sha256 to its parent's (SessionNodeCheck); a node whose parent's body this device does not hold, or
 //	          another run's, is checked without its chain, the parent unread; a parent the run does not hold when every
 //	          body is held is invalid
-//	blobs     each part kept whole is assembled from its session_blob pieces and held to its sha256
-//	          (SessionPartAssemble); a piece that fails it shows the node invalid and alarms, a piece not held, pruned,
-//	          expired or not fetched, leaves the part not held, which a rebuild reads unverifiable, never a fault
+//	blobs     each part is checked against its pieces and its sha256. The storage tree keeps verified pointers.
+//	          Other views assemble the bytes. A failing piece invalidates the node and alarms. A piece pruned,
+//	          expired or not fetched leaves the part unheld, which a rebuild reads as unverifiable.
 //	trust     a node is untrusted when its header is flagged, or a tagged sidecar other than the member's own enclave
 //	          wrote it (D-CTXH-9), its taint bit then its own word; untrusted nodes taint what continues or forks from
 //	          them and return from record_query as stubs
@@ -41,7 +41,8 @@ import (
 
 var (
 	// The run holds no session entry this device reads in the log.
-	ErrSessionRunUnknown = errors.New("session run unknown")
+	ErrSessionRunUnknown     = errors.New("session run unknown")
+	errSessionViewPartBudget = errors.New("session view reached its part budget")
 )
 
 // One node of a run as the reader holds it.
@@ -60,6 +61,8 @@ type SessionReadNode struct {
 	Invalid error
 	// Flagged, or written by a tagged sidecar other than the member's own enclave (the file header's trust row).
 	Untrusted bool
+	// A different writer whose native Harness accounting this device cannot trust.
+	untrustedAccounting bool
 	// Each part's bytes assembled from its pieces and checked, by pointer; a part omitted or not held is absent.
 	PartBytes map[string][]byte
 }
@@ -161,11 +164,6 @@ func (self *SessionReader) VaultId() (Id, error) {
 	return route.logId, nil
 }
 
-// Whether an entry is the run's.
-func sessionEntryOfRun(entry *RecordReadEntry, runId Id) bool {
-	return bytes.Equal(entry.Header.Header.GetRunId(), runId[:])
-}
-
 // The run's session headers, from the log's sync alone (the file header's headers row): no body is fetched.
 func (self *SessionReader) Headers(ctx context.Context, logId Id, runId Id) (*SessionRunView, error) {
 	if err := self.record.reader.Sync(ctx, logId); err != nil {
@@ -176,26 +174,88 @@ func (self *SessionReader) Headers(ctx context.Context, logId Id, runId Id) (*Se
 
 // The run opened (the file header's open row): its bodies fetched, then its nodes and parts checked.
 func (self *SessionReader) Open(ctx context.Context, logId Id, runId Id) (*SessionRunView, error) {
+	return self.open(ctx, logId, runId, nil)
+}
+
+// Only the storage tree requests membership. Its view stays local to the projection.
+func (self *SessionReader) open(ctx context.Context, logId Id, runId Id, treeParts sessionTreeParts) (*SessionRunView, error) {
 	reader := self.record.reader
 	if err := reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
-	fetched, err := reader.FetchBodies(ctx, logId, func(entry *RecordReadEntry) bool {
-		kind := entry.Kind()
-		return (kind == RecordKindSessionEntry || kind == RecordKindSessionBlob) && sessionEntryOfRun(entry, runId)
-	})
+	fetched, err := reader.fetchBodies(ctx, logId, recordBodySelection{sessionRunId: &runId})
 	if err != nil {
 		return nil, err
 	}
-	return self.view(logId, runId, fetched)
+	return self.viewWithParts(logId, runId, fetched, treeParts)
 }
 
 // The run's view over what the reader holds now, checked.
 func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunView, error) {
-	view := &SessionRunView{LogId: logId, RunId: runId, Blobs: map[Id]*SessionReadBlob{}, Fetched: fetched, nodeIds: map[Id]*SessionReadNode{}}
+	return self.viewWithParts(logId, runId, fetched, nil)
+}
+
+// The run's view over the reader's resident entries, with treeParts and alarms.
+func (self *SessionReader) viewWithParts(logId Id, runId Id, fetched int, treeParts sessionTreeParts) (*SessionRunView, error) {
 	auth := self.record.writer.auth()
+	return self.viewEntries(context.Background(), logId, runId, self.record.reader.sessionViewEntries(logId, runId), auth,
+		sessionViewOptions{fetched: fetched, alarm: true, treeParts: treeParts})
+}
+
+// Take one ordered snapshot of just the inputs viewEntries reads. Preserve
+// every matching occurrence, including absent and invalid bodies. As with
+// Entries, detach inline bytes and keep the reader's existing blob handles.
+// Reads, writer lookups and alarms all happen after releasing the lock.
+func (self *RecordReader) sessionViewEntries(logId Id, runId Id) []*RecordReadEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	var entries []*RecordReadEntry
+	for _, entry := range log.ordered {
+		if !sessionEntryOfRun(entry, runId) {
+			continue
+		}
+		switch entry.Kind() {
+		case RecordKindSessionEntry, RecordKindSessionBlob, RecordKindModelCall:
+			entries = append(entries, &RecordReadEntry{
+				EntryId: entry.EntryId, Header: entry.Header, State: entry.State, Flagged: entry.Flagged,
+				BodyInvalid: entry.BodyInvalid, Body: bytes.Clone(entry.Body),
+				BodyBlob: entry.BodyBlob, CommittedBlob: entry.CommittedBlob,
+			})
+		}
+	}
+	return entries
+}
+
+// The verified part pointers for each node in a storage tree.
+type sessionTreeParts map[*SessionReadNode]map[string]bool
+
+// Controls a view of already read entries, including its optional part budget.
+type sessionViewOptions struct {
+	fetched int
+	unheld  bool
+	alarm   bool
+	// A caller may limit materialization in addition to the bytes of the record it has read.
+	partBytesLeft *int
+	// When set, record verified pointers here and leave PartBytes nil.
+	treeParts sessionTreeParts
+	// Only the storage tree may replace a single piece's content with a digest.
+	treeDigests map[*protocol.SessionBlobBody]*sessionPieceDigest
+}
+
+// Verifies a run from entries the caller has already read. Local search supplies a bounded subset and does not raise alarms.
+func (self *SessionReader) viewEntries(ctx context.Context, logId Id, runId Id, entries []*RecordReadEntry,
+	auth RecordAuthView, options sessionViewOptions) (*SessionRunView, error) {
+	view := &SessionRunView{LogId: logId, RunId: runId, Blobs: map[Id]*SessionReadBlob{}, Fetched: options.fetched,
+		nodeIds: map[Id]*SessionReadNode{}, unheld: options.unheld}
 	sidecarId := self.record.writer.sidecarId
-	for _, entry := range self.record.reader.Entries(logId) {
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !sessionEntryOfRun(entry, runId) {
 			continue
 		}
@@ -206,13 +266,15 @@ func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunVie
 				EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(),
 				TimeMillis: header.GetTimeMillis(), State: entry.State, Flagged: entry.Flagged, Source: RecordSource(header.GetSource()),
 			}
-			node.Untrusted = sessionNodeUntrusted(auth, sidecarId, node)
+			taggedOther := recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
+			node.Untrusted = node.Flagged || taggedOther
+			node.untrustedAccounting = node.Source != RecordSourceObserved || (node.WriterSidecarId != sidecarId && taggedOther)
 			switch {
 			case entry.BodyInvalid:
 				node.Invalid = fmt.Errorf("%w: a body that does not open or commit", ErrSessionNodeInvalid)
-			case entry.Body != nil:
+			case entry.BodySource() != nil:
 				body := &protocol.SessionEntryBody{}
-				if err := proto.Unmarshal(entry.Body, body); err != nil {
+				if err := proto.Unmarshal(entry.BodyBytes(), body); err != nil {
 					node.Invalid = fmt.Errorf("%w: a body that does not parse", ErrSessionNodeInvalid)
 				} else {
 					node.Body = body
@@ -224,18 +286,20 @@ func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunVie
 			view.Nodes = append(view.Nodes, node)
 		case RecordKindSessionBlob:
 			blob := &SessionReadBlob{EntryId: entry.EntryId, State: entry.State}
-			if entry.Body != nil && !entry.BodyInvalid {
-				body := &protocol.SessionBlobBody{}
-				if proto.Unmarshal(entry.Body, body) == nil {
-					blob.Body = body
+			if options.treeDigests != nil {
+				if prior := view.Blobs[entry.EntryId]; prior != nil {
+					delete(options.treeDigests, prior.Body)
 				}
+			}
+			if entry.BodySource() != nil && !entry.BodyInvalid {
+				blob.Body = options.blobBody(entry)
 			}
 			view.Blobs[entry.EntryId] = blob
 		case RecordKindModelCall:
 			call := &SessionReadCall{EntryId: entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), Seq: header.GetSeq(), TimeMillis: header.GetTimeMillis()}
-			if entry.Body != nil && !entry.BodyInvalid {
+			if entry.BodySource() != nil && !entry.BodyInvalid {
 				body := &protocol.ModelCallBody{}
-				if proto.Unmarshal(entry.Body, body) == nil {
+				if proto.Unmarshal(entry.BodyBytes(), body) == nil {
 					call.Body = body
 				}
 			}
@@ -245,16 +309,10 @@ func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunVie
 	if len(view.Nodes) == 0 && len(view.Calls) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrSessionRunUnknown, runId)
 	}
-	self.check(view)
-	return view, nil
-}
-
-// Whether a node is untrusted to this device (the file header's trust row).
-func sessionNodeUntrusted(auth RecordAuthView, sidecarId Id, node *SessionReadNode) bool {
-	if node.Flagged {
-		return true
+	if err := self.check(ctx, view, options); err != nil {
+		return nil, err
 	}
-	return recordWriterTaggedOther(auth, sidecarId, node.WriterSidecarId)
+	return view, nil
 }
 
 // The run's writer (the file header's writers row): the writer of its model calls, else of its most nodes, a tie to
@@ -279,19 +337,24 @@ func sessionRunWriter(view *SessionRunView) Id {
 	return writer
 }
 
-// Checks view's nodes and parts (the file header's writers, chains and blobs rows), raising bad_entry for each node a
-// check finds invalid.
-func (self *SessionReader) check(view *SessionRunView) {
+// Checks view's nodes and parts (the file header's writers, chains and blobs rows), raising bad_entry
+// when the caller enables alarms.
+func (self *SessionReader) check(ctx context.Context, view *SessionRunView, options sessionViewOptions) error {
 	// the run's writer: its model calls' writer, the runner, where it holds a call; else the writer of the most nodes,
 	// a tie to the lower id. A body that did not open or commit the record's reader alarmed already.
 	runWriter := sessionRunWriter(view)
 	held := []*SessionReadNode{}
 	checked := []*SessionReadNode{}
 	for _, node := range view.Nodes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if node.Body == nil || node.Invalid != nil {
 			continue
 		}
-		checked = append(checked, node)
+		if options.alarm {
+			checked = append(checked, node)
+		}
 		if node.WriterSidecarId != runWriter {
 			node.Invalid = fmt.Errorf("%w: a node another writer filed in the run", ErrSessionNodeInvalid)
 			continue
@@ -315,6 +378,9 @@ func (self *SessionReader) check(view *SessionRunView) {
 		return 0
 	})
 	for _, node := range held {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		args := &SessionNodeCheckArgs{}
 		body := node.Body
 		if parentId := body.GetParentNodeId(); len(parentId) != 0 {
@@ -349,8 +415,15 @@ func (self *SessionReader) check(view *SessionRunView) {
 			node.Invalid = err
 			continue
 		}
-		node.PartBytes = map[string][]byte{}
+		if options.treeParts == nil {
+			node.PartBytes = map[string][]byte{}
+		} else {
+			options.treeParts[node] = map[string]bool{}
+		}
 		for _, part := range body.GetParts() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if part.GetOmitted() {
 				continue
 			}
@@ -367,19 +440,33 @@ func (self *SessionReader) check(view *SessionRunView) {
 				// a piece not held: pruned, expired or not fetched
 				continue
 			}
-			content, err := SessionPartAssemble(part, pieces)
+			if left := options.partBytesLeft; left != nil {
+				if part.GetSize() > uint64(*left) {
+					return errSessionViewPartBudget
+				}
+				*left -= int(part.GetSize())
+			}
+			content, err := sessionPartCheck(part, pieces, options.treeParts == nil, options.treeDigests)
 			if err != nil {
 				node.Invalid = err
 				node.PartBytes = nil
+				delete(options.treeParts, node)
 				break
 			}
-			node.PartBytes[part.GetPointer()] = content
+			if options.treeParts == nil {
+				node.PartBytes[part.GetPointer()] = content
+			} else {
+				options.treeParts[node][part.GetPointer()] = true
+			}
 		}
 	}
-	for _, node := range checked {
-		if node.Invalid != nil {
-			writerId := node.WriterSidecarId
-			self.record.writer.raise(SidecarRecordAlarmBadEntry, view.LogId, &writerId)
+	if options.alarm {
+		for _, node := range checked {
+			if node.Invalid != nil {
+				writerId := node.WriterSidecarId
+				self.record.writer.raise(SidecarRecordAlarmBadEntry, view.LogId, &writerId)
+			}
 		}
 	}
+	return ctx.Err()
 }

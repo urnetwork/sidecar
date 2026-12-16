@@ -234,6 +234,8 @@ type ConnectDeviceArgsForTest struct {
 	Authorizer ConnectAuthorizer
 	// Nil logs nothing.
 	Log Logger
+	// Nil writes no support events.
+	SupportLog SupportLogWriter
 }
 
 // One device of the world: see the file header.
@@ -260,8 +262,8 @@ type connectReposForTest struct {
 }
 
 // See connectionRepos.
-func (self *connectReposForTest) write(ctx context.Context, repoId Id, writes []*deviceSealWrite) error {
-	err := self.testConnectionRepos.write(ctx, repoId, writes)
+func (self *connectReposForTest) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	err := self.testConnectionRepos.write(ctx, repoId, writes, head)
 	if err == nil {
 		self.world.notify(repoId)
 	}
@@ -362,9 +364,10 @@ func (self *ConnectDeviceForTest) Restart() {
 		world.t.Fatal(err)
 	}
 	client, err := newConnectionClient(&connectionClientArgs{
-		Connector: connector,
-		Notes:     func() (SidecarStore, error) { return self.Notes, nil },
-		Watch:     world.watch,
+		Connector:  connector,
+		Notes:      func() (SidecarStore, error) { return self.Notes, nil },
+		Watch:      world.watch,
+		SupportLog: args.SupportLog,
 	})
 	if err != nil {
 		world.t.Fatal(err)

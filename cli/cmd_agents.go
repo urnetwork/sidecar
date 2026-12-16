@@ -43,7 +43,7 @@ func init() {
 			// the subcommands first: docopt takes the first usage a line matches, so ls is ls, never a task
 			"  ur agents ls [--retired] [--untrusted=<untrusted>] [--json] [--network=<network>]",
 			"  ur agents send <name> <text> [--subject=<subject>] [--json] [--network=<network>]",
-			"  ur agents broadcast <text> [--subject=<subject>] [--json] [--network=<network>]",
+			"  ur agents broadcast <text> [--team] [--subject=<subject>] [--json] [--network=<network>]",
 			"  ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>] [--json] [--network=<network>]",
 			"  ur agents reply <thread> <text> [--to=<name>] [--json] [--network=<network>]",
 			"  ur agents [<task>] [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--since=<time>] [--until=<time>] [--more] [--untrusted=<untrusted>] [--limit=<n>] [--wait=<duration>] [--format=<format>]",

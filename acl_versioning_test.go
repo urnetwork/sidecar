@@ -144,6 +144,34 @@ func TestAclMayDropIsARepoAdminsAndTheOwnersConsentedDevice(t *testing.T) {
 	}
 }
 
+func TestAclMayDropRefusesAnEnclaveAdmin(t *testing.T) {
+	drops := newAclDropWorld(t)
+	cases := []struct {
+		signer Id
+		repo   Id
+	}{
+		{signer: drops.admin, repo: drops.general},
+		{signer: drops.device, repo: drops.vault},
+	}
+	ordinary := drops.world.state(t)
+	for _, c := range cases {
+		if !ordinary.MayDrop(c.signer, c.repo, aclTestNow).Allowed {
+			t.Fatal("the ordinary administrator does not have DROP authority")
+		}
+	}
+	for _, row := range drops.world.sidecars {
+		if Id(row.GetSidecarId()) == drops.admin || Id(row.GetSidecarId()) == drops.device {
+			row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+		}
+	}
+	enclave := drops.world.state(t)
+	for _, c := range cases {
+		if decision := enclave.MayDrop(c.signer, c.repo, aclTestNow); decision.Allowed || decision.Reason != AclReasonNoGrant {
+			t.Fatalf("an enclave administrator's DROP authority was %+v", decision)
+		}
+	}
+}
+
 // A lock filed through the log stands at the entry that carries it, so a drop job starting after it voids its drop
 // (§11.13), and an unlock lifts it.
 func TestAclRepoLockFiledThroughTheLogStandsAtOnce(t *testing.T) {

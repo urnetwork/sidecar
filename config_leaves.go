@@ -33,11 +33,12 @@ type configLeaves struct {
 	ranks map[Id]int
 }
 
-// Whether a row is §7.9's live member device at this state: untagged and not ephemeral, admitted and not revoked, its
-// member a member, neither parked nor suspended.
+// Whether a row is §7.9's live member device at this state: untagged and not ephemeral, no paired admission (bit 5),
+// admitted and not revoked, its member a member, neither parked nor suspended.
 func (self *ConfigState) leafLive(sidecarId Id, acl *AclState) bool {
 	row := self.sidecars[sidecarId]
-	if row == nil || !configRowMemberDevice(row) || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
+	// a paired device (bit 5) holds no leaf: it is admitted for reach alone (§7.9's pair row)
+	if row == nil || !configRowMemberDevice(row) || configRowPaired(row) || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
 		return false
 	}
 	if memberId, _ := configRowMember(row); self.members[memberId] == nil {
@@ -115,7 +116,9 @@ func (self *ConfigState) MayCommit(signerId Id, targetId Id) ConfigCommits {
 	commits := ConfigCommits{}
 	signer, standing := self.standingSidecar(signerId, self.timeMs)
 	target := self.sidecars[targetId]
-	if !standing || configRowReadOnly(signer) || target == nil || signerId == targetId {
+	// a paired device (bit 5) commits nothing and takes nothing: no Add, wrap, Remove or rotation, its admission and its
+	// unpaired revocation alike, since it never held a key (§7.9's pair and unpair rows)
+	if !standing || configRowReadOnly(signer) || target == nil || signerId == targetId || configRowPaired(signer) || configRowPaired(target) {
 		return commits
 	}
 	acl, _ := self.Acl()

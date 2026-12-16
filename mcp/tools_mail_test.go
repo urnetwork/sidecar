@@ -719,7 +719,7 @@ func (self *testMailToolEnv) cleanRun(sessionId string) (*testMcpConn, sidecar.I
 	if err := harness.SessionStart(sessionId, "startup"); err != nil {
 		self.t.Fatal(err)
 	}
-	runId := self.runOf("claude-code", sessionId)
+	runId := self.runOf("claude", sessionId)
 	if runId == self.runId || self.taintedOnDisk(runId) {
 		self.t.Fatalf("run %s is no fresh run beside %s", runId, self.runId)
 	}

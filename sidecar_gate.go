@@ -6,7 +6,9 @@
 // *ApprovalPendingError, which Authorize announces as approval_pending.
 //
 // Fail closed: until the host installs §16's gate (Sidecar.InstallApprovalGate, record_gate.go), sidecarGateDeny
-// refuses every action, and a nil gate never passes.
+// refuses every action, and a nil gate never passes. A kind whose network policy the device reads itself
+// (sidecarGatePolicyKinds: kind 28 under the compute block's programs.share, DESIGN-COMPUTE §29.12) is held to it
+// before any gate sees it, and refused on a leg that registered no reading of it.
 // The run binding (RunId, AgentId) and the decision pass through unchanged, so §16's gate judges a tainted run's
 // fresh decision and the requests rule's harness evidence (TS1, owner decision 142); a server-visible action carries
 // the decision on to §8.10's gate in its effect. sidecarGateKinds is §5.4's whole list, held equal to record.proto's
@@ -21,6 +23,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -31,7 +34,42 @@ var (
 	ErrSidecarGateDenied = errors.New("no outward-action gate is installed, so every outward action is refused")
 	// The action is not one Authorize takes: no kind, a kind §5.4 does not list, no canonical bytes, or no risk.
 	ErrSidecarActionInvalid = errors.New("the outward action is malformed")
+	// The network's policy, as this device reads it, refuses the action's kind before any gate: it is off, unread, or
+	// not read on this leg at all. The policy's own error is wrapped beside it.
+	ErrSidecarActionPolicy = errors.New("the network's policy refuses this outward action on this device")
 )
+
+// The kinds whose network policy the device reads before its gate (DESIGN-COMPUTE §29.12): kind 28, under the compute
+// block's programs.share. A kind here with no reading registered on this leg is refused, never passed.
+var sidecarGatePolicyKinds = []SidecarActionKind{SidecarActionProgramShare}
+
+// The device's reading of each such kind's policy, nil to pass, registered from its owner's file during the package's
+// init (registerSidecarGatePolicy) on the legs that read the policy, so read without a lock after it.
+var sidecarGatePolicies = map[SidecarActionKind]func(sidecar *Sidecar) error{}
+
+// Registers policy as kind's reading. A kind sidecarGatePolicyKinds does not name, or one registered twice, is a build
+// error, which panics as registerAuthFeature does.
+func registerSidecarGatePolicy(kind SidecarActionKind, policy func(sidecar *Sidecar) error) {
+	if policy == nil || !slices.Contains(sidecarGatePolicyKinds, kind) || sidecarGatePolicies[kind] != nil {
+		panic(fmt.Sprintf("the gate's policy of kind %d is not one to register", kind))
+	}
+	sidecarGatePolicies[kind] = policy
+}
+
+// Nil where kind's network policy, if the device reads one for it, lets the action go on to the gate.
+func (self *Sidecar) authorizePolicy(kind SidecarActionKind) error {
+	if !slices.Contains(sidecarGatePolicyKinds, kind) {
+		return nil
+	}
+	policy := sidecarGatePolicies[kind]
+	if policy == nil {
+		return fmt.Errorf("%w: kind %d's policy is not read on this leg", ErrSidecarActionPolicy, kind)
+	}
+	if err := policy(self); err != nil {
+		return fmt.Errorf("%w: %w", ErrSidecarActionPolicy, err)
+	}
+	return nil
+}
 
 // §16's ledger and spend check behind Authorize, which MCP's track installs. Safe for concurrent use.
 type SidecarGate interface {
@@ -49,7 +87,7 @@ func (self sidecarGateDeny) Authorize(ctx context.Context, action *SidecarAction
 	return ErrSidecarGateDenied
 }
 
-// §5.4's whole list of outward actions, in SidecarActionKind's order, DESIGN-COMPUTE.md §16.3's 19 to 27 appended: a
+// §5.4's whole list of outward actions, in SidecarActionKind's order, DESIGN-COMPUTE.md §16.3's 19 to 29 appended: a
 // kind Authorize takes is one here. Its length is the list's, so a kind appended to SidecarActionKind needs its row,
 // which TestEveryKindReachesGate holds against record.proto's enum. A kind here reaches the installed gate, which
 // refuses one with no kind row or no effect lookup (record_action_kinds.go, record_effect.go).
@@ -81,6 +119,9 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionCalendarWrite,
 	SidecarActionServiceWrite,
 	SidecarActionSupportSend,
+	SidecarActionProgramShare,
+	SidecarActionProgramSchedule,
+	SidecarActionMailUnsubscribe,
 }
 
 // Whether kind is one of §5.4's.
@@ -170,13 +211,16 @@ func (self *Sidecar) gate() SidecarGate {
 
 // §5.4's gate, the one entry point every outward method calls before its effect (D-CORE-11): nil when the installed
 // gate passed action under an approved grant or a decision, the use reserved; *ApprovalPendingError while it waits for
-// a person, approval_pending raised with its id; any other error refuses. A malformed action is refused before any
-// gate sees it, and with no gate installed every action is refused (I-8). decision may be nil; the run binding passes
-// through unchanged.
+// a person, approval_pending raised with its id; any other error refuses. A malformed action, and one its kind's
+// network policy refuses on this device (ErrSidecarActionPolicy), is refused before any gate sees it, and with no gate
+// installed every action is refused (I-8). decision may be nil; the run binding passes through unchanged.
 func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	if action == nil || !sidecarGateKindKnown(action.Kind) || len(action.Canonical) == 0 ||
 		(action.Risk != SidecarRiskNormal && action.Risk != SidecarRiskHigh) {
 		return ErrSidecarActionInvalid
+	}
+	if err := self.authorizePolicy(action.Kind); err != nil {
+		return err
 	}
 	testHookBarrier("sidecar.authorize.before", fmt.Sprint(int(action.Kind)))
 	err := self.gate().Authorize(ctx, action, decision)

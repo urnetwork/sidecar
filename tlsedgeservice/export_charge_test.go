@@ -19,9 +19,21 @@ func (self *TlsEdgeService) ChargeKeyLoadCountForTest() *sidecar.MonitorValue[ui
 	return self.chargeKeyLoadCount
 }
 
-// Finished passes of the charge loop.
+// Finished passes of the charge maintenance worker.
 func (self *TlsEdgeService) ChargePassCountForTest() *sidecar.MonitorValue[uint64] {
-	return self.chargePassCount
+	return self.chargeSweepPassCount
+}
+
+// Finished passes that processed a live event or its retry.
+func (self *TlsEdgeService) ChargeEventPassCountForTest() *sidecar.MonitorValue[uint64] {
+	return self.chargeEventPassCount
+}
+
+// Grant IDs waiting for the next live pass.
+func (self *TlsEdgeService) ChargePendingGrantCountForTest() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.chargePendingGrantIds)
 }
 
 // The grants with a live binding here, and how many bindings each holds.

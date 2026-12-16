@@ -184,7 +184,7 @@ func (self *TlsEdgeService) addGrantBindingWithLock(binding *tlsChargeBinding) {
 	bindings[binding] = true
 }
 
-// Takes binding out from under its grant, dropping a set it empties.
+// Takes binding out from under its grant and discards queued work when the last binding ends.
 func (self *TlsEdgeService) removeGrantBindingWithLock(binding *tlsChargeBinding) {
 	bindings, ok := self.grantIdBindings[binding.grantId]
 	if !ok {
@@ -193,6 +193,7 @@ func (self *TlsEdgeService) removeGrantBindingWithLock(binding *tlsChargeBinding
 	delete(bindings, binding)
 	if len(bindings) == 0 {
 		delete(self.grantIdBindings, binding.grantId)
+		delete(self.chargePendingGrantIds, binding.grantId)
 	}
 }
 

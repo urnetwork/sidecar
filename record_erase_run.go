@@ -69,8 +69,16 @@ func (self *RecordEraser) RunEntries(ctx context.Context, logId Id, runId Id, sc
 	if err := reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
+	// The selection needs only the run, kind, state and entry ID. Borrow
+	// those fields in one snapshot and retain just the ordered result.
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
 	entryIds := []Id{}
-	for _, entry := range reader.Entries(logId) {
+	log := reader.logs[logId]
+	if log == nil {
+		return entryIds, nil
+	}
+	for _, entry := range log.ordered {
 		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog {
 			continue
 		}

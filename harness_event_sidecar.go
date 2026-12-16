@@ -246,13 +246,27 @@ type HarnessUsage struct {
 	ReasoningTokens uint64
 	ChargeNanoUsd   uint64
 	RunNanoUsd      uint64
+	// Present after a tool-using turn journals its last result.
+	TurnMeter *HarnessTurnMeter
 }
 
 // usage.
 func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
+	event := newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
 		"outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens, "reasoningTokens", usage.ReasoningTokens,
 		"chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+	if usage.TurnMeter != nil {
+		event.SetField(harnessTurnMeterMember, usage.TurnMeter)
+	}
+	return event
+}
+
+// The settled snapshot on a usage event, or nil for calls without one.
+func (self *HarnessEvent) TurnMeter() *HarnessTurnMeter {
+	if self.Type != HarnessEventUsage {
+		return nil
+	}
+	return harnessReadTurnMeter(self.Field(harnessTurnMeterMember))
 }
 
 // A child agent as agent_spawned and agent_exited name it (§7.9).

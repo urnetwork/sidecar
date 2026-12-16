@@ -504,6 +504,11 @@ func recordSessionEntryValidate(body *protocol.SessionEntryBody) error {
 		recordBodyRule(recordBodyLength(body.GetParentNodeId(), recordIdByteCount, true), "parent_node_id of %d bytes", len(body.GetParentNodeId())),
 		recordBodyRule(recordBodyLength(body.GetParentRunId(), recordIdByteCount, true), "parent_run_id of %d bytes", len(body.GetParentRunId())),
 		recordBodyRule(len(body.GetParentRunId()) == 0 || len(body.GetParentNodeId()) != 0, "a parent run with no parent node"),
+		recordBodyRule(recordBodyLength(body.GetProgramId(), recordIdByteCount, true), "program_id of %d bytes", len(body.GetProgramId())),
+		recordBodyRule(recordBodyLength(body.GetScheduleId(), recordIdByteCount, true), "schedule_id of %d bytes", len(body.GetScheduleId())),
+		recordBodyRule(len(body.GetScheduleId()) == 0 || len(body.GetProgramId()) != 0, "a schedule without a program"),
+		recordBodyRule(len(body.GetProgramId()) == 0 || len(body.GetParentNodeId()) == 0 || len(body.GetParentRunId()) != 0,
+			"a program id on a node with a parent in this run"),
 		recordBodyRule(1 <= body.GetType() && body.GetType() <= recordSessionNodeTypeLast, "session node type %d", body.GetType()),
 		recordBodyRule(len(body.GetItem()) <= settings.SessionItemByteCount, "a session item of %d bytes", len(body.GetItem())),
 		recordBodyRule(len(body.GetParts()) <= settings.SessionPartCount, "%d session parts", len(body.GetParts())),
@@ -565,12 +570,17 @@ func RecordSessionPointerValid(pointer string) bool {
 // session_blob (DESIGN-COMPUTE §24.5): one piece, index below count, of a part's 1 to SessionBlobPieceCount, the part's
 // 32-byte hash, and content within BlobByteCount.
 func recordSessionBlobValidate(body *protocol.SessionBlobBody) error {
+	return recordSessionBlobValidateSize(body, len(body.GetContent()))
+}
+
+// A storage tree can count a piece's bytes as it reads them.
+func recordSessionBlobValidateSize(body *protocol.SessionBlobBody, size int) error {
 	settings := DefaultRecordBodySettings()
 	return errors.Join(
 		recordBodyRule(recordBodyLength(body.GetPartSha256(), recordHashByteCount, false), "a blob's part_sha256 of %d bytes", len(body.GetPartSha256())),
 		recordBodyRule(1 <= body.GetCount() && int(body.GetCount()) <= settings.SessionBlobPieceCount, "a part in %d pieces", body.GetCount()),
 		recordBodyRule(body.GetIndex() < body.GetCount(), "piece %d of %d", body.GetIndex(), body.GetCount()),
-		recordBodyRule(len(body.GetContent()) <= settings.BlobByteCount, "a session blob of %d bytes", len(body.GetContent())),
+		recordBodyRule(size <= settings.BlobByteCount, "a session blob of %d bytes", size),
 	)
 }
 

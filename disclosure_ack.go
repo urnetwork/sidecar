@@ -13,6 +13,8 @@
 //	          person was shown, else disclosure_changed with nothing written. Never through MCP (its guard refuses the
 //	          vault's harness/), a Harness tool, a run, an RPC ui_response or a server; and no acknowledgment state
 //	          leaves the device but sealed in the vault, so the broker checks none (Q-CTRUST-2)
+//	shown     apps can name the version, revision and locale of the exact text they showed. The write rechecks those
+//	          fields against the newest verified policy on each attempt
 //	locale    an acknowledgment is of a version, so it covers that version in every locale
 //	await     Await returns once the key holds the version, made here or synced from another of the member's devices;
 //	          only the key's value ends it: this device's own act and a change of the vault wake it to read again, and
@@ -226,13 +228,17 @@ func (self *ComputeDisclosureAcks) Ack(ctx context.Context, args *ComputeDisclos
 	if args.Version != disclosure.Version() {
 		return ErrDisclosureChanged
 	}
+	return self.record(ctx, args, computeDisclosureAckChange(disclosure.Id.String(), args.Version))
+}
+
+// Writes the checked acknowledgment through the vault's approval-capable config writer and wakes its waiters.
+func (self *ComputeDisclosureAcks) record(ctx context.Context, args *ComputeDisclosureAckArgs, change MemberHarnessConfigChange) error {
 	store, err := self.store()
 	if err != nil {
 		return err
 	}
 	testHookBarrier("disclosure.ack.write.before", args.Id)
-	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor},
-		computeDisclosureAckChange(disclosure.Id.String(), args.Version))
+	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor}, change)
 	if errors.Is(err, ErrHarnessConfigRefused) {
 		return fmt.Errorf("%w: %w", ErrDisclosureAckRefused, err)
 	}
@@ -242,6 +248,80 @@ func (self *ComputeDisclosureAcks) Ack(ctx context.Context, args *ComputeDisclos
 	testHookBarrier("disclosure.ack.write.after", args.Id)
 	self.Notify()
 	return nil
+}
+
+// The exact text the person saw, using the locale of the disclosure view.
+type ComputeDisclosureShown struct {
+	Id       string
+	Version  uint32
+	Revision uint32
+	Locale   string
+}
+
+// Returns the current verified snapshot if it carries the exact version, revision and locale shown.
+func (self *ComputeDisclosureRegistry) checkShown(shown ComputeDisclosureShown) (*computeDisclosureSnapshot, error) {
+	snapshot, err := self.current()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDisclosureChanged, err)
+	}
+	disclosure, err := snapshot.disclosure(shown.Id)
+	if err != nil || disclosure.Version() != shown.Version || disclosure.Revision() != shown.Revision {
+		return nil, ErrDisclosureChanged
+	}
+	if !slices.ContainsFunc(disclosure.texts, func(text *ComputePolicyDisclosureText) bool {
+		return text.Locale == shown.Locale
+	}) {
+		return nil, ErrDisclosureChanged
+	}
+	return snapshot, nil
+}
+
+// Records the person's confirmed acknowledgment after checking the exact text that was shown.
+func (self *Sidecar) AckComputeDisclosureShown(ctx context.Context, shown ComputeDisclosureShown, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrDisclosureAckRefused
+	}
+	component, err := self.computeDisclosures()
+	if err != nil {
+		return err
+	}
+	if _, err := component.registry.checkShown(shown); err != nil {
+		return err
+	}
+	change := computeDisclosureAckChange(shown.Id, shown.Version)
+	args := &ComputeDisclosureAckArgs{Id: shown.Id, Version: shown.Version, Origin: origin}
+	return component.acks.record(ctx, args, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		if _, err := component.registry.checkShown(shown); err != nil {
+			return nil, err
+		}
+		return change(read)
+	})
+}
+
+// Records that the person opened the exact text described by shown.
+func (self *Sidecar) OpenedComputeDisclosureShown(ctx context.Context, shown ComputeDisclosureShown, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrDisclosureAckRefused
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	component, err := self.computeDisclosures()
+	if err != nil {
+		return err
+	}
+	marks := component.marks
+	marks.fileLock.Lock()
+	defer marks.fileLock.Unlock()
+	snapshot, err := component.registry.checkShown(shown)
+	if err != nil {
+		return err
+	}
+	keepIds := make([]string, 0, len(snapshot.disclosures))
+	for _, disclosure := range snapshot.disclosures {
+		keepIds = append(keepIds, disclosure.Id.String())
+	}
+	return marks.openedWithLock(shown.Id, shown.Version, keepIds)
 }
 
 // Tells every Await the key may have changed, so each reads it again: this device's own act, or a change of the
@@ -329,25 +409,30 @@ func (self *computeDisclosureMarks) readWithLock() (*computeDisclosureMarksFile,
 	if err != nil {
 		return nil, nil, err
 	}
+	return self.readFromWithLock(store.Open), store, nil
+}
+
+// Decodes the marks from the caller's store while the file lock is held.
+func (self *computeDisclosureMarks) readFromWithLock(open func(string) (io.ReadCloser, error)) *computeDisclosureMarksFile {
 	file := &computeDisclosureMarksFile{Format: computeDisclosureMarksFormat}
-	reader, err := store.Open(computeDisclosureMarksName)
+	reader, err := open(computeDisclosureMarksName)
 	if err != nil {
 		// absent, or unreadable: no marks
-		return file, store, nil
+		return file
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, int64(self.settings.MarksMaxByteCount)+1))
 	read := &computeDisclosureMarksFile{}
 	if err != nil || self.settings.MarksMaxByteCount < len(data) || json.Unmarshal(data, read) != nil ||
 		read.Format != computeDisclosureMarksFormat {
-		return file, store, nil
+		return file
 	}
 	read.Marks = slices.DeleteFunc(read.Marks, func(mark *computeDisclosureMark) bool { return mark == nil })
-	return read, store, nil
+	return read
 }
 
-// Writes file, oldest marks dropped past MarksMaxCount, the ids carried in none of keepIds first.
-func (self *computeDisclosureMarks) writeWithLock(store SidecarStore, file *computeDisclosureMarksFile, keepIds []string) error {
+// Encodes the file after dropping the oldest excess marks, starting with IDs outside keepIds.
+func (self *computeDisclosureMarks) encodeWithLock(file *computeDisclosureMarksFile, keepIds []string) ([]byte, error) {
 	for self.settings.MarksMaxCount < len(file.Marks) {
 		index := slices.IndexFunc(file.Marks, func(mark *computeDisclosureMark) bool { return !slices.Contains(keepIds, mark.Id) })
 		if index < 0 {
@@ -355,7 +440,12 @@ func (self *computeDisclosureMarks) writeWithLock(store SidecarStore, file *comp
 		}
 		file.Marks = slices.Delete(file.Marks, index, index+1)
 	}
-	data, err := json.Marshal(file)
+	return json.Marshal(file)
+}
+
+// Writes the marks to the component's ordinary store.
+func (self *computeDisclosureMarks) writeWithLock(store SidecarStore, file *computeDisclosureMarksFile, keepIds []string) error {
+	data, err := self.encodeWithLock(file, keepIds)
 	if err != nil {
 		return err
 	}
@@ -373,33 +463,18 @@ func (self *computeDisclosureMarks) writeWithLock(store SidecarStore, file *comp
 // Whether each disclosure's lines are marked changed, by id, given the versions the person acknowledged; an id first
 // listed here is recorded at its current version, so it is new, not changed.
 func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, acknowledged map[string]uint32) map[string]bool {
-	idChanged := map[string]bool{}
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
 	file, store, err := self.readWithLock()
 	if err != nil {
+		idChanged := map[string]bool{}
 		for _, disclosure := range disclosures {
 			acked := acknowledged[disclosure.Id.String()]
 			idChanged[disclosure.Id.String()] = 0 < acked && acked < disclosure.Version()
 		}
 		return idChanged
 	}
-	added := false
-	keepIds := []string{}
-	for _, disclosure := range disclosures {
-		id := disclosure.Id.String()
-		keepIds = append(keepIds, id)
-		index := slices.IndexFunc(file.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
-		if index < 0 {
-			file.Marks = append(file.Marks, &computeDisclosureMark{Id: id, First: disclosure.Version()})
-			added = true
-			acked := acknowledged[id]
-			idChanged[id] = 0 < acked && acked < disclosure.Version()
-			continue
-		}
-		mark := file.Marks[index]
-		idChanged[id] = max(mark.First, mark.Opened, acknowledged[id]) < disclosure.Version()
-	}
+	idChanged, keepIds, added := file.changed(disclosures, acknowledged)
 	if added {
 		// a mark not written only leaves the id new again next time
 		self.writeWithLock(store, file, keepIds)
@@ -407,22 +482,53 @@ func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, ac
 	return idChanged
 }
 
+// Reports the changed marks while staging the first-seen versions of newly listed IDs.
+func (self *computeDisclosureMarksFile) changed(disclosures []*ComputeDisclosure, acknowledged map[string]uint32) (map[string]bool, []string, bool) {
+	idChanged := map[string]bool{}
+	added := false
+	keepIds := make([]string, 0, len(disclosures))
+	for _, disclosure := range disclosures {
+		id := disclosure.Id.String()
+		keepIds = append(keepIds, id)
+		index := slices.IndexFunc(self.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
+		if index < 0 {
+			self.Marks = append(self.Marks, &computeDisclosureMark{Id: id, First: disclosure.Version()})
+			added = true
+			acked := acknowledged[id]
+			idChanged[id] = 0 < acked && acked < disclosure.Version()
+			continue
+		}
+		mark := self.Marks[index]
+		idChanged[id] = max(mark.First, mark.Opened, acknowledged[id]) < disclosure.Version()
+	}
+	return idChanged, keepIds, added
+}
+
 // Records that the person opened id's text at version, which ends its lines' mark until a newer version.
 func (self *computeDisclosureMarks) opened(id string, version uint32, keepIds []string) error {
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
+	return self.openedWithLock(id, version, keepIds)
+}
+
+// Writes the opened mark while the caller holds the marks file lock.
+func (self *computeDisclosureMarks) openedWithLock(id string, version uint32, keepIds []string) error {
 	file, store, err := self.readWithLock()
 	if err != nil {
 		return err
 	}
-	index := slices.IndexFunc(file.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
+	file.opened(id, version)
+	return self.writeWithLock(store, file, keepIds)
+}
+
+// Raises the opened version and moves the mark to the most recently touched end of the file.
+func (self *computeDisclosureMarksFile) opened(id string, version uint32) {
+	index := slices.IndexFunc(self.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
 	mark := &computeDisclosureMark{Id: id, First: version}
 	if 0 <= index {
-		mark = file.Marks[index]
-		file.Marks = slices.Delete(file.Marks, index, index+1)
+		mark = self.Marks[index]
+		self.Marks = slices.Delete(self.Marks, index, index+1)
 	}
 	mark.Opened = max(mark.Opened, version)
-	// the most recently touched last
-	file.Marks = append(file.Marks, mark)
-	return self.writeWithLock(store, file, keepIds)
+	self.Marks = append(self.Marks, mark)
 }

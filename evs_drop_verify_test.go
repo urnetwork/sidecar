@@ -48,8 +48,17 @@ type evsTestDropReadWorld struct {
 
 // The world: "notes/plan.md" written five times and dropped, with now when now is set.
 func newEvsTestDropReadWorld(t *testing.T, now bool) *evsTestDropReadWorld {
+	return newEvsTestDropReadWorldWithEarlierWrite(t, now, nil)
+}
+
+// The DROP world with an optional unrelated write placed immediately before the DROP.
+func newEvsTestDropReadWorldWithEarlierWrite(t *testing.T, now bool, before func(*evsTestWriter)) *evsTestDropReadWorld {
+	t.Helper()
 	writer, server, capture := newEvsTestDropPusher(t)
 	evsTestDropHistory(t, writer, server, "notes/plan.md", 3000, 5)
+	if before != nil {
+		before(writer)
+	}
 	preview, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"notes/plan.md"}})
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +141,74 @@ func (self *evsTestDropReadWorld) history(t *testing.T) *EvsHistory {
 		t.Fatal(err)
 	}
 	return history
+}
+
+func TestEvsDropReadersJudgeTheEnclaveSignerAtTheRetainedPin(t *testing.T) {
+	writer, server, capture := newEvsTestDropPusher(t)
+	evsTestDropHistory(t, writer, server, "a.txt", 500, 2)
+	preview, err := writer.repo.DropHistoryPreview(t.Context(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := writer.repo.DropHistory(t.Context(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := result.Pushes[0]
+	server.stateLock.Lock()
+	server.drops = []*protocol.EvsDropStatus{{
+		DropId: pushed.DropId.Bytes(), RefId: writer.world.refId.Bytes(), PushId: pushed.PushId.Bytes(), Version: pushed.Version,
+		NotBeforeMs: pushed.NotBefore.UnixMilli(), State: protocol.EvsDropState_EVS_DROP_PENDING,
+	}}
+	server.stateLock.Unlock()
+	if _, err := writer.repo.CancelDrop(t.Context(), &EvsCancelDropArgs{DropId: pushed.DropId}); err != nil {
+		t.Fatal(err)
+	}
+	statements := capture.drops(t)
+	if len(statements) != 2 || statements[0].Drop.Cancel() || !statements[1].Drop.Cancel() {
+		t.Fatal("expected a signed drop and its signed cancel")
+	}
+	version := statements[0].Statement.Push.GetAuth().GetVersion()
+	if statements[1].Statement.Push.GetAuth().GetVersion() != version {
+		t.Fatal("the drop and cancel must use the same auth pin")
+	}
+	newest := writer.world.config
+	newest.stateLock.Lock()
+	retained := &evsTestConfig{
+		identityKeys: newest.identityKeys,
+		writers:      slices.Clone(newest.writers),
+		readers:      slices.Clone(newest.readers),
+		repo:         newest.repo,
+		pinVersion:   version,
+	}
+	newest.states = map[uint64]GkmAuthView{version: retained}
+	newest.pinVersion = version + 1
+	newest.stateLock.Unlock()
+
+	signer := writer.world.signer.sidecarId
+	verifier := writer.test.client.verifier
+	check := func(want error) {
+		t.Helper()
+		for _, posted := range statements {
+			statement := posted.Statement
+			if _, err := verifier.VerifyStatement(t.Context(), statement.Bytes, writer.world.repoId, writer.world.refId); !errors.Is(err, want) {
+				t.Fatalf("statement verification for action %d: got %v, want %v", posted.Drop.History.GetAction(), err, want)
+			}
+			if err := evsDropSignedBy(verifier, statement, writer.world.repoId, posted.Drop.Cancel()); !errors.Is(err, want) {
+				t.Fatalf("drop authority for action %d: got %v, want %v", posted.Drop.History.GetAction(), err, want)
+			}
+		}
+	}
+	evsTestDropSignerEnclave(newest, signer, true)
+	check(nil)
+	evsTestDropSignerEnclave(retained, signer, true)
+	evsTestDropSignerEnclave(newest, signer, false)
+	check(ErrEvsStatementRefused)
+	evsTestDropSignerEnclave(newest, signer, true)
+	newest.stateLock.Lock()
+	newest.atErr = ErrGkmAuthNotRetained
+	newest.stateLock.Unlock()
+	check(nil)
 }
 
 // A dropped version reads EVS_DROPPED, fetching nothing and alarming nothing; History lists the head kept and every

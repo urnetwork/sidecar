@@ -25,9 +25,26 @@
 //	ur support set [--agents=<on|off>] [--agent-logs=<on|off>] [--network=<net>]
 //	    the person's support key, set only on /dev/tty, refused to a caller under a harness (§28.6)
 //
+// support.resend and support.discard are the apps' (AN-41), Confirm methods and the person's alone, never a form of
+// ur's: a message not sent, by its client_ref, sent again under that client_ref or removed from this device, its
+// request withdrawn where no decision spent it (the root's support_outbox_acts.go); resend answers send's reply. For
+// the person, support.ls's reply also carries each message not yet posted whole, its text, files and bundle, so an
+// app's legacy read shows a waiting message's words after a restart; an agent's list carries none.
+// support.page and support.mark_read are the apps' (AN-46), never a form of ur's: a page of the person's own
+// conversation, newest first, from one read of the state, marking nothing read, each reply with its unread and each
+// message with what this device holds of what it carried (AN-47); and the person's read mark, which the app's screen
+// sets once a reply was on screen, a Confirm method. Both are the person's alone, refused to a caller with a harness
+// process among its ancestors. support.reading_scope verifies the selected enrollment and its signed member before
+// issuing an opaque binding. Pages and marks use it to reach one opening of that member's store (support_reading.go).
+// support.state reports the person's readiness and the client's observation of service reachability. support.wake
+// reads the client's readiness gates without scheduling an outbound pass. support.state_watch, the apps' long poll,
+// answers the client's state watch (the root's support_state_watch.go) once its revision differs from the caller's,
+// with State's view and the settings, or unmoved once SupportSettings.WatchWait passes or the session ends.
+// send and report answer the core's SupportSendAnswer (the root's support_send_answer.go): the result, or the refusal's
+// code and English line, which ur prints, with its fields beside them for the apps.
 // ur support logs and ur support export are cmd_support.go's. Until G-SUP-service passes, the release's switch is off:
-// send and report answer that support is reached through the app's form, nothing is posted, and the conversation the
-// other forms read stays empty (§28.21).
+// send and report are refused release_off, whose line says support is reached through the app's form, nothing is
+// posted, and the conversation the other forms read stays empty (§28.21).
 
 package main
 
@@ -51,14 +68,22 @@ const (
 	urMethodSupportCaller      = "support.caller"
 	urMethodSupportList        = "support.ls"
 	urMethodSupportShow        = "support.show"
+	urMethodSupportReading     = "support.reading_scope"
+	urMethodSupportPage        = "support.page"
+	urMethodSupportMarkRead    = "support.mark_read"
 	urMethodSupportSend        = "support.send"
 	urMethodSupportAgentSend   = "support.agent_send"
 	urMethodSupportDelete      = "support.delete"
+	urMethodSupportState       = "support.state"
+	urMethodSupportStateWatch  = "support.state_watch"
+	urMethodSupportWake        = "support.wake"
 	urMethodSupportSettings    = "support.settings"
 	urMethodSupportSet         = "support.set"
 	urMethodSupportWatch       = "support.watch"
 	urMethodSupportReport      = "support.report"
 	urMethodSupportAgentReport = "support.agent_report"
+	urMethodSupportResend      = "support.resend"
+	urMethodSupportDiscard     = "support.discard"
 )
 
 // The person's acts, refused to a caller with a harness process among its ancestors (§28.6).
@@ -91,6 +116,57 @@ type urSupportParams struct {
 	AgentLogs       string `json:"agent_logs,omitempty"`
 	// watch: replies' text too, tainting first
 	Notes bool `json:"notes,omitempty"`
+	// state_watch: the revision the caller last read, 0 for none
+	Revision uint64 `json:"revision,omitempty"`
+	// page: the cursor the page before answered, empty for the first page, and the most items, 0 for
+	// SupportSettings.PageItemCount
+	After string `json:"after,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+	// mark_read: the seq the person read through
+	Seq uint32 `json:"seq,omitempty"`
+	// resend and discard: the message not sent, by its client_ref
+	ClientRef string `json:"client_ref,omitempty"`
+	// The screen's selected enrollment and its original person's open reading scope.
+	SidecarId    string     `json:"sidecar_id,omitempty"`
+	Generation   int64      `json:"generation,omitempty"`
+	MemberId     sidecar.Id `json:"member_id,omitzero"`
+	ReadingScope string     `json:"reading_scope,omitempty"`
+}
+
+// An app's reading scope for the selected enrollment.
+type urSupportReadingScopeReply struct {
+	ReadingScope string `json:"reading_scope"`
+}
+
+// The daemon's request context also refuses a caller whose control session has ended.
+type urSupportReadingContext struct {
+	context.Context
+	sessionDone <-chan struct{}
+}
+
+// Checks the control connection synchronously at the read mark's commit boundary.
+func (self urSupportReadingContext) Err() error {
+	select {
+	case <-self.sessionDone:
+		return context.Canceled
+	default:
+		return self.Context.Err()
+	}
+}
+
+// Ends a scope acquisition's bounded waits on control-session loss.
+func urSupportReadingCallContext(ctx context.Context, sessionDone <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if sessionDone != nil {
+		go func() {
+			select {
+			case <-sessionDone:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return urSupportReadingContext{Context: ctx, sessionDone: sessionDone}, cancel
 }
 
 // support.watch's reply: the updates since the call began, each with a reply's text where notes asked for it.
@@ -119,14 +195,13 @@ type urSupportCallerReply struct {
 // support.ls's reply.
 type urSupportListReply struct {
 	Items []*sidecar.SupportItemStub `json:"items"`
+	// The person's list alone: each message not yet posted, whole (AN-41).
+	Outbox []*sidecar.SupportPageOutbox `json:"outbox,omitempty"`
 }
 
-// What a send's refusal carries back to ur, so it can ask the person about a warning.
-type urSupportSendReply struct {
-	Result  *sidecar.SupportSendResult `json:"result,omitempty"`
-	Refusal string                     `json:"refusal,omitempty"`
-	Detail  string                     `json:"detail,omitempty"`
-}
+// What a send or a report answers: the result, or the refusal, whose code and line ur reads so it can ask the person
+// about a warning, and whose fields the apps read. The sdk's Send answers the same type.
+type urSupportSendReply = sidecar.SupportSendAnswer
 
 // The network's support client, or why there is none.
 func urSupportClient(call *sidecar.DaemonCall) (*sidecar.SupportClient, error) {
@@ -177,16 +252,29 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		client, err := urSupportClient(call)
 		return params, client, err
 	}
-	// A refusal as a reply ur reads, any other error as the call's.
-	answer := func(result *sidecar.SupportSendResult, err error) (any, error) {
-		var refusal *sidecar.SupportRefusalError
-		if errors.As(err, &refusal) {
-			return &urSupportSendReply{Refusal: string(refusal.Refusal), Detail: refusal.Error()}, nil
+	readingParams := func(ctx context.Context, call *sidecar.DaemonCall) (*urSupportParams, error) {
+		if call.Hello == nil || call.Hello.Mode != sidecar.DaemonModeControl || underHarness(ctx, call) {
+			return nil, errUrSupportPersonOnly
 		}
-		if err != nil {
+		params := &urSupportParams{}
+		if err := decodeUrParams(call, params); err != nil {
 			return nil, err
 		}
-		return &urSupportSendReply{Result: result}, nil
+		if call.Sidecar == nil || call.NetworkId == (sidecar.Id{}) || params.Network != call.NetworkId.String() {
+			return nil, sidecar.ErrSupportUnavailable
+		}
+		return params, nil
+	}
+	// The answer to surface's send or report on client: a refusal as a reply ur and the apps read, the release's switch
+	// off among them, and any other error as the call's.
+	answerOf := func(client *sidecar.SupportClient, surface sidecar.SupportSurface) func(result *sidecar.SupportSendResult, err error) (any, error) {
+		return func(result *sidecar.SupportSendResult, err error) (any, error) {
+			reply, err := client.SendAnswer(surface, result, err)
+			if err != nil {
+				return nil, err
+			}
+			return reply, nil
+		}
 	}
 	// The agent a harness's process sends as, and the run its ancestry binds, nil for none.
 	agentOf := func(ctx context.Context, call *sidecar.DaemonCall, where string) (*sidecar.SupportSender, *sidecar.RunFile) {
@@ -205,6 +293,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		if err != nil {
 			return nil, err
 		}
+		answer := answerOf(client, surface)
 		args := &sidecar.SupportSendArgs{
 			Surface: surface, Text: params.Text, Entry: params.Entry, Kind: params.Kind, Logs: params.Logs,
 			SecretConfirmed: params.SecretConfirmed,
@@ -258,7 +347,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 		if surface != sidecar.SupportSurfacePerson {
 			args.Sender, _ = agentOf(ctx, call, "ur support report")
 		}
-		return answer(client.Report(ctx, args))
+		return answerOf(client, surface)(client.Report(ctx, args))
 	}
 	return []*sidecar.DaemonMethod{
 		{
@@ -284,7 +373,14 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 				if err != nil {
 					return nil, err
 				}
-				return &urSupportListReply{Items: items}, nil
+				reply := &urSupportListReply{Items: items}
+				if args.AgentName == "" {
+					// the person's outbox whole; a list without it still answers its stubs, as before it carried one
+					if outbox, err := client.Outbox(ctx); err == nil {
+						reply.Outbox = outbox
+					}
+				}
+				return reply, nil
 			},
 		},
 		{
@@ -304,6 +400,66 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 					return call.Sidecar.TaintAncestorRuns(ctx, int(call.Hello.PeerPid))
 				}
 				return client.Read(ctx, args)
+			},
+		},
+		{
+			Name:    urMethodSupportReading,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params, err := readingParams(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				sidecarId, err := sidecar.ParseId(params.SidecarId)
+				if err != nil || sidecarId == (sidecar.Id{}) || params.Generation <= 0 {
+					return nil, sidecar.ErrSupportUnavailable
+				}
+				ctx, cancel := urSupportReadingCallContext(ctx, call.SessionDone)
+				defer cancel()
+				binding, err := call.Sidecar.SupportReadingScopeForNetwork(ctx, call.NetworkId, sidecarId, params.Generation, params.MemberId)
+				if err != nil {
+					return nil, err
+				}
+				return &urSupportReadingScopeReply{ReadingScope: binding}, nil
+			},
+		},
+		{
+			Name:    urMethodSupportPage,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params, err := readingParams(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				if params.ReadingScope == "" {
+					return nil, sidecar.ErrSupportUnavailable
+				}
+				ctx, cancel := urSupportReadingCallContext(ctx, call.SessionDone)
+				defer cancel()
+				page, err := call.Sidecar.SupportPageForNetwork(ctx, call.NetworkId, &sidecar.SupportPageArgs{
+					After: params.After, Limit: params.Limit, Status: params.Status, ReadingScope: params.ReadingScope,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return page, nil
+			},
+		},
+		{
+			Name:    urMethodSupportMarkRead,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params, err := readingParams(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				if !call.Confirmed {
+					return nil, errUrSupportPersonOnly
+				}
+				ctx, cancel := urSupportReadingCallContext(ctx, call.SessionDone)
+				defer cancel()
+				return nil, call.Sidecar.SupportMarkReadInScopeForNetwork(ctx, call.NetworkId, params.ReadingScope, params.Entry, params.Seq, nil)
 			},
 		},
 		{
@@ -403,6 +559,36 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 			},
 		},
 		{
+			Name:    urMethodSupportResend,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if underHarness(ctx, call) {
+					return nil, errUrSupportPersonOnly
+				}
+				params, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return answerOf(client, sidecar.SupportSurfacePerson)(client.Resend(ctx, params.ClientRef))
+			},
+		},
+		{
+			Name:    urMethodSupportDiscard,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if underHarness(ctx, call) {
+					return nil, errUrSupportPersonOnly
+				}
+				params, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return nil, client.Discard(ctx, params.ClientRef)
+			},
+		},
+		{
 			Name:    urMethodSupportDelete,
 			Network: true,
 			Confirm: true,
@@ -418,6 +604,53 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 			},
 		},
 		{
+			Name:    urMethodSupportState,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				_, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return client.State()
+			},
+		},
+		{
+			Name:    urMethodSupportStateWatch,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				waitCtx, cancel := context.WithTimeout(ctx, client.Settings().WatchWait)
+				defer cancel()
+				// the poll ends with its session, as support.watch's does; this ends with the poll
+				go func() {
+					select {
+					case <-call.SessionDone:
+						cancel()
+					case <-waitCtx.Done():
+					}
+				}()
+				change, err := client.AwaitStateChange(waitCtx, params.Revision)
+				if err != nil {
+					return nil, err
+				}
+				return change, nil
+			},
+		},
+		{
+			Name:    urMethodSupportWake,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				_, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return client.PassiveWakeView(), nil
+			},
+		},
+		{
 			Name:    urMethodSupportSettings,
 			Network: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -425,7 +658,7 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 				if err != nil {
 					return nil, err
 				}
-				return client.PersonKey()
+				return client.PersonSettings()
 			},
 		},
 		{
@@ -563,6 +796,12 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 		}
 		cli.printf("#%s  %-12s %d messages, %d replies (%d unread)  %s\n", entry, item.Status, item.Messages, item.Replies,
 			item.UnreadReplies, strings.Join(item.Senders, ", "))
+		switch item.Hold {
+		case sidecar.SupportHoldReviewDisclosure:
+			cli.printf("  Review and acknowledge the current support disclosure before this draft can send.\n")
+		case sidecar.SupportHoldNewDraft:
+			cli.printf("  Review the current support disclosure and send a new draft with a new approval where required.\n")
+		}
 	}
 	if len(reply.Items) == 0 {
 		cli.printf("no items\n")

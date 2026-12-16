@@ -80,6 +80,8 @@ type DaemonAgentsSendParams struct {
 	Thread string `json:"thread,omitempty"`
 	// Opens a thread to every agent.
 	Broadcast bool `json:"broadcast,omitempty"`
+	// Scope of a new broadcast, mine or team.
+	Scope string `json:"scope,omitempty"`
 	// Writes kind close in Thread.
 	Close bool `json:"close,omitempty"`
 }
@@ -231,8 +233,11 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if err := agentsCheckBroadcastScope(params.Scope, params.Broadcast && params.Thread == "" && params.To == "" && !params.Close); err != nil {
+					return nil, ErrDaemonAgentsParams
+				}
 				person := &AgentPersonSendArgs{To: params.To, Subject: params.Subject, Body: params.Body, Thread: params.Thread,
-					Broadcast: params.Broadcast, Close: params.Close}
+					Broadcast: params.Broadcast, Scope: params.Scope, Close: params.Close}
 				switch {
 				case underHarness(ctx, call):
 					// that run's message, untrusted, never the person's
@@ -358,7 +363,7 @@ func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, agent string
 	case args.Close:
 		answer, err = tools.Close(ctx, caller, &AgentCloseToolArgs{Thread: args.Thread})
 	case args.Broadcast:
-		answer, err = tools.Broadcast(ctx, caller, &AgentBroadcastToolArgs{Subject: args.Subject, Body: args.Body})
+		answer, err = tools.Broadcast(ctx, caller, &AgentBroadcastToolArgs{Subject: args.Subject, Body: args.Body, Scope: args.Scope})
 	default:
 		answer, err = tools.Send(ctx, caller, &AgentSendToolArgs{To: args.To, Subject: args.Subject, Body: args.Body, Thread: args.Thread})
 	}
@@ -382,9 +387,12 @@ func newDaemonAgentsHub() *daemonAgentsHub {
 // One network's person watch as the hub keeps it: its messages in order, each numbered, the last
 // DaemonWatchMessageCount held, and a channel closed at each change.
 type daemonAgentsHubWatch struct {
-	hub    *daemonAgentsHub
 	client *AgentsClient
-	watch  *AgentPersonWatch
+	ready  chan struct{}
+	// The startup result is published by closing ready. startCancel is held while startup is pending.
+	watch       *AgentPersonWatch
+	startErr    error
+	startCancel context.CancelFunc
 
 	stateLock sync.Mutex
 	// the number of the newest message told, and the held ones, oldest first
@@ -394,8 +402,27 @@ type daemonAgentsHubWatch struct {
 	changedSeq uint64
 	updated    chan struct{}
 	// callers waiting now, and when the last one left
-	waiting  int
+	waiting  map[*daemonAgentsWatchPoll]struct{}
 	lastUsed time.Time
+}
+
+// One caller waiting on a hub watch: its call's ctx and its session's end.
+type daemonAgentsWatchPoll struct {
+	ctx         context.Context
+	sessionDone <-chan struct{}
+}
+
+// Whether the caller still waits: neither its call nor its session has ended.
+func (self *daemonAgentsWatchPoll) active() bool {
+	if self.ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-self.sessionDone:
+		return false
+	default:
+		return true
+	}
 }
 
 // One held message.
@@ -406,31 +433,63 @@ type daemonAgentsHubMessage struct {
 	taints bool
 }
 
-// The watch of client, started where none runs, counted waiting under the hub's lock, so an idle close, which takes the
-// same lock, never closes a watch a caller holds.
-func (self *daemonAgentsHub) watchOf(client *AgentsClient) (*daemonAgentsHubWatch, error) {
+// Holds one startup or running watch per client. Registration only reserves the slot under the hub lock.
+func (self *daemonAgentsHub) watchOf(client *AgentsClient, poll *daemonAgentsWatchPoll) *daemonAgentsHubWatch {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if watch := self.watches[client]; watch != nil {
-		func() {
-			watch.stateLock.Lock()
-			defer watch.stateLock.Unlock()
-			watch.waiting += 1
-		}()
-		return watch, nil
+		watch.stateLock.Lock()
+		watch.waiting[poll] = struct{}{}
+		watch.stateLock.Unlock()
+		self.stateLock.Unlock()
+		return watch
 	}
-	watch := &daemonAgentsHubWatch{hub: self, client: client, updated: make(chan struct{}), lastUsed: client.clock.Now()}
-	personWatch, err := client.WatchPerson(context.Background(), &AgentPersonWatchArgs{
+	ctx, cancel := context.WithCancel(context.Background())
+	watch := &daemonAgentsHubWatch{client: client, ready: make(chan struct{}), startCancel: cancel,
+		updated: make(chan struct{}), waiting: map[*daemonAgentsWatchPoll]struct{}{poll: {}}, lastUsed: client.clock.Now()}
+	self.watches[client] = watch
+	self.stateLock.Unlock()
+	go self.startWatch(ctx, cancel, watch)
+	return watch
+}
+
+// Reads the starting snapshot outside the hub lock. The last departing caller can retire an unfinished startup.
+func (self *daemonAgentsHub) startWatch(ctx context.Context, cancel context.CancelFunc, watch *daemonAgentsHubWatch) {
+	defer cancel()
+	_, err := watch.client.WatchPerson(ctx, &AgentPersonWatchArgs{
 		Message: watch.told,
 		Changed: watch.changed,
+		Admit: func(personWatch *AgentPersonWatch) error {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			watch.stateLock.Lock()
+			defer watch.stateLock.Unlock()
+			if self.watches[watch.client] != watch {
+				return context.Canceled
+			}
+			for poll := range watch.waiting {
+				if poll.active() {
+					watch.watch = personWatch
+					watch.startCancel = nil
+					close(watch.ready)
+					return nil
+				}
+			}
+			return context.Canceled
+		},
 	})
-	if err != nil {
-		return nil, err
+	if err == nil {
+		return
 	}
-	watch.watch = personWatch
-	watch.waiting = 1
-	self.watches[client] = watch
-	return watch, nil
+	self.stateLock.Lock()
+	watch.stateLock.Lock()
+	if self.watches[watch.client] == watch {
+		delete(self.watches, watch.client)
+	}
+	watch.startErr = err
+	watch.startCancel = nil
+	close(watch.ready)
+	watch.stateLock.Unlock()
+	self.stateLock.Unlock()
 }
 
 // Takes one message the person's watch told.
@@ -492,19 +551,39 @@ func (self *daemonAgentsHubWatch) answer(cursor uint64, include bool) (*DaemonAg
 // Waits for what follows cursor: at once where something does, else until a change, SkillSettings.DaemonWatchWait,
 // the caller leaving or ctx's end. A first call, with no cursor, answers the cursor alone.
 func (self *daemonAgentsHub) wait(ctx context.Context, client *AgentsClient, sessionDone <-chan struct{}, cursorText string, include bool) (*DaemonAgentsWatchReply, error) {
-	watch, err := self.watchOf(client)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	defer self.leave(watch)
+	select {
+	case <-sessionDone:
+		return nil, context.Canceled
+	default:
+	}
+	var cursor uint64
+	if cursorText != "" {
+		var err error
+		cursor, err = strconv.ParseUint(cursorText, 10, 64)
+		if err != nil {
+			return nil, ErrDaemonAgentsParams
+		}
+	}
+	poll := &daemonAgentsWatchPoll{ctx: ctx, sessionDone: sessionDone}
+	watch := self.watchOf(client, poll)
+	defer self.leave(watch, poll)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-sessionDone:
+		return nil, context.Canceled
+	case <-watch.ready:
+		if watch.startErr != nil {
+			return nil, watch.startErr
+		}
+	}
 	if cursorText == "" {
 		reply, _ := watch.answer(^uint64(0)>>1, include)
 		reply.Changed, reply.Gap = false, false
 		return reply, nil
-	}
-	cursor, err := strconv.ParseUint(cursorText, 10, 64)
-	if err != nil {
-		return nil, ErrDaemonAgentsParams
 	}
 	reply, updated := watch.answer(cursor, include)
 	if 0 < len(reply.Messages) || reply.Changed || reply.Gap || client.settings.DaemonWatchWait <= 0 {
@@ -524,22 +603,35 @@ func (self *daemonAgentsHub) wait(ctx context.Context, client *AgentsClient, ses
 	return reply, nil
 }
 
-// One caller left: once none has polled for twice DaemonWatchWait, the watch closes.
-func (self *daemonAgentsHub) leave(watch *daemonAgentsHubWatch) {
+// The last caller cancels an unfinished startup. A running watch closes after its ordinary idle interval.
+func (self *daemonAgentsHub) leave(watch *daemonAgentsHubWatch, poll *daemonAgentsWatchPoll) {
 	idle := 2 * max(watch.client.settings.DaemonWatchWait, watch.client.settings.WatchPassMinInterval)
-	func() {
-		watch.stateLock.Lock()
-		defer watch.stateLock.Unlock()
-		watch.waiting -= 1
-		watch.lastUsed = watch.client.clock.Now()
-	}()
+	self.stateLock.Lock()
+	watch.stateLock.Lock()
+	delete(watch.waiting, poll)
+	watch.lastUsed = watch.client.clock.Now()
+	held := self.watches[watch.client] == watch
+	var cancel context.CancelFunc
+	if held && len(watch.waiting) == 0 && watch.startCancel != nil {
+		delete(self.watches, watch.client)
+		cancel = watch.startCancel
+		held = false
+	}
+	watch.stateLock.Unlock()
+	self.stateLock.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if !held {
+		return
+	}
 	watch.client.clock.AfterFunc(idle, func() {
 		closing := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			watch.stateLock.Lock()
 			defer watch.stateLock.Unlock()
-			if watch.waiting != 0 || watch.client.clock.Now().Sub(watch.lastUsed) < idle || self.watches[watch.client] != watch {
+			if len(watch.waiting) != 0 || watch.watch == nil || watch.client.clock.Now().Sub(watch.lastUsed) < idle || self.watches[watch.client] != watch {
 				return false
 			}
 			delete(self.watches, watch.client)

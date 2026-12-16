@@ -44,7 +44,8 @@ func newMailSendResultTestWorld(t *testing.T) *mailSendResultTestWorld {
 	self := &mailSendResultTestWorld{mailClientTestWorld: world, parts: parts, mailboxId: mailboxId, signer: newTestMailOutboxSigner(world.device)}
 	testMailSendBindOutbox(world, self.signer, testMailOutboxStanding(AbuseStandingStandard, true))
 	fixture := world.repos.fixture
-	fixture.admission(world.device).Row.IdentityPublicKey = self.signer.publicKey()
+	fixture.admission(world.device).IdentityKey = self.signer.publicKey()
+	fixture.admission(world.device).Row.IdentityKeySha256 = testSigningKeyHash(self.signer.publicKey())
 	self.phone = fixture.device(world.member, world.device.Bytes())
 	_, self.stranger = fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	world.repos.rebuild()
@@ -325,7 +326,8 @@ func TestMailSendResultReadsASendByItsId(t *testing.T) {
 	// an entry another member's device signed names none of this member's sends
 	forged := NewId()
 	strangerSigner := newTestMailOutboxSigner(world.stranger)
-	world.repos.fixture.admission(world.stranger).Row.IdentityPublicKey = strangerSigner.publicKey()
+	world.repos.fixture.admission(world.stranger).IdentityKey = strangerSigner.publicKey()
+	world.repos.fixture.admission(world.stranger).Row.IdentityKeySha256 = testSigningKeyHash(strangerSigner.publicKey())
 	world.repos.rebuild()
 	world.bindClient(world.client)
 	outbox := newTestMailOutbox(t, world.ingest.store, strangerSigner, testMailOutboxStanding(AbuseStandingStandard, true))

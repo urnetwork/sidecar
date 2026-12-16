@@ -1,0 +1,117 @@
+//go:build !ios_extension && !sidecar_http
+
+// Settings for program definitions and the program features that build on them (DESIGN-COMPUTE §29).
+
+package sidecar
+
+import "time"
+
+// Limits for a program's definition, archive, schedules and reviews (DESIGN-COMPUTE §29).
+type ProgramSettings struct {
+	// Name characters. Zero allows no name.
+	NameMaxCharCount int
+	// Description characters. Zero requires an empty description.
+	DescriptionMaxCharCount int
+	// Characters per agent's role. Zero requires an empty role.
+	RoleMaxCharCount int
+	// Agents per definition. Zero allows none.
+	AgentMaxCount int
+	// Edges per definition. Zero allows none.
+	EdgeMaxCount int
+	// Inputs per definition. Zero allows none.
+	InputMaxCount int
+	// Bytes of one run input's value, a file input's text included, which the run's first prompt carries. Zero allows
+	// no value, so a program that asks an input cannot run.
+	RunInputMaxByteCount int
+	// Age a program can appear in Recent. Zero disables Recent.
+	RecentWindow time.Duration
+	// Bytes in a compressed archive. Zero allows no archive data.
+	CompressedMaxByteCount int64
+	// Bytes in an expanded archive. Zero allows no archive data.
+	ExpandedMaxByteCount int64
+	// Entries per archive. Zero allows none.
+	EntryMaxCount int
+	// Bytes per archive path. Zero allows no path.
+	NameMaxByteCount int
+	// Raw payload bytes one archive export or import keeps in memory; the rest spills to the device's sealed scratch
+	// (QD-641). Zero spills every nonempty payload.
+	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
+	// Schedules per member. Zero allows none.
+	ScheduleMaxCount int
+	// Scheduled runs per program per day. Zero allows none.
+	ScheduleRunDayMaxCount int
+	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
+	EveryMinHours int
+	// Maximum whole hours for an "every" trigger. Zero allows none.
+	EveryMaxHours int
+	// Default catch-up window. Zero skips missed runs.
+	CatchUpDefault time.Duration
+	// Shortest catch-up window. Zero permits skipping missed runs.
+	CatchUpMin time.Duration `settings:"zero"`
+	// Longest catch-up window. Zero disables catch-up.
+	CatchUpMax time.Duration
+	// Default wait for approval after pausing. The permitted range excludes zero.
+	PauseLimitDefault time.Duration
+	// Shortest wait for approval after pausing. The permitted range excludes zero.
+	PauseLimitMin time.Duration
+	// Longest wait for approval after pausing. The permitted range excludes zero.
+	PauseLimitMax time.Duration
+	// Random bytes per share id. The wire format requires a positive count.
+	ShareIdByteCount int
+	// Base32 characters in the share host's member hash. The format requires a positive count.
+	HostHashCharCount int
+	// Proposals per editor review. Zero allows none.
+	EditorProposalMaxCount int
+	// Lifetime of a review. Zero expires it at once.
+	ReviewTtl time.Duration
+	// Age after which live status is stale. Zero makes it stale immediately.
+	StatusStaleAfter time.Duration
+	// How long a new session's prompt program's first version may take to write at its first prompt, before the run
+	// goes on without it and the session's next prompt tries again. Zero gives it no time.
+	PromptRecordTimeout time.Duration
+	// Writes of that version within the timeout when the writer's head moved under it. Zero writes none.
+	PromptWriteCount int
+	// Finishes seen on the Harness waiting for the member's local state to admit them. Zero admits none, so no finish
+	// notifies.
+	FinishQueueMaxCount int
+	// Pending finish notices one read hands a device. Zero hands none.
+	FinishPendingMaxCount int
+}
+
+// A fresh set of §29's defaults.
+func DefaultProgramSettings() *ProgramSettings {
+	return &ProgramSettings{
+		NameMaxCharCount:          80,
+		DescriptionMaxCharCount:   2000,
+		RoleMaxCharCount:          200,
+		AgentMaxCount:             64,
+		EdgeMaxCount:              512,
+		InputMaxCount:             16,
+		RunInputMaxByteCount:      256 * 1024,
+		RecentWindow:              30 * 24 * time.Hour,
+		CompressedMaxByteCount:    64 * 1024 * 1024,
+		ExpandedMaxByteCount:      512 * 1024 * 1024,
+		EntryMaxCount:             10_000,
+		NameMaxByteCount:          255,
+		ArchiveMemoryMaxByteCount: 1024 * 1024,
+		ScheduleMaxCount:          20,
+		ScheduleRunDayMaxCount:    24,
+		EveryMinHours:             1,
+		EveryMaxHours:             24,
+		CatchUpDefault:            6 * time.Hour,
+		CatchUpMin:                0,
+		CatchUpMax:                24 * time.Hour,
+		PauseLimitDefault:         24 * time.Hour,
+		PauseLimitMin:             time.Hour,
+		PauseLimitMax:             72 * time.Hour,
+		ShareIdByteCount:          16,
+		HostHashCharCount:         8,
+		EditorProposalMaxCount:    3,
+		ReviewTtl:                 30 * time.Minute,
+		StatusStaleAfter:          15 * time.Minute,
+		PromptRecordTimeout:       10 * time.Second,
+		PromptWriteCount:          3,
+		FinishQueueMaxCount:       256,
+		FinishPendingMaxCount:     64,
+	}
+}

@@ -1,0 +1,117 @@
+package protocol
+
+import (
+	"bytes"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
+)
+
+func TestProgramProtoFields(t *testing.T) {
+	for _, check := range []struct {
+		message proto.Message
+		name    protoreflect.Name
+		number  protoreflect.FieldNumber
+	}{
+		{message: &CanonicalAction{}, name: "device_action", number: 90},
+		{message: &CanonicalAction{}, name: "open_routes", number: 120},
+		{message: &CanonicalAction{}, name: "visitor_pays", number: 121},
+		{message: &ApprovalDecision{}, name: "basis", number: 17},
+		{message: &SessionEntryBody{}, name: "program_id", number: 13},
+		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},
+		{message: &ProgramBody{}, name: "manifest_sha256", number: 14},
+		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
+		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
+		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
+	} {
+		descriptor := check.message.ProtoReflect().Descriptor()
+		if field := descriptor.Fields().ByName(check.name); field == nil || field.Number() != check.number {
+			t.Errorf("%s.%s must take field %d", descriptor.Name(), check.name, check.number)
+		}
+	}
+	reserved := (&CanonicalAction{}).ProtoReflect().Descriptor().ReservedRanges()
+	for field := protoreflect.FieldNumber(91); field <= 119; field += 1 {
+		if !reserved.Has(field) {
+			t.Errorf("CanonicalAction field %d is free", field)
+		}
+	}
+}
+
+func TestOldSessionReaderKeepsProgramFields(t *testing.T) {
+	current := &SessionEntryBody{
+		NodeId: bytes.Repeat([]byte{1}, 16), ProgramId: bytes.Repeat([]byte{2}, 16), ScheduleId: bytes.Repeat([]byte{3}, 16),
+	}
+	original, err := proto.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := protodesc.ToFileDescriptorProto(File_protocol_record_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "SessionEntryBody" {
+			message.Field = message.Field[:12]
+		}
+	}
+	descriptor, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := dynamicpb.NewMessage(descriptor.Messages().ByName("SessionEntryBody"))
+	if err := proto.Unmarshal(original, old); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := proto.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := &SessionEntryBody{}
+	if err := proto.Unmarshal(kept, opened); err != nil || !proto.Equal(opened, current) {
+		t.Errorf("old reader lost session metadata: %v", err)
+	}
+}
+
+// A kind-59 version's narrowed scope (QD-1790) round-trips, and a reader from before field 16 keeps it whole when it
+// writes the body again.
+func TestOldScheduleReaderKeepsNarrowedScope(t *testing.T) {
+	current := &ProgramScheduleBody{
+		ScheduleId: bytes.Repeat([]byte{1}, 16), ProgramId: bytes.Repeat([]byte{2}, 16), ApprovalId: bytes.Repeat([]byte{3}, 16),
+		State: 1, LastTimeMillis: 1_700_000_000_000, NarrowedScopeJson: []byte(`{"format":1,"tools":["fetch"]}`),
+	}
+	original, err := proto.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := &ProgramScheduleBody{}
+	if err := proto.Unmarshal(original, opened); err != nil || !proto.Equal(opened, current) ||
+		!bytes.Equal(opened.GetNarrowedScopeJson(), current.NarrowedScopeJson) {
+		t.Fatalf("the narrowed scope does not round-trip: %v", err)
+	}
+	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
+	for _, message := range prior.GetMessageType() {
+		if message.GetName() == "ProgramScheduleBody" {
+			message.Field = message.Field[:15]
+		}
+	}
+	descriptor, err := protodesc.NewFile(prior, protoregistry.GlobalFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := dynamicpb.NewMessage(descriptor.Messages().ByName("ProgramScheduleBody"))
+	if err := proto.Unmarshal(original, old); err != nil {
+		t.Fatal(err)
+	}
+	if len(old.GetUnknown()) == 0 {
+		t.Fatal("the reader from before field 16 knows it")
+	}
+	kept, err := proto.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := &ProgramScheduleBody{}
+	if err := proto.Unmarshal(kept, reopened); err != nil || !proto.Equal(reopened, current) {
+		t.Errorf("the reader from before field 16 lost the narrowed scope: %v", err)
+	}
+}

@@ -45,7 +45,7 @@ func storeViewFixtureSign(sidecarId sidecar.Id, identityKey ed25519.PrivateKey) 
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  sidecarId[:],
-			Signature: ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: signingKeyOf(identityKey).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -200,4 +200,14 @@ func (self *StoreViewFixture) Check(ctx context.Context, view *StoreView) error 
 		fail("a network with no log: %v, %v", authorizationLog, err)
 	}
 	return errors.Join(findings...)
+}
+
+// The seam key of an identity or forwarding key held as an ed25519.PrivateKey: the double key of key.Seed(), its
+// signatures deterministic; its PublicKey, not key's own, is the key a row hashes.
+func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	seamKey, err := bridge.TestSigningKeyFromSeed(key.Seed())
+	if err != nil {
+		panic(err)
+	}
+	return seamKey
 }

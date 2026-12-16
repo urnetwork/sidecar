@@ -41,7 +41,7 @@ const (
 	ComputeSpendByEnclave ComputeSpendBy = "enclave"
 	// Whom a charge counts to, the network's own line among them.
 	ComputeSpendByMember ComputeSpendBy = "member"
-	// The last 7 days only: no total is kept by agent (Q-BAL-10).
+	// The recent window only: no lifetime total is kept by agent (Q-BAL-10).
 	ComputeSpendByAgent ComputeSpendBy = "agent"
 )
 
@@ -65,7 +65,7 @@ func ParseComputeSpendBy(word string) (ComputeSpendBy, error) {
 	return "", fmt.Errorf("compute spend: %q is no breakdown", word)
 }
 
-// Whether the breakdown keeps a total: every one but agent, which counts the last 7 days alone (Q-BAL-10).
+// Whether the breakdown keeps a lifetime total. The agent breakdown counts only the recent window (Q-BAL-10).
 func (self ComputeSpendBy) HasTotal() bool {
 	return self != ComputeSpendByAgent
 }
@@ -225,7 +225,7 @@ func ComputeSpendTotalsInTx(env operator.Env, ctx context.Context, tx operator.D
 }
 
 // networkId's day rows in tx from the UTC day first through the UTC day last, both included, from compute_charge_day,
-// by day, kind and by's key, a member's alone where memberId is set: what the spend view's last 7 days read.
+// by day, kind and by's key, a member's alone where memberId is set: the requested UTC days of the spend view.
 func ComputeSpendDaysInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, memberId *operator.Id, by ComputeSpendBy, first time.Time, last time.Time) ([]*ComputeSpendGroup, error) {
 	selected, ordered := by.clauses()
 	args := []any{networkId, ComputeUtcDay(first).Format(computeDayLayout), ComputeUtcDay(last).Format(computeDayLayout)}

@@ -715,7 +715,7 @@ func TestLaterPendingReplacesTheSignOutIdentity(t *testing.T) {
 	posture := fixture.enforcing(store, true)
 	renewed := &postureFixtureSidecar{id: postureFixtureId(0x16), key: postureFixtureKey(0x16), member: fixture.owner}
 	pending := fixture.pending()
-	pending.SidecarId, pending.IdentityPublicKey = renewed.id, renewed.publicKey()
+	pending.SidecarId, pending.IdentityKeySha256 = renewed.id, postureFixtureKeyHash(renewed.publicKey())
 	decision, err := posture.SetPending(pending)
 	if err != nil || decision.State != PostureEnforcingDocument || decision.Changed {
 		t.Fatalf("the new enrollment's Pending: %v, %v, changed %v", err, decision.State, decision.Changed)

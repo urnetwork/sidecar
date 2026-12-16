@@ -5,18 +5,15 @@
 // a pass claims; the collateral they read, only through ATTEST-M14-04's client (§5.7); and a measurement profile's own
 // rules, its expiry and the policy's revocations.
 //
-// This file builds on every leg that runs compute, the js legs included; the verifiers themselves do not build on js,
-// where the vendored libraries cannot link (attest_tee_js.go), so their arguments and claims live here, in the
-// formats' own sizes, for ATTEST-M14-05's front door to read on every leg.
+// Both verifiers build on the compute legs, including js. Their arguments and claims use the formats' own sizes
+// so ATTEST-M14-05's front door reads the same types on every compute leg.
 //
 // Every verifier refuses on any doubt (R-ATTEST-4): a check it cannot make is a refusal, never a pass, and nothing is
 // retried on a lesser provider. Each refusal is an *AttestTeeError naming one check from the closed set below; a
 // collateral refusal also carries the client's own *AttestCollateralError, which AttestCollateralCheckOf reads.
 //
-// The vendored libraries log through github.com/google/logger, whose default go-tdx-guest's verify package points at
-// standard output when it initializes. The verifiers call only paths that log at verbosity levels nothing enables (TDX)
-// or not at all (SEV-SNP: no certificate fetching, no certificate table options, no table without its signer's key), so
-// no verification writes to a process's standard output, where ur mcp speaks its protocol.
+// The vendored libraries use the silent logger in third_party/logger (QD-1526), keeping ur mcp's standard output
+// reserved for its protocol on every leg.
 
 package sidecar
 
@@ -79,7 +76,7 @@ const (
 	AttestTeeCheckChipId = "chip_id"
 	// The binding scheme's check of report data and its other fields refused (§5.5), or no scheme's check was given.
 	AttestTeeCheckBinding = "binding"
-	// A kind of evidence this leg cannot check: TDX and SEV-SNP on the js legs (attest_tee_js.go).
+	// The legacy refusal for a build without a verifier for this kind of evidence.
 	AttestTeeCheckUnverifiable = "unverifiable"
 )
 

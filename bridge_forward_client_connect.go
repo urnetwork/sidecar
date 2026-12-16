@@ -16,5 +16,5 @@ import (
 
 // The transport a forwarding client takes from strategy, the component's client strategy, until ctx ends.
 func NewForwardingTransport(ctx context.Context, strategy *connect.ClientStrategy) http.RoundTripper {
-	return newSidecarApiTransport(ctx, strategy)
+	return newSidecarApiTransport(ctx, strategy, serviceKeyExchangeGroups(nil))
 }

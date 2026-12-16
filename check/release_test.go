@@ -206,7 +206,7 @@ func (self *fixture) writeForks() {
 	}
 	for _, old := range slices.Sorted(maps.Keys(forkReplaces)) {
 		directory := forkReplaces[old]
-		self.write(directory+"/go.mod", "module "+old+"\n\ngo 1.27.4\n")
+		self.write(directory+"/go.mod", "module "+old+"\n\ngo 1.27.5\n")
 		self.write(directory+"/fork.go", "package fork\n")
 		appendTo("go.mod", "\nrequire "+old+" v0.0.0\n\nreplace "+old+" => ./"+directory+"\n")
 		for _, nested := range []string{"cli", "smtpproof", "mlsinterop"} {
@@ -455,21 +455,25 @@ func TestReleaseForkFindingsFireWhenTheForksMoveIntoTheModule(t *testing.T) {
 		"v2026: replace github.com/emersion/go-smtp => ./third_party/go-smtp, and the release's is ../third_party/go-smtp",
 		"v2026: replace github.com/google/go-sev-guest => ./third_party/go-sev-guest, and the release's is ../third_party/go-sev-guest",
 		"v2026: replace github.com/google/go-tdx-guest => ./third_party/go-tdx-guest, and the release's is ../third_party/go-tdx-guest",
+		"v2026: replace github.com/google/logger => ./third_party/logger, and the release's is ../third_party/logger",
 		"v2026: replace github.com/mjl-/mox => ./third_party/mox, and the release's is ../third_party/mox",
 		"v2026: replace github.com/teambition/rrule-go => ./third_party/rrule-go, and the release's is ../third_party/rrule-go",
 		"smtpproof/v2026: replace github.com/emersion/go-smtp => ../../v2026/third_party/go-smtp, and the release's is ../../third_party/go-smtp",
 		"smtpproof/v2026: replace github.com/google/go-sev-guest => ../../v2026/third_party/go-sev-guest, and the release's is ../../third_party/go-sev-guest",
 		"smtpproof/v2026: replace github.com/google/go-tdx-guest => ../../v2026/third_party/go-tdx-guest, and the release's is ../../third_party/go-tdx-guest",
+		"smtpproof/v2026: replace github.com/google/logger => ../../v2026/third_party/logger, and the release's is ../../third_party/logger",
 		"smtpproof/v2026: replace github.com/mjl-/mox => ../../v2026/third_party/mox, and the release's is ../../third_party/mox",
 		"smtpproof/v2026: replace github.com/teambition/rrule-go => ../../v2026/third_party/rrule-go, and the release's is ../../third_party/rrule-go",
 		"cli: replace github.com/emersion/go-smtp => ../third_party/go-smtp reaches no go.mod",
 		"cli: replace github.com/google/go-sev-guest => ../third_party/go-sev-guest reaches no go.mod",
 		"cli: replace github.com/google/go-tdx-guest => ../third_party/go-tdx-guest reaches no go.mod",
+		"cli: replace github.com/google/logger => ../third_party/logger reaches no go.mod",
 		"cli: replace github.com/mjl-/mox => ../third_party/mox reaches no go.mod",
 		"cli: replace github.com/teambition/rrule-go => ../third_party/rrule-go reaches no go.mod",
 		"mlsinterop: replace github.com/emersion/go-smtp => ../third_party/go-smtp reaches no go.mod",
 		"mlsinterop: replace github.com/google/go-sev-guest => ../third_party/go-sev-guest reaches no go.mod",
 		"mlsinterop: replace github.com/google/go-tdx-guest => ../third_party/go-tdx-guest reaches no go.mod",
+		"mlsinterop: replace github.com/google/logger => ../third_party/logger reaches no go.mod",
 		"mlsinterop: replace github.com/mjl-/mox => ../third_party/mox reaches no go.mod",
 		"mlsinterop: replace github.com/teambition/rrule-go => ../third_party/rrule-go reaches no go.mod",
 		"v2026/third_party: the forks moved into the root module's tree")

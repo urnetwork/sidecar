@@ -10,6 +10,11 @@
 
 package sidecar
 
+import (
+	"context"
+	"fmt"
+)
+
 // DESIGN-COMPUTE §7's, which these legs do not run (harness_settings.go on the others).
 type HarnessSettings struct{}
 
@@ -24,6 +29,14 @@ type SessionSettings struct{}
 // Nothing: these legs run no such component.
 func DefaultSessionSettings() *SessionSettings {
 	return &SessionSettings{}
+}
+
+// DESIGN-COMPUTE §29's, which these legs do not run (program_settings.go on the others).
+type ProgramSettings struct{}
+
+// Nothing: these legs run no such component.
+func DefaultProgramSettings() *ProgramSettings {
+	return &ProgramSettings{}
 }
 
 // DESIGN-COMPUTE §6's, which these legs do not run (infer_settings.go on the others).
@@ -187,3 +200,16 @@ func (self *Sidecar) startComputeComponents() {}
 
 // Closes nothing, since nothing was constructed.
 func (self *Sidecar) closeComputeComponents() {}
+
+// These legs register no compute listener for applied authority entries.
+func (self *Sidecar) notifySidecarEntryListeners(entry *SidecarAuthorityEntry) {}
+
+// These legs hold no device-sealed connection or calendar values.
+func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
+	return false, nil
+}
+
+// These legs have no session journal to export in Pi format.
+func sessionExportPi(ctx context.Context, export *RecordExport, args *RecordExportArgs) (*RecordExported, error) {
+	return nil, fmt.Errorf("%w: this leg writes no pi export", ErrRecordExportArgs)
+}

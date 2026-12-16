@@ -17,7 +17,7 @@
 //	context   the path from that node to its root, into another run where a parent link crosses, cut above the first
 //	          node whose body this device does not hold (erased, withheld, dropped), which a rebuild reads unverifiable;
 //	          a node that failed the reader's checks refuses the whole continuation. A part not held reads as its marker
-//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-1's of that path: the
+//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-2's of that path: the
 //	          system messages on it, then the messages from its newest compaction on
 //	taint     the new run starts tainted (reason inherited) if any node of that context is flagged, untrusted (a tagged
 //	          sidecar other than the member's own enclave wrote it, D-CTXH-9) or holds the Harness's untrusted member;
@@ -44,6 +44,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -486,10 +487,10 @@ func sessionContinueEntries(path []*sessionContinueNode) error {
 	return nil
 }
 
-// The context the new run takes: harness-1's of the path, its system messages and the messages from its newest
+// The context the new run takes: harness-2's of the path, its system messages and the messages from its newest
 // compaction on, by the nodes they are.
 func sessionContinueContext(path []*sessionContinueNode) ([]*sessionContinueNode, []*sessionContinueNode, error) {
-	renderer, err := SessionRendererOf(SessionRendererHarness1)
+	renderer, err := SessionRendererOf(SessionRendererHarness2)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -549,13 +550,33 @@ func (self *SessionContinue) agentOf(view *SessionRunView, writerId Id) Id {
 		if node.WriterSidecarId != writerId {
 			continue
 		}
-		if entry, ok := self.reader.record.reader.Entry(view.LogId, node.EntryId); ok {
-			if agentId := entry.Header.Header.GetAgentId(); len(agentId) == len(Id{}) {
-				return recordIdOf(agentId)
-			}
+		if agentId, ok := self.reader.record.reader.sessionEntryAgent(view.LogId, node.EntryId); ok {
+			return agentId
 		}
 	}
 	return Id{}
+}
+
+// Use Entry's first match for this node, copying only the agent ID in its verified header.
+// An absent or malformed ID advances to the next node, even on a duplicate.
+func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return Id{}, false
+	}
+	for _, entry := range log.ordered {
+		if entry.EntryId != entryId {
+			continue
+		}
+		agentId := entry.Header.Header.GetAgentId()
+		if len(agentId) != len(Id{}) {
+			break
+		}
+		return recordIdOf(agentId), true
+	}
+	return Id{}, false
 }
 
 // Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness).
@@ -799,7 +820,16 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			sessionRun = &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
 			self.runs[node.runId] = sessionRun
 		}
-		if _, held := sessionRun.keyNodes[node.key]; held {
+		untrustedAccounting := node.read.untrustedAccounting || node.itemNode.untrustedAccounting
+		if held, exists := sessionRun.keyNodes[node.key]; exists {
+			if held.journaled.NodeId != nodeId || !bytes.Equal(held.journaled.ChainSha256[:], node.read.Body.GetChainSha256()) {
+				return fmt.Errorf("%w: a held node disagrees with the verified record", ErrSessionContinueRefused)
+			}
+			if held.node.untrustedAccounting != untrustedAccounting {
+				updated := *held.node
+				updated.untrustedAccounting = untrustedAccounting
+				sessionRun.keyNodes[node.key] = &harnessSessionNode{node: &updated, journaled: held.journaled}
+			}
 			continue
 		}
 		body := node.read.Body
@@ -819,7 +849,8 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 		copy(journaled.ChainSha256[:], body.GetChainSha256())
 		sessionRun.keyNodes[node.key] = &harnessSessionNode{
 			node: &HarnessJournalNode{RunId: node.runId, Entry: node.entry, Tainted: node.read.Flagged, Marks: HarnessMark(body.GetMarks()),
-				Untrusted: node.untrusted, Sender: node.sender},
+				Untrusted: node.untrusted, Sender: node.sender,
+				untrustedAccounting: untrustedAccounting},
 			journaled: journaled,
 		}
 	}
@@ -859,7 +890,7 @@ func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id
 }
 
 // What a host that builds its own Harness over a session journal wires (an app's test host, a test): the Harness's
-// context journal over the session journal and harness-1, as a Sidecar's Harness has it (harness_record.go), its
+// context journal over the session journal and harness-2, as a Sidecar's Harness has it (harness_record.go), its
 // recorder writing the run's own entries, the observer the Harness hands its events to, and Bind, called with the
 // Harness once it is built.
 type SessionHarnessSources struct {

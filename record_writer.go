@@ -14,6 +14,11 @@
 //	                   bytes, then its copy in the vault when T takes it by deposit; or the directory's (RECORD-M6-01)
 //	refused            a kind no log of this network takes, a claim or handoff that is state of a run's announcement,
 //	                   and read receipts, which are deposited before their reads (RECORD-M3-05)
+//	holder away        on Community, while the store's holder is another device and offline (D-RECORD-16; §11.11's
+//	                   EVS_HOLDER_OFFLINE): sealed and journaled as when routed; the push loop's plan stays journaled
+//	                   under its push id and slot and goes again, unchanged, once the holder answers, so a queued push
+//	                   is neither delivered nor failed, no seq is burned and no alarm is raised (record_batch.go's
+//	                   refused, which backs off on an answer that refuses nothing; record_evs.go's away row)
 //
 // A spooled draft holds its body as marshaled once at capture and its capture time, so sealing later changes neither,
 // and the run's taint at capture, which sealing ORs with the run's bit then: taint never clears, so a later seal can
@@ -45,6 +50,11 @@
 // either stops the drain, failing closed: nothing after a taint record is sealed until it applies. A record draft
 // drained again after a kill is recognized by the cursor in its committed capture file or the installed spool mark.
 // Older complete journals can still supply their capture ids when rebuilding the mark.
+//
+// Incomplete on Community (D-RECORD-16): a record push goes from this writer's own journal, not through evs's write
+// queue (evs_write_queue.go's record kind delivers nothing yet), so ur status counts it nowhere while the holder is
+// away; and a direct writer that starts while the holder is away spools until its startup reconcile reads the
+// stream's head (the direct startup row), which needs the holder.
 //
 // Safe for concurrent use. Locks are taken in this order: runLock, pumpLock, drainLock, sealLock, stateLock; the chain
 // store's own locks sit inside sealLock. stateLock is never held across I/O, a barrier or a call out.
@@ -85,6 +95,8 @@ var (
 	// A draft whose body comes from a source past 1 MiB (RecordDraft.BodyContent) could not seal now: the spool holds
 	// a body whole, so nothing was spooled, and its caller tries again (owner decision 815).
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
+	// A program version could not reach its direct journal and has no predecessor entry id to return.
+	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -226,8 +238,12 @@ type SidecarRecord struct {
 	accounting *RecordAccounting
 	log        *RecordLog
 	export     *RecordExport
+	// One run owns the ingest subscriptions until it releases them.
+	runLock sync.Mutex
 
-	stateLock sync.Mutex
+	// Serializes the predecessor check and append of one program definition across this record's program views.
+	programWriteLock sync.Mutex
+	stateLock        sync.Mutex
 	// the mirrors and kept deposits (record_mirror.go, which no ios_extension leg links), made at the first Mirrors:
 	// held as any, as reach is
 	mirrors any
@@ -311,8 +327,7 @@ func (self *SidecarRecord) takeIngestDue() bool {
 
 // The logs this device ingests now: its vault where it writes there as a consented device, and the team record where
 // it writes its stream, as a log admin's device or a designated indexer (RECORD.md section 5.4's ingester row).
-func (self *SidecarRecord) ingestedLogs() []Id {
-	auth := self.writer.auth()
+func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 	logIds := []Id{}
 	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && !route.deposit {
 		logIds = append(logIds, route.logId)
@@ -340,7 +355,7 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 	for _, hook := range hooks {
 		hook(ctx)
 	}
-	logIds := self.ingestedLogs()
+	logIds := self.ingestedLogs(self.writer.auth())
 	if len(logIds) == 0 || !self.takeIngestDue() {
 		return
 	}
@@ -354,17 +369,41 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 // Carries journaled entries to evs, ingests this device's vault's deposits and mirrors queued events until ctx ends:
 // one client generation's loop. A second Run waits for the first to return.
 func (self *SidecarRecord) Run(ctx context.Context) {
+	self.runLock.Lock()
+	defer self.runLock.Unlock()
 	self.markIngestDue()
-	unsubscribes := []func(){}
-	for _, logId := range self.ingestedLogs() {
-		unsubscribes = append(unsubscribes, self.writer.boundStreams().Subscribe(logId, func(repoId Id) { self.markIngestDue() }))
-	}
-	defer func() {
-		for _, unsubscribe := range unsubscribes {
+	logIdUnsubscribes := map[Id]func(){}
+	var streamsVersion uint64
+	release := func() {
+		for _, unsubscribe := range logIdUnsubscribes {
 			unsubscribe()
 		}
-	}()
-	self.writer.run(ctx, self.tend)
+		clear(logIdUnsubscribes)
+	}
+	defer release()
+	self.writer.run(ctx, func(ctx context.Context) {
+		// Reconcile only the logs this device currently ingests. The
+		// verified configuration can add or withdraw one between passes.
+		streams, version, auth := self.writer.binding()
+		if version != streamsVersion {
+			release()
+			streamsVersion = version
+		}
+		logIds := self.ingestedLogs(resolveRecordAuth(auth))
+		for logId, unsubscribe := range logIdUnsubscribes {
+			if !slices.Contains(logIds, logId) {
+				unsubscribe()
+				delete(logIdUnsubscribes, logId)
+			}
+		}
+		for _, logId := range logIds {
+			if _, subscribed := logIdUnsubscribes[logId]; !subscribed {
+				logIdUnsubscribes[logId] = streams.Subscribe(logId, func(Id) { self.markIngestDue() })
+				self.markIngestDue()
+			}
+		}
+		self.tend(ctx)
+	})
 }
 
 // Pushes and deposits everything queued now, retrying nothing that fails, and answers the first failure: what sleep
@@ -414,11 +453,13 @@ func (self *recordWriter) landed(logId Id, seq uint64) bool {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if !self.loaded {
+		return false
+	}
 	queue, ok := self.logQueues[logId]
 	if !ok {
-		// nothing of this log was queued in this process, so nothing of it waits unless the journal says so, which
-		// load puts on a queue
-		return self.loaded
+		// The completed load found no waiting entry in this log.
+		return true
 	}
 	_, waiting := queue.waitingSeqEntries[seq]
 	_, planned := queue.planSeqEntries[seq]
@@ -517,6 +558,15 @@ func (self *SidecarRecord) SetFetchEveryBody(fetchEveryBody func(logId Id) bool)
 	self.reader.SetFetchEveryBody(fetchEveryBody)
 }
 
+// A destination already installed when capture removal failed. Only the sealed journal keeps its opening.
+type recordCapturePosition struct {
+	logId, entryId                 Id
+	seq                            uint64
+	leaf, signedHash, bodyHash     [sha256.Size]byte
+	keyHash, saltHash, captureHash [sha256.Size]byte
+	version                        uint32
+}
+
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
 	sidecarId         Id
@@ -535,7 +585,10 @@ type recordWriter struct {
 	log               Logger
 	wake              chan struct{}
 
-	runLock   sync.Mutex
+	// Set once before the first binding of an unpublished writer.
+	// A retired private writer can never become an ordinary registrant.
+	privateQueue recordQueueAdmission
+
 	pumpLock  sync.Mutex
 	drainLock sync.Mutex
 	// Serializes capture installation, fresh signatures and plan construction, so a plan never takes sequence n+1
@@ -543,13 +596,18 @@ type recordWriter struct {
 	sealLock sync.RWMutex
 	// A committed capture may still need installation, including on first open. Guarded by sealLock.
 	capturePending bool
-	loadLock       sync.Mutex
+	// Installed destinations awaiting durable removal of the capture before queue handoff. Guarded by sealLock.
+	captureInstalled []recordCapturePosition
+	loadLock         sync.Mutex
+	// Under loadLock, the remainder of local acknowledgements interrupted during restart.
+	recovering []*recordPushPlan
 
-	stateLock sync.Mutex
-	streams   RecordStreams
-	authFunc  func() RecordAuthView
-	loaded    bool
-	logQueues map[Id]*recordLogQueue
+	stateLock      sync.Mutex
+	streams        RecordStreams
+	streamsVersion uint64
+	authFunc       func() RecordAuthView
+	loaded         bool
+	logQueues      map[Id]*recordLogQueue
 	// whether the spool may hold drafts: true until a drain finds none without a concurrent capture
 	spoolBacklog bool
 	// incremented after each durable spool append, so an overlapping drain cannot clear its wakeup
@@ -615,14 +673,15 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 
 // The authorization state now, failing closed to RecordAuthUnavailable.
 func (self *recordWriter) auth() RecordAuthView {
-	authFunc := func() func() RecordAuthView {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.authFunc
-	}()
-	if authFunc != nil {
-		if auth := authFunc(); auth != nil {
-			return auth
+	_, _, auth := self.binding()
+	return resolveRecordAuth(auth)
+}
+
+// Resolves a captured binding's authorization outside the writer lock.
+func resolveRecordAuth(auth func() RecordAuthView) RecordAuthView {
+	if auth != nil {
+		if view := auth(); view != nil {
+			return view
 		}
 	}
 	return RecordAuthUnavailable{}
@@ -630,9 +689,16 @@ func (self *recordWriter) auth() RecordAuthView {
 
 // The streams bound now.
 func (self *recordWriter) boundStreams() RecordStreams {
+	streams, _, _ := self.binding()
+	return streams
+}
+
+// Captures transport and authorization together so an ingester grant can only
+// open a subscription on the streams bound with it.
+func (self *recordWriter) binding() (RecordStreams, uint64, func() RecordAuthView) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.streams
+	return self.streams, self.streamsVersion, self.authFunc
 }
 
 // SidecarRecord.Bind's: a new binding lets every log adopt again, and wakes the loop.
@@ -644,8 +710,12 @@ func (self *recordWriter) bind(streams RecordStreams, auth func() RecordAuthView
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if owner := self.privateQueue; owner != nil {
+			owner.observeBinding(streams)
+		}
 		if streams != nil {
 			self.streams = streams
+			self.streamsVersion += 1
 		}
 		if auth != nil {
 			self.authFunc = auth
@@ -653,6 +723,12 @@ func (self *recordWriter) bind(streams RecordStreams, auth func() RecordAuthView
 		// a new binding may let a log take what waited
 		self.adoptedLogs = map[Id]bool{}
 	}()
+	if self.privateQueue != nil {
+		return
+	}
+	if binding, ok := streams.(recordQueueBinding); ok {
+		binding.bindRecordQueue(self)
+	}
 	self.signal()
 }
 
@@ -844,6 +920,18 @@ type recordSpoolDraft struct {
 	// a session_blob's body past 1 MiB from its source in place of Body, which is then nil: never spooled
 	// (RecordDraft.BodyContent)
 	bodySource BlobSource
+	// A ProgramStore write must extend this exact audited head. The check is never spooled.
+	expectedHead *RecordChainHead
+	// A native model_call can only seal beside its verified assistant. This restriction is never spooled.
+	requiredVault *Id
+	// This attempt's capture may have been renamed despite a commit error. Never spool it again.
+	captureUncertain bool
+}
+
+// Reports whether the ordinary route seals just one entry in the assistant's vault.
+func (self *recordSpoolDraft) matchesRequiredVault(routes *recordRoutes) bool {
+	return routes != nil && routes.vault != nil && routes.vaultEntry && routes.vault.logId == *self.requiredVault &&
+		routes.team == nil && routes.directory == nil && !routes.copy && len(routes.ledgers) == 0
 }
 
 // The draft's own content refs as a header carries them.
@@ -903,9 +991,8 @@ func decodeRecordSpoolDraft(encoded []byte) (*recordSpoolDraft, bool) {
 	return draft, true
 }
 
-// The seal's args for one entry of a spooled draft at logId: kind and body its own, with content refs, and the run's
-// taint now ORed in.
-func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) *RecordSealArgs {
+// Builds one entry's seal arguments with current taint and checks a native model call's vault under sealLock.
+func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) (*RecordSealArgs, error) {
 	tainted := draft.Tainted
 	switch {
 	case draft.RunId != nil:
@@ -914,8 +1001,18 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 		// an entry a session filed while no run binds it (section 5.3's unbound row)
 		tainted = true
 	}
+	auth := self.auth()
+	if draft.requiredVault != nil {
+		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		if err != nil {
+			return nil, err
+		}
+		if !draft.matchesRequiredVault(routes) || routes.vault.deposit != route.deposit {
+			return nil, fmt.Errorf("%w: the model call's vault route changed before signing", ErrRecordRouteNoLog)
+		}
+	}
 	args := &RecordSealArgs{
-		LogId:         logId,
+		LogId:         route.logId,
 		Kind:          kind,
 		Source:        RecordSource(draft.Source),
 		AgentSource:   RecordAgentSource(draft.AgentSource),
@@ -924,7 +1021,7 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 		ActionId:      bytes.Clone(draft.ActionId),
 		TimeMillis:    draft.TimeMillis,
 		Tainted:       tainted,
-		PolicyVersion: self.auth().Pin().GetVersion(),
+		PolicyVersion: auth.Pin().GetVersion(),
 		GrantId:       bytes.Clone(draft.GrantId),
 		Content:       content,
 		StoredBody:    body,
@@ -947,11 +1044,29 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, logId Id, kind Recor
 			return signature, err
 		}
 	}
-	return args
+	return args, nil
 }
 
 // Appends draft: section 4.2's route, then section 5.3's seal and journal, or the spool. See the file's header.
 func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	return self.appendAtHead(draft, nil)
+}
+
+// Appends through the usual routing and spool ordering. A supplied head is checked at signing time.
+func (self *recordWriter) appendAtHead(draft *RecordDraft, expectedHead *RecordChainHead) ([]*RecordEntryRef, error) {
+	return self.appendDraft(draft, expectedHead, nil)
+}
+
+// Appends a native model call once, through its ordinary route, only in the vault of its signed assistant.
+func (self *recordWriter) appendModelCallInVault(draft *RecordDraft, vault Id) ([]*RecordEntryRef, error) {
+	if draft == nil || draft.Kind != RecordKindModelCall || draft.LogId != nil || draft.TeamOnly || vault == (Id{}) {
+		return nil, fmt.Errorf("%w: the model call requires its assistant's vault", ErrRecordDraftInvalid)
+	}
+	return self.appendDraft(draft, nil, &vault)
+}
+
+// Appends through the ordinary draft path with an optional in-memory head or vault restriction.
+func (self *recordWriter) appendDraft(draft *RecordDraft, expectedHead *RecordChainHead, requiredVault *Id) ([]*RecordEntryRef, error) {
 	if draft == nil {
 		return nil, fmt.Errorf("%w: no draft", ErrRecordDraftInvalid)
 	}
@@ -991,6 +1106,8 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		Body:        body,
 		bodySource:  bodySource,
 	}
+	spoolDraft.expectedHead = expectedHead
+	spoolDraft.requiredVault = requiredVault
 	if draft.RunId != nil {
 		spoolDraft.Tainted = self.runs.RunTainted(*draft.RunId)
 	}
@@ -1016,6 +1133,9 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 	if err != nil {
 		return nil, err
 	}
+	if requiredVault != nil && !spoolDraft.matchesRequiredVault(routes) {
+		return nil, fmt.Errorf("%w: the model call's current vault differs from its assistant's vault", ErrRecordRouteNoLog)
+	}
 	if err := self.load(); err != nil {
 		// locked, or state this process cannot read: the capture keeps in the spool either way
 		if !errors.Is(err, ErrSidecarStoreLocked) {
@@ -1033,7 +1153,10 @@ func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) 
 		}
 	}
 	refs, err := self.sealRoutes(spoolDraft, routes, nil)
-	if err != nil && recordDraftNeverSeals(err) {
+	if requiredVault != nil || spoolDraft.captureUncertain {
+		return refs, err
+	}
+	if err != nil && (recordDraftNeverSeals(err) || errors.Is(err, ErrProgramJournalUnavailable)) {
 		return nil, err
 	}
 	if err != nil {
@@ -1064,9 +1187,22 @@ type recordSealedOpening struct {
 }
 
 // Seals one entry of draft into route's log, kind and body its own, and queues it for the log's next push or
-// deposit. captureId names a spooled capture.
+// deposit. captureId names a spooled capture. The caller holds sealLock.
 func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, route *recordRoute, kind RecordKind, body []byte, content []*protocol.ContentRef, captureId []byte) (*recordSealedOpening, error) {
-	sealed, err := RecordSeal(env, self.sealArgs(draft, route.logId, kind, body, content, captureId))
+	if draft.expectedHead != nil {
+		head, err := self.chain.Head(route.logId)
+		if err != nil {
+			return nil, errors.Join(ErrProgramJournalUnavailable, err)
+		}
+		if head != *draft.expectedHead {
+			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+		}
+	}
+	args, err := self.sealArgs(draft, route, kind, body, content, captureId)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := RecordSeal(env, args)
 	if err != nil {
 		return nil, err
 	}
@@ -1114,6 +1250,13 @@ func (self *recordWriter) backlogged() bool {
 // Spools draft unsealed, durable when this returns nil, counting gapCode against its run when one is given. A spool
 // that refuses it, full or with no key, drops it, and the run's coverage names spool_drop.
 func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([]*RecordEntryRef, error) {
+	if draft.requiredVault != nil {
+		return nil, fmt.Errorf("%w: the model call cannot seal in its assistant's vault now", ErrRecordRouteNoLog)
+	}
+	if RecordKind(draft.Kind) == RecordKindProgram {
+		// A definition needs a signed entry id for its successors. Its writer retries when it can journal directly.
+		return nil, ErrProgramJournalUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1160,11 +1303,13 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 	if self.spool == nil {
 		return nil
 	}
+	// Resolve the previous drain's capture before sampling its cursor, even if this drain waited
+	// while that one was committing. load takes sealLock for capture recovery.
+	self.drainLock.Lock()
+	defer self.drainLock.Unlock()
 	if err := self.load(); err != nil {
 		return err
 	}
-	self.drainLock.Lock()
-	defer self.drainLock.Unlock()
 	taint, other, mark, generation := func() (func(SpoolRecordId, *SpoolRecord) error, func(SpoolRecordId, *SpoolRecord) error, *SpoolRecordId, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1188,14 +1333,20 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			// sealed before a kill cut the drain short
 			return nil
 		}
-		routes, err := self.routesOf(draft)
+		var routes *recordRoutes
+		var err error
+		if RecordKind(draft.Kind) == RecordKindProgram {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
+		} else {
+			routes, err = self.routesOf(draft)
+		}
 		if errors.Is(err, errRecordUnrouted) {
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}
 		if err == nil {
 			_, err = self.sealRoutes(draft, routes, encodeSpoolRecordId(id))
 		}
-		if err != nil && !recordDraftNeverSeals(err) {
+		if err != nil && (draft.captureUncertain || !recordDraftNeverSeals(err)) {
 			// locked again, or a write that failed: the drain stops here and takes this record again later
 			return err
 		}
@@ -1290,6 +1441,9 @@ func (self *recordWriter) load() error {
 	}() {
 		return nil
 	}
+	if len(self.recovering) != 0 {
+		return self.finishRecovery()
+	}
 	var mark *SpoolRecordId
 	content, err := self.chain.readFile(recordSpoolMarkName)
 	if err != nil {
@@ -1352,6 +1506,29 @@ func (self *recordWriter) load() error {
 			}
 		}
 	}
+	// Only the queue's durable answer can distinguish a partial acknowledgement from a missing journal
+	// file on restore. Check before adopting or discarding anything in memory.
+	for _, plan := range plans {
+		if plan.Order == nil {
+			continue
+		}
+		missing := map[uint64]bool{}
+		for _, seq := range plan.ownSeqs() {
+			missing[seq] = true
+		}
+		for _, entry := range pendingLogEntries[plan.LogId] {
+			delete(missing, entry.Seq)
+		}
+		if len(missing) != 0 {
+			binding, ok := self.boundStreams().(recordQueueBinding)
+			if !ok {
+				return ErrRecordStreamsUnavailable
+			}
+			if err := binding.confirmRecordAnswer(self, plan); err != nil {
+				return err
+			}
+		}
+	}
 	committedPlans := []*recordPushPlan{}
 	func() {
 		self.stateLock.Lock()
@@ -1388,12 +1565,23 @@ func (self *recordWriter) load() error {
 			}
 		}
 		self.captureMark = mark
-		self.loaded = true
 	}()
-	for _, plan := range committedPlans {
-		if err := self.finishCommittedPlan(plan); err != nil {
+	self.recovering = committedPlans
+	return self.finishRecovery()
+}
+
+// Under loadLock. A missing entry proves the holder committed, but the writer may still have files to remove.
+// Keep an unfinished cleanup ahead of all sends and of any queue retirement, even on a same-process retry.
+func (self *recordWriter) finishRecovery() error {
+	for len(self.recovering) != 0 {
+		if err := self.finishCommittedPlan(self.recovering[0]); err != nil {
 			return err
 		}
+		self.recovering = self.recovering[1:]
 	}
+	self.recovering = nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loaded = true
 	return nil
 }

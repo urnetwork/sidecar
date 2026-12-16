@@ -618,5 +618,53 @@
         ]
       }
     ]
+  },
+  {
+    "id": "plan:chatgpt",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Uses your own ChatGPT plan from your own devices. OpenAI reads everything in these conversations.",
+        "exposed": [
+          "Everything in the conversation, your prompts and files, the tools' results, and the mail and calendar items the agent reads, goes in plaintext to OpenAI, under your account. Your plan's terms and your ChatGPT settings decide what is kept or used for training.",
+          "Your plan's limits and terms apply. OpenAI has not approved URnetwork, and may block this login or your account. Following its terms is up to you.",
+          "Anyone who can use one of your devices unlocked can use your plan, and so can an agent you run.",
+          "OpenAI sees the address your calls leave from, which you choose: this device's unless you change it.",
+          "If you use ur.io, the login is kept in that browser too, encrypted."
+        ],
+        "private": [
+          "URnetwork's servers never see your login, your prompts, the answers or which model you use.",
+          "Your login is encrypted to your own devices. No other member of your network can open it."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "plan:grok",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Uses your own Grok plan from your own devices. xAI reads everything in these conversations.",
+        "exposed": [
+          "Everything in the conversation, your prompts and files, the tools' results, and the mail and calendar items the agent reads, goes in plaintext to xAI, under your account. Your plan's terms and your Grok settings decide what is kept or used for training.",
+          "xAI's sign-in page will say Grok Build, not URnetwork. xAI has not approved URnetwork, and may block this login or suspend your account. Its rules bar \"unauthorized automated\" use. Following its terms is up to you.",
+          "Anyone who can use one of your devices unlocked can use your plan, and so can an agent you run.",
+          "xAI sees the address your calls leave from, which you choose: this device's unless you change it.",
+          "If you use ur.io, the login is kept in that browser too, encrypted."
+        ],
+        "private": [
+          "URnetwork's servers never see your login, your prompts, the answers or which model you use.",
+          "Your login is encrypted to your own devices. No other member of your network can open it."
+        ]
+      }
+    ]
   }
 ]
