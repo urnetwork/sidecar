@@ -1,9 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// `ur install-harness <claude|codex|grok> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
+// `ur install <claude|codex|grok> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
 // D-MCP-9, I-9; MCP-M3-16): ur's MCP entry, the ask rule naming each outward tool, and the hooks, in the harness's own
 // files, with the release's plain skills beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
-// written, and a seal of what ur install-harnessed for the config check (harness_hash.go).
+// written, and a seal of what ur installed for the config check (harness_hash.go).
 //
 //	template   everything ur writes is one function of the harness, ur's absolute path (§4.10), the agent, the
 //	           instance and the outward tools, so the seal names those inputs and re-running the install restores
@@ -20,7 +20,7 @@
 //	           take an event and the harness stops; Codex documents no fail-closed setting, so there --required's exit
 //	           2 blocks a PreToolUse only while the hook runs. The form is a template input, so the seal holds it and a
 //	           fail-open entry where the seal names the fail-closed one reads as a changed config, which taints. ur
-//	           install-harness writes it while a network its running daemon hosts sets ServiceSettings.record_required
+//	           install writes it while a network its running daemon hosts sets ServiceSettings.record_required
 //	           (config.proto field 9), read from that daemon's config head, or where its local flag asks, which a
 //	           personal network keeps; and while a hosted network sets it, the daemon's config check reads a seal of
 //	           the fail-open form as changed too (harness_hash.go), so an install made while no daemon answered taints
@@ -66,7 +66,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The harnesses this release's ur install offers, as `ur install-harness` and `ur hook` name them: the default
+// The harnesses this release's ur install offers, as `ur install` and `ur hook` name them: the default
 // Ingest.InstallHarnesses, each a registered install (harnesses.go). A registered install the list does not hold is
 // refused as not in this release.
 func HarnessNames() []string {
@@ -114,7 +114,7 @@ type HarnessInstallArgs struct {
 	// "" writes no connect step. A project install's alone, of a harness that reports a session's start.
 	CloudKeyFile string
 	// The fail-closed form (see the file header): a Team's ServiceSettings.record_required from M6, as ur
-	// install-harness reads it from a running daemon, or its local flag --record-required. False writes the fail-open
+	// install reads it from a running daemon, or its local flag --record-required. False writes the fail-open
 	// form, the default.
 	RecordRequired bool
 	// The instance's telemetry pair the exporter's settings name (harness_telemetry.go; QD-822): the one sealed under
@@ -281,7 +281,7 @@ func harnessShellWords(command string) []string {
 	return words
 }
 
-// Whether words, a command's, are a step ur install-harnesss: ur hook, or the cloud profile's session-start step, which begins
+// Whether words, a command's, are a step ur installs: ur hook, or the cloud profile's session-start step, which begins
 // ur connect --token-file.
 func harnessUrStepWords(words []string) bool {
 	if len(words) < 2 {
@@ -728,7 +728,7 @@ func (self *HarnessInstallPlan) Write() error {
 		case err != nil:
 			return fmt.Errorf("the telemetry pair: %w", err)
 		case !telemetry.equal(sealed):
-			return errors.New("another install sealed a telemetry pair since this one was planned: run ur install-harness again")
+			return errors.New("another install sealed a telemetry pair since this one was planned: run ur install again")
 		}
 	}
 	if self.replaced != nil {
@@ -807,7 +807,7 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		replanned.sealed = current.sealed
 		current = replanned
 	}
-	return errors.New("the harness kept rewriting the file: run ur install-harness again")
+	return errors.New("the harness kept rewriting the file: run ur install again")
 }
 
 // Writes content to path by a temporary file in its directory, synced and renamed over it, the directory made where
