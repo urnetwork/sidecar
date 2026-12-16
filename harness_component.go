@@ -303,6 +303,10 @@ type sidecarHarness struct {
 	component *HarnessComponent
 	addOnce   sync.Once
 	addErr    error
+	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
+	// watch.
+	finishes        *ProgramFinishNotifier
+	unwatchFinishes func()
 }
 
 // The Harness over sidecar's settings, log, router, run store, gate and approvals, and the registered sources.
@@ -355,11 +359,23 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if hasObserver {
 		observed.bind(harness)
 	}
-	return &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness}}, nil
+	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
+		unwatchFinishes: func() {}}
+	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
+		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
+	} else {
+		component.finishes, component.unwatchFinishes = finishes, finishes.Watch(harness)
+	}
+	return component, nil
 }
 
-// Closes the Harness: every agent's run ends.
+// Closes the Harness: every agent's run ends. The finish notices stop watching first, so a run its close cuts off is
+// not announced as stopped.
 func (self *sidecarHarness) close() {
+	self.unwatchFinishes()
+	if self.finishes != nil {
+		self.finishes.close()
+	}
 	self.harness.Close()
 }
 

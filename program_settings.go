@@ -68,6 +68,11 @@ type ProgramSettings struct {
 	PromptRecordTimeout time.Duration
 	// Writes of that version within the timeout when the writer's head moved under it. Zero writes none.
 	PromptWriteCount int
+	// Finishes seen on the Harness waiting for the member's local state to admit them. Zero admits none, so no finish
+	// notifies.
+	FinishQueueMaxCount int
+	// Pending finish notices one read hands a device. Zero hands none.
+	FinishPendingMaxCount int
 }
 
 // A fresh set of §29's defaults.
@@ -102,5 +107,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		StatusStaleAfter:          15 * time.Minute,
 		PromptRecordTimeout:       10 * time.Second,
 		PromptWriteCount:          3,
+		FinishQueueMaxCount:       256,
+		FinishPendingMaxCount:     64,
 	}
 }
