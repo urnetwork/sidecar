@@ -405,7 +405,11 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 		}
 		switch message.Role() {
 		case HarnessPiRoleAssistant:
-			batches[entry.Id()] = message.ToolCalls()
+			calls, err := harnessRecordedToolCalls(message)
+			if err != nil {
+				return time.Time{}, ErrHarnessWorkHistory
+			}
+			batches[entry.Id()] = calls
 		case HarnessPiRoleToolResult:
 			parent, _ := entry.ParentId()
 			calls := batches[parent]
