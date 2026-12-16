@@ -206,18 +206,56 @@ a{color:inherit;text-decoration:none}
 .cb-one.e2e a{display:inline-block;text-decoration:underline;text-underline-offset:3px}
 .cb-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
 .cb-col{display:flex;flex-direction:column;gap:20px}
-.cb-card{border:1px solid rgba(255,255,255,.06);border-radius:var(--radius);background:rgba(255,255,255,.02);padding:18px 22px 14px}
+.cb-card{min-width:0;border:1px solid rgba(255,255,255,.06);border-radius:var(--radius);background:rgba(255,255,255,.02);padding:18px 22px 14px}
 .cb-card h3{font:700 16px/1.3 var(--font-ui);color:var(--color-white);margin-bottom:8px}
 .pt{width:100%;border-collapse:collapse}
 .pt th,.pt td{padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:14px;line-height:1.35;vertical-align:baseline}
 .pt tr:last-child>th,.pt tr:last-child>td{border-bottom:0}
 .pt thead th{font:600 11px/1.3 var(--font-ui);color:var(--color-yellow-light);text-transform:uppercase;letter-spacing:.05em;text-align:end;padding-top:4px;white-space:nowrap}
 .pt thead th:first-child{text-align:start}
+.pt thead th+th{padding-left:18px}
 .pt tbody th{text-align:start;font-weight:400;color:var(--color-blue-light)}
-.pt tbody th small{font-size:12px;opacity:.55;margin-left:4px}
+.pt tbody th small{font-size:12px;opacity:.55;margin-left:4px;white-space:nowrap}
 .pt td{text-align:end;padding-left:18px;font:600 14px/1.35 var(--font-ui);color:var(--color-white);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pt td .u{font-weight:400;font-size:13px;color:var(--color-blue-light);opacity:.7;margin-left:4px}
 .cb-foot{font-size:12.5px;line-height:1.5;opacity:.6;margin-top:8px}
+
+/* the price list's blended input: the header button and any blended cell open the raw prices */
+.ptw{overflow-x:auto}
+.pt .raw{display:none}
+.pt.open .raw{display:table-cell}
+.pt thead th.raw{white-space:normal;line-height:1.25}
+.pt td.raw{font-weight:400;color:var(--color-blue-light)}
+.pt td.h small{display:block;font-size:11px;opacity:.6;margin:1px 0 0}
+.pt .bx{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;border-radius:4px}
+.pt .bx:hover{color:var(--color-white)}
+.pt .bx:focus-visible{outline:2px solid var(--color-blue-bright);outline-offset:3px}
+.pt .bx svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.pt.open .bx svg{transform:rotate(180deg)}
+.pt td.bl{cursor:pointer;text-decoration:underline dotted rgba(214,230,244,.35);text-underline-offset:4px}
+.pt.open td.bl{text-decoration-color:rgba(214,230,244,.6)}
+.pt-blend tbody th,.pt-blend thead th:first-child{position:sticky;left:0;z-index:1;background:#151515}
+.pt-blend.open tbody th small{display:block;margin-left:0}
+.pt-swipe{display:none}
+
+/* compared with frontier models (under the price list, full width) */
+.cmp{margin-top:20px}
+.cmp .lead{font-size:14px;line-height:1.5;opacity:.75;margin:-2px 0 10px}
+.ct{width:100%;border-collapse:collapse;table-layout:fixed}
+.ct col.c1{width:17%}
+.ct col.c2{width:8%}
+.ct th,.ct td{padding:11px 14px 11px 0;border-bottom:1px solid rgba(255,255,255,.06);text-align:start;vertical-align:top;font-weight:400}
+.ct tbody tr:last-child>th,.ct tbody tr:last-child>td{border-bottom:0}
+.ct thead th{font:600 11px/1.3 var(--font-ui);color:var(--color-yellow-light);text-transform:uppercase;letter-spacing:.05em;padding-top:4px;vertical-align:bottom}
+.ct b{display:block;font:600 14px/1.35 var(--font-ui);color:var(--color-white)}
+.ct b i{font-style:normal;font-weight:400;font-size:12.5px;color:var(--color-blue-light);opacity:.6;margin-left:3px;white-space:nowrap}
+.ct .p{display:block;margin-top:2px;font:400 14px/1.35 var(--font-ui);color:var(--color-blue-light);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ct tbody th .p{font-weight:600;color:var(--color-white)}
+.ct td.s{font:600 14px/1.35 var(--font-ui);color:var(--color-white);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ct .x{display:block;margin-top:3px;font:600 12.5px/1.3 var(--font-ui);color:var(--color-blue-light)}
+.ct .x.lo{color:var(--color-lime)}
+.ct .x.hi2{color:var(--color-coral)}
+.ct .t{display:block;margin-top:2px;font:500 12px/1.3 var(--font-ui);color:var(--color-blue-light);opacity:.55}
 
 /* plan questions (Products.module.css .faq) */
 .faq{margin:64px 0 0}
@@ -274,7 +312,7 @@ a{color:inherit;text-decoration:none}
 }
 @container site (max-width: 780px){
   .site .wrap,.s-stack{padding-left:20px;padding-right:20px}
-  .cb-grid{grid-template-columns:1fr}
+  .cb-grid{grid-template-columns:minmax(0,1fr)}
   .s-hero{padding:44px 20px 56px}
   .plans{grid-template-columns:repeat(2,minmax(0,1fr))}
   .balance .row{grid-template-columns:1fr}
@@ -312,8 +350,20 @@ a{color:inherit;text-decoration:none}
   .faq p{font-size:15px}
   .cb-card{padding:16px 16px 12px}
   .pt th,.pt td{font-size:13.5px}
-  .pt td{padding-left:12px}
+  .pt td,.pt thead th+th{padding-left:12px}
   .pt tbody th small{display:block;margin-left:0}
+  .pt-swipe{display:none}
+  .cb-card.raw-open .pt-swipe{display:flex;margin:0 0 4px}
+  .pt-blend.open{min-width:470px}
+  .pt-blend.open tbody th,.pt-blend.open thead th:first-child{min-width:112px;max-width:112px;padding-right:8px;box-shadow:1px 0 0 rgba(255,255,255,.08)}
+  .cmp .swipe{margin:0 0 6px}
+  .cmp .tw{position:relative;margin-right:-16px;padding-right:16px}
+  .ct{table-layout:auto;min-width:760px}
+  .ct col.c1,.ct col.c2{width:auto}
+  .ct tbody th,.ct thead th:first-child{position:sticky;left:0;z-index:1;background:#151515;min-width:124px;max-width:124px;padding-right:10px;box-shadow:1px 0 0 rgba(255,255,255,.08)}
+  .ct td,.ct thead th:not(:first-child){min-width:140px;padding-left:12px;padding-right:6px}
+  .ct td.s,.ct thead th:nth-child(2){min-width:64px}
+  .ct b,.ct .p,.ct td.s{font-size:13.5px}
 }
 @container site (max-width: 560px){
   .plans{grid-template-columns:1fr;gap:22px}
@@ -357,7 +407,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 </div>
 
 <section class="gal" id="laptop">
-<header><h2>Laptop width</h2><p>The whole page as it would be at about 1280 px: today's header and footer, the new hero, the stack's placeholder, the six plans in one row with Compute Pro recommended, the row on compute credits and pay as you go, the comparison table, what credits buy, and the plan questions.</p></header>
+<header><h2>Laptop width</h2><p>The whole page as it would be at about 1280 px: today's header and footer, the new hero, the stack's placeholder, the six plans in one row with Compute Pro recommended, the row on compute credits and pay as you go, the comparison table, what credits buy and how its private models compare with frontier models, and the plan questions.</p></header>
 <div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg><use href="#i-lock"/></svg>ur.io/products</span><span class="sp"></span></div>
 <div class="site" data-page="full"></div></div>
 </section>
@@ -369,7 +419,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 </section>
 
 <section class="gal" id="phone">
-<header><h2>Phone width</h2><p>The same page at 390 px. The cards stack in order, the row under them stacks, the comparison table scrolls sideways with the feature names held in place, and the price tables stack, each fitting the width.</p></header>
+<header><h2>Phone width</h2><p>The same page at 390 px. The cards stack in order, the row under them stacks, the comparison table scrolls sideways with the feature names held in place, the price tables stack, each fitting the width, and the comparison with frontier models scrolls sideways with the private models held in place.</p></header>
 <div class="phonewrap"><div class="sbar"><span>9:41</span><span class="isl"></span><span>5G</span></div><div class="site" data-page="full"></div></div>
 </section>
 
@@ -382,7 +432,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 <p><b>The hero.</b> The owner, 2026-12-15: <q>"Transparent all the way down" should be "Privacy Super App", and the text under should be a short one sentence.</q> The heading is "Privacy Super App", and one sentence under it replaces the live subtitle; the badge stays "Plans and pricing".</p>
 <p><b>The stack.</b> The exploded Connect teardown keeps its place under the hero and its height (the live stage is 780 px tall, 700 px under 1080 px wide, 580 px under 640 px). The box is a placeholder: the stack, extended with sidecar's infrastructure, is designed in ui-products-stack.html.</p>
 
-<p><b>What credits buy</b> sits after the comparison table and its crypto link, before the plan questions: the table says which plans bill storage and enclaves on credits, and the price list says what those credits buy. Desktop puts enclaves and storage beside the models; a phone stacks the three tables, and the models' three columns fit at 390 px without scrolling.</p>
+<p><b>What credits buy</b> sits after the comparison table and its crypto link, before the plan questions: the table says which plans bill storage and enclaves on credits, and the price list says what those credits buy. Desktop puts enclaves and storage beside the models; a phone stacks the three tables, and the models' three columns fit at 390 px without scrolling, the longer names wrapping; opened to the raw prices, the list scrolls sideways with the model names held in place. The comparison with frontier models runs the full width under them; on a phone it scrolls sideways like the plans table, with the private model held in place.</p>
 
 <h3>Sources</h3>
 <ul>
@@ -392,6 +442,8 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><b>Q-TIER-27:</b> the owner chose <q>Keep "Local islands"</q>: Community's and Pro's storage cell stays <q>Local islands</q>.</li>
   <li><b>Q-TIER-26:</b> the owner chose <q>"Mail and indexing enclave" (Recommended)</q>: the row and the compute cards now say "mail and indexing enclave".</li>
   <li><b>Q-TIER-25:</b> the owner, 2026-12-15: <q>credits on every plan for enclave and model. also note that local and self-hosted is available on every plan also</q>. Community's and Pro's enclave cell reads <q>Self-service cloud, or on credits</q>; the row's third item becomes <q>Local and self-hosted, on every plan</q> (draft); a note under the table says so (draft).</li>
+  <li><b>Encryption line, 2026-12-16, revised:</b> the owner: <q>All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you.</q></li>
+  <li><b>Encryption line, 2026-12-16:</b> the owner: <q>All plans include end-to-end encryption, so that everything you do stays private to only you.</q> (replaces "…your traffic/data/prompts/work stay private to only you."; the audit stays a separate, scoped link).</li>
   <li><b>Encryption line, final:</b> the owner, 2026-12-15, answering Q-TIER-24: <q>All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you.</q> The audit stays a separate, scoped link (Q-OB-29).</li>
   <li><b>On every plan:</b> the owner, 2026-12-15: <q>TLS edge, mail, ip routing, conencted harnesses are available on all plans also</q>. Rows for IP routing, TLS edge, Mail and Connected harnesses are ticked for all six plans.</li>
   <li><b>Custom domains:</b> the owner, 2026-12-15: <q>We need to add custom domains available on all the plans</q>. Until now a custom domain was Team only (DESIGN.md R-CTX-20, "Custom domain [only team]").</li>
@@ -400,10 +452,48 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><b>Hero sentence:</b> the owner, 2026-12-15: <q>"One private app for your network, mail, storage and AI." change to "One private app for your network, mail, and AI accelerated work/life."</q></li>
   <li><b>Row name:</b> the owner, 2026-12-15: <q>"$5 credits and pay as you go" should be "Compute credits and pay as you go"</q>.</li>
   <li><b>Per 10 million tokens, and credits:</b> the owner, 2026-12-15: <q>Let's do "Private models, per 10 million tokens". "Monthly compute" should be in compute credits not dollars</q>. The model prices are the per-million prices times ten; the plans' monthly compute and the comparison table now read in credits.</li>
+  <li><b>Blended input:</b> the owner, 2026-12-16: <q>I want to combine "input" and "cached" into a blended credit that is the expected mix of input and cached for that model</q> and <q>tapping the column can expand out the raw numbers and show the cache utilization expected for each model</q>. The list shows two prices, <q>Input (blended)</q> and <q>Output</q>. Blended input per 10 million = (1 − h) × input + h × cached, with h the model's expected cache use, rounded up to 0.001 a million like the other prices. Until the harness bench measures h per model, every model uses a projected 90%, the comparison card's agent mix, and the expanded view says <q>90% projected</q>. A model whose catalog has no cached price would blend at its full input price, and the note would say so; on 2026-12-16 every model has one. Tapping the header (a button, with <span style="font-family:ui-monospace,monospace">aria-expanded</span>) or any blended price opens Input, Cached and Expected cache use beside the blended price; tapping again closes them. The list is now ordered by blended input. With h at 90% for every model, the order follows cached prices: Inkling 2 Mini, first by raw input, is third by blended input, and GLM-5.2 comes before GLM-5.1.</li>
+  <li><span class="tag p">Proposed</span><b>Billing stays on actual tokens.</b> The blend is only how the page shows input; people are billed for the input and cached tokens they actually use, as the footnote says. This is the recommendation, pending the owner, in case the request meant billing at a blended rate. A blended rate would charge light-cache work (short chats, first turns) less than it costs and heavy-cache agent work more.</li>
+  <li><b>Compared with frontier models:</b> the owner, 2026-12-16: <q>on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok.</q> The card under the price list. Asked whether to compare the price list as it stood or refresh it from today's catalog first, the owner chose <q>Refresh list, then redo (Recommended)</q> (2026-12-16). Sources, benchmark and pairings are under "Compared with frontier models" below.</li>
   <li><b>Storage and the price list:</b> the owner, 2026-12-15: <q>"Mail and search enclave" for community and pro should be "self-service cloud", "Monthly compute" for community and pro should be "local", We also need a storage budget for each tier: community and pro have "local islands", compute plans and teams get storage billed on compute credits. We need a pricing list of how many compute credits each of these costs: 1 day enclave, million model tokens per model, 1GB storage per month</q></li>
-  <li><b>Prices in "What credits buy":</b> the providers' prices (Chutes' TEE catalog as of 2026-11-23 for the models; Cathedral's sealed rooms for the enclaves) times the 1.20 markup (DESIGN-COMPUTE Q-BAL-2), rounded up to 0.001. "About a month" is an average month, 365/12 days. Web search, 0.012, is the gateway's $0.01 a search times the same markup (DESIGN-COMPUTE §21, D-SRCH-6). Storage, 0.05 per GB a month, is the owner's price, not a provider's. <b>When the page ships it reads every price from the catalog; none is hardcoded.</b></li>
+  <li><b>Prices in "What credits buy":</b> the providers' prices (Chutes' TEE catalog as of 2026-12-16 for the models, refreshed from 2026-11-23 by the owner's choice, below; Cathedral's sealed rooms for the enclaves) times the 1.20 markup (DESIGN-COMPUTE Q-BAL-2), rounded up to 0.001. Cached input is Chutes' own cached price, marked up the same way. "About a month" is an average month, 365/12 days. Web search, 0.012, is the gateway's $0.01 a search times the same markup (DESIGN-COMPUTE §21, D-SRCH-6). Storage, 0.05 per GB a month, is the owner's price, not a provider's. <b>When the page ships it reads every price from the catalog; none is hardcoded.</b></li>
   <li><b>Web search:</b> the owner, 2026-12-15: <q>We need to add web search to the credits table also and the features table.</q> Web search is a charge on every plan, searches made for local models included (CO-16: every search is charged to the compute balance, on every leg), at Parallel's price times 1.20. So the features table gives it its own row, "Per search, on credits" on Community and Pro, "From monthly compute" on the compute plans and "Billed by usage" on Team, and the price list's storage and search table has a row for it.</li>
   <li><b>Reused wording:</b> <q>On every plan, remote models, enclaves and web search draw on a compute balance you top up. Local models are free.</q> (ui-site.html, split across the row's lead and its third item); "Small models run on your phone, your computer or your browser, free, and nothing leaves the device" (ui-site.html's Bot page, shortened in the row).</li>
+</ul>
+
+<h3>Compared with frontier models</h3>
+<ul>
+  <li><b>The request and the copy rule.</b> The owner, 2026-12-16: <q>on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok.</q> The owner's copy rule of 2026-11-26 keeps competitor talk out of customer copy; this request names the four labs, so by the owner's own words it overrides the rule for this card. The rest of the page still follows it.</li>
+  <li><b>The refresh.</b> The owner chose <q>Refresh list, then redo (Recommended)</q>, 2026-12-16. The price list now holds the models that llm.chutes.ai/v1/models marks <span style="font-family:ui-monospace,monospace">confidential_compute</span>, read 2026-12-16, all 16, the community builds among them (below). Each price is Chutes' price a million × 1.20, rounded up to 0.001, shown per 10 million. Every one lists a cached price, so Cached (in the expanded view) is Chutes' cached price marked up the same way; none falls back to a tenth of input. The list is ordered by blended input (see Blended input, above). Gone since 2026-11-23: Kimi K2.6, DeepSeek V4 Flash, Qwen3.5 397B A17B and DeepSeek V3.2. New: Inkling 2 Mini, Qwen4 35B A3B, Gemma 4 26B A4B, DeepSeek V4.1 Flash 1214, Amazon Ergo and four community builds. New prices: Qwen3.8 27B (input 0.47 to 0.72), Qwen3.5 27B, Qwen3.6 27B and GLM-5.1.</li>
+  <li><span class="tag p">Decided</span><b>Community builds, on the page.</b> The TEE list includes four third-party fine-tunes, three named "Uncensored" and one "Heretic": orcarouter/Qwen3.8-27B-Uncensored, dealignai/GLM-5.3-Flash-UNCENSORED, dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED and coder3101/gemma-4-31B-it-heretic. The owner first chose <q>Leave them off the page (Recommended)</q>, then reversed it the same day (2026-12-16): <q>Actually leave uncensored on</q> and <q>leave community builds on</q>. So the price list shows all 16 models, the four marked <q>community build</q>. None has a public score of its own, so the comparison leaves them out.</li>
+  <li><span class="tag">Draft</span>All of the card's copy is new: the heading <q>Compared with frontier models, per 10 million tokens</q>, the lead, the column names (<q>Private</q>, <q>Score</q>, <q>Claude</q>, <q>OpenAI (Codex)</q>, <q>Google (Antigravity)</q>, <q>Grok</q>), <q>Private … less</q>, <q>Scores much lower</q>, <q>Swipe for all four labs</q> and the footnote. <q>Private models run in sealed hardware from verified sellers</q> is as given.</li>
+  <li><b>Frontier list prices,</b> per million tokens, input / cached input / output, read 2026-12-15; the card shows them times ten, in dollars.
+    <ul>
+      <li><b>Anthropic</b> (platform.claude.com/docs/en/about-claude/pricing): Haiku 5.5 $0.10 / $0.01 / $0.50 for prompts up to 100,000 tokens, $0.50 / $0.05 / $2.50 above; Sonnet 5.5 $2 / $0.10 / $10; Opus 5.5 $4 / $0.20 / $20; Fable 5.2 $8 / $0.20 / $40. The claude-api skill's cache of 2026-11-03 matches.</li>
+      <li><b>OpenAI</b> (developers.openai.com/api/docs/pricing; openai.com/api/pricing no longer lists token prices): GPT-6 Luna $0.10 / $0.01 / $0.50; GPT-6.1 Terra $1 / $0.05 / $5; GPT-6.2 Sol $2 / $0.10 / $10; GPT-6.2 and GPT-6.3 Astra $8 / $0.40 / $40, up to 272,000 input tokens. Codex offers all five (learn.chatgpt.com/docs/models, where developers.openai.com/codex/models now redirects).</li>
+      <li><b>Google</b> (ai.google.dev/gemini-api/docs/pricing, now redirecting to aistudio.google.com/docs/pricing): Gemini 3.6 Flash and 3.8 Flash $0.75 / $0.075 / $3.75 through 2026-12-31, then $1.50 / $0.15 / $7.50 from 2027-01-01; Gemini 4 Hydrogen $1.50 / $0.075 / $7.50; Gemini 4 Neon $3 / $0.15 / $15; Gemini 4 Carbon $4 / $0.20 / $20. Antigravity offers Gemini 4 Neon, Carbon, Hydrogen and Argon, Gemini 3.8, 3.7 and 3.6 Flash, Gemini 3.1 Pro, and Claude Sonnet 5.5 and Opus 5.5 (antigravity.google/docs/models); 3.8 Flash on Enterprise plans only.</li>
+      <li><b>xAI</b> (docs.x.ai/docs/models, now docs.grok.com/docs/models): Grok 4.3 $1.25 / $0.20 / $2.50; Grok 4.6 and 4.7 $2 / $0.50 / $6, under 200,000 prompt tokens, twice that above. xAI lists no mini or fast model today.</li>
+    </ul></li>
+  <li><b>The benchmark: Artificial Analysis' Terminal-Bench 4.1</b> (artificialanalysis.ai/evaluations/terminalbench-4-1; each model's page read 2026-12-15 and 2026-12-16). It scores 11 of the 16 private models and every lab model on the card. Its Intelligence Index v5.0.2 scores 8 of the 16, and no private model has an Index score without a Terminal-Bench one, so the card needs no Index column; the footnote names the one place the Index disagrees. vals.ai's SWE-bench Verified was archived on 2026-09-01, before the labs' current models. For older models the 4.1 score is Artificial Analysis' regrading of their 4.0 runs (its November 2026 update).</li>
+  <li><b>Scores,</b> Terminal-Bench 4.1 / Intelligence Index. Private: DeepSeek V4.1 Flash 1214 53.0% / 41 (released 2026-12-14); Amazon Ergo 49.0% / 38 (2026-12-01); Qwen4 35B A3B 21.2% / 25 (2026-12-04); Kimi K3 12.6% / 17 at low effort; Inkling 2 Mini 5.6% / 20; Qwen3.8 27B 5.6% / 20; GLM-5.1 2.0%; GLM-5.2 1.0%; Gemma 4 26B A4B 0.0% / 4; Gemma 4 31B 0.0% / 4 (Turbo is its NVFP4 build); Qwen3.6 27B 0.0%. None: Qwen3.5 27B and the community builds (GLM-5.3 Flash, the base of one, scores 32.8% / 28). Labs: Claude Sonnet 5.5 65.2% / 55, Fable 5.2 61.6% / 65, GPT-6.2 Sol 60.1% / 57, Claude Opus 5.5 59.1% / 59, GPT-6.1 Terra 56.6% / 51, Gemini 4 Hydrogen 55.1% / 54, Claude Haiku 5.5 33.3% / 37, Grok 4.7 24.2% / 35, Gemini 3.8 Flash 18.2% / 31, Grok 4.6 17.2% / 31, GPT-6 Luna 12.6% / 28, Gemini 3.7 Flash 12.6%, Gemini 3.6 Flash 7.1%, Grok 4.3 0.0%. Terminal-Bench scores are for the one setting Artificial Analysis ran, each model's highest.</li>
+  <li><b>The pairings.</b> The analysis has one row for each scored private model, highest score first; the page shows two of them (below). Each lab cell holds the lab's current model with the nearest Terminal-Bench 4.1 score, for Codex and Antigravity among the models they offer, the cheaper one on a tie. <q>Scores much higher</q> or <q>lower</q> marks a lab model at least twice the private score, or at most half, and at least 5 points away; the 5 points keep scores of 0 to 2% from counting as "twice". Gemini 3.7 Flash has no list price, so 3.6 or 3.8 Flash stands in at the same price. Grok 4.6 is deprecated on Artificial Analysis but still on xAI's list, at Grok 4.7's price. <b>Where the scores disagree:</b> Terminal-Bench pairs DeepSeek V4.1 Flash 1214 and Amazon Ergo with Opus 5.5, GPT-6.1 Terra and Gemini 4 Hydrogen; the Intelligence Index (41 and 38) puts them nearer Haiku 5.5 (37), which costs about 4.8 and 7.0 times less than they do on the agent mix.</li>
+  <li><b>The agent mix.</b> Cost per output token = 23 × input + 207 × cached input + 1 × output (230 input tokens per output token, 90% cached), each at the model's own prices, with uncached input at the plain input price, so Claude's cache writes (1.25 × input) are not counted. Per 10 million output tokens and their 2.3 billion input tokens, in dollars. Private: Qwen4 35B A3B 14.29, Gemma 4 26B A4B 33.15, Inkling 2 Mini 36.81, Qwen3.8 27B 72.96, Gemma 4 31B Turbo 213.51, DeepSeek V4.1 Flash 1214 235.53, Qwen3.6 27B 333.91, Amazon Ergo 338.85, GLM-5.2 702.90, GLM-5.1 719.19, Kimi K3 974.43. Labs: Haiku 5.5 and GPT-6 Luna 48.70, Gemini 3.6 and 3.8 Flash 365.25, GPT-6.1 Terra 383.50, Gemini 4 Hydrogen 575.25, Grok 4.3 726.50, Opus 5.5 1,534.00, Grok 4.6 and 4.7 1,555.00. A cell's multiple is the ratio, one decimal under 10.</li>
+  <li><span class="tag p">Finding</span><b>Which rows favor the private models.</b> Cheaper than all four labs at a comparable score: <b>Qwen4 35B A3B</b> (3.4 times less than Haiku 5.5 and GPT-6 Luna, 26 times less than Gemini 3.8 Flash, 109 times less than Grok 4.7), <b>DeepSeek V4.1 Flash 1214</b> (1.6 to 6.6 times less) and <b>Amazon Ergo</b> (1.1 to 4.6 times less; only 1.1 below GPT-6.1 Terra). Cheaper than all four, but Claude's and OpenAI's models score much higher: Inkling 2 Mini and Gemma 4 26B A4B. Costlier than Haiku 5.5 and GPT-6 Luna, which also score much higher, though cheaper than Google's and xAI's: Qwen3.8 27B (1.5 times), Gemma 4 31B Turbo (4.4) and Qwen3.6 27B (6.9). Costlier than three of the four: Kimi K3 (20 times Haiku 5.5 and GPT-6 Luna, 2.7 times Gemini 3.6 Flash), GLM-5.1 and GLM-5.2 (14 to 15 times, and twice Gemini 3.6 Flash; level with Grok 4.3).</li>
+  <li><span class="tag p">Decided</span><b>What the page shows.</b> The owner chose <q>Only the two favorable rows (Recommended)</q> (2026-12-16): the card shows Qwen4 35B A3B, which both scores put between GPT-6 Luna and Haiku 5.5, at about a third of their cost, and DeepSeek V4.1 Flash 1214, with the footnote's Intelligence Index caveat for its Claude cell. Amazon Ergo's lead over GPT-6.1 Terra (1.1 times) was too thin to show. Two cautions stand: Chutes runs most of these as FP4 or FP8 builds, which Artificial Analysis may not have scored, and DeepSeek V4.1 Flash 1214 is two days old, so its scores may move. On the shipped page the private column, scores and pairings should come from the catalog and the benchmark, as the price list's prices do.</li>
+  <li><b>The full analysis,</b> every scored private model (Terminal-Bench 4.1, then price per 10 million input / output), beside each lab's closest model (Claude, OpenAI, Google, Grok) and the private model's cost against it on the agent mix. Only the first and third are on the page.
+    <ul>
+      <li><b>DeepSeek V4.1 Flash 1214</b> 53.0%, 4.20 / 16.80. Opus 5.5 59.1%, 40.00 / 200.00: private 6.5× less; GPT-6.1 Terra 56.6%, 10.00 / 50.00: private 1.6× less; Gemini 4 Hydrogen 55.1%, 15.00 / 75.00: private 2.4× less; Grok 4.7 24.2%, 20.00 / 60.00: private 6.6× less, scores much lower.</li>
+      <li><b>Amazon Ergo</b> 49.0%, 10.20 / 31.80. Opus 5.5 59.1%, 40.00 / 200.00: private 4.5× less; GPT-6.1 Terra 56.6%, 10.00 / 50.00: private 1.1× less; Gemini 4 Hydrogen 55.1%, 15.00 / 75.00: private 1.7× less; Grok 4.7 24.2%, 20.00 / 60.00: private 4.6× less, scores much lower.</li>
+      <li><b>Qwen4 35B A3B</b> 21.2%, 0.35 / 2.10. Haiku 5.5 33.3%, 1.00 / 5.00: private 3.4× less; GPT-6 Luna 12.6%, 1.00 / 5.00: private 3.4× less; Gemini 3.8 Flash 18.2%, 7.50 / 37.50: private 26× less; Grok 4.7 24.2%, 20.00 / 60.00: private 109× less.</li>
+      <li><b>Kimi K3</b> 12.6%, 22.20 / 114.00. Haiku 5.5 33.3%, 1.00 / 5.00: private 20× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 20× more; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 2.7× more; Grok 4.6 17.2%, 20.00 / 60.00: private 1.6× less.</li>
+      <li><b>Inkling 2 Mini</b> 5.6%, 0.29 / 1.16. Haiku 5.5 33.3%, 1.00 / 5.00: private 1.3× less, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 1.3× less, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 9.9× less; Grok 4.3 0.0%, 12.50 / 25.00: private 20× less, scores much lower.</li>
+      <li><b>Qwen3.8 27B</b> 5.6%, 0.72 / 15.00. Haiku 5.5 33.3%, 1.00 / 5.00: private 1.5× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 1.5× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 5.0× less; Grok 4.3 0.0%, 12.50 / 25.00: private 10× less, scores much lower.</li>
+      <li><b>GLM-5.1</b> 2.0%, 11.28 / 35.40. Haiku 5.5 33.3%, 1.00 / 5.00: private 15× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 15× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 2.0× more, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private about the same.</li>
+      <li><b>GLM-5.2</b> 1.0%, 15.00 / 47.40. Haiku 5.5 33.3%, 1.00 / 5.00: private 14× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 14× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 1.9× more, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private about the same.</li>
+      <li><b>Gemma 4 26B A4B</b> 0.0%, 0.39 / 1.41. Haiku 5.5 33.3%, 1.00 / 5.00: private 1.5× less, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 1.5× less, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 11× less, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private 22× less.</li>
+      <li><b>Gemma 4 31B Turbo</b> 0.0%, 1.44 / 4.44. Haiku 5.5 33.3%, 1.00 / 5.00: private 4.4× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 4.4× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 1.7× less, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private 3.4× less.</li>
+      <li><b>Qwen3.6 27B</b> 0.0%, 2.99 / 29.16. Haiku 5.5 33.3%, 1.00 / 5.00: private 6.9× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 6.9× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 1.1× less, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private 2.2× less.</li>
+    </ul></li>
 </ul>
 
 <h3>Proposed, not decided</h3>
@@ -424,7 +514,8 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><span class="tag">Draft</span>Team's lines, trimmed from ui-site.html and the owner's decision: <q>Each seat gets about Pro's caps</q>, <q>Roles and your own sign-in</q>, <q>One compute balance for everyone</q>, <q>Compute billed by usage, monthly</q>; and its price line, <q>3 seats, then $10 a seat · or $80 / year</q>.</li>
   <li><span class="tag">Draft</span>The row under the plans: <q>Compute credits. Add compute in $5 steps, by card or crypto.</q> <q>Pay as you go. Credits are added as you use them, on any plan. Set it up on ur.io.</q> <q>Local models are free. They run on your own device, and never use your balance.</q></li>
   <li><span class="tag">Draft</span>The table: its heading <q>Compare plans</q> (today: "Free vs UR Pro"), and the cells <q>Included, always on</q>, <q>From the shared balance</q>, <q>Billed by usage</q>, <q>Pro's, per seat</q>. "Self-service cloud", "Local", "Local islands" and "Billed on compute credits" are the owner's; the web search cells, "Per search, on credits" and "From monthly compute", are as given.</li>
-  <li><span class="tag">Draft</span>The price list's headings and labels: <q>What credits buy</q>, <q>Enclaves, per day</q>, <q>Size</q>, <q>Per day</q>, <q>About a month</q>, <q>mail and search</q>, <q>Private models, per 10 million tokens</q>, <q>Input</q>, <q>Output</q>, <q>Storage and search</q>, <q>Item</q>, <q>Credits</q>, <q>per GB a month</q>, <q>per search</q>. Its first line and its footnote are as given: <q>1 credit = $1. Prices follow the providers' and may change; the app always shows the current price.</q> <q>Cached input costs a tenth of input. Local models are free.</q></li>
+  <li><span class="tag">Draft</span>The price list's headings and labels: <q>What credits buy</q>, <q>Enclaves, per day</q>, <q>Size</q>, <q>Per day</q>, <q>About a month</q>, <q>mail and search</q>, <q>Private models, per 10 million tokens</q>, <q>Input</q>, <q>Input (blended)</q>, <q>Input</q>, <q>Cached</q>, <q>Expected cache use</q>, <q>projected</q>, <q>Output</q>, <q>community build</q>, <q>Swipe for the raw prices</q>, <q>Storage and search</q>, <q>Item</q>, <q>Credits</q>, <q>per GB a month</q>, <q>per search</q>. Its first line is as given: <q>1 credit = $1. Prices follow the providers' and may change; the app always shows the current price.</q> Its footnote was given as <q>Cached input costs a tenth of input. Local models are free.</q> Today's catalog prices cached input per model, from 3% of input (Amazon Ergo) to 59% (Gemma 4 31B Turbo), so its first sentence would be wrong. With the blended input, the footnote is now, in draft as given, <q>Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens.</q>, and <q>Local models are free.</q> stays.</li>
+  <li><span class="tag">Draft</span>The comparison with frontier models: every line of its card (listed under "Compared with frontier models").</li>
   <li><span class="tag">Draft</span>Two plan questions: <q>What is compute?</q> and <q>Do credits expire?</q>, with their answers as shown.</li>
   <li><span class="tag">Trimmed</span>Community's and Pro's card lines are today's, shortened for six columns: "Post-quantum encryption, in the apps", "WireGuard, OpenVPN and SOCKS", "Everything in Community". Pro's no-sealed-session note is today's, word for word.</li>
 </ul>
@@ -448,7 +539,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><b>The balance line under the cards.</b> It keeps the earlier wording, "On every plan, remote models, enclaves and web search draw on a compute balance you top up", while the table now gives Community and Pro a self-service cloud for the enclave and local compute. Both are true if a Community or Pro network can still buy credits for a hosted enclave; if not, the line should say "On compute plans and Team".</li>
   <li><b>Storage on Community and Pro.</b> "Local islands" leaves out the self-service cloud, where an indexer in the person's own cloud account can hold the network's storage on Community today (owner decision 817, CL4); whether that counts as a local island needs a word.</li>
   <li><b>The header and footer</b> still say Products, Agents, Install, Docs, as today; ui-site.html's CLI, Burner and Bot sections aren't on the live site, so they aren't drawn here.</li>
-  <li><b>Competitor names.</b> The live page's "URnetwork vs other VPNs" strip names other VPNs, which the copy rule for customer copy avoids. It is not part of this change and is left out of the frames.</li>
+  <li><b>Competitor names.</b> The live page's "URnetwork vs other VPNs" strip names other VPNs, which the copy rule for customer copy avoids. It is not part of this change and is left out of the frames. The comparison with frontier models under the price list names four labs at the owner's request of 2026-12-16, an exception the owner made for that card.</li>
 </ul>
 </section>
 
@@ -558,7 +649,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 
 <section class="s-comp" data-part="comp"><div class="wrap"><div class="inner">
   <h2 class="s-h2">Compare plans</h2>
-  <p class="cb-one e2e">All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you. <a href="#">Network encryption independently audited, 2026 &rarr;</a></p>
+  <p class="cb-one e2e">All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you. <a href="#">Network encryption independently audited, 2026 &rarr;</a></p>
   <p class="swipe">Swipe for all six plans <svg><use href="#i-swipe"/></svg></p>
   <div class="tw"><table class="tbl">
     <colgroup><col class="f"><col><col><col><col><col><col></colgroup>
@@ -622,24 +713,72 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
       </div>
       <div class="cb-card">
         <h3>Private models, per 10 million tokens</h3>
-        <table class="pt">
-          <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Output</th></tr></thead>
+        <p class="swipe pt-swipe">Swipe for the raw prices <svg><use href="#i-swipe"/></svg></p>
+        <div class="ptw"><table class="pt pt-blend">
+          <thead><tr>
+            <th scope="col">Model</th>
+            <th scope="col"><button type="button" class="bx" aria-expanded="false">Input (blended)<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></th>
+            <th scope="col" class="raw">Input</th>
+            <th scope="col" class="raw">Cached</th>
+            <th scope="col" class="raw">Expected cache use</th>
+            <th scope="col">Output</th>
+          </tr></thead>
           <tbody>
-            <tr><th scope="row">Qwen3.8 27B</th><td>0.47</td><td>15.00</td></tr>
-            <tr><th scope="row">Gemma 4 31B Turbo</th><td>1.44</td><td>4.44</td></tr>
-            <tr><th scope="row">Qwen3.5 27B</th><td>2.40</td><td>21.00</td></tr>
-            <tr><th scope="row">Qwen3.6 27B</th><td>3.00</td><td>24.00</td></tr>
-            <tr><th scope="row">Kimi K2.6</th><td>4.68</td><td>21.60</td></tr>
-            <tr><th scope="row">DeepSeek V4 Flash</th><td>5.28</td><td>15.84</td></tr>
-            <tr><th scope="row">Qwen3.5 397B A17B</th><td>5.40</td><td>36.00</td></tr>
-            <tr><th scope="row">GLM-5.1</th><td>10.80</td><td>34.80</td></tr>
-            <tr><th scope="row">DeepSeek V3.2</th><td>12.00</td><td>12.00</td></tr>
-            <tr><th scope="row">GLM-5.2</th><td>15.00</td><td>47.40</td></tr>
-            <tr><th scope="row">Kimi K3</th><td>22.20</td><td>114.00</td></tr>
+            <tr><th scope="row">Qwen4 35B A3B</th><td class="bl">0.06</td><td class="raw">0.35</td><td class="raw">0.02</td><td class="raw h">90%<small>projected</small></td><td>2.10</td></tr>
+            <tr><th scope="row">Gemma 4 26B A4B</th><td class="bl">0.14</td><td class="raw">0.39</td><td class="raw">0.11</td><td class="raw h">90%<small>projected</small></td><td>1.41</td></tr>
+            <tr><th scope="row">Inkling 2 Mini</th><td class="bl">0.16</td><td class="raw">0.29</td><td class="raw">0.14</td><td class="raw h">90%<small>projected</small></td><td>1.16</td></tr>
+            <tr><th scope="row">Qwen3.8 27B</th><td class="bl">0.26</td><td class="raw">0.72</td><td class="raw">0.20</td><td class="raw h">90%<small>projected</small></td><td>15.00</td></tr>
+            <tr><th scope="row">Qwen3.8 27B Uncensored <small>community build</small></th><td class="bl">0.40</td><td class="raw">0.72</td><td class="raw">0.36</td><td class="raw h">90%<small>projected</small></td><td>18.00</td></tr>
+            <tr><th scope="row">Qwen3.5 27B</th><td class="bl">0.71</td><td class="raw">2.16</td><td class="raw">0.54</td><td class="raw h">90%<small>projected</small></td><td>18.00</td></tr>
+            <tr><th scope="row">Gemma 4 31B Turbo</th><td class="bl">0.91</td><td class="raw">1.44</td><td class="raw">0.85</td><td class="raw h">90%<small>projected</small></td><td>4.44</td></tr>
+            <tr><th scope="row">DeepSeek V4.1 Flash 1214</th><td class="bl">0.96</td><td class="raw">4.20</td><td class="raw">0.59</td><td class="raw h">90%<small>projected</small></td><td>16.80</td></tr>
+            <tr><th scope="row">DeepSeek V4.1 Flash 1017 Uncensored <small>community build</small></th><td class="bl">0.96</td><td class="raw">4.20</td><td class="raw">0.59</td><td class="raw h">90%<small>projected</small></td><td>16.80</td></tr>
+            <tr><th scope="row">GLM-5.3 Flash Uncensored <small>community build</small></th><td class="bl">1.03</td><td class="raw">1.98</td><td class="raw">0.92</td><td class="raw h">90%<small>projected</small></td><td>6.60</td></tr>
+            <tr><th scope="row">Qwen3.6 27B</th><td class="bl">1.33</td><td class="raw">2.99</td><td class="raw">1.14</td><td class="raw h">90%<small>projected</small></td><td>29.16</td></tr>
+            <tr><th scope="row">Amazon Ergo</th><td class="bl">1.34</td><td class="raw">10.20</td><td class="raw">0.35</td><td class="raw h">90%<small>projected</small></td><td>31.80</td></tr>
+            <tr><th scope="row">Gemma 4 31B Heretic <small>community build</small></th><td class="bl">2.64</td><td class="raw">4.80</td><td class="raw">2.40</td><td class="raw h">90%<small>projected</small></td><td>14.40</td></tr>
+            <tr><th scope="row">GLM-5.2</th><td class="bl">2.85</td><td class="raw">15.00</td><td class="raw">1.50</td><td class="raw h">90%<small>projected</small></td><td>47.40</td></tr>
+            <tr><th scope="row">GLM-5.1</th><td class="bl">2.98</td><td class="raw">11.28</td><td class="raw">2.05</td><td class="raw h">90%<small>projected</small></td><td>35.40</td></tr>
+            <tr><th scope="row">Kimi K3</th><td class="bl">3.75</td><td class="raw">22.20</td><td class="raw">1.69</td><td class="raw h">90%<small>projected</small></td><td>114.00</td></tr>
           </tbody>
-        </table>
-        <p class="cb-foot">Cached input costs a tenth of input. Local models are free.</p>
+        </table></div>
+        <p class="cb-foot">Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens. Local models are free.</p>
       </div>
+    </div>
+    <div class="cb-card cmp">
+      <h3>Compared with frontier models, per 10 million tokens</h3>
+      <p class="lead">Two private models, each beside the model from each lab that scores closest. Dollars, input / output.</p>
+      <p class="swipe">Swipe for all four labs <svg><use href="#i-swipe"/></svg></p>
+      <div class="tw"><table class="ct">
+        <colgroup><col class="c1"><col class="c2"><col><col><col><col></colgroup>
+        <thead><tr>
+          <th scope="col">Private</th>
+          <th scope="col">Score</th>
+          <th scope="col">Claude</th>
+          <th scope="col">OpenAI (Codex)</th>
+          <th scope="col">Google (Antigravity)</th>
+          <th scope="col">Grok</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row"><b>DeepSeek V4.1 Flash 1214</b><span class="p">4.20 / 16.80</span></th>
+            <td class="s">53.0%</td>
+            <td><b>Opus 5.5 <i>59.1%</i></b><span class="p">40.00 / 200.00</span><span class="x lo">Private 6.5× less</span></td>
+            <td><b>GPT-6.1 Terra <i>56.6%</i></b><span class="p">10.00 / 50.00</span><span class="x lo">Private 1.6× less</span></td>
+            <td><b>Gemini 4 Hydrogen <i>55.1%</i></b><span class="p">15.00 / 75.00</span><span class="x lo">Private 2.4× less</span></td>
+            <td><b>Grok 4.7 <i>24.2%</i></b><span class="p">20.00 / 60.00</span><span class="x lo">Private 6.6× less</span><span class="t">Scores much lower</span></td>
+          </tr>
+          <tr>
+            <th scope="row"><b>Qwen4 35B A3B</b><span class="p">0.35 / 2.10</span></th>
+            <td class="s">21.2%</td>
+            <td><b>Haiku 5.5 <i>33.3%</i></b><span class="p">1.00 / 5.00</span><span class="x lo">Private 3.4× less</span></td>
+            <td><b>GPT-6 Luna <i>12.6%</i></b><span class="p">1.00 / 5.00</span><span class="x lo">Private 3.4× less</span></td>
+            <td><b>Gemini 3.8 Flash <i>18.2%</i></b><span class="p">7.50 / 37.50</span><span class="x lo">Private 26× less</span></td>
+            <td><b>Grok 4.7 <i>24.2%</i></b><span class="p">20.00 / 60.00</span><span class="x lo">Private 109× less</span></td>
+          </tr>
+        </tbody>
+      </table></div>
+      <p class="cb-foot">Prices: the labs' API pricing pages on December 15, 2026, and Chutes' TEE catalog on December 16, 2026, at our price. Score: Artificial Analysis' Terminal-Bench 4.1 on the same dates; the closest model is the one with the nearest score among each lab's current models. "Scores much lower": at most half the score and 5 points apart. Multiples: cost on an agent mix of 230 input tokens per output token, 90% of them cached, at each model's cached-input price. On Artificial Analysis' broader Intelligence Index, DeepSeek V4.1 Flash 1214 scores nearer Claude Haiku 5.5 than Opus 5.5. Private models run in sealed hardware from verified sellers. The labs' subscription plans, which you can also connect, are priced differently.</p>
     </div>
   </section>
 
@@ -693,6 +832,17 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
       frag.querySelectorAll('[data-part="hero"],[data-part="stack"],[data-part="after-plans"],[data-part="comp"],[data-part="foot"]').forEach(function (n) { n.remove(); });
     }
     frame.appendChild(frag);
+  });
+  // the price list: the blended input header, or any blended cell, opens the raw prices; again closes them
+  document.addEventListener("click", function (e) {
+    var hit = e.target.closest(".pt-blend .bx, .pt-blend td.bl");
+    if (!hit) return;
+    var table = hit.closest("table");
+    var open = !table.classList.contains("open");
+    table.classList.toggle("open", open);
+    table.querySelector(".bx").setAttribute("aria-expanded", open ? "true" : "false");
+    var card = table.closest(".cb-card");
+    if (card) card.classList.toggle("raw-open", open);
   });
 })();
 </script>

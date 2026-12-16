@@ -221,18 +221,56 @@ a{color:inherit;text-decoration:none}
 .cb-one.e2e a{display:inline-block;text-decoration:underline;text-underline-offset:3px}
 .cb-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
 .cb-col{display:flex;flex-direction:column;gap:20px}
-.cb-card{border:1px solid rgba(255,255,255,.06);border-radius:var(--radius);background:rgba(255,255,255,.02);padding:18px 22px 14px}
+.cb-card{min-width:0;border:1px solid rgba(255,255,255,.06);border-radius:var(--radius);background:rgba(255,255,255,.02);padding:18px 22px 14px}
 .cb-card h3{font:700 16px/1.3 var(--font-ui);color:var(--color-white);margin-bottom:8px}
 .pt{width:100%;border-collapse:collapse}
 .pt th,.pt td{padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:14px;line-height:1.35;vertical-align:baseline}
 .pt tr:last-child>th,.pt tr:last-child>td{border-bottom:0}
 .pt thead th{font:600 11px/1.3 var(--font-ui);color:var(--color-yellow-light);text-transform:uppercase;letter-spacing:.05em;text-align:end;padding-top:4px;white-space:nowrap}
 .pt thead th:first-child{text-align:start}
+.pt thead th+th{padding-left:18px}
 .pt tbody th{text-align:start;font-weight:400;color:var(--color-blue-light)}
-.pt tbody th small{font-size:12px;opacity:.55;margin-left:4px}
+.pt tbody th small{font-size:12px;opacity:.55;margin-left:4px;white-space:nowrap}
 .pt td{text-align:end;padding-left:18px;font:600 14px/1.35 var(--font-ui);color:var(--color-white);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pt td .u{font-weight:400;font-size:13px;color:var(--color-blue-light);opacity:.7;margin-left:4px}
 .cb-foot{font-size:12.5px;line-height:1.5;opacity:.6;margin-top:8px}
+
+/* the price list's blended input: the header button and any blended cell open the raw prices */
+.ptw{overflow-x:auto}
+.pt .raw{display:none}
+.pt.open .raw{display:table-cell}
+.pt thead th.raw{white-space:normal;line-height:1.25}
+.pt td.raw{font-weight:400;color:var(--color-blue-light)}
+.pt td.h small{display:block;font-size:11px;opacity:.6;margin:1px 0 0}
+.pt .bx{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;border-radius:4px}
+.pt .bx:hover{color:var(--color-white)}
+.pt .bx:focus-visible{outline:2px solid var(--color-blue-bright);outline-offset:3px}
+.pt .bx svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.pt.open .bx svg{transform:rotate(180deg)}
+.pt td.bl{cursor:pointer;text-decoration:underline dotted rgba(214,230,244,.35);text-underline-offset:4px}
+.pt.open td.bl{text-decoration-color:rgba(214,230,244,.6)}
+.pt-blend tbody th,.pt-blend thead th:first-child{position:sticky;left:0;z-index:1;background:#151515}
+.pt-blend.open tbody th small{display:block;margin-left:0}
+.pt-swipe{display:none}
+
+/* compared with frontier models (under the price list, full width) */
+.cmp{margin-top:20px}
+.cmp .lead{font-size:14px;line-height:1.5;opacity:.75;margin:-2px 0 10px}
+.ct{width:100%;border-collapse:collapse;table-layout:fixed}
+.ct col.c1{width:17%}
+.ct col.c2{width:8%}
+.ct th,.ct td{padding:11px 14px 11px 0;border-bottom:1px solid rgba(255,255,255,.06);text-align:start;vertical-align:top;font-weight:400}
+.ct tbody tr:last-child>th,.ct tbody tr:last-child>td{border-bottom:0}
+.ct thead th{font:600 11px/1.3 var(--font-ui);color:var(--color-yellow-light);text-transform:uppercase;letter-spacing:.05em;padding-top:4px;vertical-align:bottom}
+.ct b{display:block;font:600 14px/1.35 var(--font-ui);color:var(--color-white)}
+.ct b i{font-style:normal;font-weight:400;font-size:12.5px;color:var(--color-blue-light);opacity:.6;margin-left:3px;white-space:nowrap}
+.ct .p{display:block;margin-top:2px;font:400 14px/1.35 var(--font-ui);color:var(--color-blue-light);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ct tbody th .p{font-weight:600;color:var(--color-white)}
+.ct td.s{font:600 14px/1.35 var(--font-ui);color:var(--color-white);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ct .x{display:block;margin-top:3px;font:600 12.5px/1.3 var(--font-ui);color:var(--color-blue-light)}
+.ct .x.lo{color:var(--color-lime)}
+.ct .x.hi2{color:var(--color-coral)}
+.ct .t{display:block;margin-top:2px;font:500 12px/1.3 var(--font-ui);color:var(--color-blue-light);opacity:.55}
 
 /* plan questions (Products.module.css .faq) */
 .faq{margin:64px 0 0}
@@ -289,7 +327,7 @@ a{color:inherit;text-decoration:none}
 }
 @container site (max-width: 780px){
   .site .wrap,.s-stack{padding-left:20px;padding-right:20px}
-  .cb-grid{grid-template-columns:1fr}
+  .cb-grid{grid-template-columns:minmax(0,1fr)}
   .s-hero{padding:44px 20px 56px}
   .plans{grid-template-columns:repeat(2,minmax(0,1fr))}
   .balance .row{grid-template-columns:1fr}
@@ -327,8 +365,20 @@ a{color:inherit;text-decoration:none}
   .faq p{font-size:15px}
   .cb-card{padding:16px 16px 12px}
   .pt th,.pt td{font-size:13.5px}
-  .pt td{padding-left:12px}
+  .pt td,.pt thead th+th{padding-left:12px}
   .pt tbody th small{display:block;margin-left:0}
+  .pt-swipe{display:none}
+  .cb-card.raw-open .pt-swipe{display:flex;margin:0 0 4px}
+  .pt-blend.open{min-width:470px}
+  .pt-blend.open tbody th,.pt-blend.open thead th:first-child{min-width:112px;max-width:112px;padding-right:8px;box-shadow:1px 0 0 rgba(255,255,255,.08)}
+  .cmp .swipe{margin:0 0 6px}
+  .cmp .tw{position:relative;margin-right:-16px;padding-right:16px}
+  .ct{table-layout:auto;min-width:760px}
+  .ct col.c1,.ct col.c2{width:auto}
+  .ct tbody th,.ct thead th:first-child{position:sticky;left:0;z-index:1;background:#151515;min-width:124px;max-width:124px;padding-right:10px;box-shadow:1px 0 0 rgba(255,255,255,.08)}
+  .ct td,.ct thead th:not(:first-child){min-width:140px;padding-left:12px;padding-right:6px}
+  .ct td.s,.ct thead th:nth-child(2){min-width:64px}
+  .ct b,.ct .p,.ct td.s{font-size:13.5px}
 }
 @container site (max-width: 560px){
   .plans{grid-template-columns:1fr;gap:22px}
@@ -729,44 +779,43 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
    transform and opacity only, so the rise costs no layout and no repaint. */
 .teardown .beam {
   position: absolute; left: 0; bottom: 0; width: 0; height: 0; z-index: 0; pointer-events: none; visibility: hidden;
-  opacity: var(--bo, 0); clip-path: inset(calc((1 - var(--g, 0)) * 100%) -80px -80px -80px);
+  opacity: var(--bo, 0); overflow: clip; clip-path: inset(calc((1 - var(--g, 0)) * 100%) 0 0 0);
+  -webkit-mask-image: linear-gradient(to top, transparent, #000 var(--fade, 0px));
+  mask-image: linear-gradient(to top, transparent, #000 var(--fade, 0px));
 }
 .teardown .beam.beamOn { visibility: visible; }
-/* The stack hides most of a column that stands behind it, so the same rings are drawn once more over
-   the stack at a seventh of their strength: enough to follow the column through the stack, too faint
-   to get in the way of a word. It is as narrow as the room between the callouts, so it crosses none. */
-.teardown .beamEcho { z-index: 2; opacity: calc(var(--bo, 0) * 0.32); }
 /* the light the rings ride in: a soft column, widest and brightest at the base */
 .teardown .beamGlow {
-  position: absolute; left: -6%; right: -6%; top: 0; bottom: -70px; display: block;
+  position: absolute; left: 22%; right: 22%; top: 0; bottom: -70px; display: block;
   background:
-    radial-gradient(ellipse 46% 190px at 50% calc(100% - 170px), rgba(135, 251, 103, 0.16), rgba(135, 251, 103, 0) 100%),
-    linear-gradient(to top, rgba(135, 251, 103, 0), rgba(135, 251, 103, 0.1) 150px, rgba(135, 251, 103, 0.045) 52%, rgba(135, 251, 103, 0) 97%);
+    linear-gradient(to top, rgba(135, 251, 103, 0), rgba(135, 251, 103, 0.07) 220px, rgba(135, 251, 103, 0.03) 50%, rgba(135, 251, 103, 0) 90%);
   -webkit-mask-image: linear-gradient(to right, transparent, #000 34%, #000 66%, transparent);
   mask-image: linear-gradient(to right, transparent, #000 34%, #000 66%, transparent);
 }
 .teardown .beamFoot { position: absolute; left: 50%; width: 0; height: 0; }
 .teardown .ringBase { position: absolute; overflow: visible; }
-.teardown .ringBase path { fill: none; stroke: rgba(135, 251, 103, 0.9); stroke-width: 1.5; stroke-dasharray: 7 6; vector-effect: non-scaling-stroke; }
+.teardown .ringBase path { fill: none; stroke: rgba(135, 251, 103, 0.9); stroke-width: 2; stroke-dasharray: 12 8; vector-effect: non-scaling-stroke; }
 .teardown .ring { position: absolute; overflow: visible; opacity: 0; will-change: transform, opacity; animation: beamRise var(--dur, 18s) linear infinite paused; }
 .teardown .beamOn .ring { animation-play-state: running; }
 .teardown[data-asleep] .ring { animation-play-state: paused; }
-.teardown .ring path { fill: none; stroke: rgba(135, 251, 103, 0.95); stroke-width: 1.7; stroke-dasharray: 9 6; vector-effect: non-scaling-stroke; }
+.teardown .ring path { fill: none; stroke: rgba(135, 251, 103, 0.95); stroke-width: 2; stroke-dasharray: 12 8; vector-effect: non-scaling-stroke; }
 @keyframes beamRise {
   0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0; }
   6% { opacity: 0.95; }
-  38% { opacity: 0.45; }
-  70% { opacity: 0.13; }
+  30% { opacity: 0.42; }
+  55% { opacity: 0.14; }
+  80% { opacity: 0.05; }
   100% { transform: translate3d(0, calc(-1 * var(--rise, 1000px)), 0) scale(var(--taper, 0.66)); opacity: 0; }
 }
 /* the phone layout's: rings inside the flat network's drawing */
-.teardown .mring { transform-box: fill-box; transform-origin: 50% 50%; opacity: 0; animation: miniRise 9s linear infinite; animation-delay: calc(-9s * (var(--i) + 0.5) / 7); }
+.teardown .mring { transform-box: fill-box; transform-origin: 50% 50%; opacity: 0; animation: miniRise 9s linear infinite; animation-delay: calc(-9s * (var(--i) + 0.5) / 5); }
 @keyframes miniRise {
   0% { transform: translateY(0) scale(1); opacity: 0; }
   6% { opacity: 0.95; }
-  38% { opacity: 0.45; }
-  70% { opacity: 0.13; }
-  100% { transform: translateY(-212px) scale(0.62); opacity: 0; }
+  30% { opacity: 0.42; }
+  55% { opacity: 0.14; }
+  80% { opacity: 0.05; }
+  100% { transform: translateY(-150px) scale(0.55); opacity: 0; }
 }
 .teardown.rm .ring, .teardown.rm .mring { animation: none; }
 @media (prefers-reduced-motion: reduce) { .teardown .ring, .teardown .mring { animation: none; } }
@@ -795,6 +844,9 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 
 /* the privacy line's own callout, at the head of the left side */
 .teardown .pline { padding: 0 14px 6px; opacity: 0.22; transition: opacity 0.4s ease; }
+/* While the beam is up, a callout is a solid box: the rings pass behind it and never under a word. */
+.teardown.beamLive .capcard { background: linear-gradient(rgba(255, 255, 255, calc(0.03 * var(--o))), rgba(255, 255, 255, calc(0.03 * var(--o)))), var(--ink); }
+.teardown.beamLive .pline { background: var(--ink); }
 .teardown .pline.capOn { opacity: 1; }
 .teardown .plineRule { height: 0; border-top: 1.5px dashed rgba(135, 251, 103, 0.85); margin: 0 -14px 8px 0; }
 .teardown .plineLabel { font-family: var(--font-bit); font-size: 15px; letter-spacing: 0.12em; color: var(--lime); text-transform: uppercase; }
@@ -916,7 +968,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 </div>
 
 <section class="gal" id="laptop">
-<header><h2>Laptop width</h2><p>The stack explodes as the frame scrolls into view, then gives its room to one layer at a time; click a layer or its callout to hold it open. The whole page as it would be at about 1280 px: today's header and footer, the new hero, the stack, the six plans in one row with Compute Pro recommended, the row on compute credits and pay as you go, the comparison table, what credits buy, and the plan questions.</p></header>
+<header><h2>Laptop width</h2><p>The stack explodes as the frame scrolls into view, then gives its room to one layer at a time; click a layer or its callout to hold it open. The whole page as it would be at about 1280 px: today's header and footer, the new hero, the stack, the six plans in one row with Compute Pro recommended, the row on compute credits and pay as you go, the comparison table, what credits buy and how its private models compare with frontier models, and the plan questions.</p></header>
 <div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg><use href="#i-lock"/></svg>ur.io/products</span><span class="sp"></span></div>
 <div class="site" data-page="full"></div></div>
 </section>
@@ -928,7 +980,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 </section>
 
 <section class="gal" id="phone">
-<header><h2>Phone width</h2><p>The same page at 390 px. The stack keeps its own stage, its callouts become a list whose rows open, and the network is drawn flat under the list, with the beam over it. The cards stack in order, the row under them stacks, the comparison table scrolls sideways with the feature names held in place, and the price tables stack, each fitting the width.</p></header>
+<header><h2>Phone width</h2><p>The same page at 390 px. The stack keeps its own stage, its callouts become a list whose rows open, and the network is drawn flat under the list, with the beam over it. The cards stack in order, the row under them stacks, the comparison table scrolls sideways with the feature names held in place, the price tables stack, each fitting the width, and the comparison with frontier models scrolls sideways with the private models held in place.</p></header>
 <div class="phonewrap"><div class="sbar"><span>9:41</span><span class="isl"></span><span>5G</span></div><div class="site" data-page="full"></div></div>
 </section>
 
@@ -944,7 +996,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 <p><b>The hero.</b> The owner, 2026-12-15: <q>"Transparent all the way down" should be "Privacy Super App", and the text under should be a short one sentence.</q> The heading is "Privacy Super App", and one sentence under it replaces the live subtitle; the badge stays "Plans and pricing".</p>
 <p><b>The stack.</b> The exploded Connect teardown keeps its place under the hero, now extended with sidecar's infrastructure. It is taller than today's (1154 px at 1280 px wide, against a 780 px stage), and its notes are below, under "The stack".</p>
 
-<p><b>What credits buy</b> sits after the comparison table and its crypto link, before the plan questions: the table says which plans bill storage and enclaves on credits, and the price list says what those credits buy. Desktop puts enclaves and storage beside the models; a phone stacks the three tables, and the models' three columns fit at 390 px without scrolling.</p>
+<p><b>What credits buy</b> sits after the comparison table and its crypto link, before the plan questions: the table says which plans bill storage and enclaves on credits, and the price list says what those credits buy. Desktop puts enclaves and storage beside the models; a phone stacks the three tables, and the models' three columns fit at 390 px without scrolling, the longer names wrapping; opened to the raw prices, the list scrolls sideways with the model names held in place. The comparison with frontier models runs the full width under them; on a phone it scrolls sideways like the plans table, with the private model held in place.</p>
 
 <h3>Sources</h3>
 <ul>
@@ -954,6 +1006,8 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><b>Q-TIER-27:</b> the owner chose <q>Keep "Local islands"</q>: Community's and Pro's storage cell stays <q>Local islands</q>.</li>
   <li><b>Q-TIER-26:</b> the owner chose <q>"Mail and indexing enclave" (Recommended)</q>: the row and the compute cards now say "mail and indexing enclave".</li>
   <li><b>Q-TIER-25:</b> the owner, 2026-12-15: <q>credits on every plan for enclave and model. also note that local and self-hosted is available on every plan also</q>. Community's and Pro's enclave cell reads <q>Self-service cloud, or on credits</q>; the row's third item becomes <q>Local and self-hosted, on every plan</q> (draft); a note under the table says so (draft).</li>
+  <li><b>Encryption line, 2026-12-16, revised:</b> the owner: <q>All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you.</q></li>
+  <li><b>Encryption line, 2026-12-16:</b> the owner: <q>All plans include end-to-end encryption, so that everything you do stays private to only you.</q> (replaces "…your traffic/data/prompts/work stay private to only you."; the audit stays a separate, scoped link).</li>
   <li><b>Encryption line, final:</b> the owner, 2026-12-15, answering Q-TIER-24: <q>All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you.</q> The audit stays a separate, scoped link (Q-OB-29).</li>
   <li><b>On every plan:</b> the owner, 2026-12-15: <q>TLS edge, mail, ip routing, conencted harnesses are available on all plans also</q>. Rows for IP routing, TLS edge, Mail and Connected harnesses are ticked for all six plans.</li>
   <li><b>Custom domains:</b> the owner, 2026-12-15: <q>We need to add custom domains available on all the plans</q>. Until now a custom domain was Team only (DESIGN.md R-CTX-20, "Custom domain [only team]").</li>
@@ -962,10 +1016,48 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><b>Hero sentence:</b> the owner, 2026-12-15: <q>"One private app for your network, mail, storage and AI." change to "One private app for your network, mail, and AI accelerated work/life."</q></li>
   <li><b>Row name:</b> the owner, 2026-12-15: <q>"$5 credits and pay as you go" should be "Compute credits and pay as you go"</q>.</li>
   <li><b>Per 10 million tokens, and credits:</b> the owner, 2026-12-15: <q>Let's do "Private models, per 10 million tokens". "Monthly compute" should be in compute credits not dollars</q>. The model prices are the per-million prices times ten; the plans' monthly compute and the comparison table now read in credits.</li>
+  <li><b>Blended input:</b> the owner, 2026-12-16: <q>I want to combine "input" and "cached" into a blended credit that is the expected mix of input and cached for that model</q> and <q>tapping the column can expand out the raw numbers and show the cache utilization expected for each model</q>. The list shows two prices, <q>Input (blended)</q> and <q>Output</q>. Blended input per 10 million = (1 − h) × input + h × cached, with h the model's expected cache use, rounded up to 0.001 a million like the other prices. Until the harness bench measures h per model, every model uses a projected 90%, the comparison card's agent mix, and the expanded view says <q>90% projected</q>. A model whose catalog has no cached price would blend at its full input price, and the note would say so; on 2026-12-16 every model has one. Tapping the header (a button, with <span style="font-family:ui-monospace,monospace">aria-expanded</span>) or any blended price opens Input, Cached and Expected cache use beside the blended price; tapping again closes them. The list is now ordered by blended input. With h at 90% for every model, the order follows cached prices: Inkling 2 Mini, first by raw input, is third by blended input, and GLM-5.2 comes before GLM-5.1.</li>
+  <li><span class="tag p">Proposed</span><b>Billing stays on actual tokens.</b> The blend is only how the page shows input; people are billed for the input and cached tokens they actually use, as the footnote says. This is the recommendation, pending the owner, in case the request meant billing at a blended rate. A blended rate would charge light-cache work (short chats, first turns) less than it costs and heavy-cache agent work more.</li>
+  <li><b>Compared with frontier models:</b> the owner, 2026-12-16: <q>on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok.</q> The card under the price list. Asked whether to compare the price list as it stood or refresh it from today's catalog first, the owner chose <q>Refresh list, then redo (Recommended)</q> (2026-12-16). Sources, benchmark and pairings are under "Compared with frontier models" below.</li>
   <li><b>Storage and the price list:</b> the owner, 2026-12-15: <q>"Mail and search enclave" for community and pro should be "self-service cloud", "Monthly compute" for community and pro should be "local", We also need a storage budget for each tier: community and pro have "local islands", compute plans and teams get storage billed on compute credits. We need a pricing list of how many compute credits each of these costs: 1 day enclave, million model tokens per model, 1GB storage per month</q></li>
-  <li><b>Prices in "What credits buy":</b> the providers' prices (Chutes' TEE catalog as of 2026-11-23 for the models; Cathedral's sealed rooms for the enclaves) times the 1.20 markup (DESIGN-COMPUTE Q-BAL-2), rounded up to 0.001. "About a month" is an average month, 365/12 days. Web search, 0.012, is the gateway's $0.01 a search times the same markup (DESIGN-COMPUTE §21, D-SRCH-6). Storage, 0.05 per GB a month, is the owner's price, not a provider's. <b>When the page ships it reads every price from the catalog; none is hardcoded.</b></li>
+  <li><b>Prices in "What credits buy":</b> the providers' prices (Chutes' TEE catalog as of 2026-12-16 for the models, refreshed from 2026-11-23 by the owner's choice, below; Cathedral's sealed rooms for the enclaves) times the 1.20 markup (DESIGN-COMPUTE Q-BAL-2), rounded up to 0.001. Cached input is Chutes' own cached price, marked up the same way. "About a month" is an average month, 365/12 days. Web search, 0.012, is the gateway's $0.01 a search times the same markup (DESIGN-COMPUTE §21, D-SRCH-6). Storage, 0.05 per GB a month, is the owner's price, not a provider's. <b>When the page ships it reads every price from the catalog; none is hardcoded.</b></li>
   <li><b>Web search:</b> the owner, 2026-12-15: <q>We need to add web search to the credits table also and the features table.</q> Web search is a charge on every plan, searches made for local models included (CO-16: every search is charged to the compute balance, on every leg), at Parallel's price times 1.20. So the features table gives it its own row, "Per search, on credits" on Community and Pro, "From monthly compute" on the compute plans and "Billed by usage" on Team, and the price list's storage and search table has a row for it.</li>
   <li><b>Reused wording:</b> <q>On every plan, remote models, enclaves and web search draw on a compute balance you top up. Local models are free.</q> (ui-site.html, split across the row's lead and its third item); "Small models run on your phone, your computer or your browser, free, and nothing leaves the device" (ui-site.html's Bot page, shortened in the row).</li>
+</ul>
+
+<h3>Compared with frontier models</h3>
+<ul>
+  <li><b>The request and the copy rule.</b> The owner, 2026-12-16: <q>on the "Private models, per 10 million tokens", show the comparison in cost to equivalent models in Claude, Codex, Antigravity, and Grok.</q> The owner's copy rule of 2026-11-26 keeps competitor talk out of customer copy; this request names the four labs, so by the owner's own words it overrides the rule for this card. The rest of the page still follows it.</li>
+  <li><b>The refresh.</b> The owner chose <q>Refresh list, then redo (Recommended)</q>, 2026-12-16. The price list now holds the models that llm.chutes.ai/v1/models marks <span style="font-family:ui-monospace,monospace">confidential_compute</span>, read 2026-12-16, all 16, the community builds among them (below). Each price is Chutes' price a million × 1.20, rounded up to 0.001, shown per 10 million. Every one lists a cached price, so Cached (in the expanded view) is Chutes' cached price marked up the same way; none falls back to a tenth of input. The list is ordered by blended input (see Blended input, above). Gone since 2026-11-23: Kimi K2.6, DeepSeek V4 Flash, Qwen3.5 397B A17B and DeepSeek V3.2. New: Inkling 2 Mini, Qwen4 35B A3B, Gemma 4 26B A4B, DeepSeek V4.1 Flash 1214, Amazon Ergo and four community builds. New prices: Qwen3.8 27B (input 0.47 to 0.72), Qwen3.5 27B, Qwen3.6 27B and GLM-5.1.</li>
+  <li><span class="tag p">Decided</span><b>Community builds, on the page.</b> The TEE list includes four third-party fine-tunes, three named "Uncensored" and one "Heretic": orcarouter/Qwen3.8-27B-Uncensored, dealignai/GLM-5.3-Flash-UNCENSORED, dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED and coder3101/gemma-4-31B-it-heretic. The owner first chose <q>Leave them off the page (Recommended)</q>, then reversed it the same day (2026-12-16): <q>Actually leave uncensored on</q> and <q>leave community builds on</q>. So the price list shows all 16 models, the four marked <q>community build</q>. None has a public score of its own, so the comparison leaves them out.</li>
+  <li><span class="tag">Draft</span>All of the card's copy is new: the heading <q>Compared with frontier models, per 10 million tokens</q>, the lead, the column names (<q>Private</q>, <q>Score</q>, <q>Claude</q>, <q>OpenAI (Codex)</q>, <q>Google (Antigravity)</q>, <q>Grok</q>), <q>Private … less</q>, <q>Scores much lower</q>, <q>Swipe for all four labs</q> and the footnote. <q>Private models run in sealed hardware from verified sellers</q> is as given.</li>
+  <li><b>Frontier list prices,</b> per million tokens, input / cached input / output, read 2026-12-15; the card shows them times ten, in dollars.
+    <ul>
+      <li><b>Anthropic</b> (platform.claude.com/docs/en/about-claude/pricing): Haiku 5.5 $0.10 / $0.01 / $0.50 for prompts up to 100,000 tokens, $0.50 / $0.05 / $2.50 above; Sonnet 5.5 $2 / $0.10 / $10; Opus 5.5 $4 / $0.20 / $20; Fable 5.2 $8 / $0.20 / $40. The claude-api skill's cache of 2026-11-03 matches.</li>
+      <li><b>OpenAI</b> (developers.openai.com/api/docs/pricing; openai.com/api/pricing no longer lists token prices): GPT-6 Luna $0.10 / $0.01 / $0.50; GPT-6.1 Terra $1 / $0.05 / $5; GPT-6.2 Sol $2 / $0.10 / $10; GPT-6.2 and GPT-6.3 Astra $8 / $0.40 / $40, up to 272,000 input tokens. Codex offers all five (learn.chatgpt.com/docs/models, where developers.openai.com/codex/models now redirects).</li>
+      <li><b>Google</b> (ai.google.dev/gemini-api/docs/pricing, now redirecting to aistudio.google.com/docs/pricing): Gemini 3.6 Flash and 3.8 Flash $0.75 / $0.075 / $3.75 through 2026-12-31, then $1.50 / $0.15 / $7.50 from 2027-01-01; Gemini 4 Hydrogen $1.50 / $0.075 / $7.50; Gemini 4 Neon $3 / $0.15 / $15; Gemini 4 Carbon $4 / $0.20 / $20. Antigravity offers Gemini 4 Neon, Carbon, Hydrogen and Argon, Gemini 3.8, 3.7 and 3.6 Flash, Gemini 3.1 Pro, and Claude Sonnet 5.5 and Opus 5.5 (antigravity.google/docs/models); 3.8 Flash on Enterprise plans only.</li>
+      <li><b>xAI</b> (docs.x.ai/docs/models, now docs.grok.com/docs/models): Grok 4.3 $1.25 / $0.20 / $2.50; Grok 4.6 and 4.7 $2 / $0.50 / $6, under 200,000 prompt tokens, twice that above. xAI lists no mini or fast model today.</li>
+    </ul></li>
+  <li><b>The benchmark: Artificial Analysis' Terminal-Bench 4.1</b> (artificialanalysis.ai/evaluations/terminalbench-4-1; each model's page read 2026-12-15 and 2026-12-16). It scores 11 of the 16 private models and every lab model on the card. Its Intelligence Index v5.0.2 scores 8 of the 16, and no private model has an Index score without a Terminal-Bench one, so the card needs no Index column; the footnote names the one place the Index disagrees. vals.ai's SWE-bench Verified was archived on 2026-09-01, before the labs' current models. For older models the 4.1 score is Artificial Analysis' regrading of their 4.0 runs (its November 2026 update).</li>
+  <li><b>Scores,</b> Terminal-Bench 4.1 / Intelligence Index. Private: DeepSeek V4.1 Flash 1214 53.0% / 41 (released 2026-12-14); Amazon Ergo 49.0% / 38 (2026-12-01); Qwen4 35B A3B 21.2% / 25 (2026-12-04); Kimi K3 12.6% / 17 at low effort; Inkling 2 Mini 5.6% / 20; Qwen3.8 27B 5.6% / 20; GLM-5.1 2.0%; GLM-5.2 1.0%; Gemma 4 26B A4B 0.0% / 4; Gemma 4 31B 0.0% / 4 (Turbo is its NVFP4 build); Qwen3.6 27B 0.0%. None: Qwen3.5 27B and the community builds (GLM-5.3 Flash, the base of one, scores 32.8% / 28). Labs: Claude Sonnet 5.5 65.2% / 55, Fable 5.2 61.6% / 65, GPT-6.2 Sol 60.1% / 57, Claude Opus 5.5 59.1% / 59, GPT-6.1 Terra 56.6% / 51, Gemini 4 Hydrogen 55.1% / 54, Claude Haiku 5.5 33.3% / 37, Grok 4.7 24.2% / 35, Gemini 3.8 Flash 18.2% / 31, Grok 4.6 17.2% / 31, GPT-6 Luna 12.6% / 28, Gemini 3.7 Flash 12.6%, Gemini 3.6 Flash 7.1%, Grok 4.3 0.0%. Terminal-Bench scores are for the one setting Artificial Analysis ran, each model's highest.</li>
+  <li><b>The pairings.</b> The analysis has one row for each scored private model, highest score first; the page shows two of them (below). Each lab cell holds the lab's current model with the nearest Terminal-Bench 4.1 score, for Codex and Antigravity among the models they offer, the cheaper one on a tie. <q>Scores much higher</q> or <q>lower</q> marks a lab model at least twice the private score, or at most half, and at least 5 points away; the 5 points keep scores of 0 to 2% from counting as "twice". Gemini 3.7 Flash has no list price, so 3.6 or 3.8 Flash stands in at the same price. Grok 4.6 is deprecated on Artificial Analysis but still on xAI's list, at Grok 4.7's price. <b>Where the scores disagree:</b> Terminal-Bench pairs DeepSeek V4.1 Flash 1214 and Amazon Ergo with Opus 5.5, GPT-6.1 Terra and Gemini 4 Hydrogen; the Intelligence Index (41 and 38) puts them nearer Haiku 5.5 (37), which costs about 4.8 and 7.0 times less than they do on the agent mix.</li>
+  <li><b>The agent mix.</b> Cost per output token = 23 × input + 207 × cached input + 1 × output (230 input tokens per output token, 90% cached), each at the model's own prices, with uncached input at the plain input price, so Claude's cache writes (1.25 × input) are not counted. Per 10 million output tokens and their 2.3 billion input tokens, in dollars. Private: Qwen4 35B A3B 14.29, Gemma 4 26B A4B 33.15, Inkling 2 Mini 36.81, Qwen3.8 27B 72.96, Gemma 4 31B Turbo 213.51, DeepSeek V4.1 Flash 1214 235.53, Qwen3.6 27B 333.91, Amazon Ergo 338.85, GLM-5.2 702.90, GLM-5.1 719.19, Kimi K3 974.43. Labs: Haiku 5.5 and GPT-6 Luna 48.70, Gemini 3.6 and 3.8 Flash 365.25, GPT-6.1 Terra 383.50, Gemini 4 Hydrogen 575.25, Grok 4.3 726.50, Opus 5.5 1,534.00, Grok 4.6 and 4.7 1,555.00. A cell's multiple is the ratio, one decimal under 10.</li>
+  <li><span class="tag p">Finding</span><b>Which rows favor the private models.</b> Cheaper than all four labs at a comparable score: <b>Qwen4 35B A3B</b> (3.4 times less than Haiku 5.5 and GPT-6 Luna, 26 times less than Gemini 3.8 Flash, 109 times less than Grok 4.7), <b>DeepSeek V4.1 Flash 1214</b> (1.6 to 6.6 times less) and <b>Amazon Ergo</b> (1.1 to 4.6 times less; only 1.1 below GPT-6.1 Terra). Cheaper than all four, but Claude's and OpenAI's models score much higher: Inkling 2 Mini and Gemma 4 26B A4B. Costlier than Haiku 5.5 and GPT-6 Luna, which also score much higher, though cheaper than Google's and xAI's: Qwen3.8 27B (1.5 times), Gemma 4 31B Turbo (4.4) and Qwen3.6 27B (6.9). Costlier than three of the four: Kimi K3 (20 times Haiku 5.5 and GPT-6 Luna, 2.7 times Gemini 3.6 Flash), GLM-5.1 and GLM-5.2 (14 to 15 times, and twice Gemini 3.6 Flash; level with Grok 4.3).</li>
+  <li><span class="tag p">Decided</span><b>What the page shows.</b> The owner chose <q>Only the two favorable rows (Recommended)</q> (2026-12-16): the card shows Qwen4 35B A3B, which both scores put between GPT-6 Luna and Haiku 5.5, at about a third of their cost, and DeepSeek V4.1 Flash 1214, with the footnote's Intelligence Index caveat for its Claude cell. Amazon Ergo's lead over GPT-6.1 Terra (1.1 times) was too thin to show. Two cautions stand: Chutes runs most of these as FP4 or FP8 builds, which Artificial Analysis may not have scored, and DeepSeek V4.1 Flash 1214 is two days old, so its scores may move. On the shipped page the private column, scores and pairings should come from the catalog and the benchmark, as the price list's prices do.</li>
+  <li><b>The full analysis,</b> every scored private model (Terminal-Bench 4.1, then price per 10 million input / output), beside each lab's closest model (Claude, OpenAI, Google, Grok) and the private model's cost against it on the agent mix. Only the first and third are on the page.
+    <ul>
+      <li><b>DeepSeek V4.1 Flash 1214</b> 53.0%, 4.20 / 16.80. Opus 5.5 59.1%, 40.00 / 200.00: private 6.5× less; GPT-6.1 Terra 56.6%, 10.00 / 50.00: private 1.6× less; Gemini 4 Hydrogen 55.1%, 15.00 / 75.00: private 2.4× less; Grok 4.7 24.2%, 20.00 / 60.00: private 6.6× less, scores much lower.</li>
+      <li><b>Amazon Ergo</b> 49.0%, 10.20 / 31.80. Opus 5.5 59.1%, 40.00 / 200.00: private 4.5× less; GPT-6.1 Terra 56.6%, 10.00 / 50.00: private 1.1× less; Gemini 4 Hydrogen 55.1%, 15.00 / 75.00: private 1.7× less; Grok 4.7 24.2%, 20.00 / 60.00: private 4.6× less, scores much lower.</li>
+      <li><b>Qwen4 35B A3B</b> 21.2%, 0.35 / 2.10. Haiku 5.5 33.3%, 1.00 / 5.00: private 3.4× less; GPT-6 Luna 12.6%, 1.00 / 5.00: private 3.4× less; Gemini 3.8 Flash 18.2%, 7.50 / 37.50: private 26× less; Grok 4.7 24.2%, 20.00 / 60.00: private 109× less.</li>
+      <li><b>Kimi K3</b> 12.6%, 22.20 / 114.00. Haiku 5.5 33.3%, 1.00 / 5.00: private 20× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 20× more; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 2.7× more; Grok 4.6 17.2%, 20.00 / 60.00: private 1.6× less.</li>
+      <li><b>Inkling 2 Mini</b> 5.6%, 0.29 / 1.16. Haiku 5.5 33.3%, 1.00 / 5.00: private 1.3× less, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 1.3× less, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 9.9× less; Grok 4.3 0.0%, 12.50 / 25.00: private 20× less, scores much lower.</li>
+      <li><b>Qwen3.8 27B</b> 5.6%, 0.72 / 15.00. Haiku 5.5 33.3%, 1.00 / 5.00: private 1.5× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 1.5× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 5.0× less; Grok 4.3 0.0%, 12.50 / 25.00: private 10× less, scores much lower.</li>
+      <li><b>GLM-5.1</b> 2.0%, 11.28 / 35.40. Haiku 5.5 33.3%, 1.00 / 5.00: private 15× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 15× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 2.0× more, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private about the same.</li>
+      <li><b>GLM-5.2</b> 1.0%, 15.00 / 47.40. Haiku 5.5 33.3%, 1.00 / 5.00: private 14× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 14× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 1.9× more, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private about the same.</li>
+      <li><b>Gemma 4 26B A4B</b> 0.0%, 0.39 / 1.41. Haiku 5.5 33.3%, 1.00 / 5.00: private 1.5× less, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 1.5× less, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 11× less, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private 22× less.</li>
+      <li><b>Gemma 4 31B Turbo</b> 0.0%, 1.44 / 4.44. Haiku 5.5 33.3%, 1.00 / 5.00: private 4.4× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 4.4× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 1.7× less, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private 3.4× less.</li>
+      <li><b>Qwen3.6 27B</b> 0.0%, 2.99 / 29.16. Haiku 5.5 33.3%, 1.00 / 5.00: private 6.9× more, scores much higher; GPT-6 Luna 12.6%, 1.00 / 5.00: private 6.9× more, scores much higher; Gemini 3.6 Flash 7.1%, 7.50 / 37.50: private 1.1× less, scores much higher; Grok 4.3 0.0%, 12.50 / 25.00: private 2.2× less.</li>
+    </ul></li>
 </ul>
 
 <h3>Proposed, not decided</h3>
@@ -986,7 +1078,8 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><span class="tag">Draft</span>Team's lines, trimmed from ui-site.html and the owner's decision: <q>Each seat gets about Pro's caps</q>, <q>Roles and your own sign-in</q>, <q>One compute balance for everyone</q>, <q>Compute billed by usage, monthly</q>; and its price line, <q>3 seats, then $10 a seat · or $80 / year</q>.</li>
   <li><span class="tag">Draft</span>The row under the plans: <q>Compute credits. Add compute in $5 steps, by card or crypto.</q> <q>Pay as you go. Credits are added as you use them, on any plan. Set it up on ur.io.</q> <q>Local models are free. They run on your own device, and never use your balance.</q></li>
   <li><span class="tag">Draft</span>The table: its heading <q>Compare plans</q> (today: "Free vs UR Pro"), and the cells <q>Included, always on</q>, <q>From the shared balance</q>, <q>Billed by usage</q>, <q>Pro's, per seat</q>. "Self-service cloud", "Local", "Local islands" and "Billed on compute credits" are the owner's; the web search cells, "Per search, on credits" and "From monthly compute", are as given.</li>
-  <li><span class="tag">Draft</span>The price list's headings and labels: <q>What credits buy</q>, <q>Enclaves, per day</q>, <q>Size</q>, <q>Per day</q>, <q>About a month</q>, <q>mail and search</q>, <q>Private models, per 10 million tokens</q>, <q>Input</q>, <q>Output</q>, <q>Storage and search</q>, <q>Item</q>, <q>Credits</q>, <q>per GB a month</q>, <q>per search</q>. Its first line and its footnote are as given: <q>1 credit = $1. Prices follow the providers' and may change; the app always shows the current price.</q> <q>Cached input costs a tenth of input. Local models are free.</q></li>
+  <li><span class="tag">Draft</span>The price list's headings and labels: <q>What credits buy</q>, <q>Enclaves, per day</q>, <q>Size</q>, <q>Per day</q>, <q>About a month</q>, <q>mail and search</q>, <q>Private models, per 10 million tokens</q>, <q>Input</q>, <q>Input (blended)</q>, <q>Input</q>, <q>Cached</q>, <q>Expected cache use</q>, <q>projected</q>, <q>Output</q>, <q>community build</q>, <q>Swipe for the raw prices</q>, <q>Storage and search</q>, <q>Item</q>, <q>Credits</q>, <q>per GB a month</q>, <q>per search</q>. Its first line is as given: <q>1 credit = $1. Prices follow the providers' and may change; the app always shows the current price.</q> Its footnote was given as <q>Cached input costs a tenth of input. Local models are free.</q> Today's catalog prices cached input per model, from 3% of input (Amazon Ergo) to 59% (Gemma 4 31B Turbo), so its first sentence would be wrong. With the blended input, the footnote is now, in draft as given, <q>Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens.</q>, and <q>Local models are free.</q> stays.</li>
+  <li><span class="tag">Draft</span>The comparison with frontier models: every line of its card (listed under "Compared with frontier models").</li>
   <li><span class="tag">Draft</span>Two plan questions: <q>What is compute?</q> and <q>Do credits expire?</q>, with their answers as shown.</li>
   <li><span class="tag">Trimmed</span>Community's and Pro's card lines are today's, shortened for six columns: "Post-quantum encryption, in the apps", "WireGuard, OpenVPN and SOCKS", "Everything in Community". Pro's no-sealed-session note is today's, word for word.</li>
 </ul>
@@ -1010,7 +1103,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <li><b>The balance line under the cards.</b> It keeps the earlier wording, "On every plan, remote models, enclaves and web search draw on a compute balance you top up", while the table now gives Community and Pro a self-service cloud for the enclave and local compute. Both are true if a Community or Pro network can still buy credits for a hosted enclave; if not, the line should say "On compute plans and Team".</li>
   <li><b>Storage on Community and Pro.</b> "Local islands" leaves out the self-service cloud, where an indexer in the person's own cloud account can hold the network's storage on Community today (owner decision 817, CL4); whether that counts as a local island needs a word.</li>
   <li><b>The header and footer</b> still say Products, Agents, Install, Docs, as today; ui-site.html's CLI, Burner and Bot sections aren't on the live site, so they aren't drawn here.</li>
-  <li><b>Competitor names.</b> The live page's "URnetwork vs other VPNs" strip names other VPNs, which the copy rule for customer copy avoids. It is not part of this change and is left out of the frames.</li>
+  <li><b>Competitor names.</b> The live page's "URnetwork vs other VPNs" strip names other VPNs, which the copy rule for customer copy avoids. It is not part of this change and is left out of the frames. The comparison with frontier models under the price list names four labs at the owner's request of 2026-12-16, an exception the owner made for that card.</li>
 </ul>
 
 <h2 class="sub">The stack</h2>
@@ -1025,6 +1118,8 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
     <li><em>"the products exploded layers need to give more space to the currently selected layer, like an accordian"</em></li>
     <li><em>"for the product stack, can we have a cylinder of connector shape rings that exends out of the base like a spotlight shooting up when the expand reached the bottom? it's showing an infinite reach of privacy"</em></li>
     <li>The beam's caption, the owner's: <em>"Privacy with no bounds"</em></li>
+    <li><em>"On the products stack, the connector shape needs to surround the nodes in the network. By eyeball it needs to be ~1.25x bigger"</em></li>
+    <li><em>"the products stack needs to give more space above the current selected layer, like the layers on top need to move up but also back out of the way so they don't block the selected screen. the connector shape spotlight needs to encircle the network and phone not be inside it, make it 2x-3x the size"</em></li>
   </ul>
   <p>The heading and its sentence are the page's hero, above the diagram; the stack mock draws its own copy of them, this page does not.</p>
 
@@ -1061,24 +1156,25 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 
   <h3>The accordion</h3>
   <ul>
-    <li><b>The rule.</b> The exploded stack gives its room to the selected layer. The selected deck opens a gap over itself wide enough to show the whole picture on its plate (330 px in the stack's own units; 400 for the SDK's board); every other deck closes to 46 to 58 px, which still shows its front edge with its number and name. The phone's three layers keep their own form of it: the selected one lifts, and the one over it rises clear of its face.</li>
+    <li><b>The rule.</b> The exploded stack gives its room to the selected layer. The selected deck opens a gap of 430 px over itself (in the stack's own units; 300 for L1, whose room is the network round it), and <b>everything over it gets out of its way as one piece</b>: besides rising by that gap, it moves back up the plates, away from the viewer, by 220 px, and draws in to four fifths of its size, a little dimmer. Together those clear the selected plate: its whole face shows, with nothing standing over it. Every deck under the selected one stays closed to 46 to 58 px, which still shows its front edge with its number and name. The phone's three layers follow the same rule: the layers over the selected one rise, go back and draw in.</li>
     <li><b>What "selected" is.</b> The layer the scroll or the scrub is passing: after the first eighth of the timeline, which explodes the stack, the rest passes the eleven layers top to bottom, one at a time, with a small hold at each boundary, so wherever the scroll rests exactly one layer is fully open. Or a layer chosen by hand: a click on the layer, on its callout, or a tapped row; the same again, or Esc, lets go. Or a tab's set: <b>the whole group opens</b> (Burner: Mail and Private enclaves; Bot: Connected harnesses, Private enclaves and TEE models), each with the room for its front row (122 to 132 px), so a group is no taller than a single and its three callouts open together.</li>
     <li><b>The default.</b> The end of the timeline: <b>L1, IP routing, selected, with the network open and the beam standing</b>. It is where the scroll ends, and it is the static state under reduced motion, which the parity test rasterizes: no timer, no frame loop, the same DOM on every render.</li>
     <li><b>Anchored at its top.</b> The top of the open stack stays where it is, and a gap that opens moves only what is under it, as an accordion does. Moving from one deck to the next, one plate goes up to join the closed ones above and uncovers the next.</li>
     <li><b>A picture on each plate.</b> The room is worth having only if the plate says something, so the six decks that had only a front row now carry a picture behind it, shown when the deck is the one selected: who is at each end, and what the part in the middle sees. One code throughout: dashed blue is run by the network and sees ciphertext only; lime is yours; pale is sealed hardware. The SDK's board and the routing deck's network already fill their room. Mail's sealed line, which crosses the storage and enclave plates, steps aside while either shows its picture.</li>
     <li><b>Callouts.</b> The selected layer's callout opens to the live card (34 px title, sentence, source marks) and its leader turns lime; the others stay at three quarters strength with a 24 px title. Under the stage (below 1200 px) a row opens only when chosen by hand, so scrolling never moves the list under the reader.</li>
-    <li><b>It is shorter.</b> The stage is as tall as the tallest state needs, measured: at 1280 px the section is 1154 px, where the evenly spread stack took 1633. Assemble, pressed from far down, still scrolls back up to the assembled phone.</li>
+    <li><b>It is shorter than the even spread.</b> The stage is as tall as the tallest state needs, measured, the base ring of the beam included: at 1280 px the section is about 1290 px, where the evenly spread stack took 1633. The top stays anchored through all of it. Assemble, pressed from far down, still scrolls back up to the assembled phone.</li>
   </ul>
 
   <h3>The beam</h3>
   <ul>
-    <li><b>What it is.</b> When the stack has opened to the bottom, a column of rings rises from the base, past the stack, to the top of the page, thinning and fading as it goes. "Connector shape" is read as the connect button's squircle (<code>ur.symbols.globe</code>, the component's <code>SQUIRCLE</code> path), unstretched, lying in the base's plane: the plane is read from three corners of the routing deck, so the rings lie as the decks do. They are drawn like the privacy line round each device, lime and dashed, a step of 86 px apart, and the ring they rise from stays on the base.</li>
-    <li><b>Behind the diagram, with an echo.</b> The column stands behind the stack and the callouts. A column behind the stack is mostly hidden by it, so the same rings are drawn once more over the stack at a third of their strength: enough to follow the column through the stack, faint enough that every word on a deck still reads. Neither layer reaches a callout: the column is as wide as the room between the two callout columns, and a callout's words start 14 px inside its box. A soft column of light, brightest at the base, stands behind both.</li>
+    <li><b>What it is.</b> When the stack has opened to the bottom, a column of rings rises from the base to the top of the page, thinning and fading as it goes. "Connector shape" is read as the connect button's squircle (<code>ur.symbols.globe</code>, the component's <code>SQUIRCLE</code> path), unstretched, lying in the base's plane: the plane is read from three corners of the routing deck, so the rings lie as the decks do. They are drawn like the privacy line round each device, lime and dashed, and the ring they rise from stays on the base.</li>
+    <li><b>It surrounds every node.</b> A ring is sized from the footprint of all that stands on the base (the stack, which is this phone, and the four other devices, each read where the camera really draws it) plus a margin, and then made a quarter larger, as the owner asked by eye, so that the base ring stands clear of every node and of the labels under them. It is centred on the network. At 1280 px the base ring is about 1760 px across, three times the first ring that went round the stack alone, so its side corners run well off the page there and all of it shows only on very wide windows. The stage holds its foot as far as 130 px under the lowest label; past that the ring leaves by the section's foot, fading over its last 120 px, as it leaves by the page's sides. (Holding the whole foot would make the section 1483 px at 1280 px, and leave some 430 px empty under the stack in every other state.)</li>
+    <li><b>Behind the diagram, and no echo.</b> The column stands behind the stack, the devices and the callouts. Now that the rings pass well outside the stack they read without help, so the faint copy that was drawn over the stack is gone. While the beam is up each callout is a solid box, and each device's label stands on a solid plate of the page's colour, so a ring passes behind them and never under a word.</li>
     <li><b>How it moves.</b> It grows out of the base as the network opens (its clip climbs from the base), and the rings rise for as long as the bottom is selected and the section is on screen, at 58 px a second. Each ring is its own small layer moved by transform and opacity only: no layout, no repaint, no canvas. Under reduced motion the rings stand still at the same places, with no animation at all.</li>
     <li><b>The caption.</b> <em>Privacy with no bounds</em>, the owner's words, under "this phone", where the column starts; on a phone, above the rings. It is an image of reach, not a measured claim; the privacy line's own sentence, beside it, still says what crosses.</li>
-    <li><b>Phones.</b> Seven rings inside the flat network's drawing, rising from "this phone", behind its links.</li>
+    <li><b>Phones.</b> Five flat rings round the whole flat network, rising behind it toward the caption. The ring is a quarter larger than the nodes' spread; so that it still fits a 390 px screen, the flat network's two columns are drawn 20 px nearer the middle.</li>
     <li><b>Past the hero.</b> The column goes on behind the heading and its sentence and fades out at the top of the page; the hero's text is drawn over it. If that is too much, the column can stop at the top of the section with a fade: it then clears the stack by about 30 px and reads as a glow, not a reach.</li>
-    <li><b>What it cannot do at this width.</b> At 1280 px the callouts leave about 50 px either side of the stack, so at full strength the rings show beside the phone, round the base and above the stack; the echo carries the rest. Drawn over the stack at full strength the column would read at once as a spotlight, and it would cross every deck's name; that trade is the owner's to make.</li>
+    <li><b>What to look at.</b> The rings are as wide as the page at 1280 px, so the higher ones cross behind the heading and both callout columns, faintly (a twentieth to a seventh of full strength above the stack). Each ring is one composited layer the size of the ring; there are five or six of them.</li>
   </ul>
 
   <h3>Strings</h3>  </ul>
@@ -1149,10 +1245,10 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
   <h3>To ship it in ExplodedConnect.jsx</h3>
   <ul>
     <li><b>Layers.</b> The phone keeps three layers; <code>sdk</code> stays in <code>LAYERS</code> but with negative travel, as a deck, keeping its sideways slide. Seven more entries join it, each with a rail. The phone's <code>z0</code> and <code>z1</code> are unchanged; its <code>sub</code> ranges shrink to the first 0.4 of <code>P</code>. Under the chassis a deck never rises through the one above it: the first to drop takes the rest down with it. New elements in the object: eight decks, the ring, three sealed-session lines, and inside the routing deck the floor, the links and four device tiles.</li>
-    <li><b>Engine: gaps, not places.</b> A layer's open <code>z1</code> goes away. Each layer has an openness from 0 to 1, eased every frame toward 1 for the selected layers and 0 for the rest (at once under reduced motion), and a deck's place is the sum of the gaps above it: each gap is its closed size, plus the selected room times the openness of the deck under it, plus a little air under a selected deck. One selected deck gets the full room; when several are selected each gets the room for its front row (<code>openZ</code>). The timeline is one number: its first eighth explodes, the rest is eleven slots, and the selected slot changes with a small hysteresis.</li>
+    <li><b>Engine: gaps, not places.</b> A layer's open <code>z1</code> goes away. Each layer has an openness from 0 to 1, eased every frame toward 1 for the selected layers and 0 for the rest (at once under reduced motion), and a deck's place is the sum of the gaps above it: each gap is its closed size, plus the selected room times the openness of the deck under it, plus a little air under a selected deck. One selected deck gets the full room; when several are selected each gets the room for its front row (<code>openZ</code>). Every layer also has a "clear" amount, the share of the selection that lies under it: by that amount it is moved back along the plates and drawn in about the stack's axis (the phone's body, shell and ring included), and the closed gaps inside what is drawn in shrink with it. The timeline is one number: its first eighth explodes, the rest is eleven slots, and the selected slot changes with a small hysteresis.</li>
     <li><b>Engine: anchored and measured.</b> After the transforms are set, the stack's top is read from the layout and the object is shifted, with the vanishing point, so the top is where it belongs; the stage's height is the tallest of the thirteen states (each layer, each tab's group), measured the same way, because the camera has perspective. A reveal progress, which is the routing deck's openness, moves the devices out and fades the floor, links, labels and beam in.</li>
     <li><b>Engine: how the leaders follow.</b> Every frame, after the stack is placed, each layer's anchor is read from the layout; each callout is absolutely positioned and moved by transform to its anchor's height, neighbours that would overlap are pooled and share the difference, and the leaders are redrawn from the anchors to the cards. The span's label goes where no callout crosses it. The mock reads about forty boxes a frame after one write pass; the component should compute the anchors from the projection it already knows, and keep the layout read to the stack's top.</li>
-    <li><b>The beam.</b> Two layers outside the stage (behind the diagram, and the echo over the stack), each a set of small svgs built once per layout; a keyframe animation on transform and opacity; paused off screen. The live section is <code>overflow: hidden</code>: for the column to rise past the hero the section clips its sides only, the diagram's container clips top and bottom, and <code>PageHero</code>'s text is stacked above the column.</li>
+    <li><b>The beam.</b> One layer outside the stage, behind the diagram: a handful of svgs, one a ring, built once per layout; a keyframe animation on transform and opacity; paused off screen. The live section is <code>overflow: hidden</code>: for the column to rise past the hero the section clips its sides only, the diagram's container clips top and bottom, and <code>PageHero</code>'s text is stacked above the column.</li>
     <li><b>Layout.</b> Callouts beside the stack from 1200 px; below that the stage, then the callouts in two columns; below 720 px a list and the flat network. The diagram's container is 1280 px. The script mounts one stack per section and takes the width from a container when given one, as the combined products mock does.</li>
     <li><b>Strings.</b> About forty new keys under <code>products.teardown*</code>, in six languages; <code>teardownL1Body</code> (the SDK's) changes by a clause, <code>teardownToast</code> changes, and the heading and its sentence replace <code>teardownHeading</code> and <code>teardownSub</code>. The network's labels are SVG text here and need to be real, translated text.</li>
     <li><b>Tests.</b> The reduced-motion path stays synchronous and seeded, so the SPA and the Astro island still rasterize alike; the parity baselines for /products change and must be re-taken at each size. Worth adding: every callout's leader ends on its layer in each of the eleven selections; no sideways scroll at 360 px; the network's labels do not collide at 1200, 1280 and 1440 px; the beam's rings are still under reduced motion.</li>
@@ -1177,11 +1273,11 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 </div></section>
 
 <section class="teardown" data-part="stack">
-  <!-- The beam: rings in the connect button's shape, rising from the base once the stack has opened to
-       the bottom. One layer behind the diagram, and a faint echo of it over the stack; the engine builds
-       the rings. They are the section's own children: the section lets them out of its top. -->
+  <!-- The beam: rings in the connect button's shape, round the whole network and the phone, rising
+       from the base once the stack has opened to the bottom. Behind the diagram; the engine builds the
+       rings. It is the section's own child: the section lets it out of its top. -->
   <div class="beam" data-beam aria-hidden="true"><i class="beamGlow"></i><div class="beamFoot" data-beam-foot></div></div>
-  <div class="beam beamEcho" data-beam-echo aria-hidden="true"><div class="beamFoot" data-beam-foot></div></div>
+
   <div class="container">
     <!-- the diagram is directional artwork: keep it LTR in RTL locales -->
     <div class="stageRow" dir="ltr">
@@ -1831,24 +1927,25 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 
       <!-- phones: the same network, drawn flat, as the list's last row -->
       <div class="netMini" role="img" aria-label="Privacy with no bounds. Your own private network: this phone, a laptop, a desktop, a home server and an enclave, each with its own private address, joined by encrypted links">
-        <svg viewBox="0 -150 340 400" aria-hidden="true">
-          <!-- the beam, simpler: seven rings rising from this phone, behind the network -->
-          <g class="mbeam" fill="none" stroke="#87fb67" stroke-width="1.5" stroke-dasharray="5 4" data-mbeam><g class="mring" style="--i:0"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:1"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:2"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:3"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:4"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:5"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g><g class="mring" style="--i:6"><use href="#g-squircle" width="32" height="32" transform="matrix(1.721 -0.473 0.804 1.013 129.60 91.37)"/></g></g>
-          <text x="170" y="-128" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" data-owner>Privacy with no bounds</text>
+        <svg viewBox="-8 -166 356 508" aria-hidden="true">
+          <!-- the beam, simpler: five flat rings round the whole network (a quarter larger than the nodes'
+               own spread, with room all round), rising behind it -->
+          <g class="mbeam" fill="none" stroke="#87fb67" stroke-width="1.5" stroke-dasharray="6 5" data-mbeam><g class="mring" style="--i:0"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:1"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:2"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:3"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g><g class="mring" style="--i:4"><use href="#g-squircle" width="32" height="32" transform="matrix(10.9375 0 0 10.9375 -5.00 -49.00)"/></g></g>
+          <text x="170" y="-142" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" data-owner>Privacy with no bounds</text>
           <g fill="none" stroke="#87fb67" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.9">
-            <path d="M170 124 L66 56 M170 124 L274 56 M170 124 L66 196 M170 124 L274 196 M66 56 L274 56 M66 196 L274 196 M66 56 L66 196 M274 56 L274 196"/>
+            <path d="M170 124 L86 56 M170 124 L254 56 M170 124 L86 196 M170 124 L254 196 M86 56 L254 56 M86 196 L254 196 M86 56 L86 196 M254 56 L254 196"/>
           </g>
           <g fill="rgba(99,139,252,0.85)">
-            <circle cx="118" cy="90" r="3.2"/><circle cx="222" cy="90" r="3.2"/><circle cx="118" cy="160" r="3.2"/><circle cx="222" cy="160" r="3.2"/><circle cx="170" cy="56" r="3.2"/><circle cx="170" cy="196" r="3.2"/><circle cx="66" cy="126" r="3.2"/><circle cx="274" cy="126" r="3.2"/>
+            <circle cx="128" cy="90" r="3.2"/><circle cx="212" cy="90" r="3.2"/><circle cx="128" cy="160" r="3.2"/><circle cx="212" cy="160" r="3.2"/><circle cx="170" cy="56" r="3.2"/><circle cx="170" cy="196" r="3.2"/><circle cx="86" cy="126" r="3.2"/><circle cx="254" cy="126" r="3.2"/>
           </g>
           <g font-family="PP NeueBit Bold, monospace" font-size="12.5" letter-spacing="1" text-anchor="middle">
-            <g><rect x="18" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="66" y="54" fill="#f8f8f8">LAPTOP</text><text x="66" y="70" fill="#87fb67">100.72.0.3</text></g>
-            <g><rect x="226" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="274" y="54" fill="#f8f8f8">DESKTOP</text><text x="274" y="70" fill="#87fb67">100.72.0.4</text></g>
+            <g><rect x="38" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="86" y="54" fill="#f8f8f8">LAPTOP</text><text x="86" y="70" fill="#87fb67">100.72.0.3</text></g>
+            <g><rect x="206" y="34" width="96" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="254" y="54" fill="#f8f8f8">DESKTOP</text><text x="254" y="70" fill="#87fb67">100.72.0.4</text></g>
             <g><rect x="116" y="100" width="108" height="48" rx="9" fill="#141414" stroke="#87fb67" stroke-dasharray="4 3"/><text x="170" y="121" fill="#f8f8f8">THIS PHONE</text><text x="170" y="138" fill="#87fb67">100.72.0.2</text></g>
-            <g><rect x="10" y="174" width="112" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="66" y="194" fill="#f8f8f8">HOME SERVER</text><text x="66" y="210" fill="#87fb67">100.72.0.5</text></g>
-            <g><rect x="226" y="174" width="96" height="44" rx="9" fill="#101010" stroke="rgba(239,247,187,0.55)"/><text x="274" y="194" fill="#eff7bb">ENCLAVE</text><text x="274" y="210" fill="#87fb67">100.72.0.6</text></g>
+            <g><rect x="30" y="174" width="112" height="44" rx="9" fill="#141414" stroke="rgba(248,248,248,0.3)"/><text x="86" y="194" fill="#f8f8f8">HOME SERVER</text><text x="86" y="210" fill="#87fb67">100.72.0.5</text></g>
+            <g><rect x="206" y="174" width="96" height="44" rx="9" fill="#101010" stroke="rgba(239,247,187,0.55)"/><text x="254" y="194" fill="#eff7bb">ENCLAVE</text><text x="254" y="210" fill="#87fb67">100.72.0.6</text></g>
           </g>
-          <text x="170" y="242" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="1.2" fill="#989898" data-draft>ALL YOURS · ENCRYPTED LINKS · ONE NETWORK</text>
+          <text x="170" y="328" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="12" letter-spacing="1.2" fill="#989898" data-draft>ALL YOURS · ENCRYPTED LINKS · ONE NETWORK</text>
         </svg>
       </div>
     </div>
@@ -1941,7 +2038,7 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
 
 <section class="s-comp" data-part="comp"><div class="wrap"><div class="inner">
   <h2 class="s-h2">Compare plans</h2>
-  <p class="cb-one e2e">All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you. <a href="#">Network encryption independently audited, 2026 &rarr;</a></p>
+  <p class="cb-one e2e">All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you. <a href="#">Network encryption independently audited, 2026 &rarr;</a></p>
   <p class="swipe">Swipe for all six plans <svg><use href="#i-swipe"/></svg></p>
   <div class="tw"><table class="tbl">
     <colgroup><col class="f"><col><col><col><col><col><col></colgroup>
@@ -2005,24 +2102,72 @@ body.l3 .plan .alt,body.l3 .plan .desc{min-height:0}
       </div>
       <div class="cb-card">
         <h3>Private models, per 10 million tokens</h3>
-        <table class="pt">
-          <thead><tr><th scope="col">Model</th><th scope="col">Input</th><th scope="col">Output</th></tr></thead>
+        <p class="swipe pt-swipe">Swipe for the raw prices <svg><use href="#i-swipe"/></svg></p>
+        <div class="ptw"><table class="pt pt-blend">
+          <thead><tr>
+            <th scope="col">Model</th>
+            <th scope="col"><button type="button" class="bx" aria-expanded="false">Input (blended)<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></th>
+            <th scope="col" class="raw">Input</th>
+            <th scope="col" class="raw">Cached</th>
+            <th scope="col" class="raw">Expected cache use</th>
+            <th scope="col">Output</th>
+          </tr></thead>
           <tbody>
-            <tr><th scope="row">Qwen3.8 27B</th><td>0.47</td><td>15.00</td></tr>
-            <tr><th scope="row">Gemma 4 31B Turbo</th><td>1.44</td><td>4.44</td></tr>
-            <tr><th scope="row">Qwen3.5 27B</th><td>2.40</td><td>21.00</td></tr>
-            <tr><th scope="row">Qwen3.6 27B</th><td>3.00</td><td>24.00</td></tr>
-            <tr><th scope="row">Kimi K2.6</th><td>4.68</td><td>21.60</td></tr>
-            <tr><th scope="row">DeepSeek V4 Flash</th><td>5.28</td><td>15.84</td></tr>
-            <tr><th scope="row">Qwen3.5 397B A17B</th><td>5.40</td><td>36.00</td></tr>
-            <tr><th scope="row">GLM-5.1</th><td>10.80</td><td>34.80</td></tr>
-            <tr><th scope="row">DeepSeek V3.2</th><td>12.00</td><td>12.00</td></tr>
-            <tr><th scope="row">GLM-5.2</th><td>15.00</td><td>47.40</td></tr>
-            <tr><th scope="row">Kimi K3</th><td>22.20</td><td>114.00</td></tr>
+            <tr><th scope="row">Qwen4 35B A3B</th><td class="bl">0.06</td><td class="raw">0.35</td><td class="raw">0.02</td><td class="raw h">90%<small>projected</small></td><td>2.10</td></tr>
+            <tr><th scope="row">Gemma 4 26B A4B</th><td class="bl">0.14</td><td class="raw">0.39</td><td class="raw">0.11</td><td class="raw h">90%<small>projected</small></td><td>1.41</td></tr>
+            <tr><th scope="row">Inkling 2 Mini</th><td class="bl">0.16</td><td class="raw">0.29</td><td class="raw">0.14</td><td class="raw h">90%<small>projected</small></td><td>1.16</td></tr>
+            <tr><th scope="row">Qwen3.8 27B</th><td class="bl">0.26</td><td class="raw">0.72</td><td class="raw">0.20</td><td class="raw h">90%<small>projected</small></td><td>15.00</td></tr>
+            <tr><th scope="row">Qwen3.8 27B Uncensored <small>community build</small></th><td class="bl">0.40</td><td class="raw">0.72</td><td class="raw">0.36</td><td class="raw h">90%<small>projected</small></td><td>18.00</td></tr>
+            <tr><th scope="row">Qwen3.5 27B</th><td class="bl">0.71</td><td class="raw">2.16</td><td class="raw">0.54</td><td class="raw h">90%<small>projected</small></td><td>18.00</td></tr>
+            <tr><th scope="row">Gemma 4 31B Turbo</th><td class="bl">0.91</td><td class="raw">1.44</td><td class="raw">0.85</td><td class="raw h">90%<small>projected</small></td><td>4.44</td></tr>
+            <tr><th scope="row">DeepSeek V4.1 Flash 1214</th><td class="bl">0.96</td><td class="raw">4.20</td><td class="raw">0.59</td><td class="raw h">90%<small>projected</small></td><td>16.80</td></tr>
+            <tr><th scope="row">DeepSeek V4.1 Flash 1017 Uncensored <small>community build</small></th><td class="bl">0.96</td><td class="raw">4.20</td><td class="raw">0.59</td><td class="raw h">90%<small>projected</small></td><td>16.80</td></tr>
+            <tr><th scope="row">GLM-5.3 Flash Uncensored <small>community build</small></th><td class="bl">1.03</td><td class="raw">1.98</td><td class="raw">0.92</td><td class="raw h">90%<small>projected</small></td><td>6.60</td></tr>
+            <tr><th scope="row">Qwen3.6 27B</th><td class="bl">1.33</td><td class="raw">2.99</td><td class="raw">1.14</td><td class="raw h">90%<small>projected</small></td><td>29.16</td></tr>
+            <tr><th scope="row">Amazon Ergo</th><td class="bl">1.34</td><td class="raw">10.20</td><td class="raw">0.35</td><td class="raw h">90%<small>projected</small></td><td>31.80</td></tr>
+            <tr><th scope="row">Gemma 4 31B Heretic <small>community build</small></th><td class="bl">2.64</td><td class="raw">4.80</td><td class="raw">2.40</td><td class="raw h">90%<small>projected</small></td><td>14.40</td></tr>
+            <tr><th scope="row">GLM-5.2</th><td class="bl">2.85</td><td class="raw">15.00</td><td class="raw">1.50</td><td class="raw h">90%<small>projected</small></td><td>47.40</td></tr>
+            <tr><th scope="row">GLM-5.1</th><td class="bl">2.98</td><td class="raw">11.28</td><td class="raw">2.05</td><td class="raw h">90%<small>projected</small></td><td>35.40</td></tr>
+            <tr><th scope="row">Kimi K3</th><td class="bl">3.75</td><td class="raw">22.20</td><td class="raw">1.69</td><td class="raw h">90%<small>projected</small></td><td>114.00</td></tr>
           </tbody>
-        </table>
-        <p class="cb-foot">Cached input costs a tenth of input. Local models are free.</p>
+        </table></div>
+        <p class="cb-foot">Input is shown blended at each model's expected share of cached input; tap to see the raw prices. You're billed for actual input and cached tokens. Local models are free.</p>
       </div>
+    </div>
+    <div class="cb-card cmp">
+      <h3>Compared with frontier models, per 10 million tokens</h3>
+      <p class="lead">Two private models, each beside the model from each lab that scores closest. Dollars, input / output.</p>
+      <p class="swipe">Swipe for all four labs <svg><use href="#i-swipe"/></svg></p>
+      <div class="tw"><table class="ct">
+        <colgroup><col class="c1"><col class="c2"><col><col><col><col></colgroup>
+        <thead><tr>
+          <th scope="col">Private</th>
+          <th scope="col">Score</th>
+          <th scope="col">Claude</th>
+          <th scope="col">OpenAI (Codex)</th>
+          <th scope="col">Google (Antigravity)</th>
+          <th scope="col">Grok</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row"><b>DeepSeek V4.1 Flash 1214</b><span class="p">4.20 / 16.80</span></th>
+            <td class="s">53.0%</td>
+            <td><b>Opus 5.5 <i>59.1%</i></b><span class="p">40.00 / 200.00</span><span class="x lo">Private 6.5× less</span></td>
+            <td><b>GPT-6.1 Terra <i>56.6%</i></b><span class="p">10.00 / 50.00</span><span class="x lo">Private 1.6× less</span></td>
+            <td><b>Gemini 4 Hydrogen <i>55.1%</i></b><span class="p">15.00 / 75.00</span><span class="x lo">Private 2.4× less</span></td>
+            <td><b>Grok 4.7 <i>24.2%</i></b><span class="p">20.00 / 60.00</span><span class="x lo">Private 6.6× less</span><span class="t">Scores much lower</span></td>
+          </tr>
+          <tr>
+            <th scope="row"><b>Qwen4 35B A3B</b><span class="p">0.35 / 2.10</span></th>
+            <td class="s">21.2%</td>
+            <td><b>Haiku 5.5 <i>33.3%</i></b><span class="p">1.00 / 5.00</span><span class="x lo">Private 3.4× less</span></td>
+            <td><b>GPT-6 Luna <i>12.6%</i></b><span class="p">1.00 / 5.00</span><span class="x lo">Private 3.4× less</span></td>
+            <td><b>Gemini 3.8 Flash <i>18.2%</i></b><span class="p">7.50 / 37.50</span><span class="x lo">Private 26× less</span></td>
+            <td><b>Grok 4.7 <i>24.2%</i></b><span class="p">20.00 / 60.00</span><span class="x lo">Private 109× less</span></td>
+          </tr>
+        </tbody>
+      </table></div>
+      <p class="cb-foot">Prices: the labs' API pricing pages on December 15, 2026, and Chutes' TEE catalog on December 16, 2026, at our price. Score: Artificial Analysis' Terminal-Bench 4.1 on the same dates; the closest model is the one with the nearest score among each lab's current models. "Scores much lower": at most half the score and 5 points apart. Multiples: cost on an agent mix of 230 input tokens per output token, 90% of them cached, at each model's cached-input price. On Artificial Analysis' broader Intelligence Index, DeepSeek V4.1 Flash 1214 scores nearer Claude Haiku 5.5 than Opus 5.5. Private models run in sealed hardware from verified sellers. The labs' subscription plans, which you can also connect, are priced differently.</p>
     </div>
   </section>
 
@@ -2213,16 +2358,20 @@ function mountStack(root, box) {
     // when selected. `full` is the room that shows the whole picture on its plate: what the one
     // selected deck gets. `row` is the room that shows its front row: what each gets when several are
     // selected at once (a tab's group), so that a group is no taller than a single.
-    tls: { closed: 58, row: 122, full: 330 },
-    mail: { closed: 46, row: 126, full: 330 },
-    evs: { closed: 46, row: 126, full: 330 },
-    encl: { closed: 54, row: 132, full: 330 },
-    tee: { closed: 58, row: 132, full: 330 },
-    harn: { closed: 58, row: 126, full: 330 },
-    sdk: { closed: 46, row: 126, full: 400 },
-    route: { closed: 46, row: 112, full: 112 }, // its room is around the stack: the network
+    tls: { closed: 58, row: 122, full: 430 },
+    mail: { closed: 46, row: 126, full: 430 },
+    evs: { closed: 46, row: 126, full: 430 },
+    encl: { closed: 54, row: 132, full: 430 },
+    tee: { closed: 58, row: 132, full: 430 },
+    harn: { closed: 58, row: 126, full: 430 },
+    sdk: { closed: 46, row: 126, full: 430 },
+    route: { closed: 46, row: 112, full: 300 }, // the rest of its room is around the stack: the network
     below: 30, // a little air under a selected deck
   };
+  // Everything over the selected layer gets out of its way as one piece: besides rising by the selected
+  // layer's room, it moves back (up the plates, away from the viewer) and draws in a little, so that
+  // none of it stands over the selected face.
+  const CLEAR = { back: 220, shrink: 0.8 };
   // The timeline. The first stretch of the scroll (or the scrub) explodes the assembled stack; the rest
   // passes the layers one by one, top to bottom, and ends on IP routing with the network open.
   const T_EXPLODE = 0.12;
@@ -2258,10 +2407,11 @@ function mountStack(root, box) {
   const scrub = $("[data-scrub]");
   const explodeBtn = $("[data-explode]");
   const toast = $("[data-toast]");
-  const beams = [$("[data-beam]"), $("[data-beam-echo]")]; // behind the stack, and its echo over it
+  const beams = [$("[data-beam]")];
   const beamFeet = beams.map((b) => b.querySelector("[data-beam-foot]"));
   const membrane = $(".membrane");
   const chassis = $(".chassis");
+  const shell = $(".shell");
   const pline = $("[data-pline]");
   const planDlg = $(".dlgPlan");
   const mesh = $(".mesh");
@@ -2306,6 +2456,7 @@ function mountStack(root, box) {
   let interacted = false;
   let pinned = new Set(); // layers selected by hand (a click, a row, a tab); empty: the timeline selects
   let selIdx = 0; // the layer the timeline is passing
+  const clearOf = {}; // how far each layer is out of the selected one's way, 0 to 1 (set by openZ)
   const open = {}; // each layer's openness, 0..1: how much of the accordion's room it has
   const cardOpen = {}; // each callout's openness
   for (const k of KEYS) { open[k] = 0; cardOpen[k] = 0; }
@@ -2350,17 +2501,26 @@ function mountStack(root, box) {
   // every layer's z with the stack fully exploded, for the openness o
   function openZ(o) {
     const z = {};
-    z.canvas = GAP.canvas.closed + GAP.canvas.lift * o.canvas;
-    z.drawer = z.canvas + GAP.drawer.closed + GAP.drawer.above * o.canvas + GAP.drawer.lift * o.drawer;
-    z.dialogs = z.drawer + GAP.dialogs.closed + GAP.dialogs.above * o.drawer + GAP.dialogs.lift * o.dialogs;
     // one deck selected: it has the full room; several: each has the room for its front row
     let sum = 0;
     for (const k of DECKS) sum += o[k];
     const single = clamp(2 - sum, 0, 1);
+    // how much of the selection lies under each layer, 0 to 1 (the phone's body counts as a layer here)
+    let under = 0;
+    for (let i = KEYS.length - 1; i >= 0; i--) {
+      clearOf[KEYS[i]] = clamp(under, 0, 1) * single;
+      under += o[KEYS[i]];
+    }
+    clearOf.chassis = clamp(sum, 0, 1) * single;
+    const drawn = (c) => lerp(1, CLEAR.shrink, c); // a piece that is drawn in keeps its proportions
+    const f = drawn(clearOf.chassis);
+    z.canvas = (GAP.canvas.closed + GAP.canvas.lift * o.canvas) * f;
+    z.drawer = z.canvas + (GAP.drawer.closed + GAP.drawer.above * o.canvas + GAP.drawer.lift * o.drawer) * f;
+    z.dialogs = z.drawer + (GAP.dialogs.closed + GAP.dialogs.above * o.drawer + GAP.dialogs.lift * o.dialogs) * f;
     let d = 0;
     let over = 0; // the openness of the deck above
     for (const k of DECKS) {
-      d += GAP[k].closed + lerp(GAP[k].row, GAP[k].full, single) * o[k] + GAP.below * over;
+      d += GAP[k].closed * drawn(clearOf[k]) + lerp(GAP[k].row, GAP[k].full, single) * o[k] + GAP.below * over;
       z[k] = -d;
       over = o[k];
     }
@@ -2388,6 +2548,12 @@ function mountStack(root, box) {
     const zo = openZ(open);
     const zs = {};
     const es = {};
+    // a piece that is out of the selected layer's way: back along the plates, and drawn in about the axis
+    const away = (k) => {
+      const c = clearOf[k] * easeInOutCubic(clamp(E, 0, 1));
+      const sc3 = lerp(1, CLEAR.shrink, c);
+      return { c, k: sc3, y: -CLEAR.back * c, scale: `scale3d(${sc3.toFixed(4)}, ${sc3.toFixed(4)}, ${sc3.toFixed(4)})` };
+    };
     const pic = {}; // how far each deck's picture shows
     let above = Infinity;
     for (const L of LAYERS) {
@@ -2404,12 +2570,12 @@ function mountStack(root, box) {
         // the board still slides out sideways, like pulling the motherboard clear: a little when it is
         // just one of the decks, all the way when it is the selected one
         const s = es.sdk * (0.25 + 0.75 * o);
-        el.style.transform = `translate3d(${(-54 * s).toFixed(1)}px, ${(34 * s).toFixed(1)}px, ${z.toFixed(1)}px)`;
+        el.style.transform = `translate3d(${(-54 * s).toFixed(1)}px, ${(34 * s + away(k).y).toFixed(1)}px, ${z.toFixed(1)}px) ${away(k).scale}`;
       } else {
-        el.style.transform = `translateZ(${z.toFixed(1)}px)`;
+        el.style.transform = `translate3d(0, ${away(k).y.toFixed(1)}px, ${z.toFixed(1)}px) ${away(k).scale}`;
       }
-      // a layer that is not selected steps back a little
-      el.style.setProperty("--b", lerp(1, 0.72 + 0.28 * o, E).toFixed(3));
+      // a layer that is not selected steps back a little, and one that is out of the way a little more
+      el.style.setProperty("--b", lerp(1, 0.72 + 0.28 * o - 0.1 * clearOf[k], E).toFixed(3));
       // the picture on a deck's plate shows once the gap over it has all but opened to its full room
       if (L.z0 < 0) {
         const gap = (k === "tls" ? 0 : zs[KEYS[KEYS.indexOf(k) - 1]]) - z;
@@ -2428,7 +2594,11 @@ function mountStack(root, box) {
     }
 
     // the privacy line starts as a dashed ring around this device, just under the phone
-    membrane.style.transform = `translateZ(${lerp(-17, Math.max(zs.tls * 0.38, -30), es.tls).toFixed(1)}px)`;
+    // the phone's body, its shell and the ring under it go with the phone
+    const body = away("chassis");
+    chassis.style.transform = body.c > 0.001 ? `translate3d(0, ${body.y.toFixed(1)}px, 0) ${body.scale}` : "";
+    shell.style.transform = `translate3d(0, ${body.y.toFixed(1)}px, ${(-16 * body.k).toFixed(1)}px) ${body.scale}`;
+    membrane.style.transform = `translate3d(0, ${body.y.toFixed(1)}px, ${(lerp(-17, Math.max(zs.tls * 0.38, -30), es.tls) * body.k).toFixed(1)}px) ${body.scale}`;
     membrane.style.opacity = es.tls.toFixed(3);
 
     // sealed boxes stand taller on a selected deck; sealed sessions stretch between the decks they join
@@ -2437,9 +2607,10 @@ function mountStack(root, box) {
     layerEl.encl.style.setProperty("--bh", bhE.toFixed(1));
     layerEl.tee.style.setProperty("--bh", bhT.toFixed(1));
     // (mail's session crosses the storage and enclave plates: it steps aside for either one's picture)
-    setConduit(conduits.model, zs.tee, zs.harn, 1);
-    setConduit(conduits.agents, zs.encl, zs.harn, 1);
-    setConduit(conduits.mail, zs.mail, zs.encl + bhE, 1 - Math.max(pic.evs, pic.encl));
+    // (a session whose two ends have parted, one out of the way and one not, is not drawn)
+    setConduit(conduits.model, zs.tee, zs.harn, 1 - Math.abs(clearOf.tee - clearOf.harn), away("tee"));
+    setConduit(conduits.agents, zs.encl, zs.harn, 1 - Math.abs(clearOf.encl - clearOf.harn), away("encl"));
+    setConduit(conduits.mail, zs.mail, zs.encl + bhE * away("encl").k, (1 - Math.max(pic.evs, pic.encl)) * (1 - Math.abs(clearOf.mail - clearOf.encl)), away("mail"));
 
     // IP routing selected: the routing deck opens into the person's own network
     reveal = easeOutCubic(open.route) * es.route;
@@ -2456,10 +2627,13 @@ function mountStack(root, box) {
     ground.style.opacity = String(0.75 + 0.25 * E);
     ground.style.transform = `translate(-50%, -50%) translateZ(${(Math.min(-60, zs.route - 30)).toFixed(1)}px) scale(${1 + E * 0.2})`;
   }
-  function setConduit(el, zTop, zBot, show) {
+  function setConduit(el, zTop, zBot, show, aw) {
     const len = Math.max(0, zTop - zBot);
     el.style.height = `${len.toFixed(1)}px`;
-    el.style.transform = `translateZ(${zTop.toFixed(1)}px) rotateX(-90deg)`;
+    // it keeps its place on its decks when they are drawn in about the axis (162, 342) and moved back
+    const dx = (el.offsetLeft - 162) * (aw.k - 1);
+    const dy = (el.offsetTop - 342) * (aw.k - 1) + aw.y;
+    el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, ${zTop.toFixed(1)}px) rotateX(-90deg)`;
     el.style.opacity = (clamp((len - 40) / 60, 0, 1) * show).toFixed(3);
   }
 
@@ -2512,8 +2686,8 @@ function mountStack(root, box) {
   // Rings in the connect button's shape, a step apart, rising from the base to the top of the page (or
   // of the frame the page is in). One ring is a small svg holding the squircle, drawn in the base's
   // plane: the plane is read from three corners of the routing deck, so the rings lie as the decks do.
-  const BEAM = { side: 640, step: 86, speed: 58, taper: 0.84 }; // object px; px between rings; px a second
-  const BEAM_FADE = [[0, 0], [0.06, 0.95], [0.38, 0.45], [0.7, 0.13], [1, 0]]; // as the keyframes
+  const BEAM = { margin: 50, grow: 1.25, foot: 130, step: 300, speed: 62, taper: 0.84 }; // object px round the network; px between rings; px a second
+  const BEAM_FADE = [[0, 0], [0.06, 0.95], [0.3, 0.42], [0.55, 0.14], [0.8, 0.05], [1, 0]]; // as the keyframes
   const beamFade = (f) => {
     for (let i = 1; i < BEAM_FADE.length; i++) {
       const [f0, o0] = BEAM_FADE[i - 1], [f1, o1] = BEAM_FADE[i];
@@ -2523,34 +2697,52 @@ function mountStack(root, box) {
   };
   let beamBox = null; // the built beam's size, or null where there is none (a phone)
   // build it for the layout as it stands with L1 selected and the stack placed (resize does that)
-  function buildBeam() {
-    beamBox = null;
-    for (const foot of beamFeet) foot.innerHTML = "";
-    if (isPhone()) return; // the phone layout shows it over the flat network
+  // the ring's shape and place for the layout as it stands (L1 selected, the devices out), from the stage's top left
+  function beamGeometry() {
+    if (isPhone()) return null; // the phone layout shows it over the flat network
     const st = stage.getBoundingClientRect();
     const at = (sel) => { const r = layerEl.route.querySelector(sel).getBoundingClientRect(); return { x: r.left - st.left, y: r.top - st.top }; };
     const o = at("[data-anch-o]"), px = at("[data-anch-x]"), py = at("[data-anch-y]"), c = at("[data-anch-c]");
     const W = layerEl.route.offsetWidth, H = layerEl.route.offsetHeight;
     const ex = { x: (px.x - o.x) / W, y: (px.y - o.y) / W };
     const ey = { x: (py.x - o.x) / H, y: (py.y - o.y) / H };
-    // as wide as BEAM.side, or as the room beside the stack allows: it never reaches the callouts
-    const span = Math.abs(ex.x) + Math.abs(ey.x);
-    let half = (BEAM.side / 2) * span;
-    if (isWide()) {
-      const rr = stageRow.getBoundingClientRect();
-      const cx = c.x + st.left - rr.left;
-      // (a callout's words start 14px inside its box: the rings stop at the box's edge)
-      half = Math.min(half, cx - 272 - 6, rr.width - 318 - 6 - cx);
-    } else {
-      half = Math.min(half, c.x - 8, st.width - c.x - 8);
+    // A ring goes round everything that stands on the base: the stack and the four other devices. Its
+    // side is the larger of their footprint's two sides, plus a margin, and it is centred on the
+    // footprint, not on the stack. (About twice the ring that went round the stack alone.)
+    // (The devices are read where the camera really draws them and carried back into the base's plane,
+    // because perspective puts the near ones further out than the plane's own measure would.)
+    let x0 = -W / 2, x1 = W / 2, y0 = -H / 2, y1 = H / 2;
+    const det = ex.x * ey.y - ey.x * ex.y;
+    for (const S of SATS) {
+      // (a device's plate is 180 by 134 with its ring 9 outside: its centre, carried back, then its half sizes)
+      const r = satEl[S.key].querySelector(".satPlate").getBoundingClientRect();
+      const X = (r.left + r.right) / 2 - st.left - c.x, Y = (r.top + r.bottom) / 2 - st.top - c.y;
+      const u = (X * ey.y - ey.x * Y) / det, v = (ex.x * Y - ex.y * X) / det;
+      x0 = Math.min(x0, u - 104); x1 = Math.max(x1, u + 104);
+      y0 = Math.min(y0, v - 80); y1 = Math.max(y1, v + 80);
     }
-    const k = (2 * half) / span / 32;
+    // A quarter larger than the snug fit (the owner's eye: "~1.25x bigger"), so that the base ring stands
+    // clear of every node and of the labels under them, and centred on the network.
+    const side = (Math.max(x1 - x0, y1 - y0) + 2 * BEAM.margin) * BEAM.grow;
+    const gx = (x0 + x1) / 2, gy = (y0 + y1) / 2;
+    const off = { x: gx * ex.x + gy * ey.x, y: gx * ex.y + gy * ey.y };
+    const k = side / 32;
     const m = [k * ex.x, k * ex.y, k * ey.x, k * ey.y];
     const hw = 16 * (Math.abs(m[0]) + Math.abs(m[2])) + 4;
     const hh = 16 * (Math.abs(m[1]) + Math.abs(m[3])) + 4;
+    // how far under its centre the ring's outline reaches (its stepped corner stops short of the box's)
+    const low = Math.max(...[[10, 0], [22, 0], [32, 10], [32, 22], [22, 32], [10, 32], [0, 22], [0, 10]].map(([x, y]) => (x - 16) * m[1] + (y - 16) * m[3]));
+    return { m, hw, hh, off, c, low, stTop: st.top };
+  }
+  function buildBeam() {
+    beamBox = null;
+    for (const foot of beamFeet) foot.innerHTML = "";
+    const geo = beamGeometry();
+    if (!geo) return;
+    const { m, hw, hh, off, c } = geo;
     const ceiling = (box || document.documentElement).getBoundingClientRect().top;
-    const rise = Math.max(240, c.y + st.top - ceiling + hh);
-    const n = Math.max(5, Math.round(rise / BEAM.step));
+    const rise = Math.max(240, c.y + off.y + geo.stTop - ceiling + hh);
+    const n = Math.max(4, Math.round(rise / BEAM.step));
     const dur = rise / BEAM.speed;
     const d = $("clipPath path").getAttribute("d");
     const matrix = `matrix(${m.map((v) => v.toFixed(4)).join(" ")} ${(-16 * (m[0] + m[2])).toFixed(2)} ${(-16 * (m[1] + m[3])).toFixed(2)})`;
@@ -2574,20 +2766,25 @@ function mountStack(root, box) {
       beam.style.setProperty("--dur", `${dur.toFixed(2)}s`);
       beam.style.setProperty("--taper", String(BEAM.taper));
     });
-    beamBox = { hw, hh, rise };
+    beamBox = { hw, hh, rise, ox: off.x, oy: off.y };
   }
   // each frame: on while the network is open, standing on the base wherever the base is, and grown
   // out of it as far as the network has opened (the clip's foot is the base, its head climbs)
   function placeBeam() {
     const on = !!beamBox && reveal > 0.02;
     for (const beam of beams) beam.classList.toggle("beamOn", on);
+    root.classList.toggle("beamLive", on);
     if (!on) return;
     const st = root.getBoundingClientRect();
     const r = layerEl.route.querySelector("[data-anch-c]").getBoundingClientRect();
     // (the box hangs from the section's foot, so it overflows upward only: its own foot goes to just
     // under the base)
-    const x = r.left - st.left - beamBox.hw;
-    const y = r.top - st.top + beamBox.hh - st.height;
+    const x = r.left - st.left + beamBox.ox - beamBox.hw;
+    const want = r.top - st.top + beamBox.oy + beamBox.hh - st.height;
+    const y = Math.min(0, want);
+    for (const foot of beamFeet) foot.style.bottom = `${(beamBox.hh - (want - y)).toFixed(1)}px`;
+    // where the ring leaves by the section's foot it fades out over the last stretch, not cut
+    for (const beam of beams) beam.style.setProperty("--fade", want > 0 ? "120px" : "0px");
     for (const beam of beams) {
       beam.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
       beam.style.setProperty("--bo", clamp((reveal - 0.08) / 0.4, 0, 1).toFixed(3));
@@ -2597,8 +2794,8 @@ function mountStack(root, box) {
   // the phone layout's rings: the same journey, standing still under reduced motion
   if (prefersReduced) {
     for (const g of $$(".mring")) {
-      const f = (Number(g.style.getPropertyValue("--i")) + 0.5) / 7;
-      g.style.transform = `translateY(${(-212 * f).toFixed(1)}px) scale(${lerp(1, 0.62, f).toFixed(3)})`;
+      const f = (Number(g.style.getPropertyValue("--i")) + 0.5) / 5;
+      g.style.transform = `translateY(${(-150 * f).toFixed(1)}px) scale(${lerp(1, 0.55, f).toFixed(3)})`;
       g.style.opacity = beamFade(f).toFixed(3);
     }
   }
@@ -2787,7 +2984,15 @@ function mountStack(root, box) {
     let out = "";
     if (reveal > 0.5 && spread > 0) {
       const o = clamp((reveal - 0.5) / 0.4, 0, 1).toFixed(2);
-      const label = (x, y, name, addr, role) =>
+      // (each label stands on a solid plate where there is a beam, so a rising ring passes behind the
+      // words, never through them; the plate is the page's own colour)
+      const plate = (x, y, name, addr, under) => {
+        if (!beamBox) return "";
+        const w = Math.max((name.length + addr.length + 1) * 8.8, under.length * 6.6) + 20;
+        return `<rect x="${(x - w / 2).toFixed(1)}" y="${(y - 15).toFixed(1)}" width="${w.toFixed(1)}" height="${under ? 42 : 22}" rx="6" fill="#101010"/>`;
+      };
+      const label = (x, y, name, addr, role, under = role) =>
+        plate(x, y, name, addr, under) +
         `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" font-family="PP NeueBit Bold, monospace" font-size="15" letter-spacing="1.4" fill="#f8f8f8" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(name)} <tspan fill="#87fb67">${xmlText(addr)}</tspan></text>` +
         (role ? `<text x="${x.toFixed(1)}" y="${(y + 18).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="12.5" fill="#989898" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(role)}</text>` : "");
       out += `<g opacity="${o}">`;
@@ -2796,7 +3001,7 @@ function mountStack(root, box) {
         out += label((r.left + r.right) / 2 - rr.left, r.bottom - rr.top + 20, S.name, S.addr, S.role);
       }
       const b = anchorPoint(layerEl.route.querySelector("[data-anch-bl]"));
-      out += label(b.x, b.y + 30, BASE.name, BASE.addr, "");
+      out += label(b.x, b.y + 30, BASE.name, BASE.addr, "", beamBox ? labels.beam : "");
       if (beamBox) out += `<text x="${b.x.toFixed(1)}" y="${(b.y + 50).toFixed(1)}" text-anchor="middle" font-family="PP Neue Montreal, Helvetica Neue, sans-serif" font-size="14" fill="#87fb67" stroke="#101010" stroke-width="6" stroke-linejoin="round" paint-order="stroke">${xmlText(labels.beam)}</text>`;
       out += "</g>";
     }
@@ -2988,6 +3193,13 @@ function mountStack(root, box) {
       for (const k of KEYS) open[k] = sel.includes(k) ? 1 : 0;
       place(1);
       const r = reach();
+      if (sel.length === 1 && sel[0] === "route") {
+        // The bottom state: the base ring goes round the devices and their labels. The stage holds its
+        // foot as far as BEAM.foot under the lowest label; a ring that reaches further (it is a quarter
+        // larger than a snug fit) leaves by the section's foot, as it leaves by the page's sides.
+        const geo = beamGeometry();
+        if (geo) r.bottom = Math.max(r.bottom, Math.min(geo.c.y + geo.off.y + geo.low + 8, r.bottom + BEAM.foot));
+      }
       tallest = Math.max(tallest, r.bottom - r.top);
     }
     Object.assign(open, keepOpen);
@@ -3162,6 +3374,17 @@ function mountStack(root, box) {
     frame.appendChild(frag);
     // the stack lays out by the frame's width, and its beam rises to the frame's top
     frame.querySelectorAll(".teardown").forEach(function (el) { mountStack(el, frame); });
+  });
+  // the price list: the blended input header, or any blended cell, opens the raw prices; again closes them
+  document.addEventListener("click", function (e) {
+    var hit = e.target.closest(".pt-blend .bx, .pt-blend td.bl");
+    if (!hit) return;
+    var table = hit.closest("table");
+    var open = !table.classList.contains("open");
+    table.classList.toggle("open", open);
+    table.querySelector(".bx").setAttribute("aria-expanded", open ? "true" : "false");
+    var card = table.closest(".cb-card");
+    if (card) card.classList.toggle("raw-open", open);
   });
 })();
 </script>

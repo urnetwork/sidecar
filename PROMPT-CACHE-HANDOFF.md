@@ -2,6 +2,10 @@
 
 *2026-12-15. For the developers who build the Harness (M11), the compute balance, the catalog, the bench and the gateway (M12a), the remote models and the TEE path (M12b), and the gateway's Messages front (M13b). The design is entry 25 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md#25-the-prompt-cache-maximized-to-minimize-cost-co-135-co-136). It adds DESIGN-COMPUTE.md §50 and changes §6, §7.4, §8.3, §9, §15.1, §31.6, §31.11, §48.12 and the registers. It also brings forward one piece of entry 21: D-TEE-8's per-run instance pin. Like entries 10, 17 and 23, its core is built now, before the merge. The research is [design/reports/Harness prompt cache utilization.md](design/reports/Harness%20prompt%20cache%20utilization.md), with its notes in research_notes/Harness prompt cache utilization/. The end-to-end tests are the integration test developer's: [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md).*
 
+## What changed on 2026-12-16 (since 22182d72)
+
+- **Entry 23's price list no longer says cached input costs a tenth of input.** It lists each model's cached price from Chutes' catalog and shows input blended. So D-CACHE-25's check now makes those cached prices, and the blend, follow the seller's bill once confirmed (build row 18; CACHE-20).
+
 ## What was decided
 
 On 2026-12-15 the owner asked that the prompt cache be maximized to minimize cost (CO-135, CO-136). The owner then answered all eighteen of the entry's questions one at a time, each with the recommended option (CO-137). Q-CACHE-4, Q-CACHE-9 and Q-CACHE-15 were answered as the research revised them. No question is open.
@@ -71,7 +75,7 @@ The decisions are D-CACHE-1 to D-CACHE-32 ([§50.16](DESIGN-SECOND-PASS.md#5016-
 | 15 | OpenAI's head as a leading developer message, never `instructions`, both for the Harness and through the gateway's translation | §50.10; D-CACHE-26 | infer_provider_openai.go, gateway_translate.go | M12b |
 | 16 | Settings fixed per run: tools, `tool_choice`, effort, thinking, service tier, fast mode, output schema, verbosity, parallel tool calls, images, web search and citations. Change them in-band where offered (Messages' mid-conversation system message, Responses' `configuration_update`, `allowed_tools`); elsewhere a change is a planned break | §50.4 rule 2; D-CACHE-27 | harness_run.go, harness_settings.go, the adapters | M12b |
 | 17 | Prices and charges. The catalog carries each model's cache: automatic or marked, minimum and step, lifetimes, a write price per lifetime, the read price and the routing key. For a TEE seller it also records salt, affinity and billing. Kind 1 charges count cache-write tokens by lifetime, and `compute_charge_day` and `compute_charge_total` gain `cache_write_tokens`. Statements show writes on their own line. On Chutes a write is plain input | §50.11; D-CACHE-16; items 7, 19 to 23 | infer_catalog_remote.go, computeservice/broker_catalog.go and provider_prices.go, infer_charge.go, model/compute_schema.go, model/compute_rollup.go, computeservice/broker_settle.go | M12b |
-| 18 | The cached-price check. Each month the broker compares each TEE model's served cached tokens with the seller's bill, and the catalog takes the billed price. The price list's "a tenth" line shows only for models whose bill confirms it | §50.11; D-CACHE-25; item 26; DESIGN-UI item 3 | computeservice's settle and reconcile jobs, broker_catalog.go; mmm's products page | M12b |
+| 18 | The cached-price check. Each month the broker compares each TEE model's served cached tokens with the seller's bill, and the catalog takes the billed price. The price list's cached prices and blended input follow the billed price once the check confirms it | §50.11; D-CACHE-25; item 26; DESIGN-UI item 3 | computeservice's settle and reconcile jobs, broker_catalog.go; mmm's products page | M12b |
 | 19 | Until the second pass: buy no longer lifetime, send no keep-alive ping, and ask every provider for its shortest retention (`prompt_cache_retention: in_memory` to OpenAI's models before GPT-5.6) | §50.9; D-CACHE-13, D-CACHE-18 | infer_provider_openai.go, the adapters | M12b |
 | 20 | The gateway's Messages front. Pass Claude Code's `cache_control` and `defer_loading` untouched to a Messages upstream. Map markers to Responses' explicit breakpoints on the same blocks, and drop them for automatic caches. Never add, move or reorder head text. On a shared account, drop a marker that falls before the salt in `tools`. The translation is a pure function. The record keeps requests without markers | §50.10; D-CACHE-15, D-CACHE-31; item 18 | gateway_messages.go (today it accepts and ignores both), gateway_translate.go, gateway_record.go | M13b |
 
@@ -105,7 +109,7 @@ Each milestone's exit adds its CACHE tests passing.
   - §9.4's and §9.6's charges;
   - §15.1's spend;
   - §31.6's compaction;
-  - §48.12's "a tenth" line.
+  - §48.12's cached prices, now listed per model and blended (entry 23's amendment).
 - D-ATTEST-4 holds: the salt stays first in every remote request (Q-CACHE-17).
 - From entry 21, only the pin comes now. The two-instance draw, holders, custody and hedges to the run's second stay in the second pass.
 
@@ -128,6 +132,6 @@ Each milestone's exit adds its CACHE tests passing.
 - **No new server-visible data.** Miss labels stay on the device. The fleet alert reads sums per model, never a network's rows. `cache_write_tokens` is a count within compute-3's units.
 - **Never `instructions` on OpenAI** for reusable text; it is billed uncached on GPT-6.2 and later.
 - **One h everywhere.** Reads over all input, writes counted as misses, Messages' three fields summed. The meter, the bench, the gates and the fleet use it alike.
-- **No price promised before the bill.** "Cached input costs a tenth of input" shows only for confirmed models.
+- **No price promised before the bill.** The price list carries Chutes' catalog prices until the bill confirms each, and no line claims cached input is a tenth of input.
 - **Children on Messages and Responses get the parent's whole list.** A subset there reads nothing of the parent's cache.
 - **The pin moves only for cause:** a failed check, a refusal, a changed key or a delisting. An idle gap never draws a new instance.

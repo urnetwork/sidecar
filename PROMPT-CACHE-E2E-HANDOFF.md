@@ -16,7 +16,7 @@
   - CACHE-7, CACHE-8, CACHE-10, CACHE-12, CACHE-17 and CACHE-20 to CACHE-22 at M12b;
   - CACHE-11 and CACHE-25 at M13b.
 - CACHE-9 and CACHE-13 to CACHE-16 gate the second pass, in wave 8 after entry 24's IREV tests. They cover program bursts and heads, the fan-out, and pauses, lifetimes and pings.
-- Once all twenty-five entries are folded, section 10 plans 536 tests: 231 P0, 284 P1 and 21 P2. Version 0's gate grows from 184 tests to 204.
+- Once all twenty-five entries are folded, section 10 plans 543 tests: 235 P0, 287 P1 and 21 P2. Version 0's gate grows from 191 tests, with entry 23's amendment, to 211.
 - Eleven are P0: CACHE-1 to CACHE-4, CACHE-7, CACHE-8, CACHE-10, CACHE-11, CACHE-17, CACHE-18 and CACHE-22. Each guards a cost every run pays from its first call: the head's bytes, the release test, planned breaks, the meter's hit rate, affinity, the pin, the summary fork, markers, OpenAI's developer-message head and the gateway's pass-through.
 
 ## The tests that gate version 0
@@ -37,7 +37,7 @@
 | [CACHE-17](DESIGN-SECOND-PASS.md#cache-17) | A TEE run's calls stay on the instance its first call takes, through idle gaps, moving only on a failed check, a refusal, a changed key or a delisting; its nonces are fetched as each response ends. | **P0** | M12b |
 | [CACHE-18](DESIGN-SECOND-PASS.md#cache-18) | The summary call sends the agent's own head, body and tail, on its instance, with the compaction instruction as one new message, so its only fresh tokens are that instruction. | **P0** | M11 |
 | [CACHE-19](DESIGN-SECOND-PASS.md#cache-19) | The device compares the bytes a request shares with the last one against the cached tokens served, and labels each miss: a planned break by type, an unplanned change, or a provider miss. | P1 | M12a |
-| [CACHE-20](DESIGN-SECOND-PASS.md#cache-20) | The broker compares each TEE model's served cached tokens with the seller's bill, the catalog takes the billed price, and the price list promises a tenth only where the bill confirms it. | P1 | M12b |
+| [CACHE-20](DESIGN-SECOND-PASS.md#cache-20) | The broker compares each TEE model's served cached tokens with the seller's bill, the catalog takes the billed price, and the price list's cached price and blended input follow it. | P1 | M12b |
 | [CACHE-21](DESIGN-SECOND-PASS.md#cache-21) | Every setting a provider counts in the prefix is set at the run's start and kept, or changed in-band where the provider allows; `tool_use` inputs serialize canonically. | P1 | M12b |
 | [CACHE-22](DESIGN-SECOND-PASS.md#cache-22) | The Harness's head goes to Responses as a leading developer message, so no reusable text is billed uncached in `instructions`. | **P0** | M12b |
 | [CACHE-23](DESIGN-SECOND-PASS.md#cache-23) | A tool result over the model's result cap is written to a file with a pointer, and the model reads the rest back when it needs it. | P1 | M11 |
@@ -92,6 +92,6 @@ The owner's burst cap is 30 minutes, a signed-policy value (CO-137: "30 minutes 
 - **Bytes, not shapes.** CACHE-1, CACHE-2, CACHE-11, CACHE-18 and CACHE-21 compare request bytes. A test that compares parsed JSON misses the key order the contract guards.
 - **The salt is the isolation.** Assert the salt's line heads every remote request, and never treat a routing key as separating customers.
 - **Nothing new reaches a URnetwork server.** Assert miss labels stay on the device, that the fleet alert reads sums per model, and that the price check asks the seller nothing.
-- **No price before the bill.** Assert "a tenth" shows only for confirmed models.
+- **No price before the bill.** Assert the list's cached prices follow the bill once confirmed, and that no line claims cached input is a tenth of input.
 - **The pin moves only for cause.** Assert no idle gap draws an instance.
 - **The gate.** The twenty tests gate version 0 at their milestones, and the other five the second pass (10.7). A failing test is never weakened, skipped or retried into a pass. A form's leg waits only for its route, as above.

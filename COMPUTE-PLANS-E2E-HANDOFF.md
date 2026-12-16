@@ -1,6 +1,16 @@
 # Handoff to the integration test developer: compute plans
 
-*2026-12-15. For the developer who writes INTEGRATION.md section 10's tests in `server/sidecare2e`. Twenty-two tests joined: TIER-1 to TIER-22. Two existing tests changed: PAY-1 and PAY-3. The design is entry 23 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118), whose Tests section holds every test's text. The implementation developer's note is [COMPUTE-PLANS-HANDOFF.md](COMPUTE-PLANS-HANDOFF.md).*
+*2026-12-15. For the developer who writes INTEGRATION.md section 10's tests in `server/sidecare2e`. Twenty-nine tests joined: TIER-1 to TIER-29, seven of them with the amendment of 2026-12-16. Two existing tests changed: PAY-1 and PAY-3. The design is entry 23 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118), whose Tests section holds every test's text. The implementation developer's note is [COMPUTE-PLANS-HANDOFF.md](COMPUTE-PLANS-HANDOFF.md).*
+
+## What changed on 2026-12-16 (since 22182d72)
+
+Entry 23 was amended after the merge. Read its tests TIER-18, TIER-20 and TIER-23 to TIER-29.
+- **Storage's retention reserve** (CO-138, CO-139): seven new tests, TIER-23 to TIER-29, all at M12a in wave 5 and gating version 0. They cover the reserve's math, the hourly recompute, delete-then-run-out, release on expiry, refused writes, a Team's reserve and the display. Version 0's gate is now 191 after entry 23, and 211 once entry 25 is in.
+- **Hosted copies after a downgrade** stay charged and reserved (Q-TIER-36). TIER-25's suspension path covers them.
+- **The price list** (TIER-20) is Chutes' TEE catalog of 2026-12-16, all 16 models, community builds marked, input shown blended with the raw prices a tap away. No line claims cached input is a tenth of input. Billing stays on actual tokens.
+- **The frontier comparison card** (TIER-20): two rows, its multiples computed from the test catalog, the labs' prices and the scores, nothing hardcoded.
+- **The encryption line** (TIER-18) is now "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you."
+- **The stack** (TIER-18): the layers above the selection rise and move back, the rings surround the network's nodes, and the ring's foot fades at the section's foot.
 
 ## What changed
 
@@ -9,15 +19,16 @@
   - pay as you go, a metered Stripe subscription (CO-124);
   - hosted storage at $0.05 a GB-month for the compute plans and Team, local islands for Community and Pro (CO-125, CO-126);
   - the tables' wording (CO-127, CO-128);
-  - custom domains and the network's features on every plan (CO-130, CO-131).
+  - custom domains and the network's features on every plan (CO-130, CO-131);
+  - and, amended 2026-12-16, storage's retention reserve: each hour a hosted store reserves its held bytes, live and retained, at 0.05 credits a GB-month for 30 days, so a deletion today is already paid (CO-138). The owner answered its nine questions, all as recommended (CO-139); TIER-23 to TIER-29 follow those answers.
 - The owner answered the entry's 24 questions (CO-129). Q-TIER-19, "Before the merge (Recommended)", builds it now.
 - So the TIER tests gate version 0, like entry 10's TEEP, entry 17's UPD and HIMP-12. Their milestones are the current design's:
   - TIER-22 at M9, in wave 4;
-  - TIER-1 to TIER-8, TIER-13 to TIER-17 and TIER-19 to TIER-21 at M12a, in wave 5;
+  - TIER-1 to TIER-8, TIER-13 to TIER-17, TIER-19 to TIER-21 and TIER-23 to TIER-29 at M12a, in wave 5;
   - TIER-18 at M13a, in wave 5;
   - TIER-9 to TIER-12 at M14, in wave 6.
-- Once all twenty-three entries are folded, section 10 plans 499 tests: 213 P0, 267 P1 and 19 P2. Version 0's gate grows from 162 tests to 184.
-- Fourteen are P0: TIER-1 to TIER-3, TIER-5 to TIER-12, TIER-16, TIER-19 and TIER-21. Each guards what a person pays for and trusts: the right sheet, the right price, Pro included, credit given once, a month kept, and storage and its transfer charged as said.
+- Once all twenty-three entries are folded, section 10 plans 506 tests: 217 P0, 270 P1 and 19 P2. Version 0's gate grows from 162 tests to 191.
+- Eighteen are P0: TIER-1 to TIER-3, TIER-5 to TIER-12, TIER-16, TIER-19, TIER-21, TIER-23 to TIER-25 and TIER-27. Each guards what a person pays for and trusts: the right sheet, the right price, Pro included, credit given once, a month kept, and storage and its transfer charged as said.
 
 ## The tests
 
@@ -45,6 +56,13 @@
 | [TIER-20](DESIGN-SECOND-PASS.md#tier-20) | The price list is each provider's price × 1.20, models per 10 million tokens, read from the catalog | FakeInferenceProvider; FakeEnclaveProvider; a test clock |
 | [TIER-21](DESIGN-SECOND-PASS.md#tier-21) | Hosted storage's transfer debits the transfer balance by ciphertext at evs; a local island's counts once, as network transfer | a test clock; a recorder of evs's transfer counts |
 | [TIER-22](DESIGN-SECOND-PASS.md#tier-22) | Community has custom domains as Team does, with certificates, CAA, records checks and Community's send caps; TLS edge, IP routing and connected harnesses on every plan | the fake DNS host; Pebble; the MX world |
+| [TIER-23](DESIGN-SECOND-PASS.md#tier-23) | A hosted store's retention reserve is its held bytes, live and retained, × 0.05 a GB-month × 720 ÷ 730, in `compute_reserve` kind 2, drawn only by `storage` charges | a test clock; evs's hourly count |
+| [TIER-24](DESIGN-SECOND-PASS.md#tier-24) | The reserve follows the held bytes hour by hour; a drop releases it after its 7 days; a preservation hold's bytes never count or show | a test clock; a drop; a hold |
+| [TIER-25](DESIGN-SECOND-PASS.md#tier-25) | Delete, then run out: the deleted repo's 7 days and Q-TIER-22's 30 days are paid from the reserve, with nothing absorbed | a test clock |
+| [TIER-26](DESIGN-SECOND-PASS.md#tier-26) | Retained bytes release the reserve as their clocks run out: an unadopted upload, a versioning-off overwrite, a deleted repo | a test clock |
+| [TIER-27](DESIGN-SECOND-PASS.md#tier-27) | Unfunded, payload-adding writes are refused with `insufficient_quota` and the upsell; reads, downloads, deletes and the wizard work; pay as you go funds it | FakeStores; a test clock; evs's over-limit list |
+| [TIER-28](DESIGN-SECOND-PASS.md#tier-28) | A Team's reserve is the network's, on its shared balance; a member who may not buy asks the admins | a test clock |
+| [TIER-29](DESIGN-SECOND-PASS.md#tier-29) | T7 and ST3 show the reserve and why; a write that adds more than 1 credit shows its estimate first | the apps' views; `ur compute status` |
 
 ## The changed tests
 
@@ -63,7 +81,7 @@
 
 ## What the harness needs (section 10.8)
 
-[INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md#4-what-the-harness-needs) lists these for TIER-1 to TIER-22; the new ones are marked as it marks them.
+[INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md#4-what-the-harness-needs) lists these for TIER-1 to TIER-29; the new ones are marked as it marks them.
 - **FakeStores** (`computetest.NewFakeStores`), grown to sell:
   - the three compute products in Pro's subscription group, with upgrades and their proration and the stores' billing retries;
   - Stripe Checkout for a tier and for credits in $5 steps;
@@ -73,6 +91,7 @@
 - **FakeInferenceProvider**, whose price a test can raise, for the catalog's daily read.
 - **The fake DNS host** and **Pebble**, for TIER-22's custom domain on Community, and **the MX world** for TIER-12's and TIER-22's mail.
 - **A recorder of evs's transfer counts**, for TIER-21.
+- **evs's hourly stored count** with retained bytes, a dropped path's history, a deleted repo, an unadopted upload, a versioning-off overwrite and a preservation hold, and **its over-limit list**, for TIER-23 to TIER-29.
 - **A test clock**; recorded harnesses; Node and a headless browser for the products page.
 - **Live legs:** Stripe's test mode for TIER-5 and TIER-16, the App Store's sandbox and Play's test track for TIER-7.
 
@@ -85,4 +104,5 @@
 - **Transfer is ciphertext.** Assert that evs's counts match the sealed bodies and framing, and that nothing reports a plaintext size.
 - **No agent buys,** but x402 within its budget; assert refusals elsewhere.
 - **Copy.** Plan contents in compute credits, never dollars; the encryption line word for word; "audited" only in its scoped link.
-- **The gate.** TIER-1 to TIER-22 gate version 0 at their milestones (10.7). A failing test is never weakened, skipped or retried into a pass.
+- **Retention is paid, never absorbed.** Assert that a network that runs out leaves no `storage` charge absorbed, and that no held byte is billed or shown.
+- **The gate.** TIER-1 to TIER-29 gate version 0 at their milestones (10.7). A failing test is never weakened, skipped or retried into a pass.
