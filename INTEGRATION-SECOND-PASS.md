@@ -313,29 +313,29 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [MAILDNS-1](DESIGN-SECOND-PASS.md#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
-| [MAILDNS-2](DESIGN-SECOND-PASS.md#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | **P0** | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
-| [MAILDNS-3](DESIGN-SECOND-PASS.md#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | **P0** | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
-| [MAILDNS-4](DESIGN-SECOND-PASS.md#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
-| [MAILDNS-5](DESIGN-SECOND-PASS.md#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
-| [MAILDNS-6](DESIGN-SECOND-PASS.md#maildns-6) | Drift is found, and nothing prompts while records propagate | **P0** | second pass, on M8 | stack (hosted, store) |
-| [MAILDNS-7](DESIGN-SECOND-PASS.md#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
-| [MAILDNS-8](DESIGN-SECOND-PASS.md#maildns-8) | The prompt's states in Burner settings | **P0** | second pass, on M8 | stack (hosted, store) |
-| [MAILDNS-9](DESIGN-SECOND-PASS.md#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | **P0** | second pass, on M9 | stack (hosted, store) |
-| [MAILDNS-10](DESIGN-SECOND-PASS.md#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | **P0** | second pass, on M9 | stack (hosted) |
-| [MAILDNS-11](DESIGN-SECOND-PASS.md#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
-| [MAILDNS-12](DESIGN-SECOND-PASS.md#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
-| [MAILDNS-13](DESIGN-SECOND-PASS.md#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-14](DESIGN-SECOND-PASS.md#maildns-14) | A Team's DMARC is never weakened | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-15](DESIGN-SECOND-PASS.md#maildns-15) | No fix points a name at another network | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-16](DESIGN-SECOND-PASS.md#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-17](DESIGN-SECOND-PASS.md#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
-| [MAILDNS-18](DESIGN-SECOND-PASS.md#maildns-18) | Nothing reads mail, and no burner label reaches a third party | **P0** | second pass, on M9 | stack (hosted, store) |
-| [MAILDNS-19](DESIGN-SECOND-PASS.md#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-20](DESIGN-SECOND-PASS.md#maildns-20) | Clean reports step a managed policy up on schedule, with no input | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-21](DESIGN-SECOND-PASS.md#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-22](DESIGN-SECOND-PASS.md#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-23](DESIGN-SECOND-PASS.md#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-1](INTEGRATION.md#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
+| [MAILDNS-2](INTEGRATION.md#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | **P0** | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
+| [MAILDNS-3](INTEGRATION.md#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | **P0** | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-4](INTEGRATION.md#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
+| [MAILDNS-5](INTEGRATION.md#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-6](INTEGRATION.md#maildns-6) | Drift is found, and nothing prompts while records propagate | **P0** | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-7](INTEGRATION.md#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-8](INTEGRATION.md#maildns-8) | The prompt's states in Burner settings | **P0** | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-9](INTEGRATION.md#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | **P0** | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-10](INTEGRATION.md#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | **P0** | second pass, on M9 | stack (hosted) |
+| [MAILDNS-11](INTEGRATION.md#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-12](INTEGRATION.md#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
+| [MAILDNS-13](INTEGRATION.md#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-14](INTEGRATION.md#maildns-14) | A Team's DMARC is never weakened | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-15](INTEGRATION.md#maildns-15) | No fix points a name at another network | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-16](INTEGRATION.md#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-17](INTEGRATION.md#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
+| [MAILDNS-18](INTEGRATION.md#maildns-18) | Nothing reads mail, and no burner label reaches a third party | **P0** | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-19](INTEGRATION.md#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-20](INTEGRATION.md#maildns-20) | Clean reports step a managed policy up on schedule, with no input | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-21](INTEGRATION.md#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-22](INTEGRATION.md#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-23](INTEGRATION.md#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
 
 ### Entry 12: Model picker and N× tags (CO-89, UI-50, CO-90 to CO-92)
 
