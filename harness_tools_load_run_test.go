@@ -132,7 +132,7 @@ func harnessToolsLoadDeclared(request *InferRequest, name string) *InferTool {
 	return nil
 }
 
-// The normal entry: a lean run on the scripted model calls tools_load, a call in the same batch finds no such tool, the
+// The normal entry: a lean run on the scripted model calls tools_load, a call in the same batch is told to load it, the
 // next request declares it exactly, a repeated load journals nothing more, and a reopened run has it and calls it.
 func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	report := &harnessTestTool{name: "report", description: "Reports at 1 cent.", schema: []byte(`{"type":"object","properties":{"b":{"type":"string"},"a":{"type":"string"}}}`)}
@@ -162,7 +162,8 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	if loaded := harnessToolsLoadResult(t, world, agent, "c1"); loaded.IsError() || !strings.Contains(loaded.Text(), "Loaded report") {
 		t.Fatalf("the load answered %q", loaded.Text())
 	}
-	if early := harnessToolsLoadResult(t, world, agent, "c2"); !early.IsError() || early.Text() != "Tool report not found" {
+	// the batch was admitted against the tools its turn offered (§31.5)
+	if early := harnessToolsLoadResult(t, world, agent, "c2"); !early.IsError() || early.Text() != `Use tools_load to load "report" before calling it.` {
 		t.Fatalf("the same batch's call answered %q", early.Text())
 	}
 	canonical, err := CanonicalJson(report.schema)
@@ -324,15 +325,17 @@ func TestHarnessToolsLoadRefusesTheWholeCall(t *testing.T) {
 	}
 	script.push(calls, "Nothing loaded.")
 	world.prompt(t, agent, "Load.")
+	// arguments that don't fit tools_load's declaration are answered before it runs (§31.5), the rest by tools_load
 	reasons := map[string]string{
 		"unknown":  errHarnessToolOutsideCeiling.Error(),
 		"ceiling":  errHarnessToolOutsideCeiling.Error(),
 		"feature":  errHarnessToolUnavailable.Error(),
 		"budget":   ErrHarnessToolBudget.Error(),
-		"empty":    errHarnessToolsLoadArgs.Error(),
-		"extra":    errHarnessToolsLoadArgs.Error(),
-		"trailing": errHarnessToolsLoadArgs.Error(),
-		"long":     errHarnessToolsLoadArgs.Error(),
+		"empty":    `Arguments member "names" must have at least 1 item.`,
+		"extra":    `Arguments accepts only "names".`,
+		"trailing": "Provide one JSON object as the tool arguments.",
+		"long": fmt.Sprintf(`Arguments member "names" item must have at most %d characters.`,
+			DefaultHarnessSettings().ToolsLoadNameByteCount),
 	}
 	for id := range refused {
 		if result := harnessToolsLoadResult(t, world, agent, id); !result.IsError() || !strings.Contains(result.Text(), reasons[id]) {
