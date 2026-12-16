@@ -14,8 +14,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"strings"
 	"sync"
@@ -33,12 +31,12 @@ import (
 // One device of the member: its sidecar id and identity key.
 type testOutboxDevice struct {
 	sidecarId sidecar.Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 }
 
 func newTestOutboxDevice() *testOutboxDevice {
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	return &testOutboxDevice{sidecarId: sidecar.NewId(), key: key}
+	sidecarId := sidecar.NewId()
+	return &testOutboxDevice{sidecarId: sidecarId, key: sidecartest.TestSigningKey("outbox device " + sidecarId.String())}
 }
 
 // §6.9's Signed by the device's identity key.
@@ -46,7 +44,7 @@ func (self *testOutboxDevice) sign(purpose string, signedType bridge.SignedType,
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -54,16 +52,16 @@ func (self *testOutboxDevice) sign(purpose string, signedType bridge.SignedType,
 // The member's admitted, consented devices.
 type testOutboxMember struct {
 	stateLock sync.Mutex
-	devices   map[sidecar.Id]ed25519.PublicKey
+	devices   map[sidecar.Id][]byte
 }
 
 func (self *testOutboxMember) admit(device *testOutboxDevice) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.devices[device.sidecarId] = device.key.Public().(ed25519.PublicKey)
+	self.devices[device.sidecarId] = device.key.PublicKey()
 }
 
-func (self *testOutboxMember) key(sidecarId sidecar.Id) ed25519.PublicKey {
+func (self *testOutboxMember) key(sidecarId sidecar.Id) []byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.devices[sidecarId]
@@ -167,7 +165,7 @@ func (self *testSenderWorld) runOnce(host *testOutboxHost) *sidecar.SmtpOutboxPa
 // deferred, and a second host whose recorded cap fits sends it; the phone reads the outcome from or/, and its Check
 // prices the send on the member's p/ records.
 func TestSmtpOutboxFs123PhoneHalf(t *testing.T) {
-	member := &testOutboxMember{devices: map[sidecar.Id]ed25519.PublicKey{}}
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true, memberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil }})
 	dataMx := world.addDomain(testDataDomain, testDataHost, testDataAddress, testDataOnlyScript())
 	phone := newTestOutboxDevice()
@@ -241,7 +239,7 @@ func TestSmtpOutboxFs123PhoneHalf(t *testing.T) {
 // never sent.
 func TestSmtpOutboxRefusesAForgedEntry(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
-	member := &testOutboxMember{devices: map[sidecar.Id]ed25519.PublicKey{}}
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	host := world.addHost(member, 1024*1024, nil)
 	stranger := newTestOutboxDevice()
 	world.queue(stranger, world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n"))
@@ -264,7 +262,7 @@ func TestSmtpOutboxRefusesAForgedEntry(t *testing.T) {
 // A SmtpStatus HALTED hint holds the queue until its retry_after_ms; then it sends.
 func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
-	member := &testOutboxMember{devices: map[sidecar.Id]ed25519.PublicKey{}}
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	hold := sidecar.NewSmtpStatusHold(world.settings, world.tls.clock)
 	host := world.addHost(member, 1024*1024, hold)
 	phone := newTestOutboxDevice()
@@ -292,7 +290,7 @@ func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 // Two hosts racing on one entry, neither yet in p/ so each takes it: at most two sends, and or/ keeps one outcome.
 func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
-	member := &testOutboxMember{devices: map[sidecar.Id]ed25519.PublicKey{}}
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	first := world.addHost(member, 1024*1024, nil)
 	second := world.addHost(member, 1024*1024, nil)
 	phone := newTestOutboxDevice()
@@ -327,7 +325,7 @@ func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 // An entry with an approval stays in o/ after it is sent until the approval's not_after has passed.
 func TestSmtpOutboxKeepsAnEntryThroughItsApprovalWindow(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
-	member := &testOutboxMember{devices: map[sidecar.Id]ed25519.PublicKey{}}
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	host := world.addHost(member, 1024*1024, nil)
 	phone := newTestOutboxDevice()
 	member.admit(phone)
@@ -352,7 +350,7 @@ func TestSmtpOutboxKeepsAnEntryThroughItsApprovalWindow(t *testing.T) {
 // A host that is no consented device of the member, such as an agent sidecar holding a wrap, takes nothing.
 func TestSmtpOutboxUnconsentedHostTakesNothing(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
-	member := &testOutboxMember{devices: map[sidecar.Id]ed25519.PublicKey{}}
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	host := world.addHost(member, 1024*1024, nil)
 	phone := newTestOutboxDevice()
 	member.admit(phone)

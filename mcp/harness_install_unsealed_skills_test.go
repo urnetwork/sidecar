@@ -895,3 +895,111 @@ func TestProjectSkillKeepsPublishedStage(t *testing.T) {
 		t.Fatalf("destination already published: %v", err)
 	}
 }
+
+// Antigravity writes each skill twice, under ~/.agents/skills and its IDE's ~/.gemini/config/skills. The record names
+// each skill once, for the ~/.agents/skills copy it can prove it wrote, so a second install reads it back. Retiring a
+// skill removes that copy; the IDE's copy has no record of its own, so it stays and is named.
+func TestInstallMirroredSkillsKeepOneRecordEntry(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	args := testAgyArgs(home, state)
+	args.SetSkills(sidecar.DefaultSidecarSettings())
+	first := testInstallHarness(t, args)
+	for _, name := range args.Skills {
+		for _, path := range testAgySkills(home, name) {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+		}
+	}
+	record, _, err := readHarnessSkillRecord(args, first.Seal)
+	if err != nil || record == nil {
+		t.Fatalf("record after the first install: %v", err)
+	}
+	if names := testHarnessSkillRecordNames(record); !slices.Equal(names, args.Skills) {
+		t.Fatalf("record names %v, want %v", names, args.Skills)
+	}
+	again, err := PlanHarnessInstall(args)
+	if err != nil {
+		t.Fatalf("second install: %v", err)
+	}
+	if changed, err := again.Changed(); err != nil || changed {
+		t.Fatalf("second install changes files: %t %v", changed, err)
+	}
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Skill.Tiers[sidecar.SkillGitName] = []string{"team"}
+	settings.Skill.NetworkTiers = []string{"free"}
+	args.SetSkills(settings)
+	next, err := PlanHarnessInstall(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := testAgySkills(home, sidecar.SkillGitName)
+	if !strings.Contains(next.Diff(), "--- a"+filepath.ToSlash(git[0])+"\n+++ /dev/null") || strings.Contains(next.Diff(), filepath.ToSlash(git[1])) {
+		t.Fatalf("retirement preview: %s", next.Diff())
+	}
+	if !slices.Equal(next.KeptSkills, []string{git[1]}) {
+		t.Fatalf("kept %v, want the IDE's copy", next.KeptSkills)
+	}
+	if err := next.Write(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(git[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired copy: %v", err)
+	}
+	if _, err := os.Stat(git[1]); err != nil {
+		t.Fatalf("the IDE's copy: %v", err)
+	}
+	record, _, err = readHarnessSkillRecord(args, next.Seal)
+	if err != nil || record == nil || !slices.Equal(testHarnessSkillRecordNames(record), []string{sidecar.SkillName}) {
+		t.Fatalf("record after retirement: %v %v", record, err)
+	}
+}
+
+// The names a skill record holds, in its order.
+func testHarnessSkillRecordNames(record *harnessSkillRecord) []string {
+	names := []string{}
+	for _, entry := range record.Skills {
+		names = append(names, entry.Name)
+	}
+	return names
+}
+
+// `ur status` reads an install of the release's set by its record: each recorded skill installed while its bytes are
+// the set's rendering, a person's edit as different, a removed file as missing. A record that is not exactly the
+// writer's reads as the former sidecar and support layout, so nothing it claims is trusted.
+func TestStatusReadsTheRecordedSkillSet(t *testing.T) {
+	args, git, plan := testReleaseInstall(t)
+	status := func() HarnessSkillStatus {
+		t.Helper()
+		rows := InspectHarnessSkills(t.Context(), args.Home, args.UrPath, args.StateDirectory, args.Ingest)
+		if len(rows) != 1 || rows[0].Harness != codexHookHarness {
+			t.Fatalf("rows %+v", rows)
+		}
+		return rows[0]
+	}
+	if row := status(); !slices.Equal(row.Installed, args.Skills) || len(row.Different)+len(row.Missing)+len(row.Changed) != 0 {
+		t.Fatalf("after the install: %+v", row)
+	}
+	if err := os.WriteFile(git, []byte("a person's note\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(filepath.Dir(filepath.Dir(git)), sidecar.SkillName, harnessSkillFileName)
+	if err := os.Remove(core); err != nil {
+		t.Fatal(err)
+	}
+	if row := status(); len(row.Installed) != 0 || !slices.Equal(row.Different, []string{sidecar.SkillGitName}) ||
+		!slices.Equal(row.Missing, []string{sidecar.SkillName}) {
+		t.Fatalf("after an edit and a removal: %+v", row)
+	}
+	path := harnessSkillRecordPath(plan.Seal, args.StateDirectory)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(content, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if row := status(); slices.Contains(row.Different, sidecar.SkillGitName) || !slices.Equal(row.Missing, []string{sidecar.SkillName}) {
+		t.Fatalf("with a record not the writer's: %+v", row)
+	}
+}

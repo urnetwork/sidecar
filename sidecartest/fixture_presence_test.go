@@ -6,6 +6,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,46 +67,48 @@ func TestFixturePresenceKeyMatchesTheVectors(t *testing.T) {
 	}
 }
 
-// Each use verifies, the next one's count moves on, and a replay to the same store is refused.
-func TestFixturePresenceKeySignsUses(t *testing.T) {
+// A presence decision as the fixture makes one, a device's identity signature with the key's countersignature over the
+// decision's act of one beside it, verifies through VerifyPresenceSigned, the webauthn-es256 count moving on and never
+// compared; the key's signature alone, as Sign makes it, decides nothing (D-MCP-43).
+func TestFixturePresenceKeyCountersignsADecision(t *testing.T) {
+	signer := SigningKeyOf(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5d}, ed25519.SeedSize)))
+	decision := bridge.SignedType_SIGNED_APPROVAL_DECISION
 	for _, key := range fixturePresenceKeys() {
 		row := key.KeyRow(fixturePresenceMemberId, fixturePresenceSignerId, 3)
-		counter := NewFakePresenceCounter()
-		first := key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, fixturePresenceBody)
-		second := key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, fixturePresenceBody)
-		for _, signed := range []*bridge.Signed{first, second} {
-			err := sidecar.VerifyPresenceUse(signed, sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, counter)
+		for range 2 {
+			signed := &bridge.Signed{
+				Body:      fixturePresenceBody,
+				SignerId:  fixturePresenceSignerId,
+				Signature: signer.Sign(sidecar.ApprovalPurpose, decision, fixturePresenceBody),
+				Type:      uint32(decision),
+			}
+			statement := &FixturePresenceStatement{Purpose: sidecar.ApprovalPurpose, Signed: signed}
+			if err := key.Countersign(fixturePresenceSignerId, []*FixturePresenceStatement{statement}); err != nil {
+				t.Fatal(err)
+			}
+			err := sidecar.VerifyPresenceSigned(signed, sidecar.ApprovalPurpose, decision, signer.PublicKey(), row)
 			if err != nil {
 				t.Errorf("%s: %v", key.Alg, err)
 			}
 		}
-		err := sidecar.VerifyPresenceUse(first, sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, counter)
-		if key.Alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
-			if !errors.Is(err, sidecar.ErrPresenceCounter) {
-				t.Errorf("the replay: %v", err)
-			}
-			if count := counter.Count(key.KeyId); count != 2 {
-				t.Errorf("count %d, want 2", count)
-			}
-		} else if err != nil {
-			// ecdsa-p256-sha256 has no counter, and its replay is the nonce's and the ledger's to refuse
-			t.Errorf("%s: %v", key.Alg, err)
+		alone := key.Sign(sidecar.ApprovalPurpose, decision, fixturePresenceBody)
+		err := sidecar.VerifyPresenceSigned(alone, sidecar.ApprovalPurpose, decision, signer.PublicKey(), row)
+		if !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s alone: %v", key.Alg, err)
+		}
+		err = bridge.VerifySigned(alone, sidecar.ApprovalPurpose, decision, testFixturePresenceSignedKeyAlg(key), key.PublicKey)
+		if !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s alone, as its own signer: %v", key.Alg, err)
 		}
 	}
 }
 
-// A failing store refuses the use.
-func TestFakePresenceCounterFails(t *testing.T) {
-	key := NewFixturePresenceKey("webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	counter := NewFakePresenceCounter()
-	storeFailed := errors.New("a store that cannot write")
-	counter.SetErr(storeFailed)
-	signed := key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, fixturePresenceBody)
-	row := key.KeyRow(fixturePresenceMemberId, fixturePresenceSignerId, 3)
-	err := sidecar.VerifyPresenceUse(signed, sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, counter)
-	if !errors.Is(err, storeFailed) {
-		t.Errorf("%v", err)
+// The verifier's algorithm of a fixture key's profile.
+func testFixturePresenceSignedKeyAlg(key *FixturePresenceKey) bridge.SignedKeyAlg {
+	if key.Alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+		return bridge.SignedKeyAlgWebAuthnEs256
 	}
+	return bridge.SignedKeyAlgEcdsaP256
 }
 
 // A five-statement act verifies statement by statement; with UV clear, a webauthn-es256 act is refused.

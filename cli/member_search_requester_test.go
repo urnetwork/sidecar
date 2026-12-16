@@ -148,7 +148,7 @@ func TestEnrolledAppAsksOnlyItsCurrentSignedSearchIndexer(t *testing.T) {
 	id := peer.Identity()
 	if _, err := engines.PostStatement(ctx, app, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
 		return &protocol.SidecarAdmit{Header: header, NetworkId: network.Bytes(), SidecarId: id.SidecarId.Bytes(),
-			MemberId: member.Bytes(), IdentityPublicKey: id.IdentityPublicKey, IdentityAlg: "ed25519"}
+			MemberId: member.Bytes(), IdentityPublicKey: id.IdentityPublicKey, IdentityAlg: "mldsa65-ed25519"}
 	}); err != nil {
 		t.Fatal(err)
 	}

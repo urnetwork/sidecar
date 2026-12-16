@@ -15,6 +15,12 @@
 //	v       the {acl_}v value the hash matches, decimal, as INCR leaves it
 //	<n>     entry n's AuthEntry bytes, verbatim, for n from b to m, decimal with no padding
 //
+// A network whose log lives in a local store, Community's (D-ACL-26), has no proj/ at all outside a downgrade's grace;
+// in one, api's last state stays for evs's and gkm's gates alone (§8.9). So AclGateDirectSource.LocalStore, which
+// answers whether the network is local by api's own rows, the tier fact and the network's log row both
+// (model.NetworkLogLocal, question storage-plan-gates-in-grace), is set only on api's own gates and left nil for evs and
+// gkm, whose loads then read proj/ as they always have. Where it says local, every read answers ErrAclGateLocalStore.
+//
 // A cold start lists proj/<network_id>/ from position 1, every entry the store retains, since a base's tail before it
 // is no part of {acl_}e and RestoreConfigLogRowsOnly needs it.
 
@@ -91,7 +97,16 @@ type AclGateDirectSource struct {
 	redis    Redis
 	blobs    BlobStore
 	settings *AclGateSettings
+
+	// Whether a network is local (the file header): set before the source's first read, on api's gates; nil for evs
+	// and gkm, which judge api's last state and never a local network's.
+	LocalStore AclGateLocalStoreFunc
 }
+
+// Whether a network keeps its log in a local store, by the host's own rows: true only where the tier fact says
+// Community and the network has no log at api, or is in a downgrade's grace for a gate other than evs's and gkm's. An
+// error fails the load, never opens it.
+type AclGateLocalStoreFunc func(ctx context.Context, networkId Id) (local bool, err error)
 
 // The source over a host's Redis and file clusters. A nil redis reads proj/ alone.
 func NewAclGateDirectSource(redis Redis, blobs BlobStore, settings *AclGateSettings) *AclGateDirectSource {
@@ -118,8 +133,26 @@ func (self *AclGateDirectSource) get(ctx context.Context, key string) ([]byte, e
 	return io.ReadAll(object.Body)
 }
 
+// ErrAclGateLocalStore where LocalStore says the network is local, its error where it fails, else nil.
+func (self *AclGateDirectSource) checkLocal(ctx context.Context, networkId Id) error {
+	if self.LocalStore == nil {
+		return nil
+	}
+	local, err := self.LocalStore(ctx, networkId)
+	if err != nil {
+		return fmt.Errorf("acl gate: whether the network is local: %w", err)
+	}
+	if local {
+		return ErrAclGateLocalStore
+	}
+	return nil
+}
+
 // proj/'s entry 0.
 func (self *AclGateDirectSource) Genesis(ctx context.Context, networkId Id) ([]byte, error) {
+	if err := self.checkLocal(ctx, networkId); err != nil {
+		return nil, err
+	}
 	return self.get(ctx, ConfigEntryKey(networkId, 0))
 }
 
@@ -130,6 +163,9 @@ func (self *AclGateDirectSource) Rows(ctx context.Context, networkId Id, rowsSha
 
 // {acl_}e's entries when they serve, else proj/'s.
 func (self *AclGateDirectSource) Entries(ctx context.Context, networkId Id, after *bridge.AuthPin) ([][]byte, error) {
+	if err := self.checkLocal(ctx, networkId); err != nil {
+		return nil, err
+	}
 	if after != nil && self.redis != nil {
 		if entries, ok := self.cachedEntries(ctx, networkId, after.GetVersion()); ok {
 			return entries, nil

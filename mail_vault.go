@@ -15,8 +15,9 @@
 //	slots     the mailbox is record-class, so each chain of an entry's file keeps its key in a slot of its own
 //	          (evs_plan.go): a diff seals under its chain's slot key and a checkpoint draws a new slot, whose one key
 //	          sits at index 0 (evs_upload.go)
-//	put       PutVaultEntry writes the caller's fields over the newest version, keeping created, Used at and the
-//	          earlier passwords, the replaced password joining password_history, oldest first; a burned entry stays
+//	put       PutVaultEntry writes the caller's fields over the newest version, keeping created, Used at, the
+//	          earlier passwords and the passkey (mail_passkey.go, whose ceremonies alone write it), the replaced
+//	          password joining password_history, oldest first; a burned entry stays
 //	          burned, since its label is never reissued (§15.9); a write is a path CAS on the version read, so a
 //	          racing device's write makes it read and apply again; an entry with no id is new, under 16 random bytes
 //	used at   NoteUsedAt, ingest's call when mail for a burner arrives on a consented device, keeps each sender's
@@ -35,7 +36,8 @@
 //	          reads as tamper; its id never takes a new entry
 //	never     no index covers vault/ (D-MAIL-16, D-EVS-43), since a mailbox's other readers may not read it, and this
 //	          writes nothing outside vault/; a password or secret reaches no log or error (I-7, I-13), only the store
-//	          and testHookSecret, at every open and write and at each code (mail_totp.go)
+//	          and testHookSecret, at every open and write and at each code (mail_totp.go); a passkey's private key
+//	          reaches no answer either: every read and write answers the entry without it (mailVaultAnswerOf)
 //
 // The note an ERASE of this file carries (the caller's part of evs_erase.go's note) is the erased entry's path, one
 // per line: each path whose every key the ERASE destroys, so a reader tells a vault erasure from mail's by the path.
@@ -112,6 +114,8 @@ type MailVaultSettings struct {
 	// writer committed, before it gives the conflict back: 8, past the few devices one member has. Non-positive
 	// tries once.
 	WriteRetryCount int
+	// What a passkey's ceremonies take (mail_passkey.go). Nil refuses every ceremony.
+	Passkey *MailPasskeySettings
 }
 
 // The one default.
@@ -123,6 +127,7 @@ func DefaultMailVaultSettings() *MailVaultSettings {
 		UsedAtRefreshInterval:       time.Hour,
 		AddressIndexRefreshInterval: time.Minute,
 		WriteRetryCount:             8,
+		Passkey:                     DefaultMailPasskeySettings(),
 	}
 }
 
@@ -249,7 +254,7 @@ func (self *MailVault) VaultEntries(ctx context.Context) ([]*protocol.VaultEntry
 		case err != nil:
 			return nil, err
 		}
-		entries = append(entries, entry)
+		entries = append(entries, mailVaultAnswerOf(entry))
 		if address := entry.GetAddress(); address != "" {
 			addressEntryIds[address] = append(addressEntryIds[address], entryId)
 		}
@@ -275,7 +280,10 @@ func (self *MailVault) VaultEntry(ctx context.Context, entryId Id) (*protocol.Va
 		return nil, err
 	}
 	entry, _, err := self.openEntry(ctx, entryId)
-	return entry, err
+	if err != nil {
+		return nil, err
+	}
+	return mailVaultAnswerOf(entry), nil
 }
 
 // The entry's Used at, the most recently used domain first, then by domain.
@@ -329,12 +337,12 @@ func (self *MailVault) PutVaultEntry(ctx context.Context, entry *protocol.VaultE
 		}
 		next := self.merge(current, update)
 		if current != nil && mailVaultSameButUpdated(current, next) {
-			return current, nil
+			return mailVaultAnswerOf(current), nil
 		}
 		_, err = self.writeEntry(ctx, next, version)
 		if err == nil {
 			self.indexEntry(current, next)
-			return next, nil
+			return mailVaultAnswerOf(next), nil
 		}
 		if !mailStoreConflictOn(err, MailVaultPath(entryId)) || self.settings.WriteRetryCount <= attempt {
 			return nil, err
@@ -546,6 +554,8 @@ func (self *MailVault) merge(current *protocol.VaultEntry, update *protocol.Vaul
 	nowMillis := uint64(max(1, self.clock.Now().UnixMilli()))
 	next.UsedAt = nil
 	next.PasswordHistory = nil
+	// the passkey is the vault's own: only CreatePasskey writes it (mail_passkey.go)
+	next.Passkey = nil
 	if current == nil {
 		next.Created, next.Updated = nowMillis, nowMillis
 		if next.GetState() == protocol.VaultEntryState_VAULT_ENTRY_STATE_UNSPECIFIED {
@@ -555,6 +565,9 @@ func (self *MailVault) merge(current *protocol.VaultEntry, update *protocol.Vaul
 	}
 	next.Created = current.GetCreated()
 	next.Updated = max(nowMillis, current.GetUpdated())
+	if passkey := current.GetPasskey(); passkey != nil {
+		next.Passkey = proto.Clone(passkey).(*protocol.VaultPasskey)
+	}
 	for _, usedAt := range current.GetUsedAt() {
 		next.UsedAt = append(next.UsedAt, proto.Clone(usedAt).(*protocol.VaultUsedAt))
 	}
@@ -960,6 +973,9 @@ func mailVaultHookSecrets(entry *protocol.VaultEntry) {
 	}
 	if secret := entry.GetTotp().GetSecret(); len(secret) != 0 {
 		testHookSecret("vault_totp_secret", secret)
+	}
+	if key := entry.GetPasskey().GetPrivateKey(); len(key) != 0 {
+		testHookSecret("vault_passkey_key", key)
 	}
 }
 

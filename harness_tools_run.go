@@ -9,7 +9,8 @@
 // Each call runs through harnessRunToolCall (harness_tool.go): its profile, its tier and an O call's before-hook, and
 // an untrusted result's taint before it returns. A built-in tool's keep: false details are held in memory only: the
 // event carries them, the journal never does (§24.9). A call past HarnessSettings.ToolCallSlowAfter calls the turn
-// hooks' ToolCallSlow. On a phone no call starts while the app is in the background: the batch pauses at the call
+// hooks' ToolCallSlow. The native status hook also tracks when each call waits on an approval, so a slow timer does
+// not turn Waiting back into Working. On a phone no call starts while the app is in the background: the batch pauses at the call
 // boundary, and Resume runs what is left.
 
 package sidecar
@@ -36,6 +37,9 @@ type harnessCallResult struct {
 	searchStub []byte
 	// Live notices from this Harness's own Calendar Add.
 	calendarProposals *calendarProposalProjection
+	// Whether context_edit may replace the result: ordinary only for an R or W call that presented nothing to the
+	// gate, as the call observed it; unknown, and so protected, otherwise (harness_context_edit.go).
+	authority harnessContextEditAuthority
 }
 
 // The tool result message of a settled call; its details left out where they are not to be kept.
@@ -51,6 +55,33 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 // The payload a tool_execution_end carries.
 func (self *harnessCallResult) payload() *HarnessToolResultPayload {
 	return &HarnessToolResultPayload{Content: []*HarnessPiBlock{NewHarnessPiTextBlock(self.text)}, Details: self.details}
+}
+
+// Changes in a native call's execution, keyed by the actual call object rather than a model-supplied ID.
+type harnessToolActivity uint8
+
+const (
+	harnessToolStarted harnessToolActivity = iota
+	harnessToolWaiting
+	harnessToolResumed
+	harnessToolSlow
+	harnessToolFinished
+)
+
+// A private turn-hook extension that distinguishes a tool doing work from an active approval wait.
+type harnessToolActivityHook interface {
+	toolActivity(agent HarnessAgent, call *HarnessCall, activity harnessToolActivity)
+}
+
+// Sends the native lifetime to the status hook while preserving the existing slow callback for other hooks.
+func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolActivity) {
+	self.hooks(func(hook HarnessTurnHook) {
+		if nativeHook, ok := hook.(harnessToolActivityHook); ok {
+			nativeHook.toolActivity(self, call, activity)
+		} else if activity == harnessToolSlow {
+			hook.ToolCallSlow(self, call.ToolCallId(), call.ToolName())
+		}
+	})
 }
 
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
@@ -86,8 +117,17 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		},
 		Workspace: self.workspace,
 	})
+	call.approvalWait = func(waiting bool) {
+		if waiting {
+			self.toolActivity(call, harnessToolWaiting)
+		} else {
+			self.toolActivity(call, harnessToolResumed)
+		}
+	}
+	self.toolActivity(call, harnessToolStarted)
+	defer self.toolActivity(call, harnessToolFinished)
 	stopSlow := self.harness.clock.AfterFunc(self.harness.settings.ToolCallSlowAfter, func() {
-		self.hooks(func(hook HarnessTurnHook) { hook.ToolCallSlow(self, toolCall.Id, toolCall.Name) })
+		self.toolActivity(call, harnessToolSlow)
 	})
 	started := self.harness.clock.Now()
 	update := func(partial *HarnessToolUpdate) {
@@ -98,6 +138,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	stopSlow()
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
+	result.authority = harnessContextEditAuthorityOf(call)
 	if err != nil {
 		result.text = err.Error()
 		result.isError = true
@@ -154,22 +195,49 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		self.emit(NewHarnessToolExecutionEndEvent(result.toolCall.Id, result.toolCall.Name, result.payload(), result.isError,
 			result.durationMs))
 	}
-	if self.batchSequential(toolCalls) {
+	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
+	if questionBatch || self.batchSequential(toolCalls) {
 		for i, toolCall := range toolCalls {
+			if questionBatch && ctx.Err() != nil {
+				self.harness.questions.stopCall(ctx, turn, toolCall, nil)
+				return nil, ctx.Err()
+			}
 			if !self.foreground() {
-				self.pause(message, toolCalls[i:], done, turnCount)
-				return nil, errHarnessBackgrounded
+				err := self.pause(ctx, message, toolCalls[i:], done, turnCount, turn.recovered)
+				if err != errHarnessBackgrounded {
+					self.harness.questions.stopCall(ctx, turn, toolCall, nil)
+				}
+				return nil, err
 			}
 			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 			var resultMessage *HarnessPiMessage
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
+			if questionBatch && ctx.Err() != nil {
+				self.harness.questions.stopCall(ctx, turn, toolCall, nil)
+				return nil, ctx.Err()
+			}
 			if work, ok := tool.(*harnessWorkTool); ok {
 				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
 				result := self.runCall(ctx, self.run, toolCall)
+				_, question := tool.(*harnessAskPersonTool)
+				if question && ctx.Err() != nil {
+					self.harness.questions.stopCall(ctx, turn, toolCall, result)
+					return nil, ctx.Err()
+				}
 				emitEnd(result)
+				if question && ctx.Err() != nil {
+					self.harness.questions.stopCall(ctx, turn, toolCall, result)
+					return nil, ctx.Err()
+				}
 				resultMessage, err = self.persistResult(ctx, result, meterFor(i))
+				if question && ctx.Err() != nil {
+					if err != nil {
+						self.harness.questions.stopCall(ctx, turn, toolCall, result)
+					}
+					return nil, ctx.Err()
+				}
 			}
 			if err != nil {
 				return nil, err
@@ -179,8 +247,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		self.pause(message, toolCalls, done, turnCount)
-		return nil, errHarnessBackgrounded
+		return nil, self.pause(ctx, message, toolCalls, done, turnCount, nil)
 	}
 	for _, toolCall := range toolCalls {
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
@@ -248,9 +315,14 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		journaled.object.set(harnessTurnMeterMember, meter)
 	}
 	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
-	if _, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool); err != nil {
+	if tool.BuiltIn && tool.Name == WebSearchToolName {
+		tool.billingAgentId = self.run.billingAgentId
+	}
+	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
+	if err != nil {
 		return nil, err
 	}
+	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
@@ -294,8 +366,21 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 }
 
 // Keeps the prompt's turn count and any unfinished tool calls together for Resume.
-func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int) {
+func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int,
+	recoveredQuestion *harnessQuestionRecord) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done}
+	if _, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn); questionBatch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Abort and parking a question's batch share a lock. A parked
+		// batch has no active run until Resume claims it again.
+		if self.cancelRun != nil {
+			self.cancelRun()
+			self.cancelRun = nil
+		}
+	}
+	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	return errHarnessBackgrounded
 }

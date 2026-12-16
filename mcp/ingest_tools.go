@@ -139,24 +139,15 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 	})
 }
 
-// The payload's input and output of a tool event: Claude Code's, Codex's and Gemini CLI's (hook_gemini.go's reading)
-// tool_input and tool_response, Cursor's tool_input, command and output, each as JSON or text.
+// The payload's input and output of a tool event, as its harness's descriptor reads them (toolInputOutput):
+// Antigravity's toolInput and toolResponse (hook_agy.go), Copilot CLI's toolArgs and toolResult (hook_copilot.go),
+// Cursor's tool_input, command and output (hook_grok.go); otherwise, as Claude Code's, Codex's and Gemini CLI's,
+// tool_input and tool_response, each as JSON or text.
 func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
-	raw := json.RawMessage(payload)
-	switch event.Harness {
-	case grokHookHarness:
-		input := hookObjectRaw(raw, "tool_input")
-		if input == nil {
-			if command := hookObjectRaw(raw, "command"); command != nil {
-				input = command
-			}
-		}
-		output := hookObjectRaw(raw, "result")
-		if output == nil {
-			output = hookObjectRaw(raw, "output")
-		}
-		return ingestValueText(input), ingestValueText(output)
+	if read := mcpHarnesses[event.Harness].toolInputOutput; read != nil {
+		return read(payload)
 	}
+	raw := json.RawMessage(payload)
 	return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "tool_response")
 }
 

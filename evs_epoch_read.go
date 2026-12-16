@@ -51,12 +51,16 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -149,6 +153,14 @@ type evsRefEpoch struct {
 	version    uint64
 	generation uint64
 	refKind    protocol.EvsRefKind
+	main       bool
+	signedMode *evsHeldRefMode
+}
+
+// A mode from the signed statement at the head on this chain.
+type evsHeldRefMode struct {
+	chain [sha256.Size]byte
+	mode  protocol.EvsRefMode
 }
 
 // The ref's epoch state as the last verified head gave it, nil when this client has verified none.
@@ -161,6 +173,49 @@ func (self *EvsClient) refEpochState(repoId Id, refId Id) *evsRefEpoch {
 // Keeps a verified head's epoch state, verified now, unless a newer head's is held, and drops the listings cached
 // below it once it moves the epoch state; then raises the overdue alarm it calls for (evs_epoch.go).
 func (self *EvsClient) noteVerifiedHead(repoId Id, refId Id, head *protocol.EvsHeadSummary) {
+	self.noteRefEpoch(repoId, refId, head, false, nil)
+}
+
+// Captures a mode only from a signed shared-ref statement that reached the pinned head. Path reads can also prove
+// the ref is main when a key they already opened can derive K_ref.
+func (self *EvsClient) noteVerifiedReadHead(head *EvsVerifiedHead, keys *evsReadKeys) {
+	var mode *evsHeldRefMode
+	statement, ok := head.StatementAt(head.Version)
+	if head.pinned && !head.Gap && ok && statement != nil && statement.Statement != nil && statement.Chain == head.Chain {
+		push := statement.Statement.Push
+		if protocol.EvsRefKind(push.GetRefKind()) == protocol.EvsRefKind_EVS_REF_SHARED &&
+			push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE) == 0 {
+			switch signedMode := protocol.EvsRefMode(push.GetRefMode()); signedMode {
+			case protocol.EvsRefMode_EVS_REF_GIT, protocol.EvsRefMode_EVS_REF_FILE:
+				mode = &evsHeldRefMode{chain: head.Chain, mode: signedMode}
+			}
+		}
+	}
+	main := false
+	if keys != nil && len(keys.generations) != 0 {
+		held := self.refEpochState(head.RepoId, head.RefId)
+		if held == nil || !held.main {
+			for _, key := range keys.generations {
+				if key.RepoId() != head.RepoId || !key.HoldsFirst() {
+					continue
+				}
+				refKey, err := NewEvsRefKey(key)
+				if err != nil {
+					continue
+				}
+				mainId, err := EvsRefId(refKey, EvsMainRefName)
+				if err == nil {
+					main = mainId == head.RefId
+					break
+				}
+			}
+		}
+	}
+	self.noteRefEpoch(head.RepoId, head.RefId, head.Head, main, mode)
+}
+
+// Updates the epoch and keeps any signed mode that still describes this same head.
+func (self *EvsClient) noteRefEpoch(repoId Id, refId Id, head *protocol.EvsHeadSummary, main bool, mode *evsHeldRefMode) {
 	noted := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -169,6 +224,14 @@ func (self *EvsClient) noteVerifiedHead(repoId Id, refId Id, head *protocol.EvsH
 		if held != nil && head.GetVersion() < held.version {
 			return false
 		}
+		if held != nil {
+			main = main || held.main
+			// An unchanged head read from the pin carries no new statements.
+			if mode == nil && head.GetVersion() == held.version && held.signedMode != nil &&
+				bytes.Equal(head.GetChain(), held.signedMode.chain[:]) {
+				mode = held.signedMode
+			}
+		}
 		self.refEpochs[key] = &evsRefEpoch{
 			refId:      refId,
 			epoch:      head.GetPathEpoch(),
@@ -176,12 +239,131 @@ func (self *EvsClient) noteVerifiedHead(repoId Id, refId Id, head *protocol.EvsH
 			version:    head.GetVersion(),
 			generation: head.GetGeneration(),
 			refKind:    head.GetRefKind(),
+			main:       main,
+			signedMode: mode,
 		}
 		return true
 	}()
 	if noted {
 		self.epochs.noteHead(self, repoId, refId, head)
 	}
+}
+
+// The signed modes that ordinary reads have already observed at the held main pins of the requested repos.
+// Reads no keys or remote heads. Callers also apply their own access and exposure rules to the repo listing.
+func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode {
+	modes := map[Id]protocol.EvsRefMode{}
+	if len(repoIds) == 0 || self.args.Config == nil {
+		return modes
+	}
+	networkId := self.args.NetworkId
+	state, identity := self.args.Config(), self.args.Identity()
+	if state == nil || identity == nil || identity.NetworkId != networkId {
+		return modes
+	}
+	authPin := state.Pin()
+	if len(authPin.GetChain()) != sha256.Size {
+		return modes
+	}
+	sidecarId, clientId, generation := identity.SidecarId, identity.ClientId, identity.Generation
+	candidates := map[Id]*evsRefEpoch{}
+	for _, repoId := range repoIds {
+		candidates[repoId] = nil
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for key, held := range self.refEpochs {
+			if _, wanted := candidates[key.repoId]; wanted && held.main && held.signedMode != nil &&
+				self.hintedVersions[key] <= held.version {
+				candidates[key.repoId] = held
+			}
+		}
+	}()
+	observations := map[Id]evsHeldMainRefState{}
+	for repoId, held := range candidates {
+		if held == nil {
+			continue
+		}
+		key := evsRefKey{repoId: repoId, refId: held.refId}
+		snapshot := self.heldMainRefState(key, held)
+		if snapshot.pin == nil {
+			continue
+		}
+		// This opens the immutable state's ACL before the final authorization check.
+		repo := state.Repo(repoId)
+		if repo != nil && repo.GetKind() != protocol.RepoKind_REPO_KIND_CONFIG && repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET {
+			observations[repoId] = snapshot
+		}
+	}
+	if len(observations) == 0 {
+		return modes
+	}
+	current, currentIdentity := self.args.Config(), self.args.Identity()
+	if current == nil || !proto.Equal(authPin, current.Pin()) || currentIdentity == nil ||
+		currentIdentity.NetworkId != networkId || currentIdentity.SidecarId != sidecarId ||
+		currentIdentity.ClientId != clientId || currentIdentity.Generation != generation {
+		return modes
+	}
+	if network, ok := current.(interface{ NetworkId() Id }); ok && network.NetworkId() != networkId {
+		return modes
+	}
+	now := self.clock.Now()
+	for repoId, snapshot := range observations {
+		// The unchanged authorization pin binds the open ACL. A grant can expire without moving that pin.
+		if !slices.Contains(state.RepoReadersAt(repoId, now), sidecarId) {
+			continue
+		}
+		held := candidates[repoId]
+		key := evsRefKey{repoId: repoId, refId: held.refId}
+		if self.heldMainRefState(key, held) == snapshot {
+			modes[repoId] = held.signedMode.mode
+		}
+	}
+	return modes
+}
+
+// The local state that must stand on both sides of a fresh read authorization check.
+type evsHeldMainRefState struct {
+	// The store installs a new record for each pin write.
+	pin           *EvsPin
+	ownFloor      uint64
+	hintedVersion uint64
+}
+
+// A nonwaiting snapshot of one ref. The pin writer excludes the interval between a durable pin change and the
+// in-memory swap. This reads only in-memory values and returns no evidence if any of the locks is busy.
+func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHeldMainRefState {
+	if !self.pins.writeLock.TryLock() {
+		return evsHeldMainRefState{}
+	}
+	defer self.pins.writeLock.Unlock()
+	if !self.pins.stateLock.TryLock() {
+		return evsHeldMainRefState{}
+	}
+	defer self.pins.stateLock.Unlock()
+	repo := self.pins.repoIdRepos[key.repoId]
+	if !self.pins.loaded || repo == nil {
+		return evsHeldMainRefState{}
+	}
+	pin := repo.refIdPins[key.refId]
+	if pin == nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
+		return evsHeldMainRefState{}
+	}
+	if !self.epochs.stateLock.TryLock() {
+		return evsHeldMainRefState{}
+	}
+	defer self.epochs.stateLock.Unlock()
+	floor := self.epochs.ownFloorWithLock(key)
+	if held.version < floor || !self.stateLock.TryLock() {
+		return evsHeldMainRefState{}
+	}
+	defer self.stateLock.Unlock()
+	hint := self.hintedVersions[key]
+	if self.refEpochs[key] != held || held.version < hint {
+		return evsHeldMainRefState{}
+	}
+	return evsHeldMainRefState{pin: pin, ownFloor: floor, hintedVersion: hint}
 }
 
 // Drops what memory holds of a ref's head above headVersion: its epoch state, its hinted version, the listings cached
@@ -212,10 +394,26 @@ func (self *EvsClient) epochFresh(state *evsRefEpoch) bool {
 // it places on the pinned history is returned as read, below the pin (evs_pin_store.go's header). A head evs's cache
 // served below this device's own last push is asked for again, fresh (evs_read.go's own pushes row).
 func (self *EvsRepo) readHeadAlone(ctx context.Context, refId Id, fresh bool) (*EvsVerifiedHead, error) {
+	return self.readHeadWith(ctx, refId, fresh, evsKeepEnvelopes)
+}
+
+// Read and pin the head for a caller that needs only its metadata. The pin and any subscription
+// see every checked version before the last private reference to the walk is released.
+func (self *EvsRepo) readHeadSummary(ctx context.Context, refId Id, fresh bool) (*EvsVerifiedHead, error) {
+	head, err := self.readHeadWith(ctx, refId, fresh, evsKeepChanges)
+	if err != nil {
+		return nil, err
+	}
+	head.Statements = nil
+	return head, nil
+}
+
+// Both forms have the same in-flight pin, stale-read retries and reseed handling.
+func (self *EvsRepo) readHeadWith(ctx context.Context, refId Id, fresh bool, retain evsWalkRetention) (*EvsVerifiedHead, error) {
 	done := self.client.pins.beginRead(self.repoId, refId)
 	defer done()
 	for staleCount := 0; ; staleCount += 1 {
-		head, err := self.readHeadAloneFromPin(ctx, refId, fresh, true)
+		head, err := self.readHeadAloneFromPin(ctx, refId, fresh, true, retain)
 		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return head, err
 		}
@@ -225,7 +423,7 @@ func (self *EvsRepo) readHeadAlone(ctx context.Context, refId Id, fresh bool) (*
 
 // readHeadAlone's one read, taking a head below the pin under the ref's EvsReseed at most once (reseed), judged against
 // the pin it asks at.
-func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh bool, reseed bool) (*EvsVerifiedHead, error) {
+func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh bool, reseed bool, retain evsWalkRetention) (*EvsVerifiedHead, error) {
 	fromVersion := uint64(0)
 	fromChain := EvsChainStart(self.repoId, refId)
 	ask, err := self.client.pins.ask(self.repoId, refId)
@@ -252,18 +450,18 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 			return nil, err
 		}
 		if again {
-			return self.readHeadAloneFromPin(ctx, refId, true, false)
+			return self.readHeadAloneFromPin(ctx, refId, true, false, retain)
 		}
 	}
 	// verified, and only then what it shows of this device's own pushes noted (evs_read.go's own pushes row)
-	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask)
+	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask, retain)
 	if err != nil {
 		return nil, err
 	}
 	if err := self.client.verifier.Pin(head); err != nil {
 		return nil, err
 	}
-	self.client.noteVerifiedHead(self.repoId, refId, head.Head)
+	self.client.noteVerifiedReadHead(head, nil)
 	return head, nil
 }
 
@@ -514,7 +712,11 @@ func (self *evsClientEpochs) committedVersion(repoId Id, refId Id) uint64 {
 func (self *evsClientEpochs) ownFloor(repoId Id, refId Id) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	key := evsRefKey{repoId: repoId, refId: refId}
+	return self.ownFloorWithLock(evsRefKey{repoId: repoId, refId: refId})
+}
+
+// The push floor under stateLock.
+func (self *evsClientEpochs) ownFloorWithLock(key evsRefKey) uint64 {
 	committed := self.committed[key]
 	if shown, ok := self.shown[key]; ok && shown < committed {
 		return shown
@@ -883,7 +1085,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		}
 		state := self.client.refEpochState(self.repoId, refId)
 		if state == nil {
-			if _, err := self.readHeadAlone(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
 				return nil, err
 			}
 			roundFresh = false
@@ -894,7 +1096,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 			return nil, err
 		}
 		if needFresh {
-			if _, err := self.readHeadAlone(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
 				return nil, err
 			}
 			roundFresh = false
@@ -942,7 +1144,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		if err := self.client.verifier.Pin(round.head); err != nil {
 			return nil, err
 		}
-		self.client.noteVerifiedHead(self.repoId, refId, round.head.Head)
+		self.client.noteVerifiedReadHead(round.head, keys)
 	}
 }
 
@@ -1233,7 +1435,18 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 		round.objects.close()
 		return nil, err
 	}
-	self.client.noteVerifiedHead(self.repoId, refId, head.Head)
+	if evsObserveReadDrop != nil {
+		for i, path := range paths {
+			verified := verifiedPaths[i]
+			if path.token == nil && verified.Drop != nil {
+				if err := evsObserveReadDrop(self, round.reply.endpoint, head, path.path, verified); err != nil {
+					round.objects.close()
+					return nil, err
+				}
+			}
+		}
+	}
+	self.client.noteVerifiedReadHead(head, keys)
 	if err := self.client.pins.DropReadRecords(self.repoId, dropped); err != nil {
 		round.objects.close()
 		return nil, err

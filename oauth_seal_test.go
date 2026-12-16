@@ -155,7 +155,8 @@ func (self *testDeviceSealWorld) device(args *testDeviceSealDeviceArgs) *testDev
 	if args == nil {
 		args = &testDeviceSealDeviceArgs{}
 	}
-	seed := make([]byte, ed25519.SeedSize)
+	// the device's identity seed, sized by the signing seam; gkmTestSigner holds the key it makes
+	seed := make([]byte, bridge.SigningSeedByteCount)
 	if _, err := rand.Read(seed); err != nil {
 		self.t.Fatal(err)
 	}
@@ -541,7 +542,7 @@ func (self *testDeviceSealDevice) listFiles(ctx context.Context, repoId Id, dire
 }
 
 // One push: refused for a sidecar that may not write the repo, a conflict where any path moved past its IfVersion.
-func (self *testDeviceSealDevice) write(ctx context.Context, repoId Id, writes []*deviceSealWrite) error {
+func (self *testDeviceSealDevice) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, _ *evsSecretWriteHead) error {
 	self.world.stateLock.Lock()
 	beforeWrite := self.world.beforeWrite
 	self.world.stateLock.Unlock()

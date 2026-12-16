@@ -145,7 +145,7 @@ func TestHostedEvsRolloutWritesAndReadsAcrossRestart(t *testing.T) {
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	settings := enginenet.DefaultEnginesSettings()
+	settings := testUrHostedEnginesSettings()
 	settings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, net, settings)
 	instance, err := net.StartInstance("member", nil)

@@ -106,6 +106,9 @@ type urSettings struct {
 	// The longest line `ur mcp` takes from the daemon: 64 MiB, far past a result's 256 KiB cap (§16.4), so a broken
 	// daemon cannot make the relay hold more; a longer one counts as the daemon lost.
 	RelayAnswerByteCount int64
+	// Optional EVS meter identifier for the daemon and relay. A command
+	// can supply its own identifier. Empty enables no server extension.
+	RelayEvsReadExtension string
 	// How long `ur mcp` waits after a failed reconnect before it dials, and spawns, again: 1 s.
 	RelayReconnectInterval time.Duration
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's
@@ -131,6 +134,19 @@ type urSettings struct {
 	// How long one of ur harness's harness.events calls asks the daemon to wait for an event: the daemon's own cap,
 	// HarnessSettings.DaemonViewWait's 25 s, under CallTimeout (cmd_harness.go). Non-positive polls without waiting.
 	HarnessEventsWait time.Duration
+	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
+	// calendar_list's 92-day window. Positive.
+	CalendarListWindow time.Duration
+	// How often ur storage export asks its job again while it runs, the daemon answering at once (storage.export): 1 s,
+	// a line a second at most. Non-positive asks again at once.
+	StorageExportPollInterval time.Duration
+	// How long one of ur storage migrate's events calls asks the daemon to wait for a storage event while a migration
+	// moves: the daemon's own cap, SidecarLocalSettings.EventWaitTimeout's 25 s, under CallTimeout
+	// (cmd_storage_migrate.go). Non-positive polls without waiting.
+	StorageEventsWait time.Duration
+	// A cloud VM's first start under ur daemon --cloud-boot: its metadata read's bounds and the serial port its boot
+	// record goes to (cloud_boot.go).
+	CloudBoot *cloudBootSettings
 }
 
 // The defaults, a fresh value each call.
@@ -154,7 +170,12 @@ func defaultUrSettings() *urSettings {
 		SearchTerminalWait:         10 * time.Second,
 		SearchPageCount:            64,
 		// the daemon's own cap on a harness.events wait, so the two have one default
-		HarnessEventsWait: sidecar.DefaultHarnessSettings().DaemonViewWait,
+		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
+		CalendarListWindow:        7 * 24 * time.Hour,
+		StorageExportPollInterval: 1 * time.Second,
+		// the daemon's own cap on an events wait, so the two have one default
+		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
+		CloudBoot:         defaultCloudBootSettings(),
 	}
 }
 

@@ -17,6 +17,12 @@
 // fields recordExportSafeFields keeps: numbers, booleans, ids, hashes and listed identifier strings, never prose,
 // captured bytes, canonical_action, relays or cidrs. A host that parses as an IP address is left out of
 // dst_endpoint, so no event carries an address the record holds (I-13); an identifier can still spell one.
+//
+// An automatic decision is never the person's (DESIGN-COMPUTE §27.9; SAFE-M13-11): an approval_decision on channel 4
+// with auto set, and the check's auto_verdict (kind 56), carry no actor.user, whose member would read as the person
+// approving, and no approver_member_id; actor.app_name names the device's check, message says "approved
+// automatically by this device's check" for the decision, and unmapped.decided_by is device_check, beside
+// src_endpoint.uid, the device, and the verdict's model among unmapped's identifiers.
 
 package sidecar
 
@@ -25,6 +31,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // OCSF's values for the events an export writes.
@@ -55,6 +63,27 @@ const (
 	recordOcsfAccountCreate   = 1
 	recordOcsfAccountDelete   = 6
 )
+
+// What an export says of an automatic decision (DESIGN-COMPUTE §27.9), on every leg: the note every surface shows,
+// the actor's name, and the decided_by value both formats carry.
+const (
+	RecordAutoDecisionNote   = "approved automatically by this device's check"
+	recordExportAutoActor    = "this device's check"
+	recordExportAutoDecided  = "device_check"
+	recordExportAutoApprover = "approver_member_id"
+)
+
+// Whether an entry is the device's check's own: a channel-4 decision with auto set, or a verdict.
+func recordExportAutoDecision(kind RecordKind, fields map[string]any) bool {
+	switch kind {
+	case RecordKindAutoVerdict:
+		return true
+	case RecordKindApprovalDecision:
+		auto, _ := fields["auto"].(bool)
+		return auto && recordExportNumber(fields, "channel") == uint64(protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO)
+	}
+	return false
+}
 
 // Body fields whose strings are identifiers: the only strings unmapped and the sidecar.* attributes carry.
 var recordExportIdentifierFields = []string{
@@ -238,9 +267,22 @@ func recordExportOcsf(auth RecordAuthView, entry *RecordReadEntry, fields map[st
 	if len(header.GetRunId()) != 0 {
 		actor["session"] = map[string]any{"uid": recordExportHex(header.GetRunId())}
 	}
+	auto := recordExportAutoDecision(kind, fields)
+	if auto {
+		// the device's check decided, never the person (§27.9): no member as the actor
+		delete(actor, "user")
+		actor["app_name"] = recordExportAutoActor
+		if kind == RecordKindApprovalDecision {
+			event["message"] = RecordAutoDecisionNote
+		}
+	}
 	event["actor"] = actor
 	event["src_endpoint"] = map[string]any{"uid": recordExportHex(writerId[:])}
 	unmapped := recordExportSafeFields(fields)
+	if auto {
+		delete(unmapped, recordExportAutoApprover)
+		unmapped["decided_by"] = recordExportAutoDecided
+	}
 	kindName := ""
 	if kind.Known() {
 		kindName = kind.String()

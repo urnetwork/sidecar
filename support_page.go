@@ -5,8 +5,8 @@
 // messages and replies; each reply says whether the person has read it, and each message what this device holds of
 // what it carried: its client_ref, where its agent ran, its files and its bundle, read from the outbox's descriptor of
 // the message while the device keeps it (SentBundleRetention), so a message from another device, or one past the
-// window, has its client_ref alone. The first page also lists what waits in the outbox, which the view holds only once
-// the service acknowledges it.
+// window, has its client_ref alone. The first page also lists what waits in the outbox, each message whole (AN-41,
+// support_outbox_acts.go), which the view holds only once the service acknowledges it.
 //
 // A cursor is the page's last position and the reader and enrollment it belongs to, opaque to the app:
 //
@@ -34,7 +34,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 )
 
 // A cursor from another reader or enrollment, or one no page answered: the app starts again from the first page.
@@ -130,6 +129,12 @@ type SupportPageOutbox struct {
 	State         string `json:"state"`
 	CreatedMillis int64  `json:"created_ms"`
 	ApprovalId    *Id    `json:"approval_id,omitempty"`
+	// The message whole, so a screen shows its words after a restart (AN-41, support_outbox_acts.go): its text as it
+	// will be posted, an enumerated report's as its one line; its files by name, type and size; and the support log's
+	// bundle it carries, which Logs' sent reads whole while kept.
+	Text  string             `json:"text,omitempty"`
+	Files []*SupportPageFile `json:"files,omitempty"`
+	Logs  *SupportPageBundle `json:"logs,omitempty"`
 }
 
 // A position in the newest-first order, with entries breaking ties. It stays usable if the item expires.
@@ -345,19 +350,10 @@ func (self *SupportClient) pageIn(reading *supportReadingScope, args *SupportPag
 	if len(clientRefs) == 0 && !listOutbox {
 		return page, nil
 	}
-	entries, err := store.List(supportOutboxPrefix)
+	// each listed client_ref with its descriptor, and whether its bundle, attachment 0, is still there
+	descriptors, bundles, err := supportOutboxListing(store)
 	if err != nil {
 		return nil, err
-	}
-	// each listed client_ref with its descriptor, and whether its bundle, attachment 0, is still there
-	descriptors, bundles := map[string]bool{}, map[string]bool{}
-	for _, entry := range entries {
-		name := strings.TrimPrefix(entry.Name, supportOutboxPrefix)
-		if clientRef, ok := strings.CutSuffix(name, ".json"); ok {
-			descriptors[clientRef] = true
-		} else if clientRef, ok := strings.CutSuffix(name, ".0"); ok {
-			bundles[clientRef] = true
-		}
 	}
 	outboxItems := map[string]*supportOutboxItem{}
 	for clientRef := range descriptors {
@@ -385,7 +381,7 @@ func (self *SupportClient) pageIn(reading *supportReadingScope, args *SupportPag
 		}
 	}
 	if listOutbox {
-		page.Outbox = supportPageOutboxOf(outboxItems)
+		page.Outbox = supportPageOutboxOf(outboxItems, bundles)
 	}
 	return page, nil
 }
@@ -421,8 +417,9 @@ func supportPageCarried(message *SupportPageMessage, item *supportOutboxItem, ke
 	message.Bundle = bundle
 }
 
-// What waits in the outbox, newest first: every message not yet posted, as List names its stubs.
-func supportPageOutboxOf(items map[string]*supportOutboxItem) []*SupportPageOutbox {
+// What waits in the outbox, newest first: every message not yet posted, as List names its stubs, each whole, its bundle
+// kept where bundles names its client_ref.
+func supportPageOutboxOf(items map[string]*supportOutboxItem, bundles map[string]bool) []*SupportPageOutbox {
 	outbox := []*SupportPageOutbox{}
 	for _, item := range items {
 		state := supportPageOutboxSending
@@ -434,9 +431,7 @@ func supportPageOutboxOf(items map[string]*supportOutboxItem) []*SupportPageOutb
 		case supportOutboxGivenUp:
 			state = supportPageOutboxNotSent
 		}
-		outbox = append(outbox, &SupportPageOutbox{
-			ClientRef: item.ClientRef, Entry: item.Entry, State: state, CreatedMillis: item.CreatedMillis, ApprovalId: item.ApprovalId,
-		})
+		outbox = append(outbox, supportPageOutboxWholeOf(item, state, bundles[item.ClientRef]))
 	}
 	slices.SortFunc(outbox, func(a *SupportPageOutbox, b *SupportPageOutbox) int {
 		return cmp.Or(cmp.Compare(b.CreatedMillis, a.CreatedMillis), cmp.Compare(a.ClientRef, b.ClientRef))

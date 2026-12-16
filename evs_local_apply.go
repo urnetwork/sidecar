@@ -812,6 +812,7 @@ func evsUpdateRefLine(gitRef string, new *EvsGitOid, old *EvsGitOid) string {
 type evsGitSettled struct {
 	conflictRef    []byte
 	conflictCommit *EvsGitOid
+	conflictFrom   *Id
 }
 
 // The test hook at each of settle's kill points, nil outside tests: an error stops settle there, as a kill would,
@@ -849,7 +850,28 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 	if err != nil {
 		return nil, err
 	}
+	source, err := self.client.gitJournalSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := journal.checkSource(source); err != nil {
+		return nil, err
+	}
+	for _, update := range journal.Updates {
+		if update.Queue != nil && update.State == EvsJournalReceived {
+			// The local transaction may already have moved. Its witness must be reconciled first.
+			return nil, nil
+		}
+	}
+	for _, attempt := range journal.Attempts {
+		// A linked push resolves against the signed statement at its base plus one. Reaching the
+		// candidate from an older head proves nothing for a force update or deletion.
+		if attempt.Through != 0 {
+			return nil, nil
+		}
+	}
 	queued := journal.queued(local)
+	linked := queued && len(journal.Updates) > 0 && journal.Updates[len(journal.Updates)-1].Queue != nil
 	settled := &evsGitSettled{}
 	follow := func() error {
 		if evsOidEqual(local, evsTip) {
@@ -858,7 +880,7 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 		return mount.updateRefs(ctx, []string{evsUpdateRefLine(gitRef, evsTip, local)})
 	}
 	conflict := func() error {
-		made, err := self.conflictWithLock(ctx, ref, gitRef, local, evsTip)
+		made, err := self.conflictWithLock(ctx, ref, gitRef, local, evsTip, source)
 		if err != nil {
 			return err
 		}
@@ -866,7 +888,7 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 			// the bound: the local ref is left alone and applied_tip does not move
 			return errEvsSettleStopped
 		}
-		settled.conflictRef, settled.conflictCommit = made.name, made.commit
+		settled.conflictRef, settled.conflictCommit, settled.conflictFrom = made.name, made.commit, made.from
 		return nil
 	}
 	err = func() error {
@@ -876,7 +898,38 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 		if evsOidEqual(evsTip, applied) && (queued || evsOidEqual(local, applied)) {
 			return nil
 		}
+		// A later queued deletion or force can make the local tip an ancestor of an
+		// intervening remote tip. Preserve the accepted local edit until dispatch judges its own base.
+		if linked {
+			// Settle must not turn a stale deletion into a creation of an empty conflict branch,
+			// or move an already-reachable older edit along with a younger divergent one.
+			first := journal.Updates[0]
+			if first.Queue != nil && first.Old != evsOidText(evsTip) {
+				tip, err := evsOidOfText(first.New)
+				if err != nil {
+					return err
+				}
+				reached, err := mount.ancestorOf(ctx, tip, evsTip)
+				if err != nil {
+					return err
+				}
+				if reached {
+					return nil
+				}
+			}
+			ancestor, err := mount.ancestorOf(ctx, local, evsTip)
+			if err != nil {
+				return err
+			}
+			if ancestor {
+				return nil
+			}
+		}
 		if ref.tag() {
+			if linked {
+				// A tag rewritten while queued cannot be followed until its selected update sees TIP.
+				return nil
+			}
 			// a local tag that is not evs's is replaced, its commit saved only when no other ref reaches it
 			reached, err := mount.reachedElsewhere(ctx, local, gitRef)
 			if err != nil {
@@ -887,7 +940,7 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 			}
 			return conflict()
 		}
-		if evsOidEqual(local, applied) {
+		if !linked && evsOidEqual(local, applied) {
 			return follow()
 		}
 		ancestor, err := mount.ancestorOf(ctx, local, evsTip)
@@ -943,6 +996,10 @@ var errEvsSettleStopped = errors.New("evs: settle stopped at the conflict bound"
 func (self *EvsGitSyncEngine) dropCoveredWithLock(ctx context.Context, ref *EvsGitRef, journal *EvsJournalRef) error {
 	changed := false
 	for _, update := range slices.Clone(journal.Updates) {
+		if update.Queue != nil {
+			// Only the linked attempt's verified outcome or the selected prefix can retire it.
+			continue
+		}
 		if update.State == EvsJournalReceived && update.Kind == EvsJournalKindReceive {
 			// a receive's own update, which the receive path deletes once it answers
 			continue
@@ -981,7 +1038,7 @@ func (self *EvsLocalRepo) reachedElsewhere(ctx context.Context, oid *EvsGitOid, 
 	if err != nil {
 		return false, err
 	}
-	out, err := self.Git(ctx, "rev-list", "-n", "1", hex.EncodeToString(peeled[:]), "--not", "--exclude="+gitRef, "--all")
+	out, err := self.Git(ctx, "rev-list", "-n", "1", hex.EncodeToString(peeled[:]), "--not", "--exclude="+gitRef, "--exclude="+evsLocalDaemonRefPrefix+"/queue/*", "--all")
 	if err != nil {
 		return false, err
 	}

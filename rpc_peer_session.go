@@ -7,12 +7,27 @@
 // nothing else would end this side's Hello before HelloCacheTimeout. A stream open made under the ended Hello and
 // rejected INVALID goes once more under a fresh one (stream_open.go), as a call answers the gate's UNAUTHENTICATED.
 // An edge runs no Hello and keeps no subscription.
+//
+// A session also says which current store its peer is of, as Hello pinned it (D-PROTO-25, D-PROTO-26): a restricted
+// session's peer has no admission standing in this side's store, and a paired device of another island stands by an
+// admission that carries capability bit 5, for reach alone. Either is of another store, whose auth pin names another
+// log under the one network_id, so HeadCheck compares only generations and ref heads with it (peerSessionOtherStore,
+// rpc_headcheck.go). On Pro and Team neither occurs, so every session is of the one log.
 
 package sidecar
 
 import (
 	"github.com/urnetwork/connect"
 )
+
+// Whether peer's session shows a sidecar of another current store than this side's: a restricted session, or an
+// admission carrying capability bit 5 (D-PROTO-26). False for no session.
+func peerSessionOtherStore(peer *SubprotocolPeerIdentity) bool {
+	if peer == nil {
+		return false
+	}
+	return peer.Restricted || (peer.Admission != nil && configRowPaired(peer.Admission.Row))
+}
 
 // Subscribes lost to client's EncryptionEventPeerSessionLost, answering the unsubscribe.
 func connectPeerSessionLost(client *connect.Client) func(lost func(peerId connect.Id)) (remove func()) {

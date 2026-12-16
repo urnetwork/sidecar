@@ -64,6 +64,9 @@ type SidecarForegroundHost interface {
 	SidecarForegroundSettings() SidecarForegroundSettings
 }
 
+// The storage join's foreground hook, installed only on a leg that runs discovery.
+var sidecarStorageForeground func(*Sidecar)
+
 // A grant in the lifecycle. The private grace grant has an empty kind.
 type sidecarForegroundWindow struct {
 	kind   string
@@ -122,6 +125,9 @@ func (self *Sidecar) foregroundOf() *sidecarForeground {
 func (self *Sidecar) SetForeground(on bool) {
 	if foreground := self.foregroundOf(); foreground != nil {
 		foreground.setForeground(on)
+	}
+	if on && sidecarStorageForeground != nil {
+		sidecarStorageForeground(self)
 	}
 }
 

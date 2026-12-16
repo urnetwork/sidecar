@@ -9,15 +9,18 @@
 //	           is the one deterministic encoding of its fields, refusing unknown fields, a non-minimal encoding and
 //	           trailing bytes, so no two byte strings name one B. Nothing secret rides it.
 //	keys       step 4's public keys, in H's order: H = SHA-256(P ‖ SSH host key ‖ identity key ‖ ClientKey ‖
-//	           ReaderKey), each of a fixed size, so the concatenation has one reading (EnclavePublicKeysSha256)
+//	           ReaderKey), each of a fixed size, so the concatenation has one reading (EnclavePublicKeysSha256). The
+//	           identity key is a double key like any sidecar's (§6.9; owner decision 821), and the keys and H hold its
+//	           32-byte hash (bridge.SigningKeyHash), so H and the evidence keep their sizes (QD-1736)
 //	bundle     step 7's seal to P: HPKE base mode, the repository's one suite (X-Wing, HKDF-SHA256, AES-128-GCM), info
 //	           "ur enclave bundle v1", the AAD "urnetwork-sidecar-v1/enclave-bundle" ‖ 0x00 ‖ enclave_id ‖
 //	           u64be(incarnation) ‖ SHA-256(B), the plaintext EnclaveProvisionBundle in deterministic protobuf; the
 //	           encapsulation, then the ciphertext. A bundle sealed to another P, enclave, incarnation or B does not open
 //	setup      §11.7's setup statement, a §6.9 Signed of purpose enclave-setup (SIGNED_ENCLAVE_SETUP) by the setting-up
-//	           device's identity key (Sidecar.SignEnclaveSetupStatement), verified over its body as received, never
-//	           re-marshaled, against what the verifier computes itself from B, the payload's root hash, the keys, the
-//	           evidence and the installed SSH keys (VerifyEnclaveSetupStatement)
+//	           device's identity key (Sidecar.SignEnclaveSetupStatement), which rides whole in its Signed.public_key, so
+//	           a member's device that holds only the hash its signer's row keeps checks it (QD-1736); verified over its
+//	           body as received, never re-marshaled, against what the verifier computes itself from B, the payload's
+//	           root hash, the keys, the evidence and the installed SSH keys (VerifyEnclaveSetupStatement)
 //	ssh keys   the installed SSH keys' hash: each key's wire blob, sorted bytewise, each as u32be(length) ‖ blob, under
 //	           SHA-256 (EnclaveSshKeysSha256), the plan's reading of "SHA-256 of the installed SSH keys sorted"
 //	EVIDENCE   the peer RPC a member's device makes to an incarnation (0x1406, 0x1407): a request carrying a fresh
@@ -251,7 +254,7 @@ func enclaveBootstrapCheck(bootstrap *protocol.EnclaveBootstrap, settings *Encla
 }
 
 // H = SHA-256(P ‖ SSH host key ‖ identity key ‖ ClientKey ‖ ReaderKey) (§11.7 step 5), refusing keys of any other size:
-// P and the ReaderKey X-Wing's 1,216 bytes, the others Ed25519's 32.
+// P and the ReaderKey X-Wing's 1,216 bytes, the identity key its 32-byte hash (QD-1736), the others Ed25519's 32.
 func EnclavePublicKeysSha256(keys *protocol.EnclavePublicKeys) ([sha256.Size]byte, error) {
 	if err := enclavePublicKeysCheck(keys); err != nil {
 		return [sha256.Size]byte{}, err
@@ -276,8 +279,8 @@ func enclavePublicKeysCheck(keys *protocol.EnclavePublicKeys) error {
 		return fmt.Errorf("%w: P of %d bytes", ErrEnclaveKeysInvalid, len(keys.GetProvisioningPublicKey()))
 	case len(keys.GetSshHostPublicKey()) != ed25519.PublicKeySize:
 		return fmt.Errorf("%w: the SSH host key of %d bytes", ErrEnclaveKeysInvalid, len(keys.GetSshHostPublicKey()))
-	case len(keys.GetIdentityPublicKey()) != ed25519.PublicKeySize:
-		return fmt.Errorf("%w: the identity key of %d bytes", ErrEnclaveKeysInvalid, len(keys.GetIdentityPublicKey()))
+	case len(keys.GetIdentityPublicKey()) != bridge.SigningKeyHashSize:
+		return fmt.Errorf("%w: the identity key's hash of %d bytes", ErrEnclaveKeysInvalid, len(keys.GetIdentityPublicKey()))
 	case len(keys.GetClientPublicKey()) != ed25519.PublicKeySize:
 		return fmt.Errorf("%w: the ClientKey of %d bytes", ErrEnclaveKeysInvalid, len(keys.GetClientPublicKey()))
 	case len(keys.GetReaderPublicKey()) != enclaveXWingPublicKeyByteCount:
@@ -365,9 +368,10 @@ func NewEnclaveSetupStatement(binding *EnclaveSetupBinding, settings *EnclaveFor
 }
 
 // statement signed by this sidecar's identity key, purpose enclave-setup, type SIGNED_ENCLAVE_SETUP (Sidecar.Sign), in
-// deterministic protobuf: the indexer incarnation's sponsor's word for what its device installed over SSH (§11.7,
-// D-ENC-9). A device that is no config_signer signs none in effect, since members' devices take the statement only
-// from the incarnation's admitting Owner or Admin (ENC-M14-26).
+// deterministic protobuf, the double key riding whole in its public_key (SignedCarriesSignerKey; QD-1736): the indexer
+// incarnation's sponsor's word for what its device installed over SSH (§11.7, D-ENC-9). A device that is no
+// config_signer signs none in effect, since members' devices take the statement only from the incarnation's admitting
+// Owner or Admin (ENC-M14-26).
 func (self *Sidecar) SignEnclaveSetupStatement(statement *protocol.EnclaveSetupStatement) (*bridge.Signed, error) {
 	if statement == nil {
 		return nil, fmt.Errorf("%w: no statement", ErrEnclaveSetupStatementRefused)
@@ -379,18 +383,19 @@ func (self *Sidecar) SignEnclaveSetupStatement(statement *protocol.EnclaveSetupS
 	return self.Sign(EnclaveSetupStatementPurpose, bridge.SignedType_SIGNED_ENCLAVE_SETUP, body, nil)
 }
 
-// Verifies signed as the incarnation's setup statement: its signature under signerPublicKey, the identity key the config
-// holds for signerId, over its body as received, as purpose enclave-setup and type SIGNED_ENCLAVE_SETUP; its signer_id
+// Verifies signed as the incarnation's setup statement: its double signature under signerKey, the identity key the
+// config holds for signerId, whole or as the 32-byte hash its row keeps, the key then the one the statement carries
+// (QD-1736), over its body as received, as purpose enclave-setup and type SIGNED_ENCLAVE_SETUP; its signer_id
 // signerId; and every field equal to what binding gives when this verifier computes it: the enclave id and incarnation
 // B names, SHA-256 of B's bytes, the payload root hash, H of the keys, SHA-256 of the evidence and of the installed
 // keys. Whether signerId is one whose word members take (the incarnation's admitting Owner or Admin, the member a grant
 // accepted) is the caller's. Anything else is ErrEnclaveSetupStatementRefused.
-func VerifyEnclaveSetupStatement(signed *bridge.Signed, signerId Id, signerPublicKey ed25519.PublicKey, binding *EnclaveSetupBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveSetupStatement, error) {
+func VerifyEnclaveSetupStatement(signed *bridge.Signed, signerId Id, signerKey []byte, binding *EnclaveSetupBinding, settings *EnclaveFormatSettings) (*protocol.EnclaveSetupStatement, error) {
 	if signed == nil {
 		return nil, fmt.Errorf("%w: unsigned", ErrEnclaveSetupStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, EnclaveSetupStatementPurpose, bridge.SignedType_SIGNED_ENCLAVE_SETUP,
-		bridge.SignedKeyAlgEd25519, signerPublicKey); err != nil {
+		bridge.SignedKeyAlgDouble, signerKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveSetupStatementRefused, err)
 	}
 	if !bytes.Equal(signed.GetSignerId(), signerId.Bytes()) {

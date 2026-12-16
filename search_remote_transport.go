@@ -96,7 +96,7 @@ func (self *searchRemoteSubprotocolTransport) resolve(ctx context.Context, index
 		return connect.Id{}, fmt.Errorf("%w: %w", errSearchRemoteAuth, err)
 	}
 	if binding.SidecarId != indexerId || binding.NetworkId != state.NetworkId() ||
-		!slices.Equal(binding.IdentityPublicKey, admission.Row.GetIdentityPublicKey()) {
+		!slices.Equal(binding.IdentityPublicKey, admission.IdentityKey) {
 		return connect.Id{}, errSearchRemoteAuth
 	}
 	clientId := connect.Id(binding.ClientId)

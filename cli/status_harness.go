@@ -1,17 +1,24 @@
 // `ur status`'s harness lines (D-MCP-5; MCP-M6-04; plan-MCP-record-required): each harness ur installed the fail-closed
 // form into, read from the instance's seals (mcp.ReadHarnessSeals), since a fail-closed hook stops a person's work
-// while the daemon is down, and what the form does there: Claude Code and Grok Build stop, Codex and Gemini CLI only
-// while each hook runs. The warning names the harness and the project's directory. Separate skill lines describe the
-// files visible to each adapter and identify projects by their paths relative to home (QD-1643).
+// while the daemon is down, and what the form does there: Claude Code and Grok Build stop, Codex, Gemini CLI and
+// Antigravity only while each hook runs. The warning names the harness and the project's directory. Separate skill
+// lines describe the files visible to each adapter and identify projects by their paths relative to home (QD-1643);
+// a harness keeping a copy of its skills in more than one directory, Antigravity's ~/.agents/skills and its IDE's
+// ~/.gemini/config/skills (D-SKILL-16), has a line per copy, naming its directory. A harness's line names the skills of
+// this release's set (sidecar.SkillSet, as ur install takes it) its install lacks: a project's, which the daemon never
+// rewrites (cmd_install_refresh.go), until it is installed again, and a person's where the daemon left a file.
 
 package main
 
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 )
 
@@ -32,6 +39,7 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		return
 	}
 	executable, _ := urHarnessExecutable()
+	release := sidecar.SkillSet(urHarnessSkillSettings())
 	for _, status := range mcp.InspectHarnessSkills(ctx, home, executable, stateDirectory, cli.ingest) {
 		if ctx.Err() != nil {
 			return
@@ -39,6 +47,15 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		where := "your own files"
 		if status.Project != "" {
 			where = "project " + strconv.QuoteToASCII(status.Project)
+		}
+		if status.Copy != "" {
+			// which of the harness's copies, as Antigravity's IDE's beside ~/.agents/skills: a path ur names, under home
+			// or the project
+			copyDirectory := filepath.ToSlash(status.Copy)
+			if status.Project == "" {
+				copyDirectory = "~/" + copyDirectory
+			}
+			where += " at " + copyDirectory
 		}
 		harness := status.Harness
 		if harness == "" {
@@ -57,8 +74,26 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		if len(status.Missing) != 0 {
 			fmt.Fprintf(cli.stdout, ", missing (%s)", strings.Join(status.Missing, ", "))
 		}
+		if lacks := urStatusSkillsLacked(status, release); status.Harness != "" && len(lacks) != 0 {
+			fmt.Fprintf(cli.stdout, ", lacks this release's (%s)", strings.Join(lacks, ", "))
+		}
 		fmt.Fprintln(cli.stdout)
 	}
+}
+
+// The names of release's skills status's line names in none of its lists, in release's order.
+func urStatusSkillsLacked(status mcp.HarnessSkillStatus, release []*sidecar.SidecarSkill) []string {
+	lacks := []string{}
+	for _, skill := range release {
+		named := false
+		for _, names := range [][]string{status.Installed, status.Changed, status.Different, status.Missing} {
+			named = named || slices.Contains(names, skill.Name)
+		}
+		if !named {
+			lacks = append(lacks, skill.Name)
+		}
+	}
+	return lacks
 }
 
 func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
@@ -79,6 +114,6 @@ func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
 		fmt.Fprintf(cli.stdout, "harness:    %s in %s: %s\n", seal.Harness, where, note)
 	}
 	if 0 < unreadable {
-		fmt.Fprintf(cli.stdout, "harnesses:  %d seals do not read: run ur install-harness again\n", unreadable)
+		fmt.Fprintf(cli.stdout, "harnesses:  %d seals do not read: run ur install again\n", unreadable)
 	}
 }

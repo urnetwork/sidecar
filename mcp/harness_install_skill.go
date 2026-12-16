@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The skills ur install-harness writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
+// The skills ur install writes beside the MCP entry (DESIGN-COMPUTE §20.9, §28.4, R-SKILL-1, R-MCP-2;
 // SKILL-M11-06): each selected release skill as a SKILL.md in the skills directory the harness reads, a person's
 // or a project's (§16.7). The separate plain install record names the files this instance wrote (QD-1643).
 //
@@ -9,6 +9,8 @@
 //	codex, grok  ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md: the Agent
 //	             Skills directory Codex and Grok Build read. Earlier development installs' personal files are left
 //	             where they are.
+//	agy          ~/.agents/skills/<skill>/SKILL.md, and the same file under ~/.gemini/config/skills/<skill>/ for
+//	             Antigravity's IDE, which may not read .agents/ (D-SKILL-16; harnessSkillMirror)
 //
 //	shared     ~/.agents is other tools' too: an install makes only the directories its own skills' paths need, each
 //	           missing one with a new directory's mode (harnessWriteFile), and changes no existing directory's mode
@@ -60,9 +62,42 @@ func harnessAgentsSkillDirectory(home string, projectDirectory string) string {
 	return filepath.Join(home, harnessAgentsDirectoryName)
 }
 
+// An install whose harness also reads its skills from other directories writes the same plain files there too
+// (D-SKILL-16): Antigravity's IDE's ~/.gemini/config, beside ~/.agents.
+type harnessSkillMirror interface {
+	// The directories beside skillDirectory whose skills/ a user install under home, or a project install under
+	// directory, writes as well.
+	mirrorSkillDirectories(home string, projectDirectory string) []string
+}
+
+// The directories whose skills/ an install of the harness writes, each one copy of the same files: its skillDirectory,
+// then each mirror's. `ur status` describes each copy apart (InspectHarnessSkills).
+func harnessSkillDirectories(adapter harnessInstallAdapter, home string, projectDirectory string) []string {
+	directories := []string{adapter.skillDirectory(home, projectDirectory)}
+	if mirror, ok := adapter.(harnessSkillMirror); ok {
+		directories = append(directories, mirror.mirrorSkillDirectories(home, projectDirectory)...)
+	}
+	return directories
+}
+
+// The skill files an install writes: those of the harness's skills directory, then each mirror's.
+func harnessInstallSkillFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
+	files := []*harnessFile{}
+	for index, directory := range harnessSkillDirectories(adapter, home, projectDirectory) {
+		for _, file := range harnessSkillFiles(directory, projectDirectory, template) {
+			file.kind.(*harnessSkillFile).mirror = 0 < index
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
 // One skill file, ur's whole.
 type harnessSkillFile struct {
 	skill string
+	// A mirror's copy (harnessSkillMirror). The skill record names each skill once, for the copy in the harness's
+	// own skills directory, so a mirror's copy is written as a plain file and never claimed or retired by it.
+	mirror bool
 }
 
 // Release order, or the exact old Core and optional Support layout for a historical template.
@@ -352,21 +387,31 @@ func readHarnessSkillRecord(args *HarnessInstallArgs, seal *HarnessSeal) (*harne
 	if err != nil || !exists {
 		return nil, nil, err
 	}
+	record, err := parseHarnessSkillRecord(content, seal, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return record, content, nil
+}
+
+// The record in content, which must be the exact bytes the writer gives for seal's scope. `ur status` reads the same
+// bytes through its own bounded reader (harness_install_refresh.go).
+func parseHarnessSkillRecord(content []byte, seal *HarnessSeal, path string) (*harnessSkillRecord, error) {
 	var record harnessSkillRecord
 	if json.Unmarshal(content, &record) != nil || record.Harness != seal.Harness || record.Home != seal.Home ||
 		record.ProjectDirectory != seal.ProjectDirectory || record.UrPath != seal.UrPath || record.Skills == nil {
-		return nil, nil, harnessConfigError("unreadable or mismatched skill install record at %s", path)
+		return nil, harnessConfigError("unreadable or mismatched skill install record at %s", path)
 	}
 	canonical, err := json.MarshalIndent(&record, "", "  ")
 	if err != nil || !bytes.Equal(content, append(canonical, '\n')) {
-		return nil, nil, harnessConfigError("noncanonical skill install record at %s", path)
+		return nil, harnessConfigError("noncanonical skill install record at %s", path)
 	}
 	// Records only ever name a skill. Reconstruct every path locally from the adapter, never from the record.
 	limits := sidecar.DefaultSkillSettings().WordCounts
 	seen := map[string]bool{}
 	for _, entry := range record.Skills {
 		if _, ok := limits[entry.Name]; !ok || seen[entry.Name] || entry.WrittenSha256 != "" && !harnessValidSkillDigest(entry.WrittenSha256) {
-			return nil, nil, harnessConfigError("unknown or repeated skill in %s", path)
+			return nil, harnessConfigError("unknown or repeated skill in %s", path)
 		}
 		seen[entry.Name] = true
 	}
@@ -374,10 +419,10 @@ func readHarnessSkillRecord(args *HarnessInstallArgs, seal *HarnessSeal) (*harne
 		suffix, ok := strings.CutPrefix(stage.Base, "."+harnessSkillFileName+".ur-install-")
 		raw, err := hex.DecodeString(suffix)
 		if _, known := limits[stage.Entry.Name]; !known || !ok || err != nil || len(raw) != harnessInstallSuffixByteCount || hex.EncodeToString(raw) != suffix || !harnessValidSkillDigest(stage.Entry.WrittenSha256) {
-			return nil, nil, harnessConfigError("invalid pending skill in %s", path)
+			return nil, harnessConfigError("invalid pending skill in %s", path)
 		}
 	}
-	return &record, content, nil
+	return &record, nil
 }
 
 // The lowercase SHA-256 representation of a written file.
@@ -484,7 +529,7 @@ func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) e
 			continue
 		}
 		skill, ok := file.file.kind.(*harnessSkillFile)
-		if !ok {
+		if !ok || skill.mirror {
 			continue
 		}
 		entry := harnessSkillEntry{Name: skill.skill}
@@ -502,10 +547,18 @@ func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) e
 		}
 		next.Skills = append(next.Skills, entry)
 	}
-	directory := adapter.skillDirectory(args.Home, args.ProjectDirectory)
+	directories := harnessSkillDirectories(adapter, args.Home, args.ProjectDirectory)
+	directory, mirrors := directories[0], directories[1:]
 	for _, entry := range old.Skills {
 		if _, remains := next.find(entry.Name); remains || entry.WrittenSha256 == "" {
 			continue
+		}
+		// A mirror's copy of a retired skill has no record of its own to prove ur wrote it: it stays, named.
+		for _, mirror := range mirrors {
+			path := filepath.Join(mirror, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				self.KeptSkills = append(self.KeptSkills, path)
+			}
 		}
 		path := filepath.Join(directory, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
 		content, mode, exists, err := self.readSkillFile(path)
@@ -550,7 +603,7 @@ func (self *HarnessInstallPlan) checkSkillFile(file *HarnessFilePlan) error {
 		return err
 	}
 	if exists != file.Existed || exists && mode != file.Mode || !bytes.Equal(now, file.Before) {
-		return fmt.Errorf("%s changed since the preview: run ur install-harness again", file.Path)
+		return fmt.Errorf("%s changed since the preview: run ur install again", file.Path)
 	}
 	if file.Remove {
 		others, err := self.otherSkillRecords()
@@ -558,7 +611,7 @@ func (self *HarnessInstallPlan) checkSkillFile(file *HarnessFilePlan) error {
 			return err
 		}
 		if harnessSkillShared(others, file.file.kind.(*harnessSkillFile).skill) {
-			return fmt.Errorf("%s is now shared: run ur install-harness again", file.Path)
+			return fmt.Errorf("%s is now shared: run ur install again", file.Path)
 		}
 	}
 	return nil
@@ -571,7 +624,7 @@ func (self *HarnessInstallPlan) checkSkillPreview() error {
 		return err
 	}
 	if !bytes.Equal(before, self.skillRecord.before) {
-		return errors.New("the skill inventory changed since the preview: run ur install-harness again")
+		return errors.New("the skill inventory changed since the preview: run ur install again")
 	}
 	for _, file := range self.Files {
 		if file.file == nil {
@@ -591,7 +644,7 @@ func (self *HarnessInstallPlan) checkSkillPreview() error {
 		// observed stage and recovered ownership too, even for a name the new selection no longer includes.
 		current := self.skillRecord.current
 		if record.unconsumed != current.unconsumed || !slices.Equal(record.Skills, current.Skills) {
-			return errors.New("skill recovery changed since the preview: run ur install-harness again")
+			return errors.New("skill recovery changed since the preview: run ur install again")
 		}
 		if record.unconsumed != "" {
 			// Cancel before clearing. Losing the staged name must not imply that a rename took place.

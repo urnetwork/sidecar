@@ -2,7 +2,7 @@
 
 // GW-M12-07: the gateway's settings in Codex's files (DESIGN-COMPUTE §8.8): the profile and the model catalog as
 // golden files, the person's own config untouched without --default, --default's exact edits restored byte for byte by
-// ur uninstall-harness, an edit that widens the settings read as a changed config, the files kept in step with the
+// ur uninstall --gateway, an edit that widens the settings read as a changed config, the files kept in step with the
 // models key, and the harnesses and installs this build refuses.
 
 package mcp
@@ -136,7 +136,7 @@ func TestOwnConfigUntouched(t *testing.T) {
 }
 
 // --default makes the gateway Codex's own provider in config.toml, its model line replaced where it stood and the other
-// keys put at the file's start, the provider tables after the rest; ur uninstall-harness codex then restores the
+// keys put at the file's start, the provider tables after the rest; ur uninstall codex --gateway then restores the
 // config byte for byte as an install without the gateway leaves it, removes the gateway's own files and the values it
 // kept, and seals the install without the gateway, which reads unchanged.
 func TestDefaultThenUninstallRestoresExactly(t *testing.T) {
@@ -377,7 +377,8 @@ func testGatewayRefresh(state string, render *testGatewayRender) (bool, error) {
 // renders the profile, the model catalog and, under --default, config.toml's model line again, sealed so the check
 // reads unchanged, the port, network and default kept as the install chose; a render that changes nothing writes
 // nothing; a render naming a model with no entry, or failing, writes nothing; files edited since the install are
-// never written over; and ur uninstall-harness still restores the person's own config as the first --default found it.
+// never written over; and ur uninstall --gateway still restores the person's own config as the first --default found
+// it.
 func TestModelsKeyChangeRendersAgain(t *testing.T) {
 	home := testHarnessHome(t, codexHookHarness)
 	plain := testHarnessHome(t, codexHookHarness)
