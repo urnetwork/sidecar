@@ -3,7 +3,9 @@
 // The daemon's storage methods (§5.8's storage.*; D-CORE-22; owner decision 816), what `ur storage` sends and what a
 // remote-mode app's Storage() reaches:
 //
-//	storage.status  plain: §5.4's SidecarStorageState as JSON, the holder's disk figures included
+//	storage.status  plain: §5.4's SidecarStorageState as JSON, the holder's disk figures included, and owner_device:
+//	                this device is an Owner's (Sidecar.StorageOwnerDevice), which a remote app's migration bar reads for
+//	                its Owner lines (QD-1877)
 //	storage.cache   plain, at once, since a cache only evicts clean content: {cache: bytes|none|default, byte_count},
 //	                kept in storage.state over Storage.CacheByteCount
 //	storage.cap     Confirm: {cap: bytes|none, byte_count}, kept in storage.state over Storage.CapByteCount and set on
@@ -152,6 +154,8 @@ type DaemonStorageCapParams struct {
 type DaemonStorageReply struct {
 	Storage *DaemonStorageState   `json:"storage,omitempty"`
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
+	// storage.status alone: this device is an Owner's (Sidecar.StorageOwnerDevice; QD-1877). It grants nothing.
+	OwnerDevice bool `json:"owner_device,omitempty"`
 }
 
 // Params that are not a storage method's, as a choice the acts do not take is (storage_acts.go). The text names nothing
@@ -193,7 +197,9 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
 					return nil, err
 				}
-				return status(call.Sidecar)
+				return &DaemonStorageReply{
+					Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
+				}, nil
 			},
 		},
 		{
