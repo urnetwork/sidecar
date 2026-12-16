@@ -1,5 +1,3 @@
-//go:build !ios_extension && !sidecar_http && !js
-
 // The compute tiers' products (DESIGN-COMPUTE §48.5, §48.6; D-TIER-1, D-TIER-2, D-TIER-12, D-TIER-18; R-TIER-1 to
 // R-TIER-3; entry 23 of DESIGN-SECOND-PASS.md until its fold): the compute.* product family the App Store, Google Play
 // and Stripe sell, which server's store and Stripe paths credit and the apps' sdk offers, all reading it here so they
@@ -27,6 +25,9 @@
 // A product id is an identifier: the family's prefix, the tier's word and its period. What a product costs and grants
 // is the settings' (QD-702): a tier the settings do not list is no product, so retiring one is a settings change,
 // never a code one. A credit is one US dollar of compute balance, whichever market sold it.
+//
+// This file builds on every leg, since the ledger's controller, which the js leg's tests link, reads the tiers; the
+// device's ComputeClient takes them from compute_products_client.go, on the legs it builds on.
 
 package sidecar
 
@@ -191,24 +192,4 @@ func ComputeStoreProductOf(settings *ComputeStoreProductSettings, productId stri
 // The product of tier, false where the settings do not sell it.
 func ComputeStoreProductOfTier(settings *ComputeStoreProductSettings, tier ComputeTier) (*ComputeStoreProduct, bool) {
 	return ComputeStoreProductOf(settings, ComputeStoreProductId(tier))
-}
-
-// The products as the device's ComputeClient offers them: the same three tiers in the App Store, Google Play and on
-// Stripe, each with its product id and price.
-func init() {
-	registerComputeStoreProducts(func(market ComputeMarket) []*ComputePack {
-		packs := []*ComputePack{}
-		for _, product := range ComputeStoreProducts(nil) {
-			packs = append(packs, &ComputePack{
-				Market:       market,
-				Monthly:      true,
-				Credits:      product.ComputeCredits,
-				ProductId:    product.ProductId,
-				Tier:         product.Tier,
-				PriceNanoUsd: product.PriceNanoUsd,
-				IncludesPro:  true,
-			})
-		}
-		return packs
-	})
 }
