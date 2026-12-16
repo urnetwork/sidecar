@@ -1003,7 +1003,10 @@ type testAgentsPersonNativeScope struct {
 	row      SidecarNetworkRecord
 	keys     *sidecarIdentityKeys
 	resident *SidecarIdentity
-	watch    *AgentPersonWatch
+	// the resident's signed binding: a signature's ML-DSA half is randomized, so only these bytes install it again
+	// exactly
+	residentBinding []byte
+	watch           *AgentPersonWatch
 }
 
 func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
@@ -1022,7 +1025,8 @@ func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
 	t.Cleanup(keys.erase)
 	env := &testAgentsPersonNativeScope{t: t, instance: instance, medium: medium, row: instance.Networks()[0], keys: keys}
 	// The legacy instance row has no generation field. Its actual signed identity is generation one.
-	env.resident = env.persist(env.row, keys, 1)
+	env.residentBinding = env.sign(env.row, keys, 1)
+	env.resident = env.install(keys, env.residentBinding)
 	repoId, memberId := NewId(), NewId()
 	state := &ConfigState{
 		networkId: testNetworkId,
@@ -1056,6 +1060,12 @@ func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
 
 func (self *testAgentsPersonNativeScope) persist(row SidecarNetworkRecord, keys *sidecarIdentityKeys, generation int64) *SidecarIdentity {
 	self.t.Helper()
+	return self.install(keys, self.sign(row, keys, generation))
+}
+
+// A fresh signed binding for row at generation. Its ML-DSA half is randomized, so two calls sign different bytes.
+func (self *testAgentsPersonNativeScope) sign(row SidecarNetworkRecord, keys *sidecarIdentityKeys, generation int64) []byte {
+	self.t.Helper()
 	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
 		NetworkId: row.NetworkId, SidecarId: row.SidecarId, ClientId: row.ClientId, Generation: generation,
 		IssuedAt: time.Unix(1760000000, 0),
@@ -1063,7 +1073,17 @@ func (self *testAgentsPersonNativeScope) persist(row SidecarNetworkRecord, keys 
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	identity, err := persistSidecarIdentity(self.instance.secrets(row.NetworkId, sidecarCoreSecretsNamespace), keys, binding)
+	return binding
+}
+
+// Persists the signed binding into the network's keychain as its identity record.
+func (self *testAgentsPersonNativeScope) install(keys *sidecarIdentityKeys, binding []byte) *SidecarIdentity {
+	self.t.Helper()
+	verified, err := VerifySidecarIdentityBinding(binding)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	identity, err := persistSidecarIdentity(self.instance.secrets(verified.NetworkId, sidecarCoreSecretsNamespace), keys, binding)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -1213,7 +1233,7 @@ func TestAgentsPersonSeenMarkerRefusesReplacementKeychain(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.seen(ErrAgentsUnavailable)
-	env.persist(env.row, env.keys, env.resident.Generation)
+	env.install(env.keys, env.residentBinding)
 	env.seen(ErrAgentsUnavailable)
 	if err := env.instance.RecordNetwork(env.row); err != nil {
 		t.Fatal(err)
