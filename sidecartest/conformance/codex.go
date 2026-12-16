@@ -29,7 +29,7 @@ import (
 	"strings"
 )
 
-// Codex's harness name, as ur install-harness and the transcripts' path name it.
+// Codex's harness name, as ur install and the transcripts' path name it.
 const HarnessCodex = "codex"
 
 // The terminal events of a Responses stream.

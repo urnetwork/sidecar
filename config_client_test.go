@@ -1,6 +1,6 @@
 // TEAM-M2-10's ConfigClient on the test network: a full reader following the log through a reader of api's
 // projection, every base's config head built from the log and compiled with a test acl compile (C-05), on a clock the
-// test moves. Callbacks fire once per entry in order; a restart resumes with no lower pin; a phone keeps 64 KiB and a
+// test moves. Callbacks fire once per entry in order; a restart resumes with no lower pin; a phone keeps 1 MiB and a
 // desktop the whole tail; a withheld entry alarms; a lost hint is recovered by the hourly pass; a new device starts at
 // a base with a tail and reaches a long-running reader's state; the anchor refuses another genesis, a head missing a
 // record and a run that does not link; and a fork alarms and stops.
@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -686,7 +687,7 @@ func TestConfigClientRestartResumesWithNoLowerPin(t *testing.T) {
 	}
 	restarted.Close()
 
-	// a phone keeps its pin and 64 KiB: a restart reads from api, refusing a run that ends below the pin
+	// a phone keeps its pin and 1 MiB: a restart reads from api, refusing a run that ends below the pin
 	phone := world.client(nil)
 	if phone.Pin() != nil && phone.Pin().GetVersion() < pin.GetVersion() {
 		t.Fatalf("a phone restarted below its pin: %v", phone.Pin())
@@ -698,8 +699,8 @@ func TestConfigClientRestartResumesWithNoLowerPin(t *testing.T) {
 	}
 }
 
-// §7.9's retain row: a phone keeps its newest entries up to 64 KiB, a desktop every entry from the retention point and
-// its bases' rows.
+// §7.9's retain row: a phone keeps its newest entries by bytes, never by count (an entry is about 3.6 KB with double
+// signatures; owner decision 821), 1 MiB by default, a desktop every entry from the retention point and its bases' rows.
 func TestConfigClientRetentionBounds(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
@@ -708,31 +709,45 @@ func TestConfigClientRetentionBounds(t *testing.T) {
 	}
 	world.publish()
 
-	phoneStore := world.store
-	phone := world.client(nil)
-	world.caughtUp(phone)
-	phone.Close()
-	document := phoneStore.document(t)
-	byteCount := 0
-	for _, entry := range document.Entries {
-		byteCount += len(entry)
-	}
-	if 64*1024 < byteCount || len(document.Entries) == 0 || len(document.Entries) == int(net.n) || len(document.Rows) != 0 {
-		t.Errorf("a phone kept %d entries, %d bytes, %d rows", len(document.Entries), byteCount, len(document.Rows))
-	}
-	if document.Pin == nil || document.Pin.N != net.n {
-		t.Errorf("a phone kept pin %v", document.Pin)
-	}
-
-	world.store = newTestConfigClientStore()
 	desktopSettings := DefaultConfigClientSettings()
 	desktopSettings.RetainFullTail = true
 	desktop := world.client(desktopSettings)
 	world.caughtUp(desktop)
 	desktop.Close()
-	document = world.store.document(t)
-	if len(document.Entries) != int(net.n) || len(document.Rows) != 1 {
-		t.Errorf("a desktop kept %d entries of %d and %d rows", len(document.Entries), net.n, len(document.Rows))
+	all := world.store.document(t)
+	if len(all.Entries) != int(net.n) || len(all.Rows) != 1 {
+		t.Fatalf("a desktop kept %d entries of %d and %d rows", len(all.Entries), net.n, len(all.Rows))
+	}
+	allByteCount := 0
+	for _, entry := range all.Entries {
+		allByteCount += len(entry)
+	}
+
+	// a budget that cuts the log, set as a setting, and the default, which this log fits whole
+	for _, budget := range []int{allByteCount / 3, DefaultConfigClientSettings().RetainedEntryByteCount} {
+		world.store = newTestConfigClientStore()
+		phoneSettings := DefaultConfigClientSettings()
+		phoneSettings.RetainedEntryByteCount = budget
+		phone := world.client(phoneSettings)
+		world.caughtUp(phone)
+		phone.Close()
+		document := world.store.document(t)
+		byteCount := 0
+		for _, entry := range document.Entries {
+			byteCount += len(entry)
+		}
+		kept := len(document.Entries)
+		// the newest entries, within the budget, and the next older one would pass it
+		if kept == 0 || budget < byteCount || len(document.Rows) != 0 || !slices.EqualFunc(document.Entries, all.Entries[len(all.Entries)-kept:], bytes.Equal) ||
+			(kept < len(all.Entries) && byteCount+len(all.Entries[len(all.Entries)-kept-1]) <= budget) {
+			t.Errorf("budget %d: a phone kept %d entries, %d bytes, %d rows", budget, kept, byteCount, len(document.Rows))
+		}
+		if budget < allByteCount && kept == len(all.Entries) || allByteCount <= budget && kept != len(all.Entries) {
+			t.Errorf("budget %d of %d: a phone kept %d entries of %d", budget, allByteCount, kept, len(all.Entries))
+		}
+		if document.Pin == nil || document.Pin.N != net.n {
+			t.Errorf("a phone kept pin %v", document.Pin)
+		}
 	}
 }
 

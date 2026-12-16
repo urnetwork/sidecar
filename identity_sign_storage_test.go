@@ -56,7 +56,7 @@ func TestSignStorageStatements(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.signedType, err)
 		}
-		if err := bridge.VerifySigned(signed, c.purpose, c.signedType, bridge.SignedKeyAlgEd25519, keys.identityPublicKey()); err != nil {
+		if err := bridge.VerifySigned(signed, c.purpose, c.signedType, bridge.SignedKeyAlgSigning, keys.identityPublicKey()); err != nil {
 			t.Errorf("%s: %v", c.signedType, err)
 		}
 		for _, purpose := range []string{"evs-moved", "store-export", "evs-reseed", "evs-push", bridge.SignedPurposeAuthority} {

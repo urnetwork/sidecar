@@ -574,7 +574,7 @@ func TestTeamInboxGraphUsesVerifiedPersonAndLocalCardIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.b.Register(world.ctx, &AgentRegisterArgs{Name: "alice", Harness: "ur-harness 1.0"}); err != nil {
+	if _, err := env.b.Register(world.ctx, &AgentRegisterArgs{Name: "alice", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
 	otherTools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.b, nil }})

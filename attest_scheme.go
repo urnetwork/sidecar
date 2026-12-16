@@ -89,7 +89,7 @@ type AttestEnclaveKeys struct {
 	Provisioning []byte
 	// The incarnation's SSH host key.
 	SshHost []byte
-	// The incarnation's identity key.
+	// The incarnation's identity key's 32-byte hash, as EnclavePublicKeys holds it (QD-1736).
 	Identity []byte
 	// Its ClientKey.
 	Client []byte

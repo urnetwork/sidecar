@@ -39,7 +39,6 @@ package fault
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -325,18 +324,24 @@ func (self *aclM6World) deviceDecision(net *sidecartest.AdmissionNet, request *a
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: sidecartest.SigningKeyOf(device.Key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}, nil
 }
 
-// A member's presence decision on a reach request: its registered presence key's Signed.
-func (self *aclM6World) presenceDecision(net *sidecartest.AdmissionNet, request *aclM6Request, memberId sidecar.Id, key *sidecartest.FixturePresenceKey) (*bridge.Signed, error) {
-	body, err := self.decisionBody(net, request, memberId, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)
+// A member's presence decision on a reach request: the deciding device's identity key's Signed on the presence
+// channel, with its member's registered presence key's countersignature over the decision's act of one beside it, the
+// presence key never signing alone (D-MCP-43).
+func (self *aclM6World) presenceDecision(net *sidecartest.AdmissionNet, request *aclM6Request, device *sidecartest.AdmissionDevice, key *sidecartest.FixturePresenceKey) (*bridge.Signed, error) {
+	signed, err := self.deviceDecision(net, request, device, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)
 	if err != nil {
 		return nil, err
 	}
-	return key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body), nil
+	statement := &sidecartest.FixturePresenceStatement{Purpose: sidecar.ApprovalPurpose, Signed: signed}
+	if err := key.Countersign(device.SidecarId.Bytes(), []*sidecartest.FixturePresenceStatement{statement}); err != nil {
+		return nil, err
+	}
+	return signed, nil
 }
 
 // The GrantActivate that spends decisions on a reach request's grant, signed by spender: its grant_id the approval
@@ -607,7 +612,7 @@ func Fs85AclWorkerRequest(net *Net) *Schedule {
 			if err := world.expectDeciders(net, request, world.cast(), "m first", "m phone"); err != nil {
 				return err
 			}
-			decision, err := world.presenceDecision(net, request, mFirst.MemberId, world.presenceKeys["m"])
+			decision, err := world.presenceDecision(net, request, mFirst, world.presenceKeys["m"])
 			if err != nil {
 				return err
 			}

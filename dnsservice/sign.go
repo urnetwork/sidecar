@@ -1,6 +1,6 @@
 // Online signing (§12.6's Signing, D-DNS-5; owner decisions 69, 109 and 809). Signer wraps Answer:
 // under DO it makes denials compact (denial.go) and adds an RRSIG to every RRset, made by the current
-// ZSK, ECDSA P-256. An RRSIG's owner and labels are the name as answered, so a wildcard's answer is
+// ZSK, ECDSA P-384. An RRSIG's owner and labels are the name as answered, so a wildcard's answer is
 // signed as the queried name and shows neither that a wildcard covered it nor which names exist (RFC
 // 4035 §5.3.4 needs no proof of a closer name for it). DNSKEY answers come only from the released
 // window's pre-signed RRset and signatures, since an edge holds no KSK.

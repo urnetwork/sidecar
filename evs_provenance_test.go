@@ -43,7 +43,7 @@ func newEvsTestAgent(t *testing.T, signer *evsTestSigner, label string, notAfter
 	}
 	cert, err := proto.Marshal(&bridge.Signed{
 		Body: body, SignerId: signer.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_AGENT_CERT),
-		Signature: ed25519.Sign(signer.privateKey, bridge.SignedBytes(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body)),
+		Signature: evsTestSeamKeyOf(signer.privateKey).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
 	})
 	if err != nil {
 		t.Fatal(err)

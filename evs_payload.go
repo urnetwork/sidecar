@@ -176,19 +176,33 @@ func (self *EvsPayload) Encode() []byte {
 // A section's items, each u32 length | bytes, nothing after the last.
 func EvsPayloadItems(sectionBytes []byte) ([][]byte, error) {
 	items := [][]byte{}
-	for at := 0; at < len(sectionBytes); {
-		if len(sectionBytes)-at < 4 {
-			return nil, fmt.Errorf("%w: an item's length cut short", ErrEvsPushInvalid)
-		}
-		length := int(binary.BigEndian.Uint32(sectionBytes[at : at+4]))
-		at += 4
-		if len(sectionBytes)-at < length {
-			return nil, fmt.Errorf("%w: an item of %d bytes past its section", ErrEvsPushInvalid, length)
-		}
-		items = append(items, sectionBytes[at:at+length])
-		at += length
+	err := walkEvsPayloadItems(sectionBytes, func(item []byte) error {
+		items = append(items, item)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return items, nil
+}
+
+// Visits items in order without building a slice of headers for the whole section.
+func walkEvsPayloadItems(section []byte, visit func([]byte) error) error {
+	for len(section) != 0 {
+		if len(section) < 4 {
+			return fmt.Errorf("%w: an item's length cut short", ErrEvsPushInvalid)
+		}
+		length := binary.BigEndian.Uint32(section[:4])
+		section = section[4:]
+		if uint64(len(section)) < uint64(length) {
+			return fmt.Errorf("%w: an item of %d bytes past its section", ErrEvsPushInvalid, length)
+		}
+		if err := visit(section[:length]); err != nil {
+			return err
+		}
+		section = section[length:]
+	}
+	return nil
 }
 
 // items as a section: each u32 length | bytes.
@@ -593,8 +607,8 @@ func evsEntryVersionIsDirectory(entryBytes []byte) bool {
 // for the proofs: the statement's for one part, its part's for several. Of either format: format 2 takes staged
 // new-objects items. A DROP's sections are the callers', through evsCheckDropSlices. stored reads them as a record
 // keeps them, whose section 7 may be absent beside new slots (QD-806, QD-819), SlotBodies then nil.
-func checkEvsSectionsOf(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, partRoots func(change int) ([]byte, uint64), format2 bool, stored bool) error {
-	if err := checkEvsSectionsButProofs(statement, payload, checked, format2, stored); err != nil {
+func checkEvsSectionsOf(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, partRoots func(change int) ([]byte, uint64), format2 bool, stored bool, checkTail func([]byte) error) error {
+	if err := checkEvsSectionsWith(statement, payload, checked, format2, stored, nil, checkTail); err != nil {
 		return err
 	}
 	proofBytes := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_MERKLE_PROOFS)
@@ -641,15 +655,10 @@ func checkEvsEntryProof(proofItem []byte, change *EvsCheckedChange, root []byte,
 	return EvsVerifyMerkleProof(root, proof)
 }
 
-// checkEvsSectionsOf's checks but section 14's proofs, which a seal checked part by part takes as they arrive
-// (evsSealChecker).
-func checkEvsSectionsButProofs(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, format2 bool, stored bool) error {
-	return checkEvsSectionsWith(statement, payload, checked, format2, stored, nil)
-}
-
-// checkEvsSectionsButProofs with section 6's checks, the source paths, run by sources in their place where they are
-// not in payload: a checker whose changes are on disk checks them there (evsChangeSpool). nil checks payload's.
-func checkEvsSectionsWith(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, format2 bool, stored bool, sources func() error) error {
+// A seal checks section 14 proofs as parts arrive. A disk-backed change spool checks section 6
+// through sources. A streaming copy checks the tail section through checkTail. With neither callback
+// the ordinary payload checks retain the source paths and tail items for their caller.
+func checkEvsSectionsWith(statement *EvsStatement, payload *EvsPayload, checked *EvsCheckedPayload, format2 bool, stored bool, sources func() error, checkTail func([]byte) error) error {
 	push := statement.Push
 	if len(payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_INLINE_RECORDS)) != 0 {
 		return fmt.Errorf("%w: inline records in the payload, which format 1 carries only in their locators (QD-735)", ErrEvsPushInvalid)
@@ -721,20 +730,26 @@ func checkEvsSectionsWith(statement *EvsStatement, payload *EvsPayload, checked 
 	if err := checkEvsHashedSection("the tail's moves", tailBytes, push.GetPathTailSha256()); err != nil {
 		return err
 	}
-	tailItems, err := EvsPayloadItems(tailBytes)
-	if err != nil {
-		return err
-	}
-	for _, item := range tailItems {
-		move := &protocol.EvsPathMove{}
-		if err := proto.Unmarshal(item, move); err != nil {
-			return fmt.Errorf("%w: a tail move that does not parse", ErrEvsPushInvalid)
-		}
-		if err := checkEvsPathMove(move, push.GetPathEpoch()); err != nil {
+	if checkTail != nil {
+		if err := checkTail(tailBytes); err != nil {
 			return err
 		}
+	} else {
+		tailItems, err := EvsPayloadItems(tailBytes)
+		if err != nil {
+			return err
+		}
+		for _, item := range tailItems {
+			move := &protocol.EvsPathMove{}
+			if err := proto.Unmarshal(item, move); err != nil {
+				return fmt.Errorf("%w: a tail move that does not parse", ErrEvsPushInvalid)
+			}
+			if err := checkEvsPathMove(move, push.GetPathEpoch()); err != nil {
+				return err
+			}
+		}
+		checked.TailMoves = tailItems
 	}
-	checked.TailMoves = tailItems
 
 	if sources == nil {
 		sources = func() error {
@@ -860,7 +875,7 @@ func checkEvsPathMove(move *protocol.EvsPathMove, pathEpoch uint64) error {
 // change list is the statement's own, or under changes_root in section 4; every section matches its statement
 // hash; nothing the statement does not state rides along.
 func EvsCheckPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, false, false)
+	return evsCheckPayloadOf(statement, payloadBytes, false, false, nil)
 }
 
 // A committed one-part push's payload as its batch record holds it and evs serves it, held to format 1:
@@ -868,14 +883,14 @@ func EvsCheckPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedP
 // SlotBodies nil. A reader takes keys from slot reads alone, so nothing it reads is lost with the section; a section 7
 // a record still carries is held to the new slots as a push's is.
 func EvsCheckRecordPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, false, true)
+	return evsCheckPayloadOf(statement, payloadBytes, false, true, nil)
 }
 
 // EvsCheckPayload's checks over a format-2 one-part push and its staged bytes as received, which ride outside every
 // hash: format 2's values taken, a DROP's sections checked, and the staged segments matched to the kind-2 new-objects
 // items, one each and in order (§11.6's checks row, EVS-FORMAT.md).
 func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, stagedBytes []byte) (*EvsCheckedPayload, error) {
-	checked, err := evsCheckPayloadOf(statement, payloadBytes, true, false)
+	checked, err := evsCheckPayloadOf(statement, payloadBytes, true, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -895,11 +910,11 @@ func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, staged
 // judging none of format 2's values (§11.6's format row, FS-72). Its section 7 is taken absent, as
 // EvsCheckRecordPayload takes it (QD-806).
 func EvsCheckStoredPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, true, true)
+	return evsCheckPayloadOf(statement, payloadBytes, true, true, nil)
 }
 
 // A one-part push's checks, of either format, over a push as received or, stored, a record as kept.
-func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 bool, stored bool) (*EvsCheckedPayload, error) {
+func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 bool, stored bool, checkTail func([]byte) error) (*EvsCheckedPayload, error) {
 	push := statement.Push
 	if push.GetPartCount() != 0 {
 		return nil, fmt.Errorf("%w: a push in parts has no one-part payload", ErrEvsPushInvalid)
@@ -964,7 +979,7 @@ func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 boo
 		return nil, err
 	}
 	changeCount := uint64(len(checked.Changes))
-	if err := checkEvsSectionsOf(statement, payload, checked, func(int) ([]byte, uint64) { return root, changeCount }, format2, stored); err != nil {
+	if err := checkEvsSectionsOf(statement, payload, checked, func(int) ([]byte, uint64) { return root, changeCount }, format2, stored, checkTail); err != nil {
 		return nil, err
 	}
 	if format2 {
@@ -1403,7 +1418,7 @@ func (self *evsSealChecker) finish() (*EvsCheckedPayload, []*EvsCheckedPart, err
 			return self.spool.checkSources(push)
 		}
 	}
-	if err := checkEvsSectionsWith(statement, self.joined, self.checked, self.format2, self.record, sources); err != nil {
+	if err := checkEvsSectionsWith(statement, self.joined, self.checked, self.format2, self.record, sources, nil); err != nil {
 		return nil, nil, err
 	}
 	if err := self.proofs.result(push); err != nil {

@@ -6,7 +6,7 @@
 // (record_harness.go), which app hosts link without this package.
 //
 //	note   every hook event passes the store once its capture has written it: a PermissionRequest of Claude Code
-//	       or Codex, or Cursor's beforeMCPExecution that `ur hook cursor` answered ask, of one of ur's tools, is kept
+//	       or Codex, or Grok Build's beforeMCPExecution that `ur hook grok` answered ask, of one of ur's tools, is kept
 //	       with its run, tool, the SHA-256 of its arguments' RFC 8785 form, its time and permission mode, and the leaf
 //	       of the hook_event entry the capture wrote for it (HookCaptured.EventLeaf); a later event of the same session
 //	       reporting a mode not among Ingest.HarnessPromptingModes voids the session's kept ones
@@ -51,11 +51,10 @@ var ErrHarnessNoEvidence = errors.New("no harness evidence for the call")
 // The hook_event entry's event name for a typed command confirmed on /dev/tty (RECORD.md section 5.1).
 const harnessTtyConfirmEvent = "ur-tty-confirm"
 
-// The hook events that may stand as evidence, by harness: the ones that ask the person about a call.
-var harnessEvidenceEvents = map[string]string{
-	claudeHookHarness: "PermissionRequest",
-	codexHookHarness:  "PermissionRequest",
-	cursorHookHarness: "beforeMCPExecution",
+// The hook event of harness that may stand as evidence, the one that asks the person about a call: its descriptor's
+// evidenceEvent, "" for a harness that names none or is not registered.
+func harnessEvidenceEventName(harness string) string {
+	return mcpHarnesses[harness].evidenceEvent
 }
 
 // One kept event.
@@ -106,18 +105,23 @@ func (self *HarnessEvidenceStore) Install(server *McpServer) {
 	})
 }
 
-// Whether event is one that asked the person about a call of ur's tools: Claude Code's and Codex's PermissionRequest,
-// or Cursor's beforeMCPExecution where ur hook answered ask. An event its adapter does not read, or whose payload
-// drifted from the schema its adapter pins, never is (MCP-M3-28).
+// Whether event is one that asked the person about a call of ur's tools: its harness's evidence event, a
+// PermissionRequest, such as Claude Code's and Codex's, or, for a harness whose evidence stands by ur hook's own ask,
+// such as Grok Build's beforeMCPExecution, one ur hook answered ask. A harness that names no evidence event has none;
+// an event its adapter does not read, or whose payload drifted from the schema its adapter pins, never is (MCP-M3-28).
 func harnessAskingEvent(event *HookEvent) bool {
 	if event == nil || event.Unknown || event.Drifted {
 		return false
 	}
-	if event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != harnessEvidenceEvents[event.Harness] {
+	entry := mcpHarnesses[event.Harness]
+	if entry.evidenceEvent == "" {
 		return false
 	}
-	if event.Harness == cursorHookHarness {
-		return CursorHookAnswer(event) != nil
+	if event.ToolServer != urMcpServerName || event.ToolName == "" || event.HarnessEvent != entry.evidenceEvent {
+		return false
+	}
+	if entry.evidenceByAnswer {
+		return entry.hookAnswer != nil && entry.hookAnswer(event) != nil
 	}
 	return event.Kind == HookEventPermissionRequest
 }
@@ -179,7 +183,7 @@ func (self *HarnessEvidenceStore) take(networkId sidecar.Id, runId sidecar.Id, t
 			event.time.After(now), !now.Before(event.time.Add(self.settings.HarnessEvidenceTimeout)):
 			continue
 		}
-		if event.harness != cursorHookHarness && !slices.Contains(self.settings.HarnessPromptingModes, event.permissionMode) {
+		if !mcpHarnesses[event.harness].evidenceByAnswer && !slices.Contains(self.settings.HarnessPromptingModes, event.permissionMode) {
 			continue
 		}
 		testHookBarrier("harness.evidence.before", runId.String())

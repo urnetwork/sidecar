@@ -61,6 +61,9 @@ type ComputeEngineSettings struct {
 	// The collateral cache's (collateral_settings.go, ATTEST-M14-04): the vendors' fetches and an item's lifetime. nil:
 	// DefaultComputeCollateralSettings.
 	Collateral *ComputeCollateralSettings
+	// The TEE broker's (broker_tee_prepare.go, teep-m12b-broker-relay): prepare's instance limits, the TEE call's
+	// header, envelope, frame and answer bounds, and its timeouts. nil: DefaultComputeTeeBrokerSettings.
+	TeeBroker *ComputeTeeBrokerSettings
 }
 
 // The defaults.
@@ -88,6 +91,7 @@ func DefaultComputeEngineSettings() *ComputeEngineSettings {
 		Search:                  DefaultComputeSearchSettings(),
 		Tunnel:                  DefaultComputeTunnelSettings(),
 		Collateral:              DefaultComputeCollateralSettings(),
+		TeeBroker:               DefaultComputeTeeBrokerSettings(),
 	}
 }
 
@@ -100,8 +104,8 @@ func (self *ComputeEngineSettings) bodyMaxByteCount(route string) int64 {
 }
 
 // An error for settings no engine could serve under: a body bound that is not positive, one naming no route of the
-// design, or providers', the broker's, the abuse controls', web search's, the tunnel's or the collateral cache's
-// settings that do not validate.
+// design, or providers', the broker's, the abuse controls', web search's, the tunnel's, the collateral cache's or the
+// TEE broker's settings that do not validate.
 func (self *ComputeEngineSettings) Validate() error {
 	if self.RequestBodyMaxByteCount <= 0 {
 		return fmt.Errorf("compute engine: the request body bound %d is not positive", self.RequestBodyMaxByteCount)
@@ -152,6 +156,11 @@ func (self *ComputeEngineSettings) Validate() error {
 	}
 	if self.Collateral != nil {
 		if err := self.Collateral.Validate(); err != nil {
+			return fmt.Errorf("compute engine: %w", err)
+		}
+	}
+	if self.TeeBroker != nil {
+		if err := self.TeeBroker.Validate(); err != nil {
 			return fmt.Errorf("compute engine: %w", err)
 		}
 	}

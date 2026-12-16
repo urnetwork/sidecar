@@ -19,6 +19,13 @@
 //	               picked, so a visitor's dial goes on wherever a sidecar of the network holds a publish grant for the
 //	               name, whatever the grant's audience, and is refused where none does (QD-852)
 //	dns admin      dns:<host>'s admin covers a host's zone records (§12.8)
+//	local store    a Community network, whose log is in a local store (AclGateLocalStore; D-ACL-26, owner decision 816),
+//	               is answered on membership alone on every method: the halt and quota rows above stand, and so does
+//	               the caller's own hard deny on the subject, but no rule is read, since api holds none; any client of
+//	               the network, a sidecar or an app device the caller authenticated as its client, passes as
+//	               AclReasonLocalStore, an edge Find passes, and a publish grant names only the registration's mode,
+//	               every other field the listener's front judging from its own evaluation (§8.10's Community
+//	               paragraph). The network's devices and its store's holder enforce its signed policy (AclEngine)
 //
 // Only the listener's front enforces a grant's audience, a raw link's pin, its route modes and its visitors-pay mode
 // (§13.7, §21.4), so the view reports them in AclPublishGrant and judges none. An outward action reaches a server gate under a standing grant, a
@@ -69,59 +76,87 @@ func NewAclGateView(states AclContractStateSource, abuse AbuseGate, quota AclGat
 	return &AclGateView{states: states, abuse: abuse, quota: quota}
 }
 
-// The network's loaded state, or the refusal that stands before any rule: not loaded, halted or over its limit.
-func (self *AclGateView) snapshot(networkId Id) (*AclGateSnapshot, AclReason) {
+// The network's loaded state, or local true for a network whose log is in a local store, or the refusal that stands
+// before any rule: not loaded, halted or over its limit.
+func (self *AclGateView) snapshot(networkId Id) (*AclGateSnapshot, bool, AclReason) {
 	if self == nil || self.states == nil {
-		return nil, AclReasonNoState
+		return nil, false, AclReasonNoState
 	}
 	snapshot, status := self.states.State(networkId)
-	if status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
+	local := status == AclGateLocalStore
+	if !local && (status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil) {
 		self.states.Changed(networkId)
-		return nil, AclReasonNoState
+		return nil, false, AclReasonNoState
 	}
 	standing, ok := self.abuse.Standing(connect.Id(networkId))
 	switch {
 	case !ok:
-		return nil, AclReasonNoState
+		return nil, false, AclReasonNoState
 	case !standing.Known() || standing == AbuseStandingSuspended:
-		return nil, AclReasonAbuseHalt
+		return nil, false, AclReasonAbuseHalt
 	}
 	if self.quota != nil {
 		over, ok := self.quota.OverLimit(networkId)
 		if !ok {
-			return nil, AclReasonNoState
+			return nil, false, AclReasonNoState
 		}
 		if over {
-			return nil, AclReasonQuota
+			return nil, false, AclReasonQuota
 		}
 	}
-	return snapshot, 0
+	if local {
+		return nil, true, 0
+	}
+	return snapshot, false, 0
 }
 
-// Returns the network's access rules or the reason the gate refused its snapshot.
-func (self *AclGateView) state(networkId Id) (*AclState, AclReason) {
-	snapshot, deny := self.snapshot(networkId)
-	if deny != 0 {
-		return nil, deny
+// Returns the network's access rules, or local true for a local store's network, or the reason the gate refused its
+// snapshot.
+func (self *AclGateView) state(networkId Id) (*AclState, bool, AclReason) {
+	snapshot, local, deny := self.snapshot(networkId)
+	if deny != 0 || local {
+		return nil, local, deny
 	}
-	return snapshot.Acl, 0
+	return snapshot.Acl, false, 0
+}
+
+// A local store's answer for a subject (the file header): the caller's own hard deny stands, and any client of the
+// network, a sidecar or an app device by its id, passes on membership alone. Another network's subject and a public
+// one take nothing here: a share is the contract gate's, and an edge Find names no subject.
+func aclGateLocalDecision(subject *AclSubject) AclDecision {
+	if subject.Deny != 0 {
+		return aclDeny(subject.Deny)
+	}
+	switch subject.Kind {
+	case AclSubjectSidecar, AclSubjectClient:
+		if subject.Id != (Id{}) {
+			return AclDecision{Allowed: true, Reason: AclReasonLocalStore}
+		}
+	}
+	return aclDeny(AclReasonUnadmitted)
 }
 
 // Whether the subject may listen on a socket of the network: an application one by token path, or a tls/ or smtp/
 // name in clear (§9.10's ValidateListen).
 func (self *AclGateView) MayListen(networkId Id, subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		return aclGateLocalDecision(&subject)
 	}
 	return state.MayListen(subject, socket, now)
 }
 
 // Whether the subject may dial an application socket of the network by its token path, as sockets checks a Find.
 func (self *AclGateView) MayDialSocket(networkId Id, subject AclSubject, nameToken []byte, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		return aclGateLocalDecision(&subject)
 	}
 	return state.MayDialSocket(subject, nameToken, now)
 }
@@ -129,9 +164,12 @@ func (self *AclGateView) MayDialSocket(networkId Id, subject AclSubject, nameTok
 // Whether the subject may publish the host its tls/<port>/<host> socket names in the network: a publish grant for the
 // host and listen on that bound socket (§8.6), raw only as §13.9 allows. With no allocation, for the gates' hot paths.
 func (self *AclGateView) MayPublish(networkId Id, subject AclSubject, socketName string, appMode protocol.AclAppMode, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		return aclGateLocalPublish(&subject, socketName)
 	}
 	return state.publishDecision(subject, socketName, appMode, now, nil)
 }
@@ -139,9 +177,17 @@ func (self *AclGateView) MayPublish(networkId Id, subject AclSubject, socketName
 // The subject's publish grant for the host its tls/<port>/<host> socket names, for ValidateListen, dns, certs, tlsedge
 // and the issuer's edge login (§7.8): PublishGrant's answer behind the view's refusals.
 func (self *AclGateView) PublishGrant(networkId Id, subject AclSubject, socketName string, appMode protocol.AclAppMode, now time.Time) (*AclPublishGrant, AclDecision) {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return nil, aclDeny(deny)
+	}
+	if local {
+		decision := aclGateLocalPublish(&subject, socketName)
+		if !decision.Allowed {
+			return nil, decision
+		}
+		// no rows: the front judges audience, pin, routes and visitors-pay mode from its own evaluation
+		return &AclPublishGrant{AppMode: aclPublishAppMode(appMode)}, decision
 	}
 	return state.PublishGrant(subject, socketName, appMode, now)
 }
@@ -149,27 +195,41 @@ func (self *AclGateView) PublishGrant(networkId Id, subject AclSubject, socketNa
 // Whether an edge Find for a visitor may go on to the listeners of a tls/<port>/<host> name of the network:
 // AclState.MayEdgeFind behind the view's refusals, whatever the audience of the grant it stands on.
 func (self *AclGateView) MayEdgeFind(networkId Id, socketName string, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		if socketName != aclSystemPublishName {
+			if _, ok := aclPublishSocketHost(socketName); !ok {
+				return aclDeny(AclReasonNoGrant)
+			}
+		}
+		return AclDecision{Allowed: true, Reason: AclReasonLocalStore}
 	}
 	return state.MayEdgeFind(socketName, now)
 }
 
 // Whether the subject may write a host's zone records: dns:<host>'s admin (§12.8).
 func (self *AclGateView) MayAdminDns(networkId Id, subject AclSubject, host string, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		return aclGateLocalDecision(&subject)
 	}
 	return state.mayAdminDns(subject, host, now)
 }
 
 // The zone view exposes records covered by either grant, with standing and quota checked on the same snapshot.
 func (self *AclGateView) MayViewDns(networkId Id, subject AclSubject, host string, now time.Time) AclDecision {
-	snapshot, deny := self.snapshot(networkId)
+	snapshot, local, deny := self.snapshot(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		return aclGateLocalDecision(&subject)
 	}
 	if decision := snapshot.Acl.mayAdminDns(subject, host, now); decision.Allowed {
 		return decision
@@ -186,6 +246,17 @@ func (self *AclGateView) MayViewDns(networkId Id, subject AclSubject, host strin
 		return snapshot.Acl.MayPublishInScope(subject, host, scope, now)
 	}
 	return snapshot.Acl.MayPublish(subject, host, now)
+}
+
+// A local store's publish: the subject's membership, for a name a publish could take at all, a tls/<port>/<host> name
+// or the system publish (§13.9), whose caps and verification stay the edges' (§13.9, owner decision 96).
+func aclGateLocalPublish(subject *AclSubject, socketName string) AclDecision {
+	if socketName != aclSystemPublishName {
+		if _, ok := aclPublishSocketHost(socketName); !ok {
+			return aclDeny(AclReasonNoGrant)
+		}
+	}
+	return aclGateLocalDecision(subject)
 }
 
 // Checks whether an admin grant's host pattern covers the requested name.

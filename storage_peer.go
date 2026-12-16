@@ -38,9 +38,7 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -77,13 +75,6 @@ func (self StoragePeerClass) String() string {
 	}
 	return fmt.Sprintf("StoragePeerClass(%d)", int(self))
 }
-
-// A peer the store refuses every route: another network's, a client naming none, a binding whose key is not its
-// admission's, or a sidecar whose admission no longer stands.
-var ErrStoragePeerRefused = errors.New("storage peer refused")
-
-// The store's newest verified state is not loaded, so it cannot judge the peer: unavailable, never an allow.
-var ErrStoragePeerUnknown = errors.New("storage peer unknown: the store's state is not loaded")
 
 // One caller of a held store: its stream's binding, api's word on its client, and once classified, the store's word.
 // A value: the context holds its own copy.
@@ -206,12 +197,10 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 	state := snapshot.Config
 	if peer.SidecarId != (Id{}) && state.SidecarRow(peer.SidecarId) != nil {
 		row := state.SidecarRow(peer.SidecarId)
-		// a remote peer's Hello proves a key, which must be the one the store admits; only the holder's own sidecar,
-		// in process, may come with none
-		if !(peer.InProcess && len(peer.IdentityPublicKey) == 0) {
-			if key := state.IdentityKey(peer.SidecarId); len(key) == 0 || !bytes.Equal(key, peer.IdentityPublicKey) {
-				return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
-			}
+		// A remote peer's Hello supplies the key to match against the projected hash. The holder's in-process
+		// caller may omit the key.
+		if !(peer.InProcess && len(peer.IdentityPublicKey) == 0) && !state.IdentityKeyMatches(peer.SidecarId, peer.IdentityPublicKey) {
+			return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
 		}
 		if !storageSidecarStanding(state, snapshot.Acl, peer.SidecarId, now) {
 			return 0, fmt.Errorf("%w: an admission that no longer stands", ErrStoragePeerRefused)
