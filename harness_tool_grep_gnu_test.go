@@ -29,7 +29,7 @@ func harnessGnuGrepTestCall(t *testing.T, ctx context.Context, settings *Harness
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := harnessExecuteGnuGrep(ctx, input, settings, search)
+	result, err := harnessExecuteGnuGrep(ctx, input, settings, search, defaultRgGnuSettings())
 	if err != nil || result == nil || result.Trust != HarnessToolTrusted {
 		t.Fatalf("%q result %+v, %v", argv, result, err)
 	}
@@ -123,7 +123,7 @@ func TestHarnessGnuGrepGlobByteSpelling(t *testing.T) {
 		{pattern: "?", name: "\xff", want: true},
 		{pattern: "?", name: "é"},
 	} {
-		filter, err := harnessGnuGrepFilter(t.Context(), []rgGnuPathFilter{{Kind: rgGnuIncludeFile, Glob: c.pattern}})
+		filter, err := harnessGnuGrepFilter(t.Context(), []rgGnuPathFilter{{Kind: rgGnuIncludeFile, Glob: c.pattern}}, defaultRgGnuSettings())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestHarnessGnuGrepBoundsRepeatedBracketSuffixes(t *testing.T) {
 	ctx := &rgPrintGnuCountingContext{Context: t.Context()}
 	build := &rgPatternBuild{ctx: ctx, settings: defaultRgPatternSettings()}
 	glob := strings.Repeat("[xa-[:digit:]b]", 16)
-	program, _, err := harnessCompileGnuPathGlob(build, glob, instructionLimit)
+	program, _, err := harnessCompileGnuPathGlob(build, glob, instructionLimit, defaultRgGnuSettings())
 	if program != nil || err == nil || !strings.Contains(err.Error(), "path filters exceed the instruction limit") {
 		t.Fatalf("repeated bracket suffixes returned program %v, %v", program, err)
 	}
@@ -654,22 +654,91 @@ func TestHarnessGnuGrepCallLifetimeAndShape(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	search := defaultHarnessRgSettings()
 	const input = `{"args":["hit","f"]}`
-	if result, err := harnessExecuteGnuGrep(t.Context(), []byte(input), settings, search); err == nil || result != nil {
+	if result, err := harnessExecuteGnuGrep(t.Context(), []byte(input), settings, search, defaultRgGnuSettings()); err == nil || result != nil {
 		t.Fatalf("call without workspace: %+v, %v", result, err)
 	}
 	ctx := harnessGrepTestContext(t, workspace)
-	if result, err := harnessExecuteGnuGrep(ctx, []byte(`{"pattern":"hit","path":"f"}`), settings, search); err == nil || result != nil {
+	if result, err := harnessExecuteGnuGrep(ctx, []byte(`{"pattern":"hit","path":"f"}`), settings, search, defaultRgGnuSettings()); err == nil || result != nil {
 		t.Fatalf("Pi envelope on GNU path: %+v, %v", result, err)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if result, err := harnessExecuteGnuGrep(cancelled, []byte(input), settings, search); !errors.Is(err, context.Canceled) || result != nil {
+	if result, err := harnessExecuteGnuGrep(cancelled, []byte(input), settings, search, defaultRgGnuSettings()); !errors.Is(err, context.Canceled) || result != nil {
 		t.Fatalf("cancelled call: %+v, %v", result, err)
 	}
 	if err := workspace.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := harnessExecuteGnuGrep(ctx, []byte(input), settings, search); !errors.Is(err, ErrHarnessWorkspaceRemoved) || result != nil {
+	if result, err := harnessExecuteGnuGrep(ctx, []byte(input), settings, search, defaultRgGnuSettings()); !errors.Is(err, ErrHarnessWorkspaceRemoved) || result != nil {
 		t.Fatalf("revoked workspace: %+v, %v", result, err)
+	}
+}
+
+// The alias reads GNU grep's limits and its pattern-file bound from its settings (QD-702), and a non-positive one
+// refuses the call before any file is read.
+func TestHarnessGnuGrepSettingsBoundTheAlias(t *testing.T) {
+	workspace := rgWalkWorkspaceFixture(t, map[string]string{"f": "hit\n", "patterns": "a\nb\nc\n"})
+	ctx := harnessGrepTestContext(t, workspace)
+	settings := DefaultHarnessSettings()
+	search := defaultHarnessRgSettings()
+	for _, change := range []func(*rgGnuSettings){
+		func(gnu *rgGnuSettings) { gnu.MaxFilePatternCount = 0 },
+		func(gnu *rgGnuSettings) { gnu.MaxIntervalCount = 0 },
+		func(gnu *rgGnuSettings) { gnu.MaxClassNameByteCount = 1 },
+		func(gnu *rgGnuSettings) { gnu.MinFillByteCount = 0 },
+	} {
+		gnu := defaultRgGnuSettings()
+		change(&gnu)
+		if result, err := harnessExecuteGnuGrep(ctx, []byte(`{"args":["hit","f"]}`), settings, search, gnu); err == nil || result != nil {
+			t.Errorf("settings %+v: %+v, %v", gnu, result, err)
+		}
+	}
+
+	gnu := defaultRgGnuSettings()
+	gnu.MaxFilePatternCount = 2
+	result, err := harnessExecuteGnuGrep(ctx, []byte(`{"args":["-f","patterns","f"]}`), settings, search, gnu)
+	if err != nil || result == nil || result.Text != "grep: pattern files exceed 2 patterns\nexit 2\n" {
+		t.Errorf("pattern-file bound: %+v, %v", result, err)
+	}
+	gnu.MaxFilePatternCount = 3
+	result, err = harnessExecuteGnuGrep(ctx, []byte(`{"args":["-f","patterns","f"]}`), settings, search, gnu)
+	if err != nil || result == nil || strings.Contains(result.Text, "exceed") {
+		t.Errorf("pattern files at the bound: %+v, %v", result, err)
+	}
+
+	gnu = defaultRgGnuSettings()
+	gnu.MaxIntervalCount = 3
+	options := rgGnuPatternOptions{Mode: rgGnuExtended}
+	if _, err := rgCompileGnuPatterns(t.Context(), []string{"x{3}"}, options, defaultRgPatternSettings(), gnu); err != nil {
+		t.Errorf("interval at the bound: %v", err)
+	}
+	_, err = rgCompileGnuPatterns(t.Context(), []string{"x{4}"}, options, defaultRgPatternSettings(), gnu)
+	var diagnostic *rgPatternError
+	if !errors.As(err, &diagnostic) || !strings.Contains(diagnostic.Reason, "interval limit") {
+		t.Errorf("interval past the bound: %v", err)
+	}
+
+	gnu = defaultRgGnuSettings()
+	alpha := []rgGnuPathFilter{{Kind: rgGnuIncludeFile, Glob: "[[:alpha:]]"}}
+	if _, err := harnessGnuGrepFilter(t.Context(), alpha, gnu); err != nil {
+		t.Errorf("class name within the default bound: %v", err)
+	}
+	gnu.MaxClassNameByteCount = 4
+	if _, err := harnessGnuGrepFilter(t.Context(), alpha, gnu); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("class name past the bound: %v", err)
+	}
+
+	gnu = defaultRgGnuSettings()
+	gnu.MinFillByteCount = 1
+	args, err := rgParseGnuArgs([]string{"hit", "f"}, defaultRgArgsSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := rgCompileGnuPatterns(t.Context(), []string{"hit"}, rgGnuPatternOptions{}, defaultRgPatternSettings(), gnu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if printer := newRgPrintGnuOutput(t.Context(), args, []string{"hit"}, program, false, gnu, nil); printer.fillByteCount != os.Getpagesize() {
+		t.Errorf("one-byte fill rounds to %d, want the page size %d", printer.fillByteCount, os.Getpagesize())
 	}
 }

@@ -26,7 +26,7 @@ const (
 )
 
 // Parses a GNU-only envelope and shares the workspace's traversal, file, and result limits.
-func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessSettings, search harnessRgSettings) (*HarnessToolResult, error) {
+func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessSettings, search harnessRgSettings, gnu rgGnuSettings) (*HarnessToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -49,6 +49,9 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 	if search.readByteCount <= 0 || settings.GrepFileByteCount <= 0 {
 		return nil, errors.New("grep needs positive workspace read byte limits")
 	}
+	if gnu.MaxFilePatternCount <= 0 || gnu.MaxIntervalCount <= 0 || gnu.MaxClassNameByteCount <= 1 || gnu.MinFillByteCount <= 0 {
+		return nil, errors.New("grep needs positive GNU grep limits")
+	}
 	readRemaining := search.readByteCount
 	if requested := args.MaxReadByteCount; requested != 0 {
 		if requested > math.MaxInt64 || (requested-1)/4 >= uint64(search.readByteCount) {
@@ -61,7 +64,7 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 		return nil, err
 	}
 	fileLimit := min(settings.GrepFileByteCount, workspace.CapByteCount())
-	patterns, err := harnessResolveGrepPatterns(ctx, args, search.walk, fileLimit, &readRemaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, args, search.walk, gnu, fileLimit, &readRemaining)
 	if err != nil {
 		if errors.Is(err, errHarnessGrepAggregateReadLimit) {
 			if err := ctx.Err(); err != nil {
@@ -80,15 +83,15 @@ func harnessExecuteGnuGrep(ctx context.Context, input []byte, settings *HarnessS
 	}
 	compiled, err := rgCompileGnuPatterns(ctx, patterns, rgGnuPatternOptions{
 		Mode: args.PatternMode, IgnoreCase: args.Case == rgArgsCaseInsensitive, WholeWord: args.WordRegexp, WholeLine: args.WholeLine,
-	}, defaultRgPatternSettings())
+	}, defaultRgPatternSettings(), gnu)
 	if err != nil {
 		return harnessGnuGrepFailure(ctx, output, err)
 	}
-	filter, err := harnessGnuGrepFilter(ctx, args.PathFilters)
+	filter, err := harnessGnuGrepFilter(ctx, args.PathFilters, gnu)
 	if err != nil {
 		return harnessGnuGrepFailure(ctx, output, err)
 	}
-	printer := newRgPrintGnuOutput(ctx, args, patterns, compiled, harnessGnuGrepContextRequested(argv),
+	printer := newRgPrintGnuOutput(ctx, args, patterns, compiled, harnessGnuGrepContextRequested(argv), gnu,
 		func(record rgPrintGnuRecord) rgPrintLineDecision {
 			count := record.byteCount()
 			if !output.fits(count) {
@@ -355,7 +358,7 @@ type harnessGnuGrepPathRule struct {
 }
 
 // Compiles the ordered GNU rules under one shared syntax and instruction allowance.
-func harnessGnuGrepFilter(ctx context.Context, filters []rgGnuPathFilter) (func(rgWalkCandidate) bool, error) {
+func harnessGnuGrepFilter(ctx context.Context, filters []rgGnuPathFilter, gnu rgGnuSettings) (func(rgWalkCandidate) bool, error) {
 	if len(filters) == 0 {
 		return nil, nil
 	}
@@ -371,7 +374,7 @@ func harnessGnuGrepFilter(ctx context.Context, filters []rgGnuPathFilter) (func(
 				glob = "/"
 			}
 		}
-		program, wildcard, err := harnessCompileGnuPathGlob(build, glob, remaining)
+		program, wildcard, err := harnessCompileGnuPathGlob(build, glob, remaining, gnu)
 		if err != nil {
 			return nil, err
 		}
@@ -413,7 +416,7 @@ func harnessGnuGrepFilter(ctx context.Context, filters []rgGnuPathFilter) (func(
 
 // Lowers byte-oriented fnmatch tokens onto the shared regular-expression instructions.
 // Unlike gitignore, GNU file globs have no special double-star or brace operators.
-func harnessCompileGnuPathGlob(build *rgPatternBuild, glob string, instructionLimit int) (*rgPatternProgram, bool, error) {
+func harnessCompileGnuPathGlob(build *rgPatternBuild, glob string, instructionLimit int, gnu rgGnuSettings) (*rgPatternProgram, bool, error) {
 	wildcard := false
 	suffixes := make(map[int]*syntax.Regexp)
 	var compile func(int, int) (*syntax.Regexp, error)
@@ -421,7 +424,7 @@ func harnessCompileGnuPathGlob(build *rgPatternBuild, glob string, instructionLi
 		if tail := suffixes[offset]; tail != nil {
 			return tail, nil
 		}
-		parser := &rgGnuPatternParser{rgPatternParser: rgPatternParser{build: build, text: glob, pos: offset, allowLf: true}}
+		parser := &rgGnuPatternParser{rgPatternParser: rgPatternParser{build: build, text: glob, pos: offset, allowLf: true}, gnu: gnu}
 		var parts []*syntax.Regexp
 		for parser.pos < len(glob) {
 			if err := parser.step(depth); err != nil {
@@ -614,9 +617,6 @@ func harnessGnuPathGlobBracket(parser *rgGnuPatternParser, depth int) ([]harness
 	return exits, nil
 }
 
-// The verified Darwin GNU 3.12 gnulib build gets this limit from CHARCLASS_NAME_MAX.
-const harnessGnuPathGlobClassNameByteLimit = 14
-
 // Lexes a possible POSIX class from its opening bracket. A non-name byte leaves
 // the bracket literal. A complete name is classified separately by the matcher.
 func harnessGnuPathGlobClassEnd(text string, start, nameByteLimit int) (end int, tooLong bool) {
@@ -664,7 +664,7 @@ scan:
 			switch text[position+1] {
 			case ':':
 				// The matched path counts the closing colon against its limit as well.
-				classEnd, tooLong := harnessGnuPathGlobClassEnd(text, position, harnessGnuPathGlobClassNameByteLimit-1)
+				classEnd, tooLong := harnessGnuPathGlobClassEnd(text, position, parser.gnu.MaxClassNameByteCount-1)
 				if tooLong {
 					break scan
 				}
@@ -702,7 +702,7 @@ scan:
 func harnessGnuPathGlobMember(parser *rgGnuPatternParser, depth int, rangeEnd bool) (rgPatternAtomValue, error) {
 	text, start := parser.text, parser.pos
 	if !rangeEnd && strings.HasPrefix(text[start:], "[:") {
-		end, tooLong := harnessGnuPathGlobClassEnd(text, start, harnessGnuPathGlobClassNameByteLimit)
+		end, tooLong := harnessGnuPathGlobClassEnd(text, start, parser.gnu.MaxClassNameByteCount)
 		if tooLong {
 			return rgPatternAtomValue{}, parser.failure(rgPatternSyntaxError, start, "glob character class name is too long")
 		}

@@ -14,7 +14,7 @@ import (
 // Compiles and searches one borrowed record through the shared byte machine.
 func rgGnuTestSpan(t *testing.T, options rgGnuPatternOptions, patterns []string, record string, start int) (rgPatternSpan, bool) {
 	t.Helper()
-	program, err := rgCompileGnuPatterns(t.Context(), patterns, options, defaultRgPatternSettings())
+	program, err := rgCompileGnuPatterns(t.Context(), patterns, options, defaultRgPatternSettings(), defaultRgGnuSettings())
 	if err != nil {
 		t.Fatalf("grep mode %d patterns %q failed to compile: %v", options.Mode, patterns, err)
 	}
@@ -185,7 +185,7 @@ func TestRgGnuOrdinaryBracketLists(t *testing.T) {
 	}
 	for _, mode := range []rgGnuPatternMode{rgGnuBasic, rgGnuExtended} {
 		for _, c := range cases {
-			program, err := rgCompileGnuPatterns(t.Context(), []string{c.pattern}, rgGnuPatternOptions{Mode: mode}, defaultRgPatternSettings())
+			program, err := rgCompileGnuPatterns(t.Context(), []string{c.pattern}, rgGnuPatternOptions{Mode: mode}, defaultRgPatternSettings(), defaultRgGnuSettings())
 			if err != nil {
 				t.Fatalf("mode %d pattern %q failed to compile: %v", mode, c.pattern, err)
 			}
@@ -251,7 +251,7 @@ func TestRgGnuPatternRefusals(t *testing.T) {
 		{mode: rgGnuBasic, operand: "x\\{2}", offset: 1, reason: "counted repetition"},
 	}
 	for _, c := range cases {
-		_, err := rgCompileGnuPatterns(t.Context(), []string{"first", c.operand}, rgGnuPatternOptions{Mode: c.mode}, defaultRgPatternSettings())
+		_, err := rgCompileGnuPatterns(t.Context(), []string{"first", c.operand}, rgGnuPatternOptions{Mode: c.mode}, defaultRgPatternSettings(), defaultRgGnuSettings())
 		var diagnostic *rgPatternError
 		if !errors.As(err, &diagnostic) || diagnostic.PatternIndex != 1 || diagnostic.Pattern != c.operand ||
 			diagnostic.ByteOffset != c.offset || diagnostic.ExitCode() != 2 || !strings.Contains(diagnostic.Reason, c.reason) {
@@ -276,7 +276,7 @@ func TestRgGnuPatternBudgets(t *testing.T) {
 	for index, c := range cases {
 		settings := defaultRgPatternSettings()
 		c.change(&settings)
-		_, err := rgCompileGnuPatterns(t.Context(), []string{c.pattern}, rgGnuPatternOptions{Mode: rgGnuExtended}, settings)
+		_, err := rgCompileGnuPatterns(t.Context(), []string{c.pattern}, rgGnuPatternOptions{Mode: rgGnuExtended}, settings, defaultRgGnuSettings())
 		var diagnostic *rgPatternError
 		if !errors.As(err, &diagnostic) || diagnostic.Kind != rgPatternLimitError {
 			t.Errorf("budget case %d = %v, want a pattern limit error", index, err)
@@ -305,7 +305,7 @@ func TestRgGnuBracketRangeBudget(t *testing.T) {
 		settings := defaultRgPatternSettings()
 		settings.MaxRangeWorkCount = c.budget
 		options := rgGnuPatternOptions{Mode: rgGnuExtended, IgnoreCase: c.ignoreCase}
-		_, err := rgCompileGnuPatterns(t.Context(), []string{c.pattern}, options, settings)
+		_, err := rgCompileGnuPatterns(t.Context(), []string{c.pattern}, options, settings, defaultRgGnuSettings())
 		var diagnostic *rgPatternError
 		limited := errors.As(err, &diagnostic) && diagnostic.Kind == rgPatternLimitError
 		if limited != c.wantLimit || !c.wantLimit && err != nil {
@@ -319,10 +319,10 @@ func TestRgGnuPatternCancellation(t *testing.T) {
 	settings := defaultRgPatternSettings()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := rgCompileGnuPatterns(ctx, []string{"a|ab"}, rgGnuPatternOptions{Mode: rgGnuExtended}, settings); !errors.Is(err, context.Canceled) {
+	if _, err := rgCompileGnuPatterns(ctx, []string{"a|ab"}, rgGnuPatternOptions{Mode: rgGnuExtended}, settings, defaultRgGnuSettings()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled compile = %v", err)
 	}
-	program, err := rgCompileGnuPatterns(t.Context(), []string{"a|ab"}, rgGnuPatternOptions{Mode: rgGnuExtended}, settings)
+	program, err := rgCompileGnuPatterns(t.Context(), []string{"a|ab"}, rgGnuPatternOptions{Mode: rgGnuExtended}, settings, defaultRgGnuSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ type rgGnuPatternOptions struct {
 
 // Compiles newline-delimited operands to the same bounded byte program used by rg. An empty
 // operand matches an empty span. An empty set, as from an empty pattern file, matches nothing.
-func rgCompileGnuPatterns(ctx context.Context, patterns []string, options rgGnuPatternOptions, settings rgPatternSettings) (*rgPatternProgram, error) {
+func rgCompileGnuPatterns(ctx context.Context, patterns []string, options rgGnuPatternOptions, settings rgPatternSettings, gnu rgGnuSettings) (*rgPatternProgram, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -66,6 +66,7 @@ func rgCompileGnuPatterns(ctx context.Context, patterns []string, options rgGnuP
 					allowLf:      true,
 				},
 				mode: options.Mode,
+				gnu:  gnu,
 			}
 			expression, err := parser.parse()
 			if err != nil {
@@ -121,6 +122,7 @@ func rgCompileGnuPatterns(ctx context.Context, patterns []string, options rgGnuP
 type rgGnuPatternParser struct {
 	rgPatternParser
 	mode rgGnuPatternMode
+	gnu  rgGnuSettings
 }
 
 // The kind of an operator or literal at the current grammar position.
@@ -394,9 +396,6 @@ func (self *rgGnuPatternParser) quantifiers(node *syntax.Regexp, depth int) (*sy
 	}
 }
 
-// GNU grep's maximum count in either endpoint of an interval.
-const rgGnuIntervalMax = 32767
-
 // Reads exact, closed, open, or upper-only intervals. GNU also accepts {,} with
 // both defaults. An ERE brace outside an interval remains a literal.
 func (self *rgGnuPatternParser) interval(token rgGnuToken) (int, int, int, error) {
@@ -420,7 +419,7 @@ func (self *rgGnuPatternParser) interval(token rgGnuToken) (int, int, int, error
 	var err error
 	if left < leftEnd {
 		low, err = strconv.Atoi(self.text[left:leftEnd])
-		if err != nil || low > rgGnuIntervalMax {
+		if err != nil || low > self.gnu.MaxIntervalCount {
 			return 0, 0, start, self.failure(rgPatternSyntaxError, left, "repetition count exceeds GNU grep's interval limit")
 		}
 	}
@@ -429,7 +428,7 @@ func (self *rgGnuPatternParser) interval(token rgGnuToken) (int, int, int, error
 		high = low
 	case right < rightEnd:
 		high, err = strconv.Atoi(self.text[right:rightEnd])
-		if err != nil || high > rgGnuIntervalMax {
+		if err != nil || high > self.gnu.MaxIntervalCount {
 			return 0, 0, start, self.failure(rgPatternSyntaxError, right, "repetition count exceeds GNU grep's interval limit")
 		}
 		if high < low {

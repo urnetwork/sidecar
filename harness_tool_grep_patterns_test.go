@@ -41,7 +41,7 @@ func TestHarnessGrepPatternsKeepSourceOrder(t *testing.T) {
 	})
 	args := harnessGrepTestCommand(t, "-F", "-e", "start", "-f", "sets\\a", "-e", "middle", "-f", ".b", "-e", "finish", "./-")
 	remaining := int64(64)
-	patterns, err := harnessResolveGrepPatterns(harnessGrepTestContext(t, workspace), args, defaultHarnessRgSettings().walk, 32, &remaining)
+	patterns, err := harnessResolveGrepPatterns(harnessGrepTestContext(t, workspace), args, defaultHarnessRgSettings().walk, defaultRgGnuSettings(), 32, &remaining)
 	want := []string{"start", "one\r\ntwo", "middle", "\xff\x00\nthree", "finish"}
 	if err != nil || !slices.Equal(patterns, want) || remaining != 64-int64(len("one\r\ntwo\n")+len("\xff\x00\nthree")) {
 		t.Fatalf("patterns %q, want %q; remaining %d, %v", patterns, want, remaining, err)
@@ -66,7 +66,7 @@ func TestHarnessGrepPatternsDistinguishEmptyFileAndBlankLine(t *testing.T) {
 	} {
 		args := harnessGrepTestCommand(t, "-F", "-f", c.name, "data")
 		remaining := int64(8)
-		patterns, err := harnessResolveGrepPatterns(harnessGrepTestContext(t, workspace), args, defaultHarnessRgSettings().walk, 8, &remaining)
+		patterns, err := harnessResolveGrepPatterns(harnessGrepTestContext(t, workspace), args, defaultHarnessRgSettings().walk, defaultRgGnuSettings(), 8, &remaining)
 		if err != nil || !slices.Equal(patterns, c.want) {
 			t.Fatalf("%s: patterns %q, want %q, %v", c.name, patterns, c.want, err)
 		}
@@ -84,7 +84,7 @@ func TestHarnessGrepPatternsShareRawReadBudget(t *testing.T) {
 	args := harnessGrepTestCommand(t, "-f", "a", "-f", "b", "data")
 	walk := defaultHarnessRgSettings().walk
 	remaining := int64(10)
-	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 8, &remaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 8, &remaining)
 	if err != nil || !slices.Equal(patterns, []string{"a", "bb"}) || remaining != 5 {
 		t.Fatalf("patterns %q, remaining %d, %v", patterns, remaining, err)
 	}
@@ -104,12 +104,12 @@ func TestHarnessGrepPatternsShareRawReadBudget(t *testing.T) {
 	}
 
 	remaining = 4
-	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, 8, &remaining)
+	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 8, &remaining)
 	if !errors.Is(err, errHarnessGrepAggregateReadLimit) || !errors.Is(err, errRgWalkReadLimit) || len(patterns) != 0 || remaining != 2 {
 		t.Fatalf("short shared allowance: patterns %q, remaining %d, %v", patterns, remaining, err)
 	}
 	remaining = 10
-	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, 1, &remaining)
+	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 1, &remaining)
 	if !errors.Is(err, errRgWalkReadLimit) || errors.Is(err, errHarnessGrepAggregateReadLimit) ||
 		errors.Is(err, errHarnessGrepPatternByteLimit) || len(patterns) != 0 || remaining != 10 {
 		t.Fatalf("short file allowance: patterns %q, remaining %d, %v", patterns, remaining, err)
@@ -124,13 +124,13 @@ func TestHarnessGrepPatternsCapFilesAcrossOperands(t *testing.T) {
 	walk := defaultHarnessRgSettings().walk
 	remaining := int64(256)
 	args := harnessGrepTestCommand(t, "-f", "a", "-e", "inline", "-f", "b", "data")
-	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 128, &remaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 128, &remaining)
 	if err != nil || !slices.Equal(patterns, []string{first[:len(first)-1], "inline", second[:len(second)-1]}) || remaining != 56 {
 		t.Fatalf("100 file patterns: %q, remaining %d, %v", patterns, remaining, err)
 	}
 	remaining = 256
 	args = harnessGrepTestCommand(t, "-f", "a", "-f", "b", "-f", "c", "data")
-	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, 128, &remaining)
+	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 128, &remaining)
 	if err == nil || !strings.Contains(err.Error(), "exceed 100 patterns") || len(patterns) != 0 || remaining != 54 {
 		t.Fatalf("101 file patterns: %q, remaining %d, %v", patterns, remaining, err)
 	}
@@ -144,7 +144,7 @@ func TestHarnessGrepPatternsCapExpandedCount(t *testing.T) {
 	inline := strings.Repeat("a\n", defaultRgArgsSettings().MaxArgCount-1)
 	remaining := int64(8)
 	args := harnessGrepTestCommand(t, "-e", inline, "-f", "f", "data")
-	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 8, &remaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 8, &remaining)
 	if err == nil || !strings.Contains(err.Error(), "expanded patterns") || len(patterns) != 0 || remaining != 6 {
 		t.Fatalf("expanded patterns count %d, remaining %d, %v", len(patterns), remaining, err)
 	}
@@ -166,13 +166,13 @@ func TestHarnessGrepPatternsCapExpandedBytes(t *testing.T) {
 	readLimit := int64(maxPatternBytes) + 1 + spareBytes
 	remaining := readLimit
 	args := harnessGrepTestCommand(t, "-f", "full", "data")
-	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, readLimit, &remaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), readLimit, &remaining)
 	if err != nil || !slices.Equal(patterns, []string{pattern}) || remaining != spareBytes {
 		t.Fatalf("full pattern count %d, remaining %d, %v", len(patterns), remaining, err)
 	}
 	remaining = readLimit
 	args = harnessGrepTestCommand(t, "-f", "full", "-f", "extra", "data")
-	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, readLimit, &remaining)
+	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), readLimit, &remaining)
 	if !errors.Is(err, errHarnessGrepPatternByteLimit) || !errors.Is(err, errRgWalkReadLimit) ||
 		errors.Is(err, errHarnessGrepAggregateReadLimit) || len(patterns) != 0 || remaining != spareBytes {
 		t.Fatalf("oversize pattern count %d, remaining %d, %v", len(patterns), remaining, err)
@@ -197,7 +197,7 @@ func TestHarnessGrepPatternsRefuseOutOfScopeBeforeReading(t *testing.T) {
 	} {
 		remaining := int64(16)
 		args := harnessGrepTestCommand(t, c.argv...)
-		patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 16, &remaining)
+		patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 16, &remaining)
 		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "opaque") ||
 			len(patterns) != 0 || remaining != 16 {
 			t.Errorf("%q: patterns %q, remaining %d, want %q, got %v", c.argv, patterns, remaining, c.want, err)
@@ -213,7 +213,7 @@ func TestHarnessGrepPatternsRefuseDirectory(t *testing.T) {
 	for _, name := range []string{".", "dir", "dir/", "dir/p/.", "dir/p\\"} {
 		remaining := int64(16)
 		args := harnessGrepTestCommand(t, "-R", "-f", name, "dir")
-		patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 16, &remaining)
+		patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 16, &remaining)
 		if !errors.Is(err, errRgWalkIrregular) || len(patterns) != 0 || remaining != 16 {
 			t.Errorf("%q: patterns %q, remaining %d, %v", name, patterns, remaining, err)
 		}
@@ -221,7 +221,7 @@ func TestHarnessGrepPatternsRefuseDirectory(t *testing.T) {
 	walk.MaxDirectoryDepth = 0
 	remaining := int64(16)
 	args := harnessGrepTestCommand(t, "-f", "dir/p", "dir")
-	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 16, &remaining)
+	patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 16, &remaining)
 	if err == nil || !strings.Contains(err.Error(), "depth limit") || len(patterns) != 0 || remaining != 16 {
 		t.Fatalf("depth limit: patterns %q, remaining %d, %v", patterns, remaining, err)
 	}
@@ -246,7 +246,7 @@ func TestHarnessGrepPatternsRefuseLinks(t *testing.T) {
 	for _, name := range []string{"alias", "linked/p"} {
 		remaining := int64(16)
 		args := harnessGrepTestCommand(t, "-R", "-f", name, "dir")
-		patterns, err := harnessResolveGrepPatterns(ctx, args, walk, 16, &remaining)
+		patterns, err := harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 16, &remaining)
 		if !errors.Is(err, errRgWalkIrregular) || len(patterns) != 0 || remaining != 16 {
 			t.Errorf("%q: patterns %q, remaining %d, %v", name, patterns, remaining, err)
 		}
@@ -259,21 +259,21 @@ func TestHarnessGrepPatternsRequireLiveCall(t *testing.T) {
 	args := harnessGrepTestCommand(t, "-f", "p", "data")
 	walk := defaultHarnessRgSettings().walk
 	remaining := int64(16)
-	patterns, err := harnessResolveGrepPatterns(t.Context(), args, walk, 16, &remaining)
+	patterns, err := harnessResolveGrepPatterns(t.Context(), args, walk, defaultRgGnuSettings(), 16, &remaining)
 	if err == nil || !strings.Contains(err.Error(), "no workspace") || len(patterns) != 0 || remaining != 16 {
 		t.Fatalf("missing call: patterns %q, remaining %d, %v", patterns, remaining, err)
 	}
 	ctx := harnessGrepTestContext(t, workspace)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	patterns, err = harnessResolveGrepPatterns(cancelled, args, walk, 16, &remaining)
+	patterns, err = harnessResolveGrepPatterns(cancelled, args, walk, defaultRgGnuSettings(), 16, &remaining)
 	if !errors.Is(err, context.Canceled) || len(patterns) != 0 || remaining != 16 {
 		t.Fatalf("cancelled call: patterns %q, remaining %d, %v", patterns, remaining, err)
 	}
 	if err := workspace.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, 16, &remaining)
+	patterns, err = harnessResolveGrepPatterns(ctx, args, walk, defaultRgGnuSettings(), 16, &remaining)
 	if !errors.Is(err, ErrHarnessWorkspaceRemoved) || len(patterns) != 0 || remaining != 16 {
 		t.Fatalf("removed workspace: patterns %q, remaining %d, %v", patterns, remaining, err)
 	}

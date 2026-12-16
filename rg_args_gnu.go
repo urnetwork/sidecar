@@ -12,6 +12,29 @@ import (
 	"unicode/utf8"
 )
 
+// The grep alias's own bounds (QD-702). GNU grep's format limits default to the values of the GNU grep 3.12 build the
+// fixtures were verified against; the pattern-file bound is the Harness's own.
+type rgGnuSettings struct {
+	// Patterns read from every -f operand of one call, together.
+	MaxFilePatternCount int
+	// GNU's RE_DUP_MAX: the largest count at either end of an interval.
+	MaxIntervalCount int
+	// gnulib's CHARCLASS_NAME_MAX: the longest class name in a path glob's bracket expression.
+	MaxClassNameByteCount int
+	// GNU fills an ordinary file's buffer in reads of at least this many bytes, rounded up to the page size.
+	MinFillByteCount int
+}
+
+// GNU grep 3.12's limits on the verified build, and the Harness's pattern-file bound.
+func defaultRgGnuSettings() rgGnuSettings {
+	return rgGnuSettings{
+		MaxFilePatternCount:   100,
+		MaxIntervalCount:      32767,
+		MaxClassNameByteCount: 14,
+		MinFillByteCount:      96 * 1024,
+	}
+}
+
 // Identifies the source of patterns without opening a file.
 type rgGnuPatternSourceKind uint8
 

@@ -93,7 +93,7 @@ func rgGnuSkipOperands(args *rgGnuArgs, patterns []string) bool {
 
 // Prepares one printer for an invocation. Explicit zero context still requests separators,
 // so the caller supplies whether a context flag was present in addition to the parsed counts.
-func newRgPrintGnuOutput(ctx context.Context, args *rgGnuArgs, patterns []string, program *rgPatternProgram, contextRequested bool, visit func(rgPrintGnuRecord) rgPrintLineDecision) *rgPrintGnuOutput {
+func newRgPrintGnuOutput(ctx context.Context, args *rgGnuArgs, patterns []string, program *rgPatternProgram, contextRequested bool, gnu rgGnuSettings, visit func(rgPrintGnuRecord) rgPrintLineDecision) *rgPrintGnuOutput {
 	delimiter := byte('\n')
 	if args.NullData {
 		delimiter = 0
@@ -103,15 +103,14 @@ func newRgPrintGnuOutput(ctx context.Context, args *rgGnuArgs, patterns []string
 	if !skipOperands {
 		machine = newRgPatternMachine(program)
 	}
-	// GNU fills ordinary files in 96 KiB reads rounded up to the system page size.
-	const minimumFillByteCount = 96 * 1024
+	// GNU fills ordinary files in reads of its minimum buffer size rounded up to the system page size.
 	pageByteCount := os.Getpagesize()
 	return &rgPrintGnuOutput{
 		ctx: ctx, args: args, machine: machine, visit: visit, delimiter: delimiter,
 		contextGroups: contextRequested || args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0,
 		skipOperands:  skipOperands,
 		unlimited:     args.MaxCount == nil || *args.MaxCount >= math.MaxInt64,
-		fillByteCount: ((minimumFillByteCount + pageByteCount - 1) / pageByteCount) * pageByteCount,
+		fillByteCount: ((gnu.MinFillByteCount + pageByteCount - 1) / pageByteCount) * pageByteCount,
 	}
 }
 

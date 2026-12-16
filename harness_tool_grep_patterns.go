@@ -14,9 +14,6 @@ import (
 	"strings"
 )
 
-// The shared pattern-file limit counts lines across all -f operands in a call.
-const harnessGrepPatternFileCount = 100
-
 var (
 	// The shared allowance is distinct from a per-file refusal or a compiler input limit.
 	errHarnessGrepAggregateReadLimit = fmt.Errorf("workspace read limit reached: %w", errRgWalkReadLimit)
@@ -25,7 +22,8 @@ var (
 
 // Resolves the ordered -e and -f operands. The caller supplies the remaining raw byte allowance
 // after applying device and request limits and passes the remainder on to the search.
-func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWalkSettings, fileByteLimit int64, remainingReadByteCount *int64) ([]string, error) {
+// gnu.MaxFilePatternCount counts lines across all -f operands in a call.
+func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWalkSettings, gnu rgGnuSettings, fileByteLimit int64, remainingReadByteCount *int64) ([]string, error) {
 	if remainingReadByteCount == nil || *remainingReadByteCount < 0 || fileByteLimit < 0 || walk.MaxDirectoryDepth < 0 {
 		return nil, errors.New("grep: invalid workspace read limits")
 	}
@@ -76,7 +74,7 @@ func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWal
 	limits := defaultRgArgsSettings()
 	patternBytesRemaining := limits.MaxArgByteCount
 	patternCountRemaining := limits.MaxArgCount
-	filePatternCountRemaining := harnessGrepPatternFileCount
+	filePatternCountRemaining := gnu.MaxFilePatternCount
 	var patterns []string
 	for index, source := range args.PatternSources {
 		text := source.Value
@@ -109,7 +107,7 @@ func harnessResolveGrepPatterns(ctx context.Context, args *rgGnuArgs, walk rgWal
 		count := strings.Count(text, "\n") + 1
 		if fromFile {
 			if count > filePatternCountRemaining {
-				return nil, fmt.Errorf("grep: pattern files exceed %d patterns", harnessGrepPatternFileCount)
+				return nil, fmt.Errorf("grep: pattern files exceed %d patterns", gnu.MaxFilePatternCount)
 			}
 			filePatternCountRemaining -= count
 		}

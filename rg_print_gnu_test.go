@@ -38,12 +38,12 @@ func rgPrintGnuTestProgram(t *testing.T, ctx context.Context, args *rgGnuArgs, p
 		var err error
 		program, err = rgCompileGnuPatterns(ctx, patterns, rgGnuPatternOptions{
 			Mode: args.PatternMode, IgnoreCase: args.Case == rgArgsCaseInsensitive, WholeWord: args.WordRegexp, WholeLine: args.WholeLine,
-		}, defaultRgPatternSettings())
+		}, defaultRgPatternSettings(), defaultRgGnuSettings())
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	return newRgPrintGnuOutput(ctx, args, patterns, program, contextRequested, visit)
+	return newRgPrintGnuOutput(ctx, args, patterns, program, contextRequested, defaultRgGnuSettings(), visit)
 }
 
 // Checks all rendered bytes and the per-file counts and independently checks each record's byte cost.
