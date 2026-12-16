@@ -132,15 +132,21 @@ func TestComputePolicyTeeTransportValidatesSignedDescriptor(t *testing.T) {
 	testAttestWantFormatRefusal(t, "model id spanning segments", bytes.Replace(withTransport, anchor, replacement, 1))
 }
 
+// With TeeTransportSignable set, as a sitting sets it once the release that reads the descriptor is the oldest in use
+// (QD-1794), a provider's replacement carrying transport builds, checks as signable and signs, a device verifies it
+// and a reissue keeps it; the default builder, which would refuse to sign it, still verifies what was signed.
 func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
-	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
-	legacy := testAttestBuildFirst(t, builder)
+	guarded, keys, clock := newTestAttestBuilder(t, false, testAttestNow)
+	legacy := testAttestBuildFirst(t, guarded)
 	provider := legacy.Policy.Provider("teetest")
 	if provider == nil || provider.Transport != nil || bytes.Contains(legacy.Document, []byte(`"transport"`)) {
 		t.Fatal("legacy builder output changed")
 	}
 	withTransport := *provider
 	withTransport.Transport = testComputePolicyTeeTransport()
+	settings := DefaultComputePolicyBuildSettings()
+	settings.TeeTransportSignable = true
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Clock: clock})
 	build, err := builder.Build(&ComputePolicyBuildArgs{
 		Previous: legacy.Policy,
 		Changes:  &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{&withTransport}},
@@ -152,6 +158,9 @@ func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
+	if _, err := guarded.Verify(build.Document, signature, testAttestCertificateOf(t, keys.policy)); err != nil {
+		t.Fatalf("the signing gate prevented verification of a valid signature: %v", err)
+	}
 	verified, err := keys.verifier(false).Verify(build.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)

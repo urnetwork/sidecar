@@ -69,6 +69,11 @@ type SkillSettings struct {
 	TextBodyByteCount int `settings:"zero"`
 	// Transitional word bound for the core's Harness and installed-enclave profiles until their area lines move out.
 	TextWordCount int
+	// The least time between two of the daemon's refreshes of the skills ur install wrote into a person's own files
+	// (§16.7's "ur rewrites the set ... when it updates and when a feature turns on or off"; cli's
+	// cmd_install_refresh.go): 10 minutes. A refresh runs at the daemon's start and is woken by each config check, so
+	// this bounds how often a busy daemon reads the skill files, and a switch reaches them within it. Positive.
+	InstalledRefreshInterval time.Duration
 
 	// Status and summaries (§20.6; SKILL-M11-03). A turn's start and end and a tool call past the Harness's
 	// HarnessSettings.ToolCallSlowAfter (10 s) note a status; HARN's setting alone says when a call is slow, so the
@@ -265,6 +270,8 @@ func DefaultSkillSettings() *SkillSettings {
 		DescriptionCharCount: 300,
 		TextBodyByteCount:    8000,
 		TextWordCount:        1500,
+
+		InstalledRefreshInterval: 10 * time.Minute,
 
 		StatusMinInterval:       time.Minute,
 		StatusRefreshInterval:   5 * time.Minute,

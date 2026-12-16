@@ -586,17 +586,24 @@ func recordExportWriteLines(w io.Writer, lines []*recordExportOut) error {
 // Files section 9's record of an export of entries and waits for it to land: a disclosure entry, or a receipt-only
 // reader's receipts, 64 entries to one. True when receipts alone stand as the record.
 func (self *RecordExport) recordExport(ctx context.Context, args *RecordExportArgs, entries []*RecordReadEntry) (bool, error) {
+	return self.recordExportIds(ctx, args, len(entries), func(index int) Id {
+		return entries[index].EntryId
+	})
+}
+
+// Only a receipt-only reader needs the object IDs. Both ordinary lines and Pi supply them in the original read order.
+func (self *RecordExport) recordExportIds(ctx context.Context, args *RecordExportArgs, count int, entryId func(int) Id) (bool, error) {
 	record := self.record
 	auth := record.writer.auth()
 	sidecarId := record.writer.sidecarId
 	if auth.Deposits(args.LogId, sidecarId) && auth.ReceiptOnly(args.LogId, sidecarId) {
-		objectIds := [][]byte{}
-		for _, entry := range entries {
-			objectIds = append(objectIds, entry.EntryId.Bytes())
-		}
-		if len(objectIds) == 0 {
+		if count == 0 {
 			// nothing is read, so nothing is receipted
 			return true, nil
+		}
+		objectIds := make([][]byte, count)
+		for index := range count {
+			objectIds[index] = entryId(index).Bytes()
 		}
 		return true, record.receipts.Deposit(ctx, &RecordReceiptRequest{RepoId: args.LogId, Purpose: RecordReadPurposeExport, ObjectIds: objectIds, NoSession: true})
 	}

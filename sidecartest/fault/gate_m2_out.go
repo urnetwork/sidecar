@@ -11,7 +11,7 @@
 // name, TestFs10TwinOnT3 (QD-1081). FS-44's, FS-45's and FS-47's T3 runs are server's quotahost's own tests, on
 // NewLocalQuota's parts over the private stack's Postgres and Redis: QUOTA's hand copies of the schedules their
 // registered builders run on T2, not those builders, so no explorer seed or lost answer reaches them there; their T2
-// tests are the convention's (QD-1084). A case run on both tiers keeps its convention T2 test, and no test moves. Each case's
+// tests are the convention's (QD-1084). FS-133's T2 test is TestFs133Rules, which checks the case and its twin. Each case's
 // registered clauses run with it by the convention (QD-1084), on T3 where each clause names its package: FS-1's, FS-4's,
 // FS-6's, FS-10's rollback twin, FS-57's, FS-58's, FS-60's and FS-62's lease holder in evshost, FS-6's --now shred under a
 // hold in model, and FS-62's ACL gate in sidecart3.
@@ -82,7 +82,7 @@ func gateCaseT3Elsewhere(testCase *Case, packagePath string, names ...string) []
 	return tests
 }
 
-// Where M2's cases run their T3 tests outside the convention: see the file header. A case the catalog does not hold
+// The file header lists M2's exceptions to the naming and package conventions. A case the catalog does not hold
 // panics, as its sweep's registration would.
 func gateM2Cases(catalog *Catalog) map[string][]*GateTest {
 	places := []struct {
@@ -119,6 +119,17 @@ func gateM2Cases(catalog *Catalog) map[string][]*GateTest {
 		}
 		cases[testCase.String()] = gateCaseT3Elsewhere(testCase, place.packagePath, place.names...)
 	}
+	fs133 := catalog.Case("FS-133", "")
+	if fs133 == nil {
+		panic("M2's sweep names FS-133, which the catalog does not hold")
+	}
+	tests := gateConventionalTests(fs133)
+	for _, test := range tests {
+		if test.Repo == "sidecar" {
+			test.Names = []string{"TestFs133Rules"}
+		}
+	}
+	cases[fs133.String()] = tests
 	return cases
 }
 

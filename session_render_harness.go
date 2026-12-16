@@ -244,7 +244,9 @@ func sessionHarnessSystem(items []*SessionRenderItem) (string, []*InferTool, []i
 		if name == sessionHarnessSectionFirst {
 			_, text = InferCacheSaltCut(text)
 		}
-		if name != sessionHarnessSectionLast {
+		// the tool budget holds the tools and the skills (§7.4): the person's standing instructions (§33.7) are
+		// theirs, as the spec's are, and a start's budget check counts neither
+		if name != sessionHarnessSectionLast && name != harnessPersonInstructionsSection {
 			skillSectionByteCounts = append(skillSectionByteCounts, len(text))
 		}
 	}
