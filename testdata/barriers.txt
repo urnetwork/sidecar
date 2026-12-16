@@ -1280,8 +1280,10 @@ secret R_n keys_root.go
 secret R_n keys_rotate.go
 secret ReaderKey identity_enroll.go
 secret ReaderKey record_secret_match.go
+secret U keys_recovery_unlock.go
 secret U keys_rotate.go
 secret U keys_unlock.go
+secret W keys_recovery_unlock.go
 secret W keys_unlock.go
 secret acme_account_key certsservice/accounts.go
 secret acme_eab_mac_key certsservice/accounts.go
