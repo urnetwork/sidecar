@@ -245,11 +245,19 @@ func testHarnessModeCatalog() *protocol.InferCatalogAnswer {
 // world builds its writer (newDaemonHarnessBenchWorld), with no second device.
 func newDaemonHarnessModeWorld(t *testing.T, maxTurns int) (*testUrFollowWorld, *enginenet.Engines, *sidecar.Sidecar) {
 	t.Helper()
+	return newDaemonHarnessModeWorldWith(t, func(harness *sidecar.HarnessSettings) {
+		harness.MaxTurnCount = maxTurns
+	})
+}
+
+// newDaemonHarnessModeWorld's world, its writer's Harness settings the defaults with change made to them.
+func newDaemonHarnessModeWorldWith(t *testing.T, change func(harness *sidecar.HarnessSettings)) (*testUrFollowWorld, *enginenet.Engines, *sidecar.Sidecar) {
+	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Gkm.LateDeliverJitter = time.Nanosecond
 		harness := sidecar.DefaultHarnessSettings()
-		harness.MaxTurnCount = maxTurns
+		change(harness)
 		settings.Harness = harness
 		return settings
 	}

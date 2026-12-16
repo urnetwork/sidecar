@@ -4,19 +4,30 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"math"
+)
 
-// Reads the device's budget for this agent while it is available.
+// Reads the device's budget for this agent while it is available, and what the device's ledger has left of the run's
+// own budget, which the run's launched children spend from too (harness_run_budget.go).
 func (self *harnessAgent) observedMeterBudget(ctx context.Context) *harnessMeterBudgetBalances {
-	host := computeToolHostOf(self.harness)
-	if host == nil {
-		return nil
+	var balances *harnessMeterBudgetBalances
+	if host := computeToolHostOf(self.harness); host != nil {
+		if left, err := host.ComputeBudgetLeft(ctx, self.id); err == nil {
+			balances = harnessMeterBudgetBalancesOf(left)
+		}
 	}
-	left, err := host.ComputeBudgetLeft(ctx, self.id)
-	if err != nil {
-		return nil
+	if room, ok := self.observedRunBudgetRoom(); ok {
+		if balances == nil {
+			balances = &harnessMeterBudgetBalances{}
+		}
+		roomNanoUsd := int64(min(room, math.MaxInt64))
+		if balances.runNanoUsd == nil || roomNanoUsd < *balances.runNanoUsd {
+			balances.runNanoUsd = &roomNanoUsd
+		}
 	}
-	return harnessMeterBudgetBalancesOf(left)
+	return balances
 }
 
 // Carries only the observed balances from the device view.
