@@ -549,31 +549,29 @@ func testDirectBalanceAnswers(t *testing.T, id computeservice.ComputeProviderId,
 		{"overflow", `{"hotkey":"$account","balance_micro":9223372036854776}`, false, 0},
 		{"outside int64", `{"hotkey":"$account","balance_micro":9223372036854775808}`, false, 0},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			transport := &testBalanceTransport{body: strings.ReplaceAll(c.body, "$account", sender.Hotkey())}
-			args := &computeservice.ComputeProviderArgs{
-				Id:           id,
-				Settings:     settings,
-				Policy:       func() *sidecar.ComputePolicy { return policy },
-				HttpClient:   &http.Client{Transport: transport},
-				HotkeySigner: &testDirectHotkeys{fake: sender},
-				Clock:        sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
-			}
-			provider, err := build(args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			balance, err := provider.Balance(context.Background())
-			request := transport.request
-			if request == nil || request.Method != http.MethodGet || request.URL.Host != direct.ApiHost ||
-				request.URL.RequestURI() != path+"?hotkey="+sender.Hotkey() ||
-				(request.Header.Get(computeservice.ComputeBtauthHeaderSignature) != "") != signed {
-				t.Fatal("the balance read did not use the expected account, route and signing mode")
-			}
-			if (err == nil) != c.ok || int64(balance) != c.want {
-				t.Errorf("balance %d, error %v, want %d with success %t", balance, err, c.want, c.ok)
-			}
-		})
+		transport := &testBalanceTransport{body: strings.ReplaceAll(c.body, "$account", sender.Hotkey())}
+		args := &computeservice.ComputeProviderArgs{
+			Id:           id,
+			Settings:     settings,
+			Policy:       func() *sidecar.ComputePolicy { return policy },
+			HttpClient:   &http.Client{Transport: transport},
+			HotkeySigner: &testDirectHotkeys{fake: sender},
+			Clock:        sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
+		}
+		provider, err := build(args)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		balance, err := provider.Balance(context.Background())
+		request := transport.request
+		if request == nil || request.Method != http.MethodGet || request.URL.Host != direct.ApiHost ||
+			request.URL.RequestURI() != path+"?hotkey="+sender.Hotkey() ||
+			(request.Header.Get(computeservice.ComputeBtauthHeaderSignature) != "") != signed {
+			t.Fatalf("%s: the balance read did not use the expected account, route and signing mode", c.name)
+		}
+		if (err == nil) != c.ok || int64(balance) != c.want {
+			t.Errorf("%s: balance %d, error %v, want %d with success %t", c.name, balance, err, c.want, c.ok)
+		}
 	}
 }
 
