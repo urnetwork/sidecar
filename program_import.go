@@ -372,7 +372,8 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 	return result, nil
 }
 
-// A deep copy, so a held review's program never aliases what Import edits.
+// A deep copy, so a held review's program never aliases what Import edits. DeclaredWork, the file's declared plan,
+// is shared: nothing here edits it.
 func (self *Program) clone() *Program {
 	copied := *self
 	if self.Parent != nil {
