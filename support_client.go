@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -108,6 +109,12 @@ type SupportSendArgs struct {
 	// Attach the support log's bundle.
 	Logs  bool
 	Files []*SupportFile
+	// The person's files read from storage in pieces (AN-39, support_send_files.go), after Files in the message's
+	// order, each beneath FileRoot, an absolute directory of the app's own storage that Send opens and closes
+	// before it answers. Only a person's message takes them; an agent's files are read beneath its run's root
+	// (support_files.go).
+	FileRoot    string
+	FileSources []*SupportFileSource
 	// A person's message the scan warned on, which the person read and still sends (FB section 10.1).
 	SecretConfirmed bool
 }
@@ -490,16 +497,29 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if args.Entry != "" && !supportEntryPattern.MatchString(args.Entry) {
 		return nil, self.refuse(args, supportRefused(SupportRefusalNotFound))
 	}
-	if self.settings.FileMaxCount < len(args.Files) {
+	fileCount := len(args.Files) + len(args.FileSources)
+	if self.settings.FileMaxCount < fileCount {
 		return nil, self.refuse(args, supportRefused(SupportRefusalFileRefused))
 	}
-	fileTypes := make([]uint32, len(args.Files))
+	fileTypes := make([]uint32, fileCount)
 	for i, file := range args.Files {
 		if fileTypes[i], err = supportFileType(file, self.settings.FileMaxByteCount); err != nil {
 			refusal := supportRefused(SupportRefusalFileRefused)
 			refusal.FileIndex = i
 			return nil, self.refuse(args, refusal)
 		}
+	}
+	fromStorage, err := self.checkFileSources(args)
+	defer fromStorage.close()
+	if err != nil {
+		var refusal *SupportRefusalError
+		if errors.As(err, &refusal) {
+			return nil, self.refuse(args, refusal)
+		}
+		return nil, err
+	}
+	for i, file := range fromStorage.files {
+		fileTypes[len(args.Files)+i] = file.fileType
 	}
 
 	// secrets
@@ -512,7 +532,22 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if sources.Secrets != nil {
 		extra = NewSecretMatcher(sources.Secrets.SupportSecrets(), nil)
 	}
-	if found := supportScan(matcher, extra, text, args.Files, fileTypes); found != nil {
+	found, err := supportScanFiles(matcher, extra, text, fileTypes, func(index int) ([]byte, func(), error) {
+		if index < len(args.Files) {
+			return args.Files[index].Data, func() {}, nil
+		}
+		// a file from storage, read whole for the scan alone and cleared once it is read
+		data, err := fromStorage.files[index-len(args.Files)].readChecked()
+		return data, func() { clear(data) }, err
+	})
+	if err != nil {
+		var refusal *SupportRefusalError
+		if errors.As(err, &refusal) {
+			return nil, self.refuse(args, refusal)
+		}
+		return nil, err
+	}
+	if found != nil {
 		if !person {
 			return nil, self.refuse(args, found)
 		}
@@ -528,12 +563,12 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	switch args.Surface {
 	case SupportSurfacePerson:
 	case SupportSurfaceHarness:
-		outward = run.Tainted || run.Private || !run.MarksKnown || 0 < len(args.Files)
+		outward = run.Tainted || run.Private || !run.MarksKnown || 0 < fileCount
 	default:
 		// an MCP session's, a harness process's and a container socket's: the person, inputs_unknown (Q-SUP-8)
 		outward = true
 	}
-	scope, err := initialSupportScope(sources.Policy, !outward && args.Entry == "" && !args.Logs && len(args.Files) == 0)
+	scope, err := initialSupportScope(sources.Policy, !outward && args.Entry == "" && !args.Logs && fileCount == 0)
 	if err != nil {
 		return nil, self.refuse(args, supportRefused(SupportRefusalNoHost))
 	}
@@ -598,12 +633,18 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		body.Bundle = &SupportBodyAttachment{Sha256: hex.EncodeToString(bundle.Manifest.Sha256), Bytes: bundle.Manifest.ByteCount}
 	}
 	fileFields := []*protocol.FileFields{}
-	for i, file := range args.Files {
-		sum := sha256.Sum256(file.Data)
+	addFile := func(i int, name string, sum [sha256.Size]byte, byteCount int64) {
 		body.Files = append(body.Files, &SupportBodyAttachment{
-			Type: supportFileTypeNames[fileTypes[i]], Name: file.Name, Sha256: hex.EncodeToString(sum[:]), Bytes: int64(len(file.Data)),
+			Type: supportFileTypeNames[fileTypes[i]], Name: name, Sha256: hex.EncodeToString(sum[:]), Bytes: byteCount,
 		})
-		fileFields = append(fileFields, &protocol.FileFields{Name: file.Name, Type: fileTypes[i], Size: uint64(len(file.Data)), Sha256: sum[:]})
+		fileFields = append(fileFields, &protocol.FileFields{Name: name, Type: fileTypes[i], Size: uint64(byteCount), Sha256: sum[:]})
+	}
+	for i, file := range args.Files {
+		addFile(i, file.Name, sha256.Sum256(file.Data), int64(len(file.Data)))
+	}
+	for i, file := range fromStorage.files {
+		// the check's hash and size, which the seal holds the bytes it stores to
+		addFile(len(args.Files)+i, args.FileSources[i].Name, file.sha256, file.info.Size())
 	}
 	encoded, err := body.encode()
 	if err != nil {
@@ -617,7 +658,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		Tier:          tier,
 		Approved:      approved,
 		Logs:          bundle != nil,
-		FileCount:     len(args.Files),
+		FileCount:     fileCount,
 		CreatedMillis: self.clock.Now().UnixMilli(),
 		State:         supportOutboxPending,
 		Disclosure:    disclosureVersion,
@@ -645,8 +686,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 
 	if !outward {
-		if err := self.enqueue(ctx, owner, item, attachments, bundle); err != nil {
-			return nil, err
+		if err := self.enqueueFiles(ctx, owner, item, attachments, fromStorage.files, bundle); err != nil {
+			return nil, self.refusedOr(args, err)
 		}
 		self.logQueued(args, item, SupportLogDeciderNone)
 		return result, nil
@@ -678,8 +719,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		runId := run.RunId
 		item.RunId = &runId
 	}
-	if err := self.storeOutboxItem(ctx, owner, item, attachments, bundle); err != nil {
-		return nil, err
+	if err := self.storeOutboxItemFiles(ctx, owner, item, attachments, fromStorage.files, bundle); err != nil {
+		return nil, self.refusedOr(args, err)
 	}
 	if err := owner.current(ctx); err != nil {
 		return nil, err
@@ -694,6 +735,63 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 	self.logQueued(args, item, SupportLogDeciderPerson)
 	return result, nil
+}
+
+// The files a person's message reads from storage, each checked beneath args.FileRoot in the message's order after
+// args.Files (support_send_files.go), held open until the message is sealed or refused: file_refused naming the first
+// that fails, and for any file on another surface's message, whose files are read beneath its run's root. The answer
+// is never nil, so the caller closes it whatever the error.
+func (self *SupportClient) checkFileSources(args *SupportSendArgs) (*supportFileSourceSet, error) {
+	set := &supportFileSourceSet{}
+	if len(args.FileSources) == 0 {
+		return set, nil
+	}
+	first := len(args.Files)
+	if args.Surface != SupportSurfacePerson {
+		return set, supportFileRefused(first)
+	}
+	root, err := openSupportFileRoot(args.FileRoot, first)
+	if err != nil {
+		return set, err
+	}
+	set.root = root
+	for i, source := range args.FileSources {
+		if source == nil || !supportFileNameAccepted(source.Name) {
+			return set, supportFileRefused(first + i)
+		}
+		file, err := checkSupportSendFile(root, source.Path, first+i, self.settings)
+		if err != nil {
+			return set, err
+		}
+		set.files = append(set.files, file)
+	}
+	return set, nil
+}
+
+// A message's files from storage as Send holds them: the root they were opened beneath and each checked file.
+type supportFileSourceSet struct {
+	root  *os.Root
+	files []*supportSendFile
+}
+
+// Closes each file no seal took, then the root.
+func (self *supportFileSourceSet) close() {
+	for _, file := range self.files {
+		file.close()
+	}
+	if self.root != nil {
+		self.root.Close()
+	}
+}
+
+// A refusal of the outbox's write, a file from storage changed since its check, recorded as Send's other refusals
+// are; any other error as it is.
+func (self *SupportClient) refusedOr(args *SupportSendArgs, err error) error {
+	var refusal *SupportRefusalError
+	if errors.As(err, &refusal) {
+		return self.refuse(args, refusal)
+	}
+	return err
 }
 
 // field 80's manifest from a bundle's.

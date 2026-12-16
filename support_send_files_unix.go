@@ -13,12 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A relative name fits within the native path limit including its terminating NUL. Each component after the first
-// needs at least two bytes, including its separator, which also bounds the depth of the descriptor walk.
-const supportSendFilePathMaxByteCount = unix.PathMax - 1
-
-// Opens one validated relative name. The rooted lookups check the object's identity under the original authority.
-// The descriptor walk chooses which file to read and never follows a symbolic link, even if a name changes during it.
+// Opens one validated relative name, at most SupportSettings.FilePathMaxByteCount bytes, which bounds the depth of the
+// descriptor walk: each component after the first takes at least two bytes with its separator. The rooted lookups
+// check the object's identity under the original authority. The descriptor walk chooses which file to read and never
+// follows a symbolic link, even if a name changes during it.
 func openSupportSendFile(root *os.Root, relative string) (*os.File, os.FileInfo) {
 	rooted, err := root.Lstat(relative)
 	if err != nil || !rooted.Mode().IsRegular() {
