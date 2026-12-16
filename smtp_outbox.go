@@ -26,6 +26,9 @@
 //	          from the cache, which cannot show another host's progress while the holder is away. While the holder is
 //	          away the host reads only the entries its own write queue holds and sends those it signed itself, its or/
 //	          writes queued (a desktop sending its own mail); any other entry, a phone's, waits for the holder
+//	grace     while a chosen downgrade's or a lapse's grace holds the member's hosted mail repos read-only (Waits;
+//	          mail_grace.go), the outbox takes no writes, so a pass sends, writes and removes nothing, every entry
+//	          waiting for the repos to move or the network to pay (D-SMTP-24, D-MAIL-20, D-MAIL-21)
 //
 // The TL4 domains an entry names pass only from an entry whose signature verified, for that message alone
 // (plan-SMTP-small-readings#11): the runner hands them to Send as the message's own, and never keeps them. The
@@ -218,6 +221,9 @@ type SmtpOutboxRunnerArgs struct {
 	Consented func() bool
 	// The queue's hold on SmtpStatus hints; nil holds nothing.
 	Hold *SmtpStatusHold
+	// Whether the mailbox is read-only for now, its hosted store in a downgrade's or a lapse's grace (the file header's
+	// grace row), read at each pass; nil is never.
+	Waits func() bool
 	// The DATA cap this host records, its own p/'s, so the cap rule knows whether this host fits; nil is none.
 	OwnCap func() uint64
 	// Must have passed validate.
@@ -240,6 +246,8 @@ type SmtpOutboxPass struct {
 	Held bool
 	// The holder of the mailbox's store was away: only the entries this host's write queue holds were read.
 	Away bool
+	// The mailbox was read-only for this whole pass, its hosted store in a grace (the file header's grace row).
+	Waits bool
 }
 
 // The claim a send's first write makes at the holder of a mailbox another device may hold (the file header's holder
@@ -406,6 +414,11 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 			pass.Held = true
 			return pass, nil
 		}
+	}
+	if self.args.Waits != nil && self.args.Waits() {
+		// the hosted outbox takes no writes in a grace: nothing is sent, written or removed (the file header's grace row)
+		pass.Waits = true
+		return pass, nil
 	}
 	effectKeys, err := self.args.Mailbox.ListOutbox(ctx)
 	if err != nil {
