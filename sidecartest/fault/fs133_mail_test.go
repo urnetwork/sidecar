@@ -31,8 +31,9 @@ import (
 type fs133MailRepo struct {
 	stateLock sync.Mutex
 	files     map[string][]byte
-	// the destination's: each deposit's plaintext, in order
+	// the destination's: each deposit's plaintext, and each flag op carried, in order
 	deposits [][]byte
+	flags    [][]byte
 }
 
 func newFs133MailRepo() *fs133MailRepo {
@@ -98,6 +99,13 @@ func (self *fs133MailRepo) Deposit(ctx context.Context, plaintext sidecar.BlobSo
 	defer self.stateLock.Unlock()
 	self.deposits = append(self.deposits, content)
 	return nil
+}
+
+func (self *fs133MailRepo) AppendFlags(ctx context.Context, month sidecar.MailYearMonth, records [][]byte) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.flags = append(self.flags, records...)
+	return len(records), nil
 }
 
 func (self *fs133MailRepo) Create(ctx context.Context, path string, content []byte) (bool, error) {

@@ -14,6 +14,11 @@
 //	          carries the source's row, and the destination's ingest writes it under that row's id and month, its
 //	          labels kept and the row marked merged (mail_ingest.go's merged row). Ingest takes such a row only from a
 //	          depositor that reads and writes the repo, so no deposit gains a label it could not write itself
+//	flags     the source's f/ ops, seen, flagged, trash and every label, a sent copy's sent and a person's archive and
+//	          verdicts among them, appended to the destination's f/ of the same month as they stand, each with its own
+//	          clock and writer, so MAIL-FORMAT.md's order settles every key alike whatever side wrote it; one the
+//	          destination's f/ holds already is not appended again (MailFlagWriter.Carry), and one naming a message the
+//	          source erased stays behind. A member's flags on a group's messages ride its mailbox's f/ the same way
 //	saved     the source's vault/ files, the member's saved entries and its reverse-alias key, each created in the
 //	          destination where its path stands absent, a path both hold keeping the destination's (MAIL-FORMAT.md's
 //	          create-only key); one that does not read, an entry the source erased, is passed over, so it stays erased
@@ -26,15 +31,15 @@
 //	          writes only what the last run had not: a message deposited and not yet ingested is deposited again, and
 //	          ingest finds the first one's m/ standing and only consumes the second
 //	memory    one segment of at most 1 MiB, one month's ids and the listings of the destination's m/ directories it
-//	          met that month are held at once; a message goes from the source's blob to the deposit's, never whole in
-//	          memory (R-EVS-14, owner decision 815)
+//	          met that month are held at once, and for flags one source segment's ops with the SHA-256 of each op the
+//	          destination's month holds; a message goes from the source's blob to the deposit's, never whole in memory
+//	          (R-EVS-14, owner decision 815)
 //
 // Readings (notes): evs has no merge-only ref kind, the vault merge's same gap (record_evs.go), so the merge's deposits
 // ride this device's own deposit ref, ingest holding a merged row to a depositor that reads and writes the repo at its
-// push's pin; question storage-mail-merge-grace-merge-ref records it. Incomplete: f/'s flags (seen, flagged, trash,
-// labels, the sent label of a sent copy among them) and r/'s group references are not carried, so a merged sent copy
-// lists in the Inbox and a merged message reads unseen; a group message's references follow from the group's own
-// reference sync. On the desktop and mobile legs.
+// push's pin; question storage-mail-merge-grace-merge-ref records it. Incomplete: r/'s group references are not
+// carried, a group message's references following from the group's own reference sync. On the desktop and mobile
+// legs.
 
 package sidecar
 
@@ -104,6 +109,9 @@ type MailMergeDestination interface {
 	Deposit(ctx context.Context, plaintext BlobSource) error
 	// Creates path holding content where it stands absent, answering false where a file stood there already.
 	Create(ctx context.Context, path string, content []byte) (bool, error)
+	// Appends flag op records to month's f/ as they stand, each one month's f/ holds already left out
+	// (MailFlagWriter.Carry), answering how many it appended.
+	AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error)
 }
 
 // What MailMerge is given.
@@ -159,6 +167,9 @@ func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, e
 		if err := mailMergeMonth(ctx, args, settings, erased, month, result); err != nil {
 			return nil, err
 		}
+	}
+	if err := mailMergeFlags(ctx, args, erased); err != nil {
+		return nil, err
 	}
 	for _, path := range savedPaths {
 		content, _, err := args.Source.Read(ctx, path, settings.VaultEntryMaxByteCount)
@@ -337,6 +348,62 @@ func mailMergeMonth(ctx context.Context, args *MailMergeArgs, settings *MailMerg
 	})
 }
 
+// The source's flag ops, each month's f/ segment by segment, carried into the destination's f/ as they stand (the file
+// header's flags row): an op naming a message the source erased is left behind, as readers ignore it there.
+func mailMergeFlags(ctx context.Context, args *MailMergeArgs, erased *mailErasedView) error {
+	names, err := args.Source.List(ctx, mailFlagFamily)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		month, ok := ParseMailYearMonth(name)
+		if !ok {
+			continue
+		}
+		segmentNames, err := args.Source.List(ctx, MailFlagDirectory(month))
+		if errors.Is(err, ErrEvsPathAbsent) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, n := range mailSegmentNumbers(segmentNames) {
+			segment, _, err := args.Source.Read(ctx, MailFlagPath(month, n), mailFlagSegmentReadMaxByteCount)
+			if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			records := [][]byte{}
+			// a segment that does not parse gives what it holds before the break, as a reader takes it
+			mailSegmentRecords(segment, func(index int, record []byte) error {
+				op := &protocol.MailFlagOp{}
+				if proto.Unmarshal(record, op) != nil {
+					return nil
+				}
+				if id, err := IdFromBytes(op.GetMessageId()); err == nil {
+					if _, gone := erased.erased(id); gone {
+						return nil
+					}
+				}
+				records = append(records, record)
+				return nil
+			})
+			if len(records) == 0 {
+				continue
+			}
+			if _, err := args.Destination.AppendFlags(ctx, month, records); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // A carried message's trailer and its length (MAIL-FORMAT.md's MailDeposit): the source's row in merged, and its
 // address as the one recipient, none where it names none.
 func mailMergeTrailer(entry *protocol.IndexEntry) ([]byte, error) {
@@ -355,8 +422,9 @@ func mailMergeTrailer(entry *protocol.IndexEntry) ([]byte, error) {
 
 // MailMergeDestination over an EvsRepo: its files through mailEvsStore, its deposits through EvsRepo.Deposit.
 type mailMergeEvsDestination struct {
-	repo  *EvsRepo
-	store *mailEvsStore
+	repo     *EvsRepo
+	store    *mailEvsStore
+	settings *MailStoreSettings
 }
 
 // The names under directory, through the destination's store.
@@ -379,6 +447,16 @@ func (self *mailMergeEvsDestination) Create(ctx context.Context, path string, co
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Op records appended to month's f/ by a writer that keeps each as it stands.
+func (self *mailMergeEvsDestination) AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
+	identity := self.repo.Client().args.Identity()
+	if identity == nil {
+		return 0, ErrSidecarNoIdentity
+	}
+	writer := NewMailFlagWriter(self.store, NewMailHlc(self.repo.Client().clock), identity.SidecarId, self.settings)
+	return writer.Carry(ctx, month, records)
 }
 
 // The rights this device's own verified state gives it on repoId through client: ErrStorageMergeRefused where they
@@ -428,7 +506,7 @@ func storageMergeMail(ctx context.Context, args *StorageMergeArgs) (*StorageMerg
 	return MailMerge(ctx, &MailMergeArgs{
 		Source: newMailEvsStore(args.Source, nil, storeSettings),
 		Destination: &mailMergeEvsDestination{
-			repo: args.Destination, store: newMailEvsStore(args.Destination, nil, storeSettings),
+			repo: args.Destination, store: newMailEvsStore(args.Destination, nil, storeSettings), settings: storeSettings,
 		},
 		Settings: settings,
 	})

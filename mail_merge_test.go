@@ -56,6 +56,10 @@ func (self *mailMergeTestDestination) Deposit(ctx context.Context, plaintext Blo
 	return nil
 }
 
+func (self *mailMergeTestDestination) AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
+	return NewMailFlagWriter(self.world.store, NewMailHlc(nil), self.merger, DefaultMailStoreSettings()).Carry(ctx, month, records)
+}
+
 func (self *mailMergeTestDestination) Create(ctx context.Context, path string, content []byte) (bool, error) {
 	_, err := self.world.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content}})
 	if mailStoreConflictOn(err, path) {
@@ -102,6 +106,23 @@ func mailMergeTestRows(t *testing.T, world *mailIngestTestWorld) map[Id]*protoco
 	return rows
 }
 
+// Every op of month's f/ in store, segment by segment.
+func mailMergeTestOps(t *testing.T, store *mailTestStore, month MailYearMonth) []*protocol.MailFlagOp {
+	t.Helper()
+	ops := []*protocol.MailFlagOp{}
+	for n := uint64(0); ; n += 1 {
+		file := store.file(MailFlagPath(month, n))
+		if file == nil {
+			return ops
+		}
+		segment := &protocol.MailFlagSegment{}
+		if err := proto.Unmarshal(file.content, segment); err != nil {
+			t.Fatal(err)
+		}
+		ops = append(ops, segment.GetOps()...)
+	}
+}
+
 // A same-network deposit of message by sender, whose signer may send as its From.
 func (self *mailIngestTestWorld) depositSameNetwork(sender Id, message []byte) *mailIngestTestDeposit {
 	self.t.Helper()
@@ -112,8 +133,8 @@ func (self *mailIngestTestWorld) depositSameNetwork(sender Id, message []byte) *
 
 // The merge's union: each source message the destination lacks deposited and ingested there under its own id, month
 // and row, its labels the source's and the row marked merged, its m/ the source's bytes; one the destination holds by
-// id skipped; one the source erased left behind; saved entries created where absent, the destination's kept; and a
-// rerun deposits nothing.
+// id skipped; one the source erased left behind, its flags with it; the person's flags carried as they stood; saved
+// entries created where absent, the destination's kept; and a rerun writes nothing.
 func TestMailMergeUnitesByMessageIdKeepingLabels(t *testing.T) {
 	ctx := context.Background()
 	month := MailYearMonthOf(testMailIngestReceiveMillis)
@@ -126,6 +147,16 @@ func TestMailMergeUnitesByMessageIdKeepingLabels(t *testing.T) {
 	sourceRows := mailMergeTestRows(t, source)
 	if len(sourceRows) != 4 || sourceRows[member.id].GetTlsLabel() != protocol.MailTlsLabel_MAIL_TLS_MEMBER_SIGNED {
 		t.Fatalf("the source's rows: %v", sourceRows)
+	}
+	// the person's flags in the source: read, a sent copy's label, and a trash on the message it then erased
+	memberMonth := MailYearMonthOf(sourceRows[member.id].GetTime())
+	sourceOps, err := NewMailFlagWriter(source.store, NewMailHlc(nil), NewId(), DefaultMailStoreSettings()).Apply(ctx, []*MailFlagChange{
+		{Month: month, MessageId: received.id, Kind: protocol.MailFlagKind_MAIL_FLAG_SEEN, Set: true},
+		{Month: memberMonth, MessageId: member.id, Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Set: true, Label: MailLabelSent},
+		{Month: month, MessageId: erased.id, Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	source.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: month, MessageId: erased.id}}, nil))
 	source.store.put("vault/aa/entry-one", []byte("the source's entry"))
@@ -200,11 +231,20 @@ func TestMailMergeUnitesByMessageIdKeepingLabels(t *testing.T) {
 	if got := destination.store.file("vault/bb/entry-two"); string(got.content) != "the destination's entry" {
 		t.Fatalf("the destination's own saved entry: %q", got.content)
 	}
+	// the flags came as they stood, clocks and writers kept; the erased message's stayed behind
+	carried := append(mailMergeTestOps(t, destination.store, month), mailMergeTestOps(t, destination.store, memberMonth)...)
+	if len(carried) != 2 || !slices.ContainsFunc(carried, func(op *protocol.MailFlagOp) bool { return proto.Equal(op, sourceOps[0]) }) ||
+		!slices.ContainsFunc(carried, func(op *protocol.MailFlagOp) bool { return proto.Equal(op, sourceOps[1]) }) {
+		t.Fatalf("the carried flags %v", carried)
+	}
 
-	// a rerun after the destination ingested writes nothing
+	// a rerun after the destination ingested writes nothing, its flags included
 	again, err := MailMerge(ctx, merge)
 	if err != nil || again.Written != 0 || again.Kept != 5 || target.deposits != 2 {
 		t.Fatalf("a rerun: %+v, %v, %d deposits", again, err, target.deposits)
+	}
+	if after := append(mailMergeTestOps(t, destination.store, month), mailMergeTestOps(t, destination.store, memberMonth)...); len(after) != 2 {
+		t.Fatalf("a rerun carried the flags again: %v", after)
 	}
 }
 
