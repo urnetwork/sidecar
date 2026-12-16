@@ -1,8 +1,12 @@
 // ur program (DESIGN-COMPUTE §29.6, §15.1; PROG-M13-04): the person's programs through the daemon's program.* methods.
 //
-//	ls        the list's parts (Running, Scheduled, Favorites, Recent, All, External), or one of them; --favorites
-//	          reads the saved Favorites alone, from one verified definition view
-//	show      a program's page
+//	ls        the list's parts (Running, Scheduled, Favorites, Recent, All, External), or one of them, each row with
+//	          its busy dot, its bar and its words (DESIGN-UI.md "Program progress and activity"); --favorites reads the
+//	          saved Favorites alone, from one verified definition view
+//	show      a program's page: its status, the shown run's plan as a checklist with each item list's counts and
+//	          failed items, and each run's state; --items <step> pages that step's whole list from the device that
+//	          runs it, --state and --search narrowing it and --cursor taking the next page; --json prints the page,
+//	          its versioned status object (v 1) in status, or with --items the page of items
 //	favorite  the person's act: stars a program, or with --off unstars it
 //	stop      the person's act: aborts the program's agents on this device, and lists those running elsewhere
 //
@@ -78,7 +82,11 @@ func init() {
 			usage: "  ur program ls [--running | --scheduled | --favorites] [--search=<text>] [--json] [--network=<net>]",
 			run:   runUrProgramLs,
 		},
-		{words: []string{"show"}, usage: "  ur program show <program> [--json] [--network=<net>]", run: runUrProgramShow},
+		{
+			words: []string{"show"},
+			usage: "  ur program show <program> [--items=<step> [--state=<state>] [--search=<text>] [--cursor=<cursor>]] [--json] [--network=<net>]",
+			run:   runUrProgramShow,
+		},
 		{words: []string{"favorite"}, usage: "  ur program favorite <program> [--off] [--network=<net>]", run: runUrProgramFavorite},
 		{words: []string{"stop"}, usage: "  ur program stop <program> [--json] [--network=<net>]", run: runUrProgramStop},
 	} {
@@ -141,7 +149,7 @@ func runUrProgramLs(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	case urOptionBool(options, "--scheduled"):
 		part = sidecar.ProgramListPartScheduled
 	}
-	params := &sidecar.DaemonProgramListParams{Network: network, Part: string(part), Search: search}
+	params := &sidecar.DaemonProgramListParams{Network: network, Part: string(part), Search: search, Status: true}
 	view := &sidecar.ProgramListView{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramList, params, false, view); err != nil {
 		return err
@@ -247,7 +255,123 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 	if !row.Trusted {
 		parts = append(parts, "untrusted")
 	}
+	if row.Status != nil {
+		parts = append(parts, urProgramStatusText(row.Status))
+	}
 	return sidecar.HarnessSanitizeLine(strings.Join(parts, "  "))
+}
+
+// The busy dot and its word: a pulsing dot while it works, hollow while it waits, a grey one idle, one with a slash
+// offline (DESIGN-UI.md's busy indicator).
+func urProgramBusyText(busy sidecar.AgentState) string {
+	switch busy {
+	case sidecar.AgentStateWorking:
+		return "● Working"
+	case sidecar.AgentStateWaiting, sidecar.AgentStateBlocked:
+		return "○ Waiting"
+	case sidecar.AgentStateIdle:
+		return "· Idle"
+	case sidecar.AgentStateOffline:
+		return "ø Offline"
+	}
+	return "? Unknown"
+}
+
+// The progress object as the Harness's own work view takes it, so ur program and ur harness word the same numbers
+// alike.
+func urProgramWorkProgress(progress *sidecar.ProgramStatusProgress) *sidecar.AgentWorkProgress {
+	work := &sidecar.AgentWorkProgress{
+		Kind: progress.Kind, Done: progress.Done, Failed: progress.Failed, Skipped: progress.Skipped, Open: progress.Open,
+		Total: progress.Total, Fraction: progress.Fraction, Added: progress.Added, Done24h: progress.Done24h,
+		TimeLeftS: progress.TimeLeftS, Ended: progress.Ended,
+	}
+	if progress.Goal != nil {
+		work.Goal = *progress.Goal
+	}
+	if progress.Unit != nil {
+		work.Unit = *progress.Unit
+	}
+	return work
+}
+
+// The bar and its words (DESIGN-UI.md's table): steps and counts fill, an open-ended goal and no goal stay striped,
+// an ended run stays where it stopped; then failed steps, steps added, done in 24 h and the guess of the time left.
+func urProgramProgressText(progress *sidecar.ProgramStatusProgress, needsYou int) string {
+	work := urProgramWorkProgress(progress)
+	parts := []string{}
+	if progress.Kind == sidecar.AgentWorkProgressNone {
+		words := "[//////////] No goal"
+		switch {
+		case progress.Ended != nil:
+			words += " · " + string(*progress.Ended)
+		case 0 < progress.Open:
+			words += fmt.Sprintf(" · %d agents running", progress.Open)
+		}
+		parts = append(parts, words)
+	} else {
+		parts = append(parts, urHarnessWorkBar(work))
+	}
+	if 0 < progress.Failed {
+		parts = append(parts, fmt.Sprintf("%d failed", progress.Failed))
+	}
+	if 0 < progress.Added {
+		parts = append(parts, fmt.Sprintf("%d added", progress.Added))
+	}
+	if progress.Done24h != nil {
+		parts = append(parts, fmt.Sprintf("%d done in 24 h", *progress.Done24h))
+	}
+	if progress.TimeLeftS != nil && 0 < *progress.TimeLeftS && progress.Ended == nil && needsYou == 0 {
+		seconds := *progress.TimeLeftS
+		if seconds < 3600 {
+			parts = append(parts, fmt.Sprintf("about %d min left", max(1, seconds/60)))
+		} else {
+			parts = append(parts, fmt.Sprintf("about %d h left", seconds/3600))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// A status in one line: its dot, its bar and words, how many runs run, and Needs you with its count.
+func urProgramStatusText(status *sidecar.ProgramStatus) string {
+	parts := []string{urProgramBusyText(status.Busy), urProgramProgressText(&status.Progress, status.NeedsYou)}
+	if 1 < status.RunsRunning {
+		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
+	}
+	if 0 < status.DevicesOffline && status.Busy != sidecar.AgentStateOffline {
+		parts = append(parts, fmt.Sprintf("%d devices offline", status.DevicesOffline))
+	}
+	if 0 < status.NeedsYou {
+		parts = append(parts, fmt.Sprintf("needs you (%d)", status.NeedsYou))
+	}
+	return strings.Join(parts, "  ")
+}
+
+// The shown run's plan as a checklist, the program's claim: each step with its state, and each item list's failed and
+// blocked items its status carries.
+func urProgramChecklist(plan *sidecar.AgentWorkSnapshot) []string {
+	label := "Reported by the program"
+	if plan.Source == "manifest" {
+		label = "Declared by the program"
+	}
+	lines := []string{label + " · " + sidecar.HarnessSanitizeLine(plan.Goal)}
+	rows := urHarnessWorkRows(plan)
+	for _, step := range plan.Steps {
+		lines = append(lines, rows[step.Id])
+		if step.Items == nil {
+			continue
+		}
+		for _, item := range step.Items.ProblemItems {
+			line := "      [" + urHarnessWorkStateWord(item.State) + "] " + sidecar.HarnessSanitizeLine(item.Name)
+			if item.Note != "" {
+				line += " · " + sidecar.HarnessSanitizeLine(item.Note)
+			}
+			lines = append(lines, line)
+		}
+	}
+	if 0 < plan.OmittedSteps {
+		lines = append(lines, fmt.Sprintf("  %d steps omitted", plan.OmittedSteps))
+	}
+	return lines
 }
 
 // Where a place is: this device, another device by its name or id, an enclave.
@@ -304,11 +428,14 @@ func urProgramId(options docopt.Opts) (sidecar.Id, error) {
 	return id, nil
 }
 
-// ur program show: the program's page.
+// ur program show: the program's page, or with --items a page of one step's items.
 func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	id, err := urProgramId(options)
 	if err != nil {
 		return err
+	}
+	if step := urOptionString(options, "--items"); step != "" {
+		return runUrProgramItems(ctx, cli, options, id, step)
 	}
 	params := &sidecar.DaemonProgramParams{Network: urOptionString(options, "--network"), Program: id.String()}
 	page := &sidecar.ProgramPage{}
@@ -322,6 +449,18 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return errors.New("program.show answered no program")
 	}
 	cli.printf("%s\n", urProgramRowText(page.Program))
+	if status := page.Status; status != nil {
+		line := urProgramStatusText(status)
+		if activity := sidecar.HarnessSanitizeLine(status.Activity); activity != "" {
+			line += "  " + activity
+		}
+		cli.printf("Status: %s\n", sidecar.HarnessSanitizeLine(line))
+	}
+	if page.Work != nil {
+		for _, line := range urProgramChecklist(page.Work) {
+			cli.printf("%s\n", line)
+		}
+	}
 	if page.Program.Source != "" {
 		cli.printf("Source: %s\n", sidecar.HarnessSanitizeLine(page.Program.Source))
 	}
@@ -359,6 +498,12 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if run.SpendWindowNanoUsd != nil {
 			line += "  " + urProgramUsd(*run.SpendWindowNanoUsd)
 		}
+		if run.Busy != "" && run.Progress != nil {
+			line += "  " + urProgramBusyText(run.Busy) + "  " + urProgramProgressText(run.Progress, run.NeedsYou)
+		}
+		if 0 < run.NeedsYou {
+			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou)
+		}
 		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	if page.Schedule != nil {
@@ -369,6 +514,52 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	cli.printf("Actions: %s\n", strings.Join(page.Actions, ", "))
 	urProgramPrintUnavailable(cli, page.Unavailable)
+	return nil
+}
+
+// ur program show --items: a page of one step's whole item list, from the device that runs the program's run.
+func runUrProgramItems(ctx context.Context, cli *urCli, options docopt.Opts, id sidecar.Id, step string) error {
+	params := &sidecar.DaemonProgramItemsParams{
+		Network: urOptionString(options, "--network"), Program: id.String(), Step: step,
+		State: urOptionString(options, "--state"), Search: urOptionString(options, "--search"),
+		Cursor: urOptionString(options, "--cursor"),
+	}
+	page := &sidecar.ProgramItemsPage{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramItems, params, false, page); err != nil {
+		return err
+	}
+	if urOptionBool(options, "--json") {
+		return printUrProgramJson(cli, page)
+	}
+	if page.Page == nil {
+		return errors.New("program.items answered no page")
+	}
+	header := "Items of " + step + " in run " + page.Run.String()
+	if summary := page.Page.Summary; summary != nil {
+		counts := summary.Counts
+		header += fmt.Sprintf(" · %d of %d finished", counts.Done+counts.Failed+counts.Skipped, summary.Total)
+		if 0 < counts.Failed {
+			header += fmt.Sprintf(" · %d failed", counts.Failed)
+		}
+		if 0 < counts.Blocked {
+			header += fmt.Sprintf(" · %d blocked", counts.Blocked)
+		}
+	}
+	cli.printf("%s\n", sidecar.HarnessSanitizeLine(header))
+	if len(page.Page.Items) == 0 {
+		cli.printf("  none\n")
+	}
+	for _, item := range page.Page.Items {
+		line := "  [" + urHarnessWorkStateWord(item.State) + "] " + item.Name
+		if item.Note != "" {
+			line += " · " + item.Note
+		}
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
+	}
+	if page.Page.Cursor != "" {
+		cli.printf("More: ur program show %s --items=%s --cursor=%s\n", id, sidecar.HarnessSanitizeLine(step),
+			sidecar.HarnessSanitizeLine(page.Page.Cursor))
+	}
 	return nil
 }
 

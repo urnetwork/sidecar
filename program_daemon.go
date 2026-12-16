@@ -9,8 +9,13 @@
 //	program.list      {favorites: true}: the saved Favorites, read from one verified definition view and rechecked
 //	                  against the daemon's binding before it answers ([]ProgramFavoriteRow), read again where it
 //	                  crossed other work (a state lock held for a moment, a sync of the vault) rather than answered
-//	                  unavailable; else {part?, search?}: the list's parts (ProgramListView)
-//	program.show      {program}: the program's page (ProgramPage)
+//	                  unavailable; else {part?, search?, status?}: the list's parts (ProgramListView), each row with
+//	                  its program's status object where status is true
+//	program.show      {program}: the program's page (ProgramPage), with its status object and its shown run's plan
+//	program.status    {program?}: the program's status object (ProgramStatus), or with none every program's
+//	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
+//	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
+//	                  this device runs (ProgramItemsPage), ur program show --items
 //	program.favorite  {program, favorite}: the person's act
 //	program.stop      {program}: the person's act; aborts this device's agents of the program (ProgramStopResult)
 //
@@ -37,6 +42,8 @@ const (
 	DaemonMethodProgramShow     = "program.show"
 	DaemonMethodProgramFavorite = "program.favorite"
 	DaemonMethodProgramStop     = "program.stop"
+	DaemonMethodProgramStatus   = "program.status"
+	DaemonMethodProgramItems    = "program.items"
 )
 
 // program.list's params: the saved Favorites alone, or the list's parts.
@@ -46,6 +53,25 @@ type DaemonProgramListParams struct {
 	// running, scheduled, favorites, recent, all or external; "" for every part. Not with Favorites.
 	Part   string `json:"part,omitempty"`
 	Search string `json:"search,omitempty"`
+	// Each row carries its program's status object. Not with Favorites.
+	Status bool `json:"status,omitempty"`
+}
+
+// program.status's params: one program, or "" for every program.
+type DaemonProgramStatusParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program,omitempty"`
+}
+
+// program.items's params: the program, its step, and optionally the run, a state filter, a search and a cursor.
+type DaemonProgramItemsParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	Step    string `json:"step"`
+	Run     string `json:"run,omitempty"`
+	State   string `json:"state,omitempty"`
+	Search  string `json:"search,omitempty"`
+	Cursor  string `json:"cursor,omitempty"`
 }
 
 // program.show's and program.stop's params.
@@ -119,8 +145,9 @@ type DaemonProgramArgs struct {
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
 }
 
-// program.list, program.show, program.favorite and program.stop over args, as ur daemon serves them. The saved
-// Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused here. Nil without a list.
+// program.list, program.show, program.status, program.items, program.favorite and program.stop over args, as ur
+// daemon serves them. The saved Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused here. Nil
+// without a list.
 func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if args == nil || args.List == nil {
 		return nil
@@ -141,7 +168,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			if params.Favorites {
-				if params.Part != "" || params.Search != "" || daemon == nil {
+				if params.Part != "" || params.Search != "" || params.Status || daemon == nil {
 					return nil, fmt.Errorf("%w: program.list takes favorites=true alone, or a part and a search", ErrProgramInvalid)
 				}
 				return daemon.listProgramFavorites(ctx, call, params.Network)
@@ -154,7 +181,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 			if err != nil {
 				return nil, err
 			}
-			return list.List(ctx, &ProgramListArgs{Part: part, Search: params.Search})
+			return list.List(ctx, &ProgramListArgs{Part: part, Search: params.Search, Status: params.Status})
 		}},
 		{Name: DaemonMethodProgramShow, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramParams
@@ -213,6 +240,52 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return list.Stop(ctx, id, true)
+		}},
+		{Name: DaemonMethodProgramStatus, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramStatusParams
+			if err := programDaemonParams(call, DaemonMethodProgramStatus, &params); err != nil {
+				return nil, err
+			}
+			if params.Program == "" {
+				list, err := source.list(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return list.Statuses(ctx)
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.Status(ctx, id)
+		}},
+		{Name: DaemonMethodProgramItems, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramItemsParams
+			if err := programDaemonParams(call, DaemonMethodProgramItems, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			args := &ProgramItemsArgs{Step: params.Step, State: AgentWorkState(params.State), Search: params.Search,
+				Cursor: params.Cursor}
+			if params.Run != "" {
+				run, err := ParseId(params.Run)
+				if err != nil || run == (Id{}) {
+					return nil, fmt.Errorf("%w: no valid run id", ErrProgramInvalid)
+				}
+				args.Run = &run
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.Items(ctx, id, args)
 		}},
 	}
 }
