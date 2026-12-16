@@ -13,15 +13,36 @@ const FakeHarnessCopilot = "copilot"
 // The synthetic time every Copilot CLI payload names, in Unix milliseconds.
 const fakeCopilotTimestampMillis = 1798761600000
 
-// A Copilot CLI payload's common fields; hookEventName is the caller's.
-func fakeCopilotPayload(payload map[string]any, sessionId string, cwd string) {
+// Registers Copilot CLI's kind.
+func init() {
+	registerFakeHarnessKind(FakeHarnessCopilot, &fakeHarnessKind{
+		payload:      fakeCopilotPayload,
+		sessionStart: fakeCopilotSessionStart,
+		sessionEnd:   fakeCopilotSessionEnd,
+		toolPayload:  fakeCopilotToolPayload,
+	})
+}
+
+// A Copilot CLI payload's common fields, its event's name among them.
+func fakeCopilotPayload(payload map[string]any, sessionId string, cwd string, event string) {
 	payload["sessionId"] = sessionId
 	payload["cwd"] = cwd
 	payload["timestamp"] = fakeCopilotTimestampMillis
+	payload["hookEventName"] = event
+}
+
+// A session's start: sessionStart with its source, naming no model.
+func fakeCopilotSessionStart(source string) (string, map[string]any) {
+	return "sessionStart", map[string]any{"source": source}
+}
+
+// A session's end: sessionEnd with its reason.
+func fakeCopilotSessionEnd(reason string) (string, map[string]any) {
+	return "sessionEnd", map[string]any{"reason": reason}
 }
 
 // A Copilot CLI tool event's name and fields: preToolUse before the tool runs, postToolUse after.
-func fakeCopilotToolPayload(pre bool, toolName string, toolArgs map[string]any) (string, map[string]any) {
+func fakeCopilotToolPayload(sessionId string, pre bool, toolName string, toolArgs map[string]any) (string, map[string]any) {
 	if pre {
 		return "preToolUse", map[string]any{"toolName": toolName, "toolArgs": toolArgs}
 	}
