@@ -20,6 +20,7 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	"EnclaveBootstrap": {
 		"1 enclave_id bytes", "2 incarnation uint64", "3 network_id bytes", "4 role EnclaveRole",
 		"5 image_version string", "6 payload_root_sha256 bytes", "7 broker_url string", "8 sidecar_id bytes",
+		"9 cloud string",
 	},
 	"EnclaveCreateRequest": {
 		"1 shape string", "2 provider_preference repeated string", "3 role EnclaveRole", "4 bootstrap bytes",
@@ -52,8 +53,10 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
 		"5 harness_serving bool", "6 cards_taken_over bool",
 	},
-	"EnclaveVmEvidencePost": {"1 nonce bytes", "2 answer bytes"},
-	"EnclaveVmEvidencePoll": {"1 nonce bytes", "2 sealed_bundle bytes", "3 bootstrap bytes"},
+	"EnclaveSettingsRequest": {"1 sealed_bundle bytes"},
+	"EnclaveSettingsResult":  {"1 sealed_bundle_sha256 bytes"},
+	"EnclaveVmEvidencePost":  {"1 nonce bytes", "2 answer bytes"},
+	"EnclaveVmEvidencePoll":  {"1 nonce bytes", "2 sealed_bundle bytes", "3 bootstrap bytes"},
 }
 
 // Each enum's values in declaration order, zero unspecified.

@@ -172,6 +172,7 @@ type testBootstrapImplicitTagFixture struct {
 	args           *sidecar.ConfigBootstrapArgs
 	sealedSettings []byte
 	assertion      []byte
+	digest         []byte
 	signedGenesis  int
 	signedSettings int
 }
@@ -203,7 +204,7 @@ func newTestBootstrapImplicitTagFixture(t *testing.T) *testBootstrapImplicitTagF
 	}
 	fixture := &testBootstrapImplicitTagFixture{
 		world: world, seams: seams, calls: calls, args: args,
-		sealedSettings: testImplicitTagWriterMarshal(t, record), assertion: assertion,
+		sealedSettings: testImplicitTagWriterMarshal(t, record), assertion: assertion, digest: digest[:],
 	}
 	sign := args.Sign
 	args.Sign = func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
@@ -264,9 +265,10 @@ func (self *testBootstrapImplicitTagFixture) checkSignedGenesis(signed *bridge.S
 	if err := sidecar.CheckServiceSettings(settings); err != nil {
 		t.Fatalf("the supplied known settings are invalid: %v", err)
 	}
+	// implicit_tag_inventory_sha256 is field 12 (QD-1801): the assertion reads as the known seal
 	if settings.GetAuthFeatures() != uint32(sidecar.AuthFeaturesImplemented())|16 ||
-		!bytes.Equal(settings.ProtoReflect().GetUnknown(), self.assertion) {
-		t.Fatal("the supplied record does not carry the reserved bit, supported defaults and exact inventory assertion")
+		!bytes.Equal(settings.GetImplicitTagInventorySha256(), self.digest) || len(settings.ProtoReflect().GetUnknown()) != 0 {
+		t.Fatal("the supplied record does not carry the reserved bit, supported defaults and exact inventory seal")
 	}
 }
 
@@ -315,7 +317,9 @@ func TestBootstrapNetworkRefusesImplicitTagSettingsInFiles(t *testing.T) {
 func TestBootstrapNetworkRefusesInitializedImplicitTagSettings(t *testing.T) {
 	fixture := newTestBootstrapImplicitTagFixture(t)
 	called := 0
-	historic := uint32(sidecar.AuthFeaturesImplemented())
+	// the first head's defaults: every implemented feature but implicit_tag_owners, which only a reviewed activation
+	// turns on (QD-1801)
+	historic := uint32(sidecar.AuthFeaturesImplemented() &^ sidecar.AuthFeatureImplicitTagOwners)
 	fixture.args.First.Initialize = func(_ context.Context, _ *sidecar.ConfigState, head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		called++
 		settings, _, err := head.ServiceSettings()

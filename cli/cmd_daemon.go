@@ -16,6 +16,11 @@
 // interface otherwise (owner decision 84; plan-CORE-cli-ui-missing #6). Service urls come from §18.9's host table, the
 // one copy of those names (QD-119), and every dial goes through HTTPS_PROXY when it names a proxy (https_proxy.go); a
 // table or a proxy ur cannot use runs no Sidecar, and status says why.
+//
+// --cloud-boot=gcp|aws is a cloud VM image's unit's (D-CORE-26): while the instance records no network, the daemon
+// reads the wizard's invite from the cloud's metadata, enrolls with it and writes its boot record to the serial
+// console before it serves, and once enrolled never reads the metadata again (cloud_boot.go). It needs --listen naming
+// loopback alone, state on disk and an unprivileged user, and refuses a host with no serial console.
 
 package main
 
@@ -52,7 +57,7 @@ const urKeyStoreDirectoryName = "keystore"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "daemon",
-		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...]",
+		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
 		summary: "run the instance's daemon in the foreground",
 		run:     runUrDaemon,
 	})
@@ -614,11 +619,31 @@ func urServiceUrlsFromHostTable(settings *sidecar.SidecarSettings) error {
 	return nil
 }
 
+// Install both §16.5 registrations before enabling an optional agreement.
+// This completes before the first session can start.
+func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string) error {
+	mcp.NewDaemonMcpCatalog(server, sink).Install(server)
+	mcp.NewDaemonMcpResources(ctx, server).Install()
+	if name != "" {
+		return server.EnableEvsReadExtension(name)
+	}
+	return nil
+}
+
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	evsReadExtension, err := urEvsReadOption(cli.settings, options)
+	if err != nil {
+		return err
+	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
+	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
+	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
+	if err != nil {
+		return err
+	}
 
 	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
 	if err != nil {
@@ -864,6 +889,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			if follower := startUrConfigFollower(running, log); follower != nil {
 				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+				// the member's active shares on their share hosts, once the TLS component it publishes through stands
+				// (§29.11; daemon_program_shares.go)
+				startUrProgramShares(ctx, running, log)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
 				network.bridges.follow(running, follower)
 			}
@@ -899,6 +927,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// a mount's git hooks, which ur git-hook relays (git_hook.go)
 	if err := daemon.RegisterMode(sidecar.DaemonModeGitHook, urDaemonGitHookMode(daemon)); err != nil {
+		daemon.Close()
+		return err
+	}
+	// ur harness rpc's relay to a network's Harness, the attach link's receiving end on this device (the root's
+	// harness_rpc_daemon.go)
+	if err := daemon.RegisterMode(sidecar.DaemonModeHarnessRpc, sidecar.NewHarnessRpcDaemonMode(daemon)); err != nil {
 		daemon.Close()
 		return err
 	}
@@ -960,10 +994,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
-	// §16.5's tools, each registered from its owner's file, their W calls recorded as tool_call entries through ingest
-	mcp.NewDaemonMcpCatalog(mcpServer, ingest).Install(mcpServer)
-	// §16.5's ur:// resources, each family registered from its owner's file, their updates sent until the daemon ends
-	mcp.NewDaemonMcpResources(ctx, mcpServer).Install()
+	// §16.5's tools and resources keep recording W calls through ingest.
+	if err := installUrMcpCatalog(ctx, mcpServer, ingest, evsReadExtension); err != nil {
+		daemon.Close()
+		return err
+	}
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
 	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
@@ -976,12 +1011,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// while a hosted network's record_required is set, a fail-open install reads changed (status_settings.go)
 		RecordRequired: func() bool { return urDaemonRecordRequired(daemon.Sidecars()) },
 	}).Check)
-	if gateway != nil {
-		// the gateway's harness settings kept in step with the models key, before each check (cmd_gateway_refresh.go)
-		refreshCtx, cancelRefresh := context.WithCancel(ctx)
-		defer cancelRefresh()
-		configCheck = urGatewayConfigCheck(refreshCtx, daemon, stateDirectory, settings, log, configCheck)
-	}
+	// the skills ur install wrote kept in step with the release's set (cmd_install_refresh.go) and, where the daemon
+	// runs the gateway, the gateway's harness settings with the models key (cmd_gateway_refresh.go), before each check
+	refreshCtx, cancelRefresh := context.WithCancel(ctx)
+	defer cancelRefresh()
+	configCheck = urHarnessRefreshConfigCheck(refreshCtx, daemon, gateway != nil, stateDirectory, settings, log, configCheck)
 	mcpServer.Binder().SetConfigCheck(configCheck)
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
@@ -1006,6 +1040,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// name the user's home, so only their count is logged
 	if listening := daemon.ServeAppGroupSockets(); 0 < len(listening) && log.V(1).Enabled() {
 		log.Infof("[ur]listening in %d app-group containers too", len(listening))
+	}
+	// a cloud VM's first start enrolls from its metadata's invite once everything is composed and before the daemon
+	// serves, as a `ur connect --token` arriving first would (D-CORE-26; cloud_boot.go)
+	if cloudBoot != "" {
+		host := &cloudBootHost{Write: cloudBootSerialWrite}
+		if err := runUrCloudBoot(ctx, network, cloudBoot, cli.settings.CloudBoot, host, log); err != nil {
+			daemon.Close()
+			return err
+		}
 	}
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

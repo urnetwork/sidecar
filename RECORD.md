@@ -237,8 +237,12 @@ attestation sshsig AttestationBody.sshsig: PROTOCOL.sshsig by the same key, unde
 weights_digest     lowercase hex of SHA-256("urnetwork-sidecar-v1/model-weights" || 0x00 || u32be(file count) || per
                    file, by path bytes: u16be(len) || path || the file's SHA-256), path relative to the --weights
                    argument, UTF-8 with / between components
-file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as captured, before
-                   redaction (§16.7's ledger); InstructionFile.sha256 the same of that file
+file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as sealed, after
+                   redaction, so no reader can test a guess at a redacted value against them, a later redaction
+                   taking them again in the entries it rewrites (DESIGN-COMPUTE.md 37.6, 37.9); §16.7's ledger
+                   keeps the bytes' own hashes in the device's restore point; InstructionFile.sha256 the same of
+                   that file; FileLink.sha256 the SHA-256 of the linked file's content when the link was made,
+                   where the device held it (DESIGN-COMPUTE.md 39.8)
 statement_sha256   SHA-256 of the statement's Signed as stored
 packet_sha256      SHA-256 of the packet file
 config_sha256,     §16.6's harness config hash and its hash of a call's arguments, unchanged
@@ -692,9 +696,10 @@ message ChangeBody {                        // change: one scan's changes (§16.
 }
 message ChangedPath {                       // in T a row keeps its hashes, as §16.7's `change` entry with hashes
   string path = 1;                          // V: relative to the worktree
-  bytes before_sha256 = 2; bytes after_sha256 = 3;  // §16.7's ledger; empty when absent or unknown
+  bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
   uint32 mode = 4;                          // git's file mode
-  uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7)
+  uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign, 4 person: a save through
+                                            // DESIGN-COMPUTE.md 39's `open` (§16.7)
   bytes blob_entry_id = 6;                  // V: the blob with the after bytes; empty past §16.7's 8 MiB
 }
 message PermissionBody {                    // permission: a harness's own step, never an I-8 decision
@@ -799,6 +804,8 @@ message TranscriptBody {                    // transcript: a chunk of §16.7's t
   uint64 first_line = 1; uint32 line_count = 2;
   bytes lines = 3;                          // the harness's JSONL lines after redaction, <= 1 MiB
   bool truncated = 4;
+  repeated FileLink links = 5;              // <= 1,024: the files the lines mention or their calls touched,
+                                            // made at ingest (DESIGN-COMPUTE.md 39.8)
 }
 message ToolCallBody {                      // tool_call: §16.7's PostToolUse family and the daemon's MCP calls
   string tool_name = 1; string tool_use_id = 2; uint32 tool_class = 3;  // tool_class as PermissionBody
@@ -806,6 +813,22 @@ message ToolCallBody {                      // tool_call: §16.7's PostToolUse f
   int64 started_millis = 6; int64 ended_millis = 7; int32 exit_code = 8;
   repeated string paths = 9;                // <= 256: the paths the call names
   bool truncated = 10;
+  repeated FileLink links = 11;             // <= 256: each path resolved to its file (DESIGN-COMPUTE.md 39.8)
+}
+message FileLink {                          // a link from text, or from a call, to a file (DESIGN-COMPUTE.md 39.8)
+  uint32 kind = 1;                          // 1 mention, 2 read, 3 wrote, 4 created, 5 moved, 6 deleted,
+                                            // 7 opened, 8 exported
+  uint32 who = 2;                           // 1 the person, 2 an agent, 3 a harness
+  bytes agent_id = 3;                       // who 2
+  uint64 start = 4; uint32 length = 5;      // the span's bytes in its item's or line's text; 0, 0 for a call
+  uint32 where = 6;                         // 1 a repo's ref, 2 a workspace, 3 a folder on a device, 4 an enclave
+  bytes repo_id = 7; bytes ref_id = 8;      // where 1
+  bytes sidecar_id = 9;                     // where 2 to 4: the device or enclave that holds the file
+  bytes file_id = 10;                       // 16 B: the names index's (DESIGN-COMPUTE.md 39.5)
+  string written = 11;                      // the path as the text wrote it, <= 512 B
+  string path = 12;                         // the path it resolved to then, <= 512 B
+  bytes sha256 = 13;                        // the content's SHA-256 then, where this device held it
+  uint64 version = 14;                      // its entry version then, in EVS
 }
 message HookEventBody {                     // hook_event: the payload ur hook passed, after redaction, <= 1 MiB
   string event = 1;                         // the harness's event name
@@ -818,7 +841,7 @@ message FileEventBody {                     // file_event (M6)
 }
 message BlobBody {                          // blob: one changed file's after bytes
   string path = 1; bytes content = 2;       // after redaction, <= 8 MiB (§16.7)
-  bytes sha256 = 3;                         // the bytes as captured, before redaction: the ledger's after_sha256
+  bytes sha256 = 3;                         // the bytes as sealed, after redaction: the change's after_sha256
   bool redacted = 4; uint64 size = 5;
 }
 message EnclaveEntryBody {                  // enclave (M14): one event of an enclave's life, in its sponsor's vault
@@ -877,8 +900,9 @@ The newest `ledger_scope` by section 5.5's `newest` row, from a repo admin at it
 ### 7.1 Rules
 
 ```text
-documents   V: one run card per run and stream (section 7.4); in personal mode each claim, handoff, ask, answer,
-            check and note entry
+documents   V: one run card per run and stream (section 7.4); one turn document per turn of a run and stream
+            (section 7.4's turn documents); in personal mode each claim, handoff, ask, answer, check and note
+            entry
             D: §16.11's announcements, announce entries folding into them, and one document per other stream entry
             T: one run card per run and stream, and nothing else (§16.10)
             R: each entry except class log
@@ -1001,6 +1025,8 @@ sources          context, tool_call, change, transcript,      context, change, a
 ```
 
 A vault card reads its prompts from its context entries' `prompts`, which ingest writes in stage 2 entries as they arrive, so no harness's transcript format enters record extractor 1 (owner decision 467). A team card counts the action kinds asked for approval, since `approval_decision` stays outside its sources. An erasure lists the card through its CUT's epoch, and the eraser folds it again without the erased entry (§16.8). A card's `active` reading is §16.10's, with "no Coverage entry" read as section 4.3's "not ended". `search_agents` asks for `kind [claim, handoff, ask, note, run]` (§16.10).
+
+**Turn documents** (DESIGN-COMPUTE.md 39.10; CO-78). A turn document is one per turn of a run and stream, named `turn/` || run_id || the turn's first node id under its stream's ref_id, and built as a card is: by its stream's writer, in the same companion push, at the same cadence and from the same source entries, its version by the card's rule, so a rebuild reproduces it and an erasure folds it again. Its 4 title is the first line of the turn's first prompt, else of the agents' visible text; 6 its kind, `turn`; 7 to 11 as the card's; 12 the turn's linked files, each its kind and path, space-joined and cut at 256 B; and 5 its text, in order, one a line: the person's prompts, steers and follow-ups, the agents' visible text, never reasoning, and each tool call's name with its paths and command, never its result, at most 16 KiB, cut on a code point, the person's words kept first.
 
 ## 8. Retention and erasure
 
@@ -1267,7 +1293,8 @@ message DisclosedKey {
   string label = 5;                         // the person or device, as the team states it
 }
 message DisclosureBody {                    // disclosure: the log's own record of the act
-  uint32 act = 1;                           // 1 packet, 2 opening, 3 export
+  uint32 act = 1;                           // 1 packet, 2 opening, 3 export, 4 file: the person shared or
+                                            // exported a file (DESIGN-COMPUTE.md 39.19)
   bytes packet_sha256 = 2;                  // acts 1, 2: the file's SHA-256
   repeated bytes entry_ids = 3;             // acts 1, 2: <= 1,024
   string recipient = 4;                     // <= 128 B (prose), as typed
@@ -1277,6 +1304,11 @@ message DisclosureBody {                    // disclosure: the log's own record 
   bool bodies = 9;                          // act 3: bodies left the log
   repeated uint32 kinds = 10;               // act 3: --kind's list, empty for all
   bytes run_id = 11;                        // act 3: --run, else empty
+  uint32 destination = 12;                  // act 4: 1 a share sheet, 2 a file or folder on this device,
+                                            // 3 a download
+  string target = 13;                       // act 4: what the platform reports, such as Mail or AirDrop, or
+                                            // the folder's name, <= 64 B; never the content
+  FileLink file = 14;                       // act 4: the file, with its version and hash
 }
 ```
 

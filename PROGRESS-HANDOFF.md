@@ -55,11 +55,15 @@ Items 1 to 7 don't need programs. They work for any agent in the Harness, and th
 ## Who does what
 
 - **The build** does items 1 to 10, in sidecar, the sdk and the CLI.
-- **The UI developer** draws the screens (UI-HANDOFF.md). That handoff's screen map doesn't list T25 to T27 or D4 yet.
+- **The UI developer** draws the screens (UI-HANDOFF.md). Since 2026-12-16 that handoff's section 4.2 and Appendix A.3 list
+  T25 to T27 and D4, and [design/mocks/progress-wireframes.html](design/mocks/progress-wireframes.html) draws them with
+  fixtures, with each screen's checks and the sdk it binds in [progress-wireframes.md](design/mocks/progress-wireframes.md).
 - **The design owner** adds the changes to DESIGN-COMPUTE.md.
 
 ## Not done yet
 
-- The DESIGN-COMPUTE.md changes, and size tiers for the other list screens (DESIGN-UI.md's Next, items 1 and 8).
-- Mockups (Next, item 7).
+- The DESIGN-COMPUTE.md changes, and size tiers for the other list screens (DESIGN-UI.md's Next, items 1 and 9; item 8 when
+  this was written).
+- Mockups (Next, item 7). The wireframes above cover T25, T26, T27 and D4 in a page of their own, from before the second
+  pass's First pass and Later; UI-27's screens in ui-app.html, T13 and T14 among them, are still to draw.
 - An estimate of the work.

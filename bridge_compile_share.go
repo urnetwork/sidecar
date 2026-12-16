@@ -179,9 +179,7 @@ func (self *bridgeCompiler) shareEntries(find func(prefix bridgePrefix) *bridgeC
 func (self *bridgeCompiler) shareLink(shareId Id, hostId Id, sharingNetworkId Id, hostKey []byte) *bridge.BridgeRuleLink {
 	binding := self.bindings.Current(hostId)
 	if binding == nil || binding.SidecarId != hostId || !bytes.Equal(binding.IdentityPublicKey, hostKey) {
-		wait := BridgeCompileWait{Kind: BridgeCompileWaitShareBinding, SidecarId: hostId, NetworkId: sharingNetworkId}
-		copy(wait.IdentityPublicKey[:], hostKey)
-		self.wait(wait)
+		self.wait(BridgeCompileWait{Kind: BridgeCompileWaitShareBinding, SidecarId: hostId, NetworkId: sharingNetworkId, IdentityPublicKey: string(hostKey)})
 		return nil
 	}
 	return &bridge.BridgeRuleLink{

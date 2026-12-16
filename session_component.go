@@ -11,7 +11,9 @@
 // history.member_share once CACL-M12-03 reads it (auto until then), and are checked at each
 // SessionSettings.CapCheckInterval while the component lives; and the storage view (session_storage.go), whose live-path
 // hold retention's expiry takes. The network's stored bytes come from no route yet (compute-plan-ctxh-stored-count's
-// answer, a field on GET /sidecar/limits, is not built), so the caps read the vault's totals, an underestimate.
+// answer, a field on GET /sidecar/limits, is not built), so the caps read the vault's totals, an underestimate. On
+// Community they read the store in use's holder's status instead, and count the evs write queue as pushed (D-CTXH-13),
+// the holder's last status kept in the component's store.
 //
 // Safe for concurrent use.
 
@@ -40,6 +42,18 @@ type sidecarSession struct {
 
 // Registers the component, which every Sidecar on a compute leg then constructs.
 func init() {
+	recordSidecarHistoryRoom = func(sidecar *Sidecar, logId Id) int64 {
+		if mode, _ := sidecar.sessionStoreSelection(); mode == StorageModeHosted {
+			return -1
+		}
+		// A saved plan can precede the first fresh session. Starting its storage view
+		// installs the normal callback and arms the first holder check.
+		storage, err := sidecar.SessionStorage()
+		if err != nil {
+			return 0
+		}
+		return storage.caps.recordHistoryRoom(logId)
+	}
 	registerComputeComponent(sessionComponentName, func(sidecar *Sidecar) (*sidecarSession, error) {
 		return &sidecarSession{sidecar: sidecar}, nil
 	}, func(component *sidecarSession) {
@@ -125,8 +139,12 @@ func (self *sidecarSession) buildWithLock() error {
 		return err
 	}
 	caps, err := NewSessionCaps(&SessionCapsArgs{
-		Record: record, Journal: journal, Spool: spool, Settings: settings, Ingest: sidecar.settings.Ingest, Clock: args.Clock,
+		Record: record, Journal: journal, Spool: spool, Store: store, Settings: settings, Ingest: sidecar.settings.Ingest, Clock: args.Clock,
 		Sources: &SessionCapSources{
+			// on Community the store's size is its holder's, and this device's evs write queue counts as pushed
+			StoreStatus:    sidecar.sessionStoreStatus,
+			QueuedBytes:    sidecar.sessionQueuedBytes,
+			storeSelection: sidecar.sessionStoreSelection,
 			StorageLimit: func(ctx context.Context) (int64, error) {
 				limits, err := sidecar.sidecarApi.Limits(ctx)
 				if err != nil {
@@ -172,19 +190,25 @@ func (self *sidecarSession) buildWithLock() error {
 	}
 	record.Retention().SetHold(storage.LiveHold)
 	self.journal, self.caps, self.storage = journal, caps, storage
-	self.armTickWithLock(args.Clock, settings)
+	mode, _ := sidecar.sessionStoreSelection()
+	self.armTickWithLock(args.Clock, settings, mode != StorageModeHosted)
 	return nil
 }
 
 // The storage limit's key in QuotaLimits (§20.4's storage).
 const sessionStorageLimitKey = "storage"
 
-// Arms the caps' next tick, CapCheckInterval from now, unless the component closed.
-func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettings) {
+// Check Community capacity shortly after startup, then at CapCheckInterval.
+func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettings, initial bool) {
 	if self.closed || settings.CapCheckInterval <= 0 {
 		return
 	}
-	self.stopTick = clock.AfterFunc(settings.CapCheckInterval, func() {
+	delay := settings.CapCheckInterval
+	// A nonpositive delay may invoke the callback inline, while this lock is held.
+	if initial && settings.HolderCheckDelay > 0 {
+		delay = min(delay, settings.HolderCheckDelay)
+	}
+	self.stopTick = clock.AfterFunc(delay, func() {
 		storage := func() *SessionStorage {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -195,6 +219,6 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.armTickWithLock(clock, settings)
+		self.armTickWithLock(clock, settings, false)
 	})
 }

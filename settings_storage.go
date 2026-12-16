@@ -137,6 +137,10 @@ type SidecarStorageMigrateSettings struct {
 	CopyRangeByteCount int64
 	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row).
 	EstimateByteRate int64
+	// 64 KiB: the largest request the migration driver's route on a held store takes (storage_migrate_remote.go).
+	DriverRequestMaxByteCount int64
+	// 16 MiB: the largest answer a driver reads from that route, every migration's record with its repos and clashes.
+	DriverAnswerMaxByteCount int64
 }
 
 // The cache's settings beyond its cap.
@@ -164,6 +168,9 @@ type SidecarStorageDeviceSettings struct {
 	JoinReadPageByteCount int64
 	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
 	JoinReadTimeout time.Duration
+	// 2^62 B: the largest cap or cache cap the person's storage acts take (storage.cap, storage.cache, an app's SetCap
+	// and SetCacheCap; storage_acts.go), past any disk, so a count read from a wire or a binding cannot overflow a sum.
+	ChoiceMaxByteCount int64
 }
 
 // D-CORE-24's defaults for this leg: a daemon's, but on the phone legs and js, which are app hosts and browsers, a
@@ -188,9 +195,11 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			UnpairRetryInterval: 30 * time.Second,
 		},
 		Migrate: &SidecarStorageMigrateSettings{
-			CopyRoundCount:     3,
-			CopyRangeByteCount: 1024 * 1024,
-			EstimateByteRate:   4 * 1024 * 1024,
+			CopyRoundCount:            3,
+			CopyRangeByteCount:        1024 * 1024,
+			EstimateByteRate:          4 * 1024 * 1024,
+			DriverRequestMaxByteCount: 64 * 1024,
+			DriverAnswerMaxByteCount:  16 * 1024 * 1024,
 		},
 		Cache: &SidecarStorageCacheSettings{},
 		Queue: &SidecarStorageQueueSettings{},
@@ -201,6 +210,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			JoinReadPageCount:     64,
 			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
+			ChoiceMaxByteCount:    int64(1) << 62,
 		},
 	}
 	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {

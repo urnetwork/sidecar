@@ -411,7 +411,7 @@ func (self *GatewayServer) Status() GatewayServerStatus {
 		status.Reason = "the daemon is ending"
 	case status.Reason != "":
 	case status.Port == 0:
-		status.Reason = "no port: ur install-harness <harness> --gateway chooses one"
+		status.Reason = "no port: ur install <harness> --gateway chooses one"
 	case !status.Hold:
 		status.Reason = "no grant stands, so the port is not held"
 	case !status.Serving:

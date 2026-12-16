@@ -6,7 +6,8 @@
 // types. Every value is what ingest sealed (D-MAIL-14): nothing here labels, scores or looks anything up.
 //
 //	select   ListSelected: one page of a folder of the messages a selection takes, some addresses, some burners'
-//	         labels (a category is every name at its burner's <blabel>.<net>.<root>, B14), or every inbox and group
+//	         labels (a category is every name at its burner's <blabel>.<net>.<root>, and at each label its rotations
+//	         left it, each message naming the category's current label, B14), or every inbox and group
 //	         the member includes in All inboxes (QD-1727), with categories always excluded (Q-UI-7).
 //	         Read through until a page's worth or SelectScanMaxCount entries, as ListAddress reads, so a mailbox
 //	         of other mail costs a bounded read. Each message is a
@@ -15,9 +16,9 @@
 //	         the filter's score
 //	read     ReadMessage: MailClient.Read's message as MailInboxRead, with the label's stated basis and the address a
 //	         reply goes out from. It carries the text alone, never an HTML part, so no remote image loads (Q-UI-21)
-//	unread   Unread: the unread messages of the Inbox folder by address, a burner's by its label, and every inbox's
-//	         and group's included in All inboxes, from the newest UnreadScanMaxCount, with whether the scan read
-//	         them all, so a count past it reads as at least what it says
+//	unread   Unread: the unread messages of the Inbox folder by address, a burner's by its category's current
+//	         label, and every inbox's and group's included in All inboxes, from the newest UnreadScanMaxCount, with
+//	         whether the scan read them all, so a count past it reads as at least what it says
 //	archive  the archive label (QD-1477, MAIL-FORMAT.md): the word archive names MailView's Archive folder. An archived
 //	         message leaves the Inbox folder, and so Unread's counts, and each message names it as archived.
 //	         SetMessageFlags' Archive sets the label, B12's Archive button, or clears it, its undo, which brings the
@@ -29,6 +30,10 @@
 //	         (MailSpamScorer.Teach); a teach that fails leaves the verdict standing and is counted, the filter missing
 //	         that one. This device's running ingestor scores with the s/model it read until it is made again, as after
 //	         another device's teach
+//
+// On a Community device whose store holds no mail repos, read, unread and flags are the receiver's through remote
+// mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go); a selection through
+// remote mail is storage-mail-remote-apps', refused until then.
 //
 // No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
 // a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
@@ -182,6 +187,10 @@ type MailInboxMessage struct {
 	AddressKind string `json:"address_kind,omitempty"`
 	// The burner's label, for a message at one of its names: the category it landed in.
 	BurnerLabel string `json:"burner_label,omitempty"`
+	// That category's current label, where it has been rotated since (§15.9's Rotation, B14): the label a category's
+	// list and unread count go by. ListSelected sets it for a burner's message; equal to BurnerLabel where the label
+	// is still current.
+	CategoryLabel string `json:"category_label,omitempty"`
 	// The sealed receive time, ms since the epoch.
 	TimeMillis uint64 `json:"time_millis"`
 	From       string `json:"from"`
@@ -249,7 +258,8 @@ type MailInboxRead struct {
 	// The words shown beside the label (§15.5): its basis, never a claim of path confidentiality.
 	TlsStatement string `json:"tls_statement"`
 	// The address a reply goes out from: the one it landed at, where that is one of the network's addresses or a
-	// burner's name; "" for none. Whether this device may send as it is the send's to check (§15.10).
+	// burner's name, a rotated category's at its current label (§15.9's Rotation); "" for none. Whether this device
+	// may send as it is the send's to check (§15.10).
 	ReplyFrom string `json:"reply_from,omitempty"`
 }
 
@@ -448,6 +458,13 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
 // and limit, the page's next cursor resuming where the scan stopped.
 func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the apps' selections through remote mail are storage-mail-remote-apps'; until then, refused unread
+		return nil, fmt.Errorf("%w: a selection through remote mail", ErrMailRemoteRefused)
+	}
 	if selection == nil {
 		selection = &MailInboxSelect{}
 	}
@@ -467,6 +484,23 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 			return nil, fmt.Errorf("%w: a burner's label is its word-number label", ErrMailClientInvalid)
 		}
 		labels[label] = true
+	}
+	// a category is every label it has had (B14): a label selects its whole chain, and each message names its
+	// category's current label. A chain that cannot be read selects the labels named alone
+	categories, err := self.BurnerCategories(ctx)
+	if err != nil {
+		categories = map[string]string{}
+	}
+	if 0 < len(labels) {
+		selected := map[string]bool{}
+		for label := range labels {
+			selected[mailBurnerCategoryOf(categories, label)] = true
+		}
+		for label, category := range categories {
+			if selected[category] {
+				labels[label] = true
+			}
+		}
 	}
 	view, err := self.view()
 	if err != nil {
@@ -522,7 +556,11 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		for index, entry := range listed.Entries {
 			scanned += 1
 			if selects(entry.Entry) {
-				page.Messages = append(page.Messages, mailInboxMessageOf(entry, root, kinds))
+				message := mailInboxMessageOf(entry, root, kinds)
+				if message.BurnerLabel != "" {
+					message.CategoryLabel = mailBurnerCategoryOf(categories, message.BurnerLabel)
+				}
+				page.Messages = append(page.Messages, message)
 			}
 			if limit <= len(page.Messages) || settings.SelectScanMaxCount <= scanned {
 				// the page's last entry with none after it ends the list here
@@ -541,6 +579,12 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 
 // One message as the apps read it (the file header's read row).
 func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*MailInboxRead, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.readInboxMessage(ctx, ref)
+	}
 	read, err := self.Read(ctx, &MailReadArgs{Month: ref.Month, Id: ref.Id})
 	if err != nil {
 		return nil, err
@@ -565,6 +609,17 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 	switch message.AddressKind {
 	case "admin", "id", "group", "agent", string(MailAddressKindBurner):
 		result.ReplyFrom = read.Entry.GetAddress()
+	}
+	if message.BurnerLabel != "" {
+		categories, err := self.BurnerCategories(ctx)
+		if err != nil {
+			categories = map[string]string{}
+		}
+		result.CategoryLabel = mailBurnerCategoryOf(categories, message.BurnerLabel)
+		if result.ReplyFrom != "" && result.CategoryLabel != message.BurnerLabel {
+			// a reply goes out from the category's current address, keeping the name (§15.9's Rotation)
+			result.ReplyFrom = mailBurnerAddressAt(result.ReplyFrom, message.BurnerLabel, result.CategoryLabel)
+		}
 	}
 	return result, nil
 }
@@ -594,6 +649,12 @@ func (self *MailClient) inboxView(hlc *MailHlc) (*MailView, Id, mailClientParts,
 
 // The unread messages of the Inbox folder (the file header's unread row).
 func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.unread(ctx)
+	}
 	view, _, _, err := self.inboxView(nil)
 	if err != nil {
 		return nil, err
@@ -606,6 +667,10 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 	network := self.inboxNetwork()
 	root := network.Root
 	kinds := self.inboxAddressKinds(ctx)
+	categories, err := self.BurnerCategories(ctx)
+	if err != nil {
+		categories = map[string]string{}
+	}
 	addressCounts := map[string]int{}
 	addressSpellings := map[string]string{}
 	burnerCounts := map[string]int{}
@@ -627,7 +692,8 @@ func (self *MailClient) Unread(ctx context.Context) (*MailInboxUnread, error) {
 				scanned += 1
 				if entry.Flags == nil || !entry.Flags.Seen {
 					if label, _ := mailInboxBurnerOf(root, entry.Entry.GetAddress()); label != "" {
-						burnerCounts[label] += 1
+						// counted under its category's current label, every address it has had included (B14)
+						burnerCounts[mailBurnerCategoryOf(categories, label)] += 1
 					} else {
 						address := strings.ToLower(entry.Entry.GetAddress())
 						if _, ok := addressSpellings[address]; !ok {
@@ -668,6 +734,12 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 	settings := self.inboxSettings()
 	if flags == nil || (flags.Seen == nil && flags.Flagged == nil && flags.Trash == nil && flags.Archive == nil && flags.Verdict == "") {
 		return nil, fmt.Errorf("%w: no flag to change", ErrMailClientInvalid)
+	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.setFlags(ctx, refs, flags)
 	}
 	// the spam class the verdict sets: none for none, and for "", which keeps the verdict
 	after := MailSpamClassNone
@@ -775,6 +847,67 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 			continue
 		}
 		result.Taught += 1
+	}
+	return result, nil
+}
+
+// One message as ReadMessage answers it, through the receiver: its JSON, the text from the body.
+func (self *mailRemoteCall) readInboxMessage(ctx context.Context, ref MailMessageRef) (*MailInboxRead, error) {
+	reply, err := self.read(ctx, MailRemoteCallReadMessage, &mailRemoteMessageRequest{Month: ref.Month, Id: ref.Id}, ref.String())
+	if err != nil {
+		return nil, err
+	}
+	defer reply.Close()
+	read := &MailInboxRead{}
+	if err := mailRemoteUnjsonReply(reply.Json, read); err != nil {
+		return nil, err
+	}
+	text, err := mailRemoteBodyText(reply, self.client.settings.ReadMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	read.Text = text
+	return read, nil
+}
+
+// The Inbox folder's unread counts, through the receiver.
+func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error) {
+	reply, err := self.read(ctx, MailRemoteCallUnread, struct{}{}, "")
+	if err != nil {
+		return nil, err
+	}
+	unread := &MailInboxUnread{}
+	if err := mailRemoteReplyInto(reply, unread); err != nil {
+		return nil, err
+	}
+	return unread, nil
+}
+
+// Remote mail's flags request (mail_remote_wire.go), here beside MailInboxFlags, which the page Worker's leg lacks.
+type mailRemoteFlagsRequest struct {
+	Refs  []*mailRemoteMessageRequest `json:"refs"`
+	Flags *MailInboxFlags             `json:"flags"`
+}
+
+// A person's flag changes, through the receiver: an act, never cached or queued, after which the cache drops those
+// messages' reads beside its views.
+func (self *mailRemoteCall) setFlags(ctx context.Context, refs []MailMessageRef, flags *MailInboxFlags) (*MailInboxFlagsResult, error) {
+	request := &mailRemoteFlagsRequest{Refs: []*mailRemoteMessageRequest{}, Flags: flags}
+	messages := []string{}
+	for _, ref := range refs {
+		request.Refs = append(request.Refs, &mailRemoteMessageRequest{Month: ref.Month, Id: ref.Id})
+		messages = append(messages, ref.String())
+	}
+	reply, err := self.act(ctx, MailRemoteCallFlags, request)
+	if cache := self.client.remoteCache(); cache != nil && err == nil {
+		cache.DropMessages(messages)
+	}
+	if err != nil {
+		return nil, err
+	}
+	result := &MailInboxFlagsResult{}
+	if err := mailRemoteReplyInto(reply, result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

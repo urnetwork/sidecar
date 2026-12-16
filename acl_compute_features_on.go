@@ -50,7 +50,7 @@ var (
 // offered.
 type AuthFeatureStatus struct {
 	Feature AuthFeature `json:"-"`
-	// agent_repos, compute_policy, listeners or enclaves.
+	// agent_repos, compute_policy, listeners, enclaves or implicit_tag_owners.
 	Name string `json:"name"`
 	// On from the newest base whose rows set it.
 	On bool `json:"on"`
@@ -180,7 +180,9 @@ func authFeatureStatusAt(state *ConfigState, core *SidecarSyncCore, sidecarId Id
 			}
 		}
 	}
-	status.MayTurnOn = !status.On && status.Implemented && status.Supported && state.ServiceSettingsSigner(sidecarId)
+	// implicit_tag_owners turns on only by activating a reviewed inventory (ActivateImplicitTagOwners), never here
+	status.MayTurnOn = !status.On && status.Implemented && status.Supported && state.ServiceSettingsSigner(sidecarId) &&
+		feature != AuthFeatureImplicitTagOwners
 	return status
 }
 
@@ -246,7 +248,7 @@ func (self *Sidecar) CheckAuthFeature(feature AuthFeature) error {
 
 // What turning a feature on asks (§16.6's turn on row).
 type AuthFeatureTurnOnArgs struct {
-	// One of the four features.
+	// One of the features, implicit_tag_owners excepted, which only ActivateImplicitTagOwners turns on.
 	Feature AuthFeature
 	// A person confirmed it on /dev/tty or in an app's UI (D-CORE-13).
 	Confirmed bool
@@ -292,6 +294,9 @@ func (self *authFeatureTurnOn) run(ctx context.Context, args *AuthFeatureTurnOnA
 	}
 	if !status.Implemented {
 		return refuse(fmt.Errorf("%w: %s, so it is not offered", ErrAuthFeatureUnsupported, feature))
+	}
+	if feature == AuthFeatureImplicitTagOwners {
+		return refuse(ErrImplicitTagActivationRequired)
 	}
 	// a Member's device names who can: an Owner's or Admin's standing, untagged device
 	if err := configServiceSettingsSigner(self.state, self.sidecarId); err != nil {

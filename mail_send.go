@@ -37,6 +37,9 @@
 //	          through the outbox's store (mail_store.go's write row): while the holder is away they wait in this
 //	          device's write queue, in the order made, and every read-back compares against the cache's sealed copy
 //	          (D-SMTP-24; owner decision 816)
+//	grace     while a downgrade's grace holds the hosted mail repos read-only (mail_grace.go; D-SMTP-24, D-MAIL-21), the
+//	          internet recipients answer internet_waits before any gate, nothing kept or queued for them, and no sent
+//	          copy is kept; the members' deposits go as ever
 //
 // A send is idempotent only under its gate's effect key: a member-only send keeps none, so sending again after a
 // failure deposits again to the repos that took it, and a caller sends only the recipients that failed. A draft's
@@ -97,7 +100,8 @@ const (
 	// deposit, which a reader that does not write holds, a read_only device among them, and ingest never takes as mail.
 	// Nothing was deposited there.
 	MailSendNoDepositRight MailSendOutcome = "refused"
-	// Internet mail queued at o/ for a prover host (§15.10's step 4): §14's outcomes follow in or/.
+	// Internet mail queued at o/ for a prover host (§15.10's step 4): §14's outcomes follow in or/. On Community, also a
+	// same-network deposit the write queue holds for the store's holder (MailSendRecipient.WaitingFor; D-MAIL-18).
 	MailSendQueued MailSendOutcome = "queued"
 	// Internet mail this network may not send: on probation, suspended or unverified (§21.7, D-SMTP-14).
 	MailSendInternetRefused MailSendOutcome = "internet_refused"
@@ -192,6 +196,10 @@ type MailSendRecipient struct {
 	// Its delivery address, with a canonical domain and the original external local part.
 	Address string
 	Outcome MailSendOutcome
+	// On Community, a same-network deposit the write queue holds while the store's holder is away (D-MAIL-18;
+	// mail_send_local.go's holder row): the holder it waits for, its config device name, else "holder", the Outcome
+	// reading queued. Empty for every other outcome.
+	WaitingFor string
 }
 
 // What Send answers.
@@ -411,6 +419,13 @@ func mailSendOwnRecipient(row NetworkLabelRow, address string) (MailRecipient, b
 // queued while a person's decision is awaited. ErrMailSendUncertain can follow partial delivery of a reserved use.
 // A retry can reconcile it. A completed send reports each recipient's outcome or returns the existing send receipt.
 func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// members alone through the receiver; internet mail waits for storage-mail-remote-send (M9)
+		return remote.sendMail(ctx, args)
+	}
 	if args != nil && 1 < args.Uses && args.Action.RunId == nil {
 		// a decision binds its run: a template with none would serve every send of this device's that names none
 		return nil, fmt.Errorf("%w: uses asked by no run", ErrMailSendInvalid)
@@ -434,6 +449,10 @@ func (self *MailClient) SubmitSend(ctx context.Context, args *MailSendArgs) (*Ma
 // plans it again with replan at the spend.
 func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, content *mailSendContent, action MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
 	outside := plan.outsideRecipients()
+	if 0 < len(outside) && self.mailWaits() {
+		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
+		return self.sendWaiting(ctx, plan, content, action, replan)
+	}
 	tainted := action.RunId != nil && plan.binding.RunTainted != nil && plan.binding.RunTainted(*action.RunId)
 	if len(outside) == 0 && !tainted {
 		return self.deliverSend(ctx, plan, content, nil, "")
@@ -524,8 +543,8 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	var queue mailSendQueue
 	if 0 < len(outside) {
 		var refused MailSendOutcome
-		if len(effectKey) != mailEffectKeyByteCount {
-			// no use to queue under: never reached by a send the gate passed
+		if len(effectKey) != mailEffectKeyByteCount || self.mailWaits() {
+			// no use to queue under, never reached by a send the gate passed, or an outbox a grace holds read-only
 			refused = MailSendInternetWaits
 		} else {
 			queue, refused = self.prepareQueue(ctx, plan)
@@ -614,7 +633,8 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	// copy: before any deposit or queue, so one that cannot be kept sends nothing
 	resuming := checkpoint != nil
 	mailboxId, mailboxErr := self.mailboxId()
-	if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) {
+	if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) || self.mailWaits() {
+		// no mailbox this device writes, or one a downgrade's grace holds read-only, whose sent copies wait with it
 		mailboxId = Id{}
 	}
 	if checkpointName != "" {
@@ -651,12 +671,13 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		}
 		result.SentCopy = true
 	}
-	outcomes, err := self.depositSend(ctx, plan.depositRepo, sendable, fromAddress, targets, checkpointName, checkpoint)
+	outcomes, waitingFor, err := self.depositSend(ctx, plan.depositRepo, sendable, fromAddress, targets, checkpointName, checkpoint)
 	if err != nil {
 		return nil, err
 	}
 	for recipient, index := range targetIndexes {
 		recipient.Outcome = outcomes[index]
+		recipient.WaitingFor = waitingFor[index]
 	}
 	if queue != nil && 0 < len(outside) {
 		addresses := make([]string, 0, len(outside))

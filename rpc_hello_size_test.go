@@ -34,10 +34,7 @@ func testPaddedHelloBody(t testing.TB, body []byte, byteCount int) []byte {
 // from's Hello to to, padded to byteCount and cut as a sender cuts it, under requestId.
 func testChunkedHello(t testing.TB, from *testRpcSide, to *testRpcSide, requestId uint64, byteCount int) []*protocol.Envelope {
 	t.Helper()
-	body, err := proto.Marshal(from.subprotocol.ownHelloFields(to.clientId).hello())
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := testHelloBody(t, from, to)
 	envelopes, err := chunkBody(&protocol.Envelope{
 		Version:   WireVersionMajor,
 		Type:      uint32(protocol.MessageType_HELLO),
@@ -134,8 +131,8 @@ func TestHelloSizeSettingsAreSection65s(t *testing.T) {
 	}
 }
 
-// A Hello and its HelloResult of about 9.1 KB each, three envelopes apiece, open both gates as a Hello in one piece
-// does (TestHelloOpensBothGates).
+// A Hello and its HelloResult padded to 9.6 KB each, past the 9.1 KB the double-signed binding and session proof make
+// of them, three envelopes apiece, open both gates as a Hello in one piece does (TestHelloOpensBothGates).
 func TestChunkedHelloAndHelloResultVerify(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
@@ -146,8 +143,8 @@ func TestChunkedHelloAndHelloResultVerify(t *testing.T) {
 		if envelope.Chunk != nil || (messageType != protocol.MessageType_HELLO && messageType != protocol.MessageType_HELLO_RESULT) {
 			return envelope
 		}
-		// what a double-signed binding and session proof make of it: three envelopes
-		envelopes, err := chunkBody(envelope, testPaddedHelloBody(t, envelope.Body, 9100))
+		// past what a double-signed binding and session proof make of it: three envelopes
+		envelopes, err := chunkBody(envelope, testPaddedHelloBody(t, envelope.Body, 9600))
 		if err != nil || len(envelopes) != 3 {
 			t.Errorf("%d envelopes, err %v", len(envelopes), err)
 			return envelope
@@ -245,12 +242,12 @@ func TestPartialHelloFromAPeerWithNoHelloIsDroppedAt10s(t *testing.T) {
 	if b.settings.ReassemblyIdleTimeout <= b.settings.HelloPartialTimeout {
 		t.Fatal("the idle timeout would drop it first")
 	}
-	envelopes := testChunkedHello(t, a, b, 21, 9100)
+	envelopes := testChunkedHello(t, a, b, 21, 9600)
 	waitCount := b.clock.waitCount.Value()
 	holdTime := b.clock.Now().Add(b.settings.HelloPartialTimeout)
 	testReceiveFrom(a, b, envelopes[0])
 	testAwaitGroupCount(b, 1)
-	if held := b.subprotocol.budget.currentUsage().reassemblyByteCount; held != 9100 {
+	if held := b.subprotocol.budget.currentUsage().reassemblyByteCount; held != 9600 {
 		t.Fatalf("holds %d B", held)
 	}
 	// the reassembler sleeps to the hold, not to the idle timeout
@@ -289,14 +286,14 @@ func TestTwoPeersDoNotShareAPartialHello(t *testing.T) {
 	b.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
 		return nil
 	})
-	fromA := testChunkedHello(t, a, b, 31, 9100)
-	fromC := testChunkedHello(t, c, b, 41, 8000)
+	fromA := testChunkedHello(t, a, b, 31, 9600)
+	fromC := testChunkedHello(t, c, b, 41, 9500)
 	testReceiveFrom(a, b, fromA[0])
 	testReceiveFrom(c, b, fromC[0])
 	testAwaitGroupCount(b, 2)
 
 	// a's second Hello replaces its first and verifies; c's partial Hello is untouched
-	againFromA := testChunkedHello(t, a, b, 32, 9000)
+	againFromA := testChunkedHello(t, a, b, 32, 9800)
 	testReceiveFrom(a, b, againFromA...)
 	sent := testAwaitSentMessageCount(b, 1)
 	if sent[0].Type != uint32(protocol.MessageType_HELLO_RESULT) || sent[0].RequestId != 32 {
@@ -306,7 +303,7 @@ func TestTwoPeersDoNotShareAPartialHello(t *testing.T) {
 		t.Fatal("a's Hello did not verify")
 	}
 	testAwaitGroupCount(b, 1)
-	if held := b.subprotocol.budget.currentUsage().reassemblyByteCount; held != 8000 {
+	if held := b.subprotocol.budget.currentUsage().reassemblyByteCount; held != 9500 {
 		t.Fatalf("holds %d B, not c's one partial Hello", held)
 	}
 	testReceiveFrom(c, b, fromC[1:]...)

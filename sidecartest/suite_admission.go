@@ -990,7 +990,8 @@ func (self *AdmissionNet) SaveHeadIfAny(edit func(head *sidecar.ConfigHead) (*si
 // The head's ServiceSettings set to settings, signed by the writer's device (an Owner's or Admin's, §7.9's
 // ServiceSettings row), with its base: rows carry self_admit from that base on. The authorization features the head
 // already turns on are kept, as every writer keeps them (DESIGN-COMPUTE §16.6: bits only accumulate), so settings that
-// name none clear none.
+// name none clear none, and so is the reviewed implicit tag inventory's seal where settings name none
+// (ActivateImplicitTagOwners), which goes with implicit_tag_owners.
 func (self *AdmissionNet) SetServiceSettings(settings *protocol.ServiceSettings) *bridge.AuthPin {
 	self.t.Helper()
 	return self.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
@@ -1000,9 +1001,50 @@ func (self *AdmissionNet) SetServiceSettings(settings *protocol.ServiceSettings)
 		}
 		kept := proto.Clone(settings).(*protocol.ServiceSettings)
 		kept.AuthFeatures |= current.GetAuthFeatures()
+		if len(kept.GetImplicitTagInventorySha256()) == 0 {
+			kept.ImplicitTagInventorySha256 = bytes.Clone(current.GetImplicitTagInventorySha256())
+		}
 		signed := self.Sign(self.writerDevice, bridge.SignedType_SIGNED_SERVICE_SETTINGS, kept)
 		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, signed)
 	})
+}
+
+// Turns implicit_tag_owners on with the head's tags file as the inventory an Owner or Admin reviewed (QD-1754,
+// QD-1801), as Sidecar.ActivateImplicitTagOwners files it once a person confirms the review: the head's ServiceSettings
+// with the bit set and implicit_tag_inventory_sha256 sealing the tags file's commitment, derived here independently of
+// the compile, signed by the writer's device (an Owner's or Admin's), with its base. The base's rows list the
+// inventory's ordinary tag ids, which an Owner's or Admin's own SidecarAdmit names directly (config_admit.go).
+func (self *AdmissionNet) ActivateImplicitTagOwners() *bridge.AuthPin {
+	self.t.Helper()
+	return self.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		current, _, err := head.ServiceSettings()
+		if err != nil {
+			return nil, err
+		}
+		settings := &protocol.ServiceSettings{}
+		if current != nil {
+			settings = proto.Clone(current).(*protocol.ServiceSettings)
+		}
+		settings.AuthFeatures |= uint32(sidecar.AuthFeatureImplicitTagOwners)
+		settings.ImplicitTagInventorySha256 = AdmissionImplicitTagInventorySha256(self.networkId, head)
+		signed := self.Sign(self.writerDevice, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings)
+		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, signed)
+	})
+}
+
+// The commitment to head's tags file a review of the network's implicit tag inventory signs (QD-1754): SHA-256 over the
+// inventory's domain, the network id, whether the file is present, and its exact bytes, length-prefixed.
+func AdmissionImplicitTagInventorySha256(networkId sidecar.Id, head *sidecar.ConfigHead) []byte {
+	raw := head.File(sidecar.ConfigHeadTagsPath)
+	data := append([]byte("urnetwork-sidecar-v1/implicit-tag-inventory\x00"), networkId.Bytes()...)
+	presence := byte(0)
+	if head.HasFile(sidecar.ConfigHeadTagsPath) {
+		presence = 1
+	}
+	data = append(data, presence)
+	data = binary.BigEndian.AppendUint64(data, uint64(len(raw)))
+	commitment := sha256.Sum256(append(data, raw...))
+	return commitment[:]
 }
 
 // The head's tags file declaring each tag's owner, which the suite's acl compile carries into AclRows' atoms.

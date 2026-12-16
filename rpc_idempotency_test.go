@@ -122,8 +122,8 @@ func TestConcurrentRetryJoinsTheLiveRun(t *testing.T) {
 	}
 	defer removeMarker()
 	retry := testSentOfType(a, testCallBlockType)[0]
-	b.subprotocol.receive(connect.SourceId(a.clientId), retry, a.peer())
-	b.subprotocol.receive(connect.SourceId(a.clientId), testRequest(testMarkerMessageType, nil), a.peer())
+	b.subprotocol.receive(connect.SourceId(a.clientId), retry, a.peerTo(b))
+	b.subprotocol.receive(connect.SourceId(a.clientId), testRequest(testMarkerMessageType, nil), a.peerTo(b))
 	testAwait(t, markers, "marker")
 	if count := b.subprotocol.stats.idempotentJoinCount.Load(); count != 1 {
 		t.Fatalf("%d joins", count)
