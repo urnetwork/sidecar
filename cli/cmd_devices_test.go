@@ -488,7 +488,7 @@ func TestDevicesSigningMethodsAreConfirmOnly(t *testing.T) {
 	} {
 		hello := cli.hello(c.mode)
 		if c.mode == sidecar.DaemonModeHook {
-			hello.Harness = "claude-code"
+			hello.Harness = "claude"
 		}
 		client, err := cli.connectDaemon(context.Background(), hello, nil)
 		if err != nil {
