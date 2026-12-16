@@ -185,11 +185,27 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(&mailRemoteAliasResult{Lookup: lookup, EffectRef: act.effectRef()}, nil)
-	case MailRemoteCallAliasDelete:
-		request := &mailRemoteAliasDeleteRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
+	case MailRemoteCallAliasRecord:
+		request := &mailRemoteAliasRecordRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.LocalPart == "" {
 			return nil, nil, ErrMailClientInvalid
 		}
+		config, err := self.syncedConfig(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		record, err := config.remoteAliasRecord(ctx, request.LocalPart)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(record, nil)
+	case MailRemoteCallAliasDelete:
+		request := &mailRemoteAliasDeleteRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) || !request.Record.complete() {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// the act gate removes only the record the paired device's gate approved (mailRemoteActGate)
+		ctx := withMailRemoteAliasRecord(ctx, request.Record)
 		act := &mailRemoteAct{kind: SidecarActionAliasDelete, effectKey: request.EffectKey}
 		err := self.DeleteAlias(withMailRemoteAct(ctx, act), request.LocalPart, MailConfigActionArgs{})
 		self.noteRemoteServed()
@@ -244,9 +260,11 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, ErrMailClientInvalid
 		}
 		if request.Kind != SidecarActionAliasCreate {
-			// an alias delete's lookup needs the record's path and head, which the paired device's action names
-			// not: storage-mail-remote's review phase
-			return nil, nil, ErrMailRemoteRefused
+			// besides a creation, a removal is the one remote alias act: its action names the record's repo, path and
+			// head as alias_record read them, which this mailcfg's lookup reads (MailConfig.Lookup)
+			if request.Kind != SidecarActionAliasDelete {
+				return nil, nil, ErrMailRemoteRefused
+			}
 		}
 		config, err := self.syncedConfig(ctx)
 		if err != nil {
@@ -263,6 +281,33 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(result, nil)
 	}
 	return nil, nil, ErrMailClientInvalid
+}
+
+// The record a removal of localPart would name, as deleteAddress reads it before it asks its gate: this mailcfg's repo,
+// the record's path and alias, and the head the removal is held to, with deleteAddress's refusals (no such address of
+// the zone, none a reader honors, one this device may not change). A paired device's gate approves removing exactly
+// that (mailRemoteCall.deleteAlias), and the act gate refuses the removal once the record has moved.
+func (self *MailConfig) remoteAliasRecord(ctx context.Context, localPart string) (*mailRemoteAliasRecord, error) {
+	zone, _, err := self.zone()
+	if err != nil {
+		return nil, err
+	}
+	name, ok := mailConfigAddressName(zone, localPart+"@"+zone.Domain())
+	if !ok {
+		// no address of this zone
+		return nil, ErrMailConfigInvalid
+	}
+	replay, err := self.refresh(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if replay.record == nil || !replay.record.lifeHonored {
+		return nil, ErrMailConfigAddressAbsent
+	}
+	if !self.mayChange(replay.record.mailboxRepoId) {
+		return nil, ErrMailConfigNotOwner
+	}
+	return &mailRemoteAliasRecord{RepoId: self.store.RepoId().Bytes(), Path: name.path, Alias: name.alias, BaseVersion: replay.headVersion}, nil
 }
 
 // value as a reply's JSON, with body.
