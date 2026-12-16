@@ -8,7 +8,6 @@ package device
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"math"
@@ -100,7 +99,7 @@ func (self *postureFixture) delegation(signer *postureFixtureSidecar, forwardSid
 		forward = &bridge.ForwardScope{ForwardSidecarId: forwardSidecar.id}
 	}
 	self.nonce += 1
-	forwardKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{self.nonce}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	forwardKey := postureSeamKey(bytes.Repeat([]byte{self.nonce}, bridge.SigningSeedByteCount)).PublicKey()
 	body := postureFixtureDelegationBody(self.header(), forwardKey, bytes.Repeat([]byte{0xd0}, 1216), forward)
 	self.append(bridge.AuthEntryKindStatement, self.sign(signer, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_DELEGATION, body))
 	delegationId := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_DELEGATION, body)
@@ -141,8 +140,8 @@ func (self *postureFixture) baseWithHead(signer *postureFixtureSidecar, hasDocum
 func (self *postureFixture) forwardingState(n uint64, hasDocument bool, delegationId []byte) *bridge.BridgeState {
 	state := self.state(n, hasDocument)
 	state.Identities = []*bridge.BridgeIdentity{{
-		SidecarId: self.aliceLaptop.id, IdentityPublicKey: self.aliceLaptop.publicKey(), ForwardDelegationId: delegationId,
-		ForwardPublicKey: bytes.Repeat([]byte{0xf0}, ed25519.PublicKeySize),
+		SidecarId: self.aliceLaptop.id, IdentityKeySha256: postureFixtureKeyHash(self.aliceLaptop.publicKey()), ForwardDelegationId: delegationId,
+		ForwardKeySha256: bytes.Repeat([]byte{0xf0}, bridge.SigningKeyHashSize),
 	}}
 	return state
 }

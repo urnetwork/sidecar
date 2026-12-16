@@ -166,7 +166,7 @@ func testBudgetRaiseSigned(body []byte) *bridge.Signed {
 	key := ed25519.NewKeyFromSeed(seed[:])
 	return &bridge.Signed{
 		Body: body, SignerId: NewId().Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
-		Signature: ed25519.Sign(key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: testRecordSigningKey(key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 	}
 }
 

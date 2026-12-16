@@ -10,7 +10,9 @@
 //	sign     SignMemberRevoke, on a person's confirmation only (D-CORE-13): the MemberRevoke, or where k > 1 its
 //	         AuthorityProposal, through CORE's sidecarAct, so each statement is kept before it is posted and a kill
 //	         or a lost answer retries the same bytes; with the presence countersignature where §7.9's presence row
-//	         asks (D-TEAM-32), the act's own reading deciding
+//	         asks (D-TEAM-32), the act's own reading deciding; on Community the act also keeps the MemberRevoke, or its
+//	         proposal, as pending-remove/<id> and posts it to api's remove-client {signed} first, so api removes the
+//	         member's clients at once while the store applies it at its next config apply (identity_remove_api.go)
 //	effects  from the entry where it takes effect, the completing cosign's at k > 1: this device commits a Remove of
 //	         each revoked device's leaves first (KEYS's SidecarRevokeEffects.CommitRevocation, the config and directory
 //	         groups by rotation alone where this device is wrapped), then shows the revocation unwitnessed until a

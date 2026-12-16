@@ -61,14 +61,16 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 		t.Fatal(err)
 	}
 	writerId, readerId, memberId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
-	writerPublic, writerKey, err := ed25519.GenerateKey(nil)
+	// each identity key is the double key of a fresh seed, which the fixture holds as an ed25519.PrivateKey
+	_, writerKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readerPublic, readerKey, err := ed25519.GenerateKey(nil)
+	_, readerKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	writerPublic, readerPublic := sidecartest.IdentityPublicKeyOf(writerKey), sidecartest.IdentityPublicKeyOf(readerKey)
 	for id, scope := range map[sidecar.Id]sidecartest.RecordStreamsScope{
 		writerId: {Read: true, Write: true, Deposit: true},
 		readerId: {Read: true, Deposit: true},
@@ -92,7 +94,7 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 	runs := sidecartest.NewFakeRunView()
 	runId := sidecar.NewId()
 	runs.StartRun(runId)
-	open := func(id sidecar.Id, public ed25519.PublicKey, key ed25519.PrivateKey) *sidecar.SidecarRecord {
+	open := func(id sidecar.Id, public []byte, key ed25519.PrivateKey) *sidecar.SidecarRecord {
 		t.Helper()
 		store, err := sidecartest.NewFakeStore().Root().Directory("record", "record")
 		if err != nil {
@@ -104,7 +106,7 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 			Sign: func(purpose string, signedType bridge.SignedType, body []byte, _ *sidecar.Id) (*bridge.Signed, error) {
 				return &bridge.Signed{
 					Body: bytes.Clone(body), SignerId: id.Bytes(),
-					Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType),
+					Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body), Type: uint32(signedType),
 				}, nil
 			},
 		})
@@ -906,6 +908,31 @@ func requireCheckpointError(t *testing.T, reader *sidecar.SidecarRecord, checkpo
 	actual, err := Read(t.Context(), reader, checkpoint)
 	if actual != nil || !errors.Is(err, want) || !strings.Contains(err.Error(), detail) {
 		t.Fatalf("checkpoint %+v returned %+v, %v, want %s containing %q", checkpoint, actual, err, want, detail)
+	}
+}
+
+// A coverage signed with the previous native Harness name still binds its original checkpoint.
+func TestReadCheckpointAcceptsEarlierNativeHarnessName(t *testing.T) {
+	world := newCheckpointWorld(t)
+	coverage := world.append(&sidecar.RecordDraft{
+		Kind: sidecar.RecordKindCoverage, Source: sidecar.RecordSourceObserved,
+		Body: &protocol.Coverage{
+			RunId: world.runId.Bytes(), Harness: "ur-harness", Version: testHarnessVersion,
+			Sources: []string{sidecar.RecordCoverageSourceHarness},
+		},
+	})
+	checkpoint := world.checkpoint(coverage)
+	observation, err := Read(t.Context(), world.reader, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation.Checkpoint != checkpoint || observation.HarnessVersion != testHarnessVersion {
+		t.Fatalf("the earlier coverage read as %+v", observation)
+	}
+	cut := world.writerCut(world.cost(sidecar.RecordSourceObserved))
+	atCut, err := ReadAtCut(t.Context(), world.reader, cut)
+	if err != nil || atCut.Checkpoint.Coverage != checkpoint.Coverage || atCut.HarnessVersion != observation.HarnessVersion {
+		t.Fatalf("the earlier coverage at the writer cut read as %+v, %v", atCut, err)
 	}
 }
 

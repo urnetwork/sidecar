@@ -197,7 +197,7 @@ func TestRecordReceiptLandsWithTheAuthorOffline(t *testing.T) {
 		!slices.EqualFunc(body.GetObjectIds(), objectIds, bytes.Equal) {
 		t.Errorf("the receipt's body: %v", body)
 	}
-	if 4*1024 < waiting[0].batchByteCount {
+	if sidecartest.DefaultFakeRecordStreamsSettings().ReceiptByteCount < waiting[0].batchByteCount {
 		t.Errorf("a receipt of %d bytes", waiting[0].batchByteCount)
 	}
 
@@ -252,7 +252,7 @@ func TestRecordReceiptReadersOtherWritesFail(t *testing.T) {
 		PushId:             sidecar.NewId(),
 		DepositorSidecarId: reader.sidecarId,
 		DepositId:          sidecar.NewId(),
-		Batch:              sidecar.BlobOf(make([]byte, 4*1024+1)),
+		Batch:              sidecar.BlobOf(make([]byte, sidecartest.DefaultFakeRecordStreamsSettings().ReceiptByteCount+1)),
 		AuthPin:            world.auth.Tip().Pin(),
 	}
 	_, err = streams.Deposit(t.Context(), world.vaultId, large)
@@ -619,7 +619,8 @@ func TestRecordReceiptPastTheBudgetFailsTheRead(t *testing.T) {
 	}
 }
 
-// A read of 130 objects of 32 bytes takes three receipts, of 64, 64 and 2, each within §11.12's 4 KiB, chained.
+// A read of 130 objects of 32 bytes takes three receipts, of 64, 64 and 2, each within evs's 8 KiB under the double
+// signature (owner decision 821), chained.
 func TestRecordReceiptSplitsAReadPast64Objects(t *testing.T) {
 	world := newTestRecordWorld(t)
 	author := world.device(true)
@@ -634,7 +635,7 @@ func TestRecordReceiptSplitsAReadPast64Objects(t *testing.T) {
 	for index, receipt := range waiting {
 		counts = append(counts, len(receipt.body.GetObjectIds()))
 		named = append(named, receipt.body.GetObjectIds()...)
-		if receipt.header.GetSeq() != uint64(index+1) || 4*1024 < receipt.batchByteCount {
+		if receipt.header.GetSeq() != uint64(index+1) || sidecartest.DefaultFakeRecordStreamsSettings().ReceiptByteCount < receipt.batchByteCount {
 			t.Errorf("receipt %d: seq %d, %d bytes", index, receipt.header.GetSeq(), receipt.batchByteCount)
 		}
 	}

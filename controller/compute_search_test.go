@@ -56,18 +56,54 @@ func (self *testSearchRedis) names() []string {
 	return names
 }
 
-// An Env over the recording Redis, a Db that refuses every call, counting them, and a still clock.
+// The first transaction checks for a finished operation and finds none. A subsequent row write is refused.
+type testSearchDb struct {
+	testLedgerDb
+	checkSearch bool
+}
+
+func (self *testSearchDb) Tx(ctx context.Context, callback func(tx operator.DbTx) error, options ...operator.DbOption) error {
+	if !self.checkSearch || self.callCount != 0 {
+		return self.testLedgerDb.Tx(ctx, callback, options...)
+	}
+	self.callCount += 1
+	return callback(&testSearchCheckTx{})
+}
+
+// The network fence succeeds and the query finds no operation for the test's key.
+type testSearchCheckTx struct {
+	operator.DbTx
+}
+
+func (self *testSearchCheckTx) Exec(ctx context.Context, sql string, args ...any) (operator.DbResult, error) {
+	return operator.DbResult{}, nil
+}
+
+func (self *testSearchCheckTx) Query(ctx context.Context, sql string, args ...any) (operator.DbRows, error) {
+	return &testSearchEmptyRows{}, nil
+}
+
+type testSearchEmptyRows struct {
+	operator.DbRows
+}
+
+func (self *testSearchEmptyRows) Next() bool { return false }
+func (self *testSearchEmptyRows) Err() error { return nil }
+func (self *testSearchEmptyRows) Close()     {}
+
+// An Env over the recording Redis and the operation check, with a still clock.
 type testSearchEnv struct {
 	operator.Env
 	redis *testSearchRedis
-	db    *testLedgerDb
+	db    *testSearchDb
 	clock *testLedgerClock
 }
 
 func newTestSearchEnv(replies map[string][]string) *testSearchEnv {
+	_, checkSearch := replies["compute-hold-search"]
 	return &testSearchEnv{
 		redis: &testSearchRedis{replies: replies},
-		db:    &testLedgerDb{},
+		db:    &testSearchDb{checkSearch: checkSearch},
 		clock: &testLedgerClock{now: time.Date(2026, 11, 29, 12, 0, 37, 0, time.UTC)},
 	}
 }
@@ -126,8 +162,8 @@ func TestSearchHoldRunsTheSearchScriptUnderItsKey(t *testing.T) {
 	if call.keys[0] != model.ComputeProjectionKey(request.NetworkId) || call.keys[1] != model.ComputeProjectionKey(request.NetworkId)+":u" {
 		t.Errorf("the script's keys %v", call.keys)
 	}
-	if env.db.callCount != 0 {
-		t.Errorf("a refused search reached PostgreSQL %d times", env.db.callCount)
+	if env.db.callCount != 1 {
+		t.Errorf("a refused search made %d PostgreSQL calls, want only the operation check", env.db.callCount)
 	}
 }
 
@@ -177,7 +213,7 @@ func TestSearchHoldWhoseRowIsRefusedAnswersCapacity(t *testing.T) {
 	if answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalCapacity {
 		t.Fatalf("answered %+v", answer)
 	}
-	if !slices.Equal(env.redis.names(), []string{"compute-hold-search", "compute-projection-void"}) || env.db.callCount != 1 {
+	if !slices.Equal(env.redis.names(), []string{"compute-hold-search", "compute-projection-void"}) || env.db.callCount != 2 {
 		t.Errorf("the scripts run were %v, with %d database calls", env.redis.names(), env.db.callCount)
 	}
 }

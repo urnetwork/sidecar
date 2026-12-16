@@ -1,4 +1,4 @@
-# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install-harness codex --gateway: run codex --profile ur
+# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install codex --gateway: run codex --profile ur
 model_provider = "ur"
 model = "chutes-kimi-k3-tee-high"
 model_catalog_json = "/home/synthetic/.codex/ur-models.json"

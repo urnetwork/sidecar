@@ -2,8 +2,9 @@
 
 // The granted reader's index status after its admin turns the index off, with evs's step 8 of the off push held: the
 // push's hint and its head cache raise, which run after the push's reply (§11.9's cache row), as a loaded host meets
-// them when the reader asks first. Until the reader reads past the head cache, its status reads the index as it stood
-// before the off, which is why daemon_search_index_off_test.go's reader reads main's head fresh before its status.
+// them when the reader asks first. The status reads the index ref's head fresh itself and loads the index at that
+// version, reading again when the index moves under it (indexReadStatus), so it verifies the off past the head cache
+// before the reader reads anything fresh; daemon_search_index_off_test.go's reader still reads main's head fresh first.
 // The barrier names are evsservice's (evsservice/barriers.go), written out since a client package imports no engine.
 
 package main
@@ -19,9 +20,10 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
-// Before its fresh read, the reader's status with the off push's step 8 held reads the cached head before the off,
-// every file the off removed still counted; after it, the status verifies the admin's off settings with step 8
-// landing between the status's first read and its next, the order that failed the integration test.
+// With the off push's step 8 held, no hint of the off sent and evs's head cache still at the content commit, the
+// reader's status already verifies the admin's off settings, its own head read being fresh; after the reader's fresh
+// read it verifies them again with step 8 landing between the status's first read and its next, the order that failed
+// the integration test.
 func TestDaemonSearchReaderVerifiesIndexOffPastTheHeadCache(t *testing.T) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, true)
 	pair := devices[0]
@@ -110,12 +112,12 @@ func TestDaemonSearchReaderVerifiesIndexOffPastTheHeadCache(t *testing.T) {
 		t.Fatalf("admin did not commit off and remove the populated index: %+v", root)
 	}
 	awaitHeld(step8Before)
-	cached, err := readerRepo.IndexStatus(world.ctx, nil)
-	if err != nil || cached == nil || !slices.ContainsFunc(cached.Roots, func(s *sidecar.EvsIndexRootStatus) bool {
+	held, err := readerRepo.IndexStatus(world.ctx, nil)
+	if err != nil || held == nil || !slices.ContainsFunc(held.Roots, func(s *sidecar.EvsIndexRootStatus) bool {
 		return s != nil && s.RefId == refId && !s.Companion && s.RootNumber == root.RootNumber &&
-			s.State == sidecar.EvsIndexStateOn && s.SettingsVersion == 0 && s.FileCount == root.RemovedCount
+			s.State == sidecar.EvsIndexStateOff && s.SettingsVersion == root.Version
 	}) {
-		t.Fatalf("granted reader's status at the cached head did not read the index before the off: %+v, %v", cached, err)
+		t.Fatalf("granted reader's status with the off's step 8 held did not verify the off past the head cache: %+v, %v", held, err)
 	}
 
 	offListing, err := readerRepo.List(world.ctx, &sidecar.EvsReadArgs{RefName: sidecar.EvsMainRefName, Fresh: true})

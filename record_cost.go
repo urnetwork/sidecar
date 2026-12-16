@@ -612,57 +612,113 @@ func (self *SidecarRecord) CostEntries(ctx context.Context, logId Id) ([]*Record
 		return nil, err
 	}
 	auth := self.writer.auth()
-	entries := reader.Entries(logId)
-	runProjects := map[Id]string{}
-	for _, entry := range entries {
-		if entry.Kind() != RecordKindContext || entry.Body == nil || entry.State == RecordEntryForked {
-			continue
-		}
-		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
-		if err != nil {
-			continue
-		}
-		if _, ok := runProjects[runId]; ok {
-			continue
-		}
-		body := &protocol.ContextBody{}
-		if proto.Unmarshal(entry.Body, body) == nil {
-			runProjects[runId] = body.GetProject()
-		}
+	return reader.costEntries(ctx, logId, auth)
+}
+
+// The first parseable context for each run and each decoded cost in read
+// order. A cost can precede its context. No entry or borrowed bytes survive
+// staging. Resolve membership after the ordered snapshot ends.
+type recordCostProjection struct {
+	projects map[Id]string
+	costs    []*RecordCostEntry
+}
+
+// An empty projection, ready to take rows.
+func newRecordCostProjection() *recordCostProjection {
+	return &recordCostProjection{projects: map[Id]string{}, costs: []*RecordCostEntry{}}
+}
+
+// A selected row's header and the run and writer it belongs to, kept for take until its body is read.
+type recordCostInput struct {
+	header          *StoredRecordHeader
+	runId, writerId Id
+}
+
+// Select with metadata first, so irrelevant bodies need no scratch reads.
+func (self *recordCostProjection) selectRow(header *StoredRecordHeader, state RecordEntryState, invalid bool) (recordCostInput, bool) {
+	if state == RecordEntryForked {
+		return recordCostInput{}, false
 	}
-	costs := []*RecordCostEntry{}
-	for _, entry := range entries {
-		if entry.Kind() != RecordKindCost || entry.Body == nil || entry.BodyInvalid || entry.State == RecordEntryForked {
-			continue
+	kind := header.Kind()
+	if kind != RecordKindContext && kind != RecordKindCost {
+		return recordCostInput{}, false
+	}
+	runId, err := IdFromBytes(header.Header.GetRunId())
+	if err != nil {
+		return recordCostInput{}, false
+	}
+	input := recordCostInput{header: header, runId: runId}
+	if kind == RecordKindContext {
+		_, found := self.projects[runId]
+		return input, !found
+	}
+	if invalid {
+		return recordCostInput{}, false
+	}
+	input.writerId, err = IdFromBytes(header.Header.GetWriterSidecarId())
+	return input, err == nil
+}
+
+// Folds one selected row's body in: a context body sets its run's project, a run cost body adds a cost entry, and a
+// body that does not parse adds nothing.
+func (self *recordCostProjection) take(input recordCostInput, data []byte) {
+	if input.header.Kind() == RecordKindContext {
+		body := &protocol.ContextBody{}
+		if proto.Unmarshal(data, body) == nil {
+			self.projects[input.runId] = body.GetProject()
 		}
-		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
-		if err != nil {
-			continue
-		}
-		writerId, err := IdFromBytes(entry.Header.Header.GetWriterSidecarId())
-		if err != nil {
-			continue
-		}
-		body := &protocol.RunCostBody{}
-		if proto.Unmarshal(entry.Body, body) != nil {
-			continue
-		}
-		cost := &RecordCostEntry{
-			RunId:           runId,
-			WriterSidecarId: writerId,
-			Seq:             entry.Header.Header.GetSeq(),
-			TimeMillis:      entry.Header.Header.GetTimeMillis(),
-			Project:         runProjects[runId],
-			Body:            body,
-		}
-		if memberId, ok := auth.Member(writerId); ok {
+		return
+	}
+	body := &protocol.RunCostBody{}
+	if proto.Unmarshal(data, body) != nil {
+		return
+	}
+	header := input.header.Header
+	self.costs = append(self.costs, &RecordCostEntry{
+		RunId: input.runId, WriterSidecarId: input.writerId, Seq: header.GetSeq(),
+		TimeMillis: header.GetTimeMillis(), Body: body,
+	})
+}
+
+// Finishes the staged costs: each takes its run's project, and its writer's member or else sponsor from auth.
+func (self *recordCostProjection) resolve(auth RecordAuthView) []*RecordCostEntry {
+	for _, cost := range self.costs {
+		cost.Project = self.projects[cost.RunId]
+		if memberId, ok := auth.Member(cost.WriterSidecarId); ok {
 			cost.MemberId = &memberId
-		} else if sponsorId, ok := auth.Sponsor(writerId); ok {
+		} else if sponsorId, ok := auth.Sponsor(cost.WriterSidecarId); ok {
 			cost.MemberId = &sponsorId
 		}
-		costs = append(costs, cost)
 	}
-	return costs, nil
+	return self.costs
+}
+
+// The log's cost entries from the resident reader's inline bodies, staged under the reader lock and resolved against
+// auth after it; stops when ctx ends.
+func (self *RecordReader) costEntries(ctx context.Context, logId Id, auth RecordAuthView) ([]*RecordCostEntry, error) {
+	staged := newRecordCostProjection()
+	done := ctx.Done()
+	err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		cursor := self.inlineBodiesWithLock(logId, done, RecordKindContext, RecordKindCost)
+		for {
+			row, err := cursor.next()
+			if err != nil || row == nil {
+				return err
+			}
+			if input, ok := staged.selectRow(row.header, row.state, row.invalid); ok {
+				staged.take(input, row.body)
+			}
+		}
+	}()
+	if err != nil {
+		if err == context.Canceled {
+			err = ctx.Err()
+		}
+		return nil, err
+	}
+	return staged.resolve(auth), nil
 }
 
 // `ur record cost` over logId: its cost entries read and summed as query asks, a team log's small groups folded.

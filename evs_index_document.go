@@ -230,7 +230,7 @@ const indexMailMessagePrefix = "m/"
 func indexRepoExcluded(kind protocol.RepoKind) bool {
 	switch kind {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_SECRET,
-		protocol.RepoKind_REPO_KIND_UNSPECIFIED:
+		protocol.RepoKind_REPO_KIND_UNSPECIFIED, protocol.RepoKind_REPO_KIND_LISTENERS:
 		return true
 	}
 	return false

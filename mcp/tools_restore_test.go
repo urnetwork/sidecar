@@ -157,7 +157,7 @@ func newTestRestoreToolEnv(t *testing.T) *testRestoreToolEnv {
 	if err := env.claude.SessionStart("restore session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	env.runId = env.runOf("claude-code", "restore session")
+	env.runId = env.runOf("claude", "restore session")
 	work.runId = env.runId
 	env.point = work.open()
 	return env
@@ -299,7 +299,7 @@ func TestShellPathRefusedWithoutPathsAndDecision(t *testing.T) {
 	ctx := context.Background()
 	env.work.write("committed.txt", "by the shell\n")
 	shell := env.work.claudePayload("PostToolUse", "Bash", "toolu_1", map[string]any{"command": "echo"})
-	if _, err := env.work.points.NoteEvent(ctx, env.work.network, env.networkId, env.runId, env.work.parse("claude-code", shell), shell); err != nil {
+	if _, err := env.work.points.NoteEvent(ctx, env.work.network, env.networkId, env.runId, env.work.parse("claude", shell), shell); err != nil {
 		t.Fatal(err)
 	}
 	conn := env.conn("2025-06-18")

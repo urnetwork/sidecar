@@ -3,7 +3,7 @@
 // The container socket (DESIGN-COMPUTE §11.10, §8.7, §20.4; D-ENC-6, IC-14, I-9; ENC-M14-14): the one socket bound
 // into the agents' container, served by the daemon outside it, for the harnesses that run there. It serves MCP's
 // tools (§15.2's catalog, through the daemon's mcp mode), `ur gateway token` for the container's gateway grants and
-// `ur install-harness`'s request for one (the gateway's, EnclaveContainerGateway), and `ur hook` reports; nothing
+// `ur install`'s request for one (the gateway's, EnclaveContainerGateway), and `ur hook` reports; nothing
 // else: no git, git-hook or socket mode, and no control method but the gateway's two and those an area registers
 // for it (registerEnclaveContainerSocketMethod). It is never bound into the edit container.
 //
@@ -104,7 +104,7 @@ type EnclaveContainerCaller struct {
 	Tainted bool
 }
 
-// What `ur install-harness <h> --gateway` asks for in the container (§8.7).
+// What `ur install <h> --gateway` asks for in the container (§8.7).
 type EnclaveContainerGrantRequest struct {
 	Harness string `json:"harness"`
 	Agent   string `json:"agent,omitempty"`
@@ -361,13 +361,15 @@ func (self *EnclaveContainerSocket) Listen() (net.Listener, error) {
 // Serves listener's sessions until ctx ends or listener fails, then closes it.
 func (self *EnclaveContainerSocket) Serve(ctx context.Context, listener net.Listener) error {
 	serveCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	go func() {
 		<-serveCtx.Done()
 		listener.Close()
 	}()
 	waitGroup := sync.WaitGroup{}
-	defer waitGroup.Wait()
+	defer func() {
+		cancel()
+		waitGroup.Wait()
+	}()
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -375,6 +377,10 @@ func (self *EnclaveContainerSocket) Serve(ctx context.Context, listener net.List
 				return nil
 			}
 			return err
+		}
+		if serveCtx.Err() != nil {
+			conn.Close()
+			return nil
 		}
 		admitted := func() bool {
 			self.stateLock.Lock()

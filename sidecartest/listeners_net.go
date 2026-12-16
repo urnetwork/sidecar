@@ -36,7 +36,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -251,7 +250,7 @@ func (self *ListenersNet) AcknowledgeForNetwork() uint64 {
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  owner.SidecarId.Bytes(),
-		Signature: ed25519.Sign(owner.Key, bridge.SignedBytes(sidecar.ComputeDisclosureAckPurpose, signedType, body)),
+		Signature: SigningKeyOf(owner.Key).Sign(sidecar.ComputeDisclosureAckPurpose, signedType, body),
 		Type:      uint32(signedType),
 	})
 	if err != nil {

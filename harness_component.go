@@ -2,10 +2,10 @@
 
 // The Harness on a Sidecar (DESIGN-COMPUTE §3.3, §20.7, Appendix D's §5.8 row): one Harness per sidecar host, built as
 // a compute component (compute_sidecar.go) over the Sidecar's router, run store, gate and approvals, and the seams its
-// owners fill through RegisterHarnessSources: the recURd skill (SKILL), the context journal (CTXH, wired by
-// HARN-M11-08), the acknowledgment store (CTRUST), the purchase rights and kind 21's builder (BAL), SAFE's verdicts,
-// and the host's foreground state (HARN-M11-10). A seam no owner fills leaves the Harness failing closed where it is
-// needed (harness.go).
+// owners fill through RegisterHarnessSources: the sidecar skill (SKILL), the context journal (CTXH, wired by
+// HARN-M11-08), the acknowledgment store (CTRUST), the purchase rights, kind 21's builder and the run budgets' ledger
+// (BAL), SAFE's verdicts, and the host's foreground state (HARN-M11-10). A seam no owner fills leaves the Harness
+// failing closed where it is needed (harness.go).
 //
 // HarnessComponent is the Harness as one of the Sidecar's components, named harness, Active while it holds an open
 // run, so the daemon does not idle out while an agent waits for its inbox (§20.7), with no edit to daemon_idle.go.
@@ -31,10 +31,14 @@ type HarnessSources struct {
 	Acks         HarnessDisclosureAcks
 	Purchases    HarnessPurchases
 	BudgetRaiser HarnessBudgetRaiser
+	// BAL's ledger of run budgets (harness_run_budget.go).
+	RunBudgets   HarnessRunBudgets
 	AutoVerdicts HarnessAutoVerdicts
 	Foreground   HarnessForeground
 	// SKILL's delivery of a reopened agent's untaken messages (harness_reopen.go).
 	Untaken HarnessUntaken
+	// PROG's record of a new session's prompt program (program_session.go).
+	Programs HarnessPrograms
 }
 
 // An owner's installer: sets its own sources, reading the Sidecar at use, never while it installs.
@@ -82,9 +86,11 @@ func installHarnessSources(sidecar *Sidecar, registrations []*harnessSourcesRegi
 			{name: "Acks", was: sources.Acks, isNow: attempt.Acks},
 			{name: "Purchases", was: sources.Purchases, isNow: attempt.Purchases},
 			{name: "BudgetRaiser", was: sources.BudgetRaiser, isNow: attempt.BudgetRaiser},
+			{name: "RunBudgets", was: sources.RunBudgets, isNow: attempt.RunBudgets},
 			{name: "AutoVerdicts", was: sources.AutoVerdicts, isNow: attempt.AutoVerdicts},
 			{name: "Foreground", was: sources.Foreground, isNow: attempt.Foreground},
 			{name: "Untaken", was: sources.Untaken, isNow: attempt.Untaken},
+			{name: "Programs", was: sources.Programs, isNow: attempt.Programs},
 		} {
 			if field.was != nil && field.was != field.isNow {
 				replaced = append(replaced, field.name)
@@ -125,6 +131,15 @@ func (self *harnessSidecarRouter) Catalog(ctx context.Context) (*InferCatalog, e
 	return router.Catalog(ctx)
 }
 
+// The catalog needed to resolve model, through the Sidecar's router.
+func (self *harnessSidecarRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
+	router, err := self.router()
+	if err != nil {
+		return nil, err
+	}
+	return inferCatalogForModel(ctx, router, model)
+}
+
 // A call, through the Sidecar's router.
 func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 	router, err := self.router()
@@ -134,13 +149,14 @@ func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
-// Opens an ordinary native Harness request with a private observation of the actual dispatch.
-func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+// Opens a native Harness request, admitted only under expected where given, with a private observation of the actual
+// dispatch where asked (harnessSelectionRouter).
+func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
 	if err != nil {
 		return nil, err
 	}
-	return component.router.inferObserved(ctx, request, nil, observed)
+	return component.router.inferObserved(ctx, request, expected, observed)
 }
 
 // A call with the exact model selection that shaped its Harness context.
@@ -290,6 +306,10 @@ type sidecarHarness struct {
 	component *HarnessComponent
 	addOnce   sync.Once
 	addErr    error
+	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
+	// watch.
+	finishes        *ProgramFinishNotifier
+	unwatchFinishes func()
 }
 
 // The Harness over sidecar's settings, log, router, run store, gate and approvals, and the registered sources.
@@ -324,6 +344,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Acks:         sources.Acks,
 		Purchases:    sources.Purchases,
 		BudgetRaiser: sources.BudgetRaiser,
+		RunBudgets:   sources.RunBudgets,
 		Foreground:   sources.Foreground,
 		Support:      support,
 		Network:      &harnessSidecarNetwork{sidecar: sidecar},
@@ -334,6 +355,9 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
+		Programs:      sources.Programs,
+
+		QuestionSafetyInputs: sidecar.SafetyInputs,
 	})
 	if err != nil {
 		return nil, err
@@ -341,11 +365,23 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if hasObserver {
 		observed.bind(harness)
 	}
-	return &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness}}, nil
+	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
+		unwatchFinishes: func() {}}
+	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
+		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
+	} else {
+		component.finishes, component.unwatchFinishes = finishes, finishes.Watch(harness)
+	}
+	return component, nil
 }
 
-// Closes the Harness: every agent's run ends.
+// Closes the Harness: every agent's run ends. The finish notices stop watching first, so a run its close cuts off is
+// not announced as stopped.
 func (self *sidecarHarness) close() {
+	self.unwatchFinishes()
+	if self.finishes != nil {
+		self.finishes.close()
+	}
 	self.harness.Close()
 }
 

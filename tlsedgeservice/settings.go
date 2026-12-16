@@ -140,8 +140,9 @@ type TlsEdgeSettings struct {
 
 	// The charge binds' (§13.7; owner decisions 812 and 813).
 
-	// The most bytes a TlsChargeBind may take, refused before it is decoded: 3 KiB, a grant at its format's
-	// 2 KiB and the connection id with room to spare. More than ChargeGrant.MaxByteCount, or no grant fits.
+	// The most bytes a TlsChargeBind may take, refused before it is decoded: 9 KiB, a grant at its format's
+	// 8 KiB (a pair-signed grant, about 5.7 KB) and the connection id with room to spare. More than
+	// ChargeGrant.MaxByteCount, or no grant fits.
 	ChargeBindMaxByteCount int
 	// How often api's chg- keys are read again through TlsEdgeDeps.ChargeKeys, oauth-jwks-chg.json in the
 	// block's secret_files (tls-signin-plan-chg-keys-at-tlsedge): 10 min.
@@ -199,7 +200,7 @@ func DefaultTlsEdgeSettings() *TlsEdgeSettings {
 		RecordWriteTimeout:        10 * time.Second,
 		SetupSecondsBuckets:       []float64{0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 1.5, 2.5, 5, 10, 15},
 
-		ChargeBindMaxByteCount:       3 * 1024,
+		ChargeBindMaxByteCount:       9 * 1024,
 		ChargeKeysReloadInterval:     10 * time.Minute,
 		ChargeRevokedRecheckInterval: 60 * time.Second,
 		ChargeRetryDelay:             1 * time.Second,
