@@ -72,6 +72,8 @@ var (
 	ErrHarnessPersonOnly = errors.New("this is the person's own act, from a terminal or the app with no harness process among its ancestors")
 	// No model was named, and the catalog recommends none for this device.
 	ErrHarnessModelUnnamed = errors.New("name a model: this device's catalog recommends none (ur models lists them)")
+	// A run budget that is not a positive amount of whole cents, or one an open agent does not have.
+	ErrHarnessRunBudgetInvalid = errors.New("a run budget is a positive amount of USD in whole cents, and an open agent keeps its own")
 )
 
 // harness.agent's params.
@@ -84,6 +86,10 @@ type HarnessAgentParams struct {
 	Model string `json:"model,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
+	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
+	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
+	// another is refused, its budget raised only by kind 21.
+	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
 }
 
 // harness.agent's reply.
@@ -94,6 +100,8 @@ type HarnessAgentReply struct {
 	Model   string `json:"model"`
 	Created bool   `json:"created"`
 	Running bool   `json:"running"`
+	// The agent's budget for its run, in nano-USD; 0 for none.
+	RunBudgetNanoUsd uint64 `json:"run_budget_nano_usd,omitempty"`
 }
 
 // harness.prompt's params.
@@ -285,13 +293,36 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		model = inner.currentModel()
 	}
 	return &HarnessAgentReply{
-		Agent:   agent.Id().String(),
-		Name:    agent.Name(),
-		Run:     agent.Run().Id().String(),
-		Model:   model,
-		Created: created,
-		Running: agent.Running(),
+		Agent:            agent.Id().String(),
+		Name:             agent.Name(),
+		Run:              agent.Run().Id().String(),
+		Model:            model,
+		Created:          created,
+		Running:          agent.Running(),
+		RunBudgetNanoUsd: harnessAgentRunBudget(agent),
 	}
+}
+
+// A new agent's budget for its run from harness.agent's run_budget_usd: nil for none, else a budget of its own id
+// capping only the run.
+func harnessDaemonRunBudget(usd string) (*HarnessBudget, error) {
+	if usd == "" {
+		return nil, nil
+	}
+	nanoUsd, ok := computeUsdNanoUsd(json.Number(usd))
+	if !ok {
+		return nil, ErrHarnessRunBudgetInvalid
+	}
+	return &HarnessBudget{Id: NewId(), RunNanoUsd: uint64(nanoUsd)}, nil
+}
+
+// The agent's budget for its run in nano-USD, 0 for none.
+func harnessAgentRunBudget(agent HarnessAgent) uint64 {
+	inner, ok := agent.(*harnessAgent)
+	if !ok || inner.spec == nil || inner.spec.Budget == nil {
+		return 0
+	}
+	return inner.spec.Budget.RunNanoUsd
 }
 
 // Whether the run still has a current reported plan.
@@ -389,7 +420,15 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
+				runBudget, err := harnessDaemonRunBudget(params.RunBudgetUsd)
+				if err != nil {
+					return nil, err
+				}
 				if agent != nil {
+					if runBudget != nil && harnessAgentRunBudget(agent) != runBudget.RunNanoUsd {
+						// an open agent's budget changes only through kind 21
+						return nil, fmt.Errorf("%w: the open agent's run budget is another", ErrHarnessRunBudgetInvalid)
+					}
 					if params.Model != "" {
 						if !person(ctx, call) {
 							return nil, ErrHarnessPersonOnly
@@ -410,7 +449,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal})
+				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					Budget: runBudget})
 				if err != nil {
 					return nil, err
 				}
