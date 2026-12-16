@@ -198,15 +198,34 @@ func TestBalanceCheckRefusesInvalidInputs(t *testing.T) {
 	refuse(provider, forecast, nil)
 }
 
-// Use the forecast's read fixture and accept only a measured balance as a write.
+// Use the forecast's read fixture and accept only a measured balance as a write. An entry id already written writes
+// nothing, as the ledger's ON CONFLICT DO NOTHING keeps the first.
 type balanceJobDb struct {
 	*testCostDayDb
 	entries   []model.ComputeProviderLedgerEntry
 	failWrite bool
+	// each write's time left before its deadline, or a negative duration where it had none
+	writeBounds []time.Duration
+	// a write that waits for its deadline instead of returning
+	blockWrite bool
 }
 
 func (self *balanceJobDb) Tx(ctx context.Context, callback func(operator.DbTx) error, options ...operator.DbOption) error {
+	self.writeBounds = append(self.writeBounds, testDeadlineLeft(ctx))
+	if self.blockWrite {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	return callback(&balanceJobTx{db: self})
+}
+
+// The time ctx has left before its deadline, or -1 where it has none.
+func testDeadlineLeft(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return -1
+	}
+	return time.Until(deadline)
 }
 
 type balanceJobTx struct {
@@ -221,6 +240,14 @@ func (self *balanceJobTx) Exec(ctx context.Context, sql string, args ...any) (op
 	}
 	if self.db.failWrite {
 		return operator.DbResult{}, errors.New("synthetic private database detail")
+	}
+	if !strings.Contains(sql, "ON CONFLICT DO NOTHING") {
+		return operator.DbResult{}, errors.New("a balance row must keep an entry id already written")
+	}
+	for _, entry := range self.db.entries {
+		if entry.EntryId == args[0].(operator.Id) {
+			return operator.DbResult{RowsAffected: 0}, nil
+		}
 	}
 	self.db.entries = append(self.db.entries, model.ComputeProviderLedgerEntry{
 		EntryId: args[0].(operator.Id), Provider: args[1].(int16), Kind: model.ComputeProviderLedgerBalance,
@@ -263,6 +290,8 @@ type balanceJobFixture struct {
 	enabled       []computeservice.ComputeProvider
 	registryErr   error
 	observations  []computeservice.ComputeProviderBalanceObservation
+	// each delivery's time left before its deadline, or -1 where it had none
+	deliverBounds []time.Duration
 }
 
 func (self *balanceJobFixture) EnabledProviders(ctx context.Context) ([]computeservice.ComputeProvider, error) {
@@ -297,6 +326,7 @@ func newBalanceJobFixture(t *testing.T) *balanceJobFixture {
 	self.job = computeservice.ComputeProviderBalanceJob{
 		Clock: self.clock, Env: &balanceJobEnv{db: self.db}, Config: testGammaConfig(t), Providers: self,
 		Deliver: func(ctx context.Context, observation computeservice.ComputeProviderBalanceObservation) error {
+			self.deliverBounds = append(self.deliverBounds, testDeadlineLeft(ctx))
 			self.observations = append(self.observations, observation)
 			return nil
 		},
@@ -336,8 +366,121 @@ func TestProviderBalanceRunRecordsAndDelivers(t *testing.T) {
 		row, observation := f.db.entries[i], f.observations[i]
 		if row.Provider != int16(want.code) || row.EntryId == (operator.Id{}) || row.AmountNanoUsd != want.amount ||
 			row.EntryTime != now || observation.CheckedAt != now || observation.Provider != want.id || observation.Lasts == nil ||
-			*observation.Lasts != want.lasts || observation.TopUpTo != want.target || observation.PageClass != want.page {
+			*observation.Lasts != want.lasts || observation.TopUpTo != want.target || observation.PageClass != want.page ||
+			observation.Occurrence != now.Truncate(time.Hour) {
 			t.Errorf("row %+v, observation %+v", row, observation)
+		}
+	}
+	if f.db.entries[0].EntryId == f.db.entries[1].EntryId {
+		t.Errorf("two providers' rows share an id: %+v", f.db.entries)
+	}
+	// every write and delivery ran under its own bound, never the run's alone
+	settings := computeservice.DefaultComputeProviderBalanceSettings()
+	for _, left := range f.db.writeBounds {
+		if left < 0 || settings.RecordTimeout < left {
+			t.Errorf("write bounds %v", f.db.writeBounds)
+		}
+	}
+	for _, left := range f.deliverBounds {
+		if left < 0 || settings.DeliverTimeout < left {
+			t.Errorf("delivery bounds %v", f.deliverBounds)
+		}
+	}
+}
+
+// A run replayed in the same hour (a retry after a failure, or a coalesced request) writes no second row for the
+// occurrence and delivers under the same key; the next hour is a new occurrence with its own rows.
+func TestProviderBalanceRunReplaysAnOccurrenceOnce(t *testing.T) {
+	f := newBalanceJobFixture(t)
+	start := f.clock.Now().UTC()
+	f.clock.Advance(start.Truncate(time.Hour).Add(time.Hour).Sub(start) + 10*time.Minute)
+	f.gamma.balance = 900 * testDollar
+	if err := f.job.Run(t.Context()); err != nil || len(f.db.entries) != 2 || len(f.observations) != 2 {
+		t.Fatalf("first run %v, writes %+v, observations %+v", err, f.db.entries, f.observations)
+	}
+	first := append([]model.ComputeProviderLedgerEntry{}, f.db.entries...)
+	occurrence := f.observations[0].Occurrence
+	// the replay reads again 40 minutes on, still in the same hour, and finds a different balance
+	f.clock.Advance(40 * time.Minute)
+	f.gamma.balance = 800 * testDollar
+	if err := f.job.Run(t.Context()); err != nil || len(f.db.entries) != 2 || len(f.observations) != 4 {
+		t.Fatalf("replay %v, writes %+v, observations %+v", err, f.db.entries, f.observations)
+	}
+	for i, entry := range f.db.entries {
+		if entry != first[i] {
+			t.Errorf("the replay changed the occurrence's row: %+v, was %+v", entry, first[i])
+		}
+	}
+	for _, observation := range f.observations[2:] {
+		if observation.Occurrence != occurrence || !observation.CheckedAt.After(occurrence.Add(40*time.Minute)) {
+			t.Errorf("replayed observation %+v, occurrence %v", observation, occurrence)
+		}
+	}
+	// the next hour writes its own rows
+	f.clock.Advance(20 * time.Minute)
+	if err := f.job.Run(t.Context()); err != nil || len(f.db.entries) != 4 || len(f.observations) != 6 ||
+		f.observations[4].Occurrence != occurrence.Add(time.Hour) || f.db.entries[3].AmountNanoUsd != 800*testDollar {
+		t.Fatalf("next hour %v, writes %+v, observations %+v", err, f.db.entries, f.observations)
+	}
+}
+
+// A write or a delivery that does not return within its own bound fails only its account: the next account is still
+// read, written and delivered, and the task fails without the sink's or the store's words.
+func TestProviderBalanceRunBoundsEachAccount(t *testing.T) {
+	f := newBalanceJobFixture(t)
+	settings := computeservice.DefaultComputeProviderBalanceSettings()
+	settings.RecordTimeout, settings.DeliverTimeout = time.Millisecond, time.Millisecond
+	f.job.Settings = settings
+	f.db.blockWrite = true
+	deliver := f.job.Deliver
+	f.job.Deliver = func(ctx context.Context, observation computeservice.ComputeProviderBalanceObservation) error {
+		f.db.blockWrite = false
+		if observation.Provider == computeservice.ComputeProviderIdChutes {
+			// the first account's sink hangs until its own bound ends it
+			<-ctx.Done()
+			return errors.New("synthetic private sink detail")
+		}
+		return deliver(ctx, observation)
+	}
+	err := f.job.Run(t.Context())
+	if err == nil || strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), "record chutes") ||
+		!strings.Contains(err.Error(), "deliver chutes") || strings.Contains(err.Error(), "engy") ||
+		f.gamma.reads != 1 || len(f.db.entries) != 1 || len(f.observations) != 1 ||
+		f.observations[0].Provider != computeservice.ComputeProviderIdEngy {
+		t.Fatalf("run %v, writes %+v, observations %+v", err, f.db.entries, f.observations)
+	}
+}
+
+// Settings whose worst case passes the host task's time are refused before the forecast is read, as are settings
+// with a limit that is not positive.
+func TestProviderBalanceSettingsFitTheRunBudget(t *testing.T) {
+	settings := computeservice.DefaultComputeProviderBalanceSettings()
+	// six accounts fit the defaults; a seventh passes the two minutes
+	if err := settings.Validate(6); err != nil {
+		t.Errorf("six accounts: %v", err)
+	}
+	if err := settings.Validate(7); err == nil {
+		t.Error("seven accounts fit two minutes")
+	}
+	f := newBalanceJobFixture(t)
+	settings.ReadTryCount = 3
+	settings.RetryAfter = time.Minute
+	f.job.Settings = settings
+	if err := f.job.Run(t.Context()); err == nil || len(f.db.readWindows()) != 0 || f.gamma.reads != 0 {
+		t.Fatalf("a run past its budget: %v", err)
+	}
+	for _, change := range []func(*computeservice.ComputeProviderBalanceSettings){
+		func(s *computeservice.ComputeProviderBalanceSettings) { s.ReadTryCount = 0 },
+		func(s *computeservice.ComputeProviderBalanceSettings) { s.RecordTimeout = 0 },
+		func(s *computeservice.ComputeProviderBalanceSettings) { s.DeliverTimeout = 0 },
+		func(s *computeservice.ComputeProviderBalanceSettings) { s.ForecastTimeout = 0 },
+		func(s *computeservice.ComputeProviderBalanceSettings) { s.OccurrenceInterval = 0 },
+		func(s *computeservice.ComputeProviderBalanceSettings) { s.RunBudget = 0 },
+	} {
+		settings := computeservice.DefaultComputeProviderBalanceSettings()
+		change(settings)
+		if err := settings.Validate(1); err == nil {
+			t.Errorf("accepted %+v", settings)
 		}
 	}
 }
@@ -345,7 +488,8 @@ func TestProviderBalanceRunRecordsAndDelivers(t *testing.T) {
 // A failed amount is never recorded. A recovery before the last try suppresses the unreadable page.
 func TestProviderBalanceRunRetriesPerAccount(t *testing.T) {
 	f := newBalanceJobFixture(t)
-	f.job.Settings = &computeservice.ComputeProviderBalanceSettings{ReadTryCount: 3, ReadTimeout: time.Minute, RetryAfter: 7 * time.Second}
+	f.job.Settings = computeservice.DefaultComputeProviderBalanceSettings()
+	f.job.Settings.ReadTryCount, f.job.Settings.RetryAfter = 3, 7*time.Second
 	f.manual.balance, f.manual.err = math.MaxInt64, errors.New("synthetic private provider detail")
 	f.gamma.balance, f.gamma.err = 600*testDollar, errors.New("transient")
 	f.clock.onWait = func() {
@@ -407,7 +551,8 @@ func TestProviderBalanceRunStopsOnCancellation(t *testing.T) {
 	if err := missing.Run(t.Context()); err == nil {
 		t.Fatal("accepted no monitor")
 	}
-	f.job.Settings = &computeservice.ComputeProviderBalanceSettings{ReadTimeout: time.Minute, RetryAfter: time.Second}
+	f.job.Settings = computeservice.DefaultComputeProviderBalanceSettings()
+	f.job.Settings.ReadTryCount = 0
 	if err := f.job.Run(t.Context()); err == nil || len(f.db.readWindows()) != 0 {
 		t.Fatal("unbounded settings reached the forecast")
 	}
