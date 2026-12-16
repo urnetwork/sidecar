@@ -87,10 +87,12 @@ func harnessToolSchemaPosition(exponent string, shift int64) (int64, bool) {
 	return position, true
 }
 
+// Whether the number has no fractional part.
 func (self harnessToolSchemaNumber) integer() bool {
 	return self.sign == 0 || int64(len(self.digits)) <= self.position
 }
 
+// -1, 0 or 1 as the number is less than, equal to or greater than other.
 func (self harnessToolSchemaNumber) compare(other harnessToolSchemaNumber) int {
 	if self.sign != other.sign {
 		return cmp.Compare(self.sign, other.sign)

@@ -23,6 +23,9 @@ type harnessToolAdmission struct {
 	mode    HarnessMode
 }
 
+// The tools request offers, each by its declared schema compiled once. A name declared twice, or a schema outside the
+// vocabulary below, leaves that tool offered with no schema, so every call to it is refused. A tool_choice of none
+// offers nothing, and one naming a tool offers only that tool.
 func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessToolAdmission {
 	admission := &harnessToolAdmission{schemas: map[string]*harnessToolSchema{}, mode: mode}
 	for _, tool := range request.Tools {
@@ -80,12 +83,15 @@ type harnessToolSchema struct {
 	patternText          string
 }
 
+// One enum value: the decoded JSON scalar, its text for a refusal, and its exact decimal where it is a number.
 type harnessToolSchemaChoice struct {
 	value  any
 	text   string
 	number *harnessToolSchemaNumber
 }
 
+// A numeric bound: its keyword (minimum, maximum, exclusiveMinimum or exclusiveMaximum), its exact decimal and its
+// text as declared.
 type harnessToolSchemaBound struct {
 	kind   string
 	number harnessToolSchemaNumber
@@ -107,6 +113,8 @@ func readHarnessToolSchemaJSON(raw []byte) (any, bool) {
 	return value, true
 }
 
+// A declaration compiled from its decoded JSON: true or false, or an object of supported keywords. Nil for anything
+// else, which refuses the tool whole.
 func compileHarnessToolSchema(value any) *harnessToolSchema {
 	if permits, ok := value.(bool); ok {
 		return &harnessToolSchema{never: !permits}
@@ -126,6 +134,7 @@ func compileHarnessToolSchema(value any) *harnessToolSchema {
 	return schema
 }
 
+// Takes one keyword of a declaration, false where the keyword is unsupported or its value malformed.
 func (self *harnessToolSchema) set(name string, value any) bool {
 	switch name {
 	case "type":
@@ -223,6 +232,7 @@ func (self *harnessToolSchema) set(name string, value any) bool {
 	return true
 }
 
+// A JSON array of strings, false for any other value.
 func harnessToolSchemaStrings(value any) ([]string, bool) {
 	values, ok := value.([]any)
 	if !ok {
@@ -239,6 +249,7 @@ func harnessToolSchemaStrings(value any) ([]string, bool) {
 	return result, true
 }
 
+// An enum's values, each null, a boolean, a string or a number; false for an empty list or any other value.
 func harnessToolSchemaEnum(value any) ([]harnessToolSchemaChoice, bool) {
 	values, ok := value.([]any)
 	if !ok || len(values) == 0 {
@@ -287,6 +298,7 @@ func (self *harnessToolSchema) checkArguments(raw []byte, limit int) string {
 	return self.check(value, "Arguments", limit)
 }
 
+// The first way value breaks the declaration, named for subject, or empty where it fits.
 func (self *harnessToolSchema) check(value any, subject string, limit int) string {
 	if self.never {
 		return subject + " is not permitted."
@@ -345,6 +357,7 @@ func (self *harnessToolSchema) check(value any, subject string, limit int) strin
 	return ""
 }
 
+// Why number is outside the bound, named for subject, or empty where it is within.
 func (self harnessToolSchemaBound) check(number harnessToolSchemaNumber, subject string) string {
 	order := number.compare(self.number)
 	switch self.kind {
@@ -368,6 +381,8 @@ func (self harnessToolSchemaBound) check(number harnessToolSchemaNumber, subject
 	return ""
 }
 
+// An object's required members, then its declared ones in name order, then any others against additionalProperties:
+// the first refusal, or the least of the others' so the answer does not depend on map order.
 func (self *harnessToolSchema) checkObject(object map[string]any, subject string, limit int) string {
 	for _, name := range self.required {
 		if _, present := object[name]; !present {
@@ -407,6 +422,7 @@ func (self *harnessToolSchema) checkObject(object map[string]any, subject string
 	return extraIssue
 }
 
+// Whether value has the JSON type kind; an integer is a number with no fractional part, however it is written.
 func harnessToolSchemaType(kind string, value any) bool {
 	switch value := value.(type) {
 	case nil:
@@ -430,6 +446,7 @@ func harnessToolSchemaType(kind string, value any) bool {
 	}
 }
 
+// Whether value equals the choice, a number by its exact value rather than its spelling.
 func (self harnessToolSchemaChoice) matches(value any) bool {
 	if self.number == nil {
 		// The compiled choice is a comparable scalar.
@@ -443,6 +460,7 @@ func (self harnessToolSchemaChoice) matches(value any) bool {
 	return ok && number.compare(*self.number) == 0
 }
 
+// Why length is outside the declared bounds, counted in units, or empty where it is within.
 func harnessToolSchemaLength(length int, minimum, maximum *int, subject, units string) string {
 	if minimum != nil && length < *minimum {
 		return subject + " must have at least " + strconv.Itoa(*minimum) + " " + units + "."
