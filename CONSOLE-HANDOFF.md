@@ -10,7 +10,7 @@ On 2026-12-04 the owner asked for three things (CO-61 to CO-63; DESIGN-UI.md UI-
 - **Stopping a run.** The owner chose a Stop pill (Q-UI-108). It is the only way to stop a run. Escape at an empty prompt stops nothing: the owner called that "a horrible modal anti-pattern".
 - **The welcome.** The console opens with "Get more from your AI" and a guide to the reviewer, focus on delivery, mixing and matching models, coordinating across harnesses, and the private tools built in.
 - **The focus.** "Get more from your AI": cheaper and easier value from AI. ur.io's CLI page leads with it, and so do README.md, the pitch (now design/pitch6.html) and a dated line in design/PLAN.md (Q-UI-110).
-- **The CLI page's figures.** "10x" and "5x" appear only once the harness bench has measured them (Q-UI-109). Until then those two points read without their numbers. The TEE point says "private inference in verified hardware", not "complete privacy".
+- **The CLI page's figures.** Since 2026-12-08 the mentor point shows the model picker's number, projected until the bench measures it, and "Fewer deviations" shows none (CO-90; DESIGN-COMPUTE §40.16). The TEE point says "private inference in verified hardware", not "complete privacy".
 
 ## Read first
 
@@ -69,4 +69,4 @@ About 1 to 1.5 engineer-months in M11 on track H ([DESIGN-COMPUTE.md §19.4](DES
 ## Not done yet
 
 - The mockups don't show the console. DESIGN-UI.md describes its screens, CN1 to CN8, as it does T25 to T31.
-- The CLI page's 10x and 5x need the bench's measurements before launch.
+- The CLI page's number stays projected until the bench measures it (DESIGN-COMPUTE §40.16).
