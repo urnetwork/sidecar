@@ -446,6 +446,11 @@ func (self *harnessSidecarNetwork) RepoIds() []Id {
 	return engine.State().RepoIds()
 }
 
+// The remote and held main mode for each repo this listing may expose.
+func (self *harnessSidecarNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+	return self.sidecar.EvsRepoRemotes(self.sidecar.EvsClient(), kinds)
+}
+
 // The attached evs client's repo.
 func (self *harnessSidecarNetwork) EvsRepo(repoId Id) harnessEvsRepo {
 	client := self.sidecar.EvsClient()
