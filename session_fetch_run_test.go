@@ -144,7 +144,7 @@ func TestSessionFetchRunWorkingSet(t *testing.T) {
 			rows = append(rows, entry)
 			return false
 		}}
-		growth := evsHeapGrowthWhile(t, func() { _, err = reader.fetchBodies(t.Context(), log.logId, selection) })
+		growth := evsHeapGrowthHeld(t, func() { _, err = reader.fetchBodies(t.Context(), log.logId, selection) })
 		if err != nil || len(rows) != want {
 			t.Fatalf("got %d candidates, want %d, error %v", len(rows), want, err)
 		}
