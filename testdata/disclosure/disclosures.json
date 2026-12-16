@@ -50,11 +50,13 @@
           "Chutes' code reads a value fixed for you at the head of each request, which keeps others out of your cache and lets Chutes tell your requests from others', never who you are.",
           "The machine's holder, by a physical attack on its memory that no check detects. Published attacks need under $1,000 in parts, and a holder who has done this once can fake the check on every machine they run.",
           "The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it has, someone could fake the check without touching a machine.",
+          "The external audit of the code on your device that checks the TEE is still pending.",
           "URnetwork's servers see the model, the token counts, the sizes, the times and the charge."
         ],
         "private": [
           "Your conversation is encrypted on this device to a key made inside a Chutes TEE whose evidence this device checked. URnetwork, Chutes' API and the miner who holds the machine see only ciphertext.",
           "Chutes sees URnetwork's account, never you, your device or your address.",
+          "Chutes' terms say it doesn't train on what you send, and keeps nothing of it past the request in this encrypted mode (2026-11-01).",
           "Other Chutes customers, and other members of your Team, cannot probe your prompts through its shared cache.",
           "One-time codes and sign-in or password-reset links in your mail stay on this device, unless you turn that off in settings."
         ]
