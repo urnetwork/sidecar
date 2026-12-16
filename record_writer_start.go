@@ -241,6 +241,10 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 	return self, nil
 }
 
+// Installed by the session component on compute legs. A recovered plan can run before the
+// first call to SessionJournal, so the writer needs a gate from the moment it is created.
+var recordSidecarHistoryRoom func(*Sidecar, Id) int64
+
 // The network's record, one per Sidecar, built once its network and identity are known. Its streams stay unavailable
 // until RECORD-M3-12 binds evs, and its authorization state until TEAM's and ACL's states bind (SidecarRecord.Bind), so
 // until then every draft spools, as an unrouted one does. ErrSidecarStoreLocked before enrollment, and
@@ -334,6 +338,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	})
 	if err != nil {
 		return nil, err
+	}
+	if recordSidecarHistoryRoom != nil {
+		record.writer.historyRoom = func(logId Id) int64 { return recordSidecarHistoryRoom(self, logId) }
 	}
 	// where a follow job's lines go: a file on this device, on a leg that has files
 	record.SetExportSink(recordExportFileSink())
