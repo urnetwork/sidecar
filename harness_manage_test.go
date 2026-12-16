@@ -5,29 +5,30 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The header SSH's server would hand the Harness: the statement signed through a calling sidecar's identity key (the
+// double key) and verified back against it, as HARN-M14-01's round trip does.
 func testHarnessManageVerifiedHeader(t *testing.T, mode HarnessAttachMode, origin *HarnessOrigin) *HarnessAttachHeader {
 	t.Helper()
-	expect, args := testHarnessAttachExpect(Id{1})
+	sidecar, _, keys := newIdentityTestSidecar(t)
+	expect, args := testHarnessAttachExpect(sidecar.Identity().SidecarId)
 	args.Mode, args.Origin = mode, origin
 	statement, err := NewHarnessAttachOrigin(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed := [ed25519.SeedSize]byte{1}
-	privateKey := ed25519.NewKeyFromSeed(seed[:])
-	signed := testHarnessSignAttachOrigin(t, statement, privateKey, HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN)
-	header, err := VerifyHarnessAttachOrigin(signed, privateKey.Public().(ed25519.PublicKey), expect)
+	signed, err := sidecar.SignHarnessAttachOrigin(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := VerifyHarnessAttachOrigin(signed, keys.identityPublicKey(), expect)
 	if err != nil {
 		t.Fatal(err)
 	}
