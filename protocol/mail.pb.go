@@ -1508,11 +1508,12 @@ type MailDeposit struct {
 	Evidence *MailAuthEvidence      `protobuf:"bytes,3,opt,name=evidence,proto3" json:"evidence,omitempty"`                 // a receiver's deposit only, and one without is "evidence unavailable" (15.5)
 	MailFrom []byte                 `protobuf:"bytes,4,opt,name=mail_from,json=mailFrom,proto3" json:"mail_from,omitempty"` // MAIL's reverse path as received, no brackets, empty for <>; the sender's bytes,
 	//   so bytes, as a string would refuse what is not UTF-8
-	RequireTls        bool     `protobuf:"varint,5,opt,name=require_tls,json=requireTls,proto3" json:"require_tls,omitempty"`                       // MAIL carried REQUIRETLS (RFC 8689)
-	Recipients        []string `protobuf:"bytes,6,rep,name=recipients,proto3" json:"recipients,omitempty"`                                          // this repo's RCPT addresses, in order, at most 100: never another repo's
-	TlsVersion        uint32   `protobuf:"varint,7,opt,name=tls_version,json=tlsVersion,proto3" json:"tls_version,omitempty"`                       // the session's, as IANA numbers it, 0x0304 for 1.3
-	TlsSuite          uint32   `protobuf:"varint,8,opt,name=tls_suite,json=tlsSuite,proto3" json:"tls_suite,omitempty"`                             // the session's cipher suite, as IANA numbers it
-	ReceiverSidecarId []byte   `protobuf:"bytes,9,opt,name=receiver_sidecar_id,json=receiverSidecarId,proto3" json:"receiver_sidecar_id,omitempty"` // the depositing receiver, which ingest holds to the deposit push's signer
+	RequireTls        bool        `protobuf:"varint,5,opt,name=require_tls,json=requireTls,proto3" json:"require_tls,omitempty"`                       // MAIL carried REQUIRETLS (RFC 8689)
+	Recipients        []string    `protobuf:"bytes,6,rep,name=recipients,proto3" json:"recipients,omitempty"`                                          // this repo's RCPT addresses, in order, at most 100: never another repo's
+	TlsVersion        uint32      `protobuf:"varint,7,opt,name=tls_version,json=tlsVersion,proto3" json:"tls_version,omitempty"`                       // the session's, as IANA numbers it, 0x0304 for 1.3
+	TlsSuite          uint32      `protobuf:"varint,8,opt,name=tls_suite,json=tlsSuite,proto3" json:"tls_suite,omitempty"`                             // the session's cipher suite, as IANA numbers it
+	ReceiverSidecarId []byte      `protobuf:"bytes,9,opt,name=receiver_sidecar_id,json=receiverSidecarId,proto3" json:"receiver_sidecar_id,omitempty"` // the depositing receiver, which ingest holds to the deposit push's signer
+	Merged            *IndexEntry `protobuf:"bytes,10,opt,name=merged,proto3" json:"merged,omitempty"`                                                 // a merge's (§11.12's mail row): the source repo's row of the message, whose id,
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1606,6 +1607,13 @@ func (x *MailDeposit) GetTlsSuite() uint32 {
 func (x *MailDeposit) GetReceiverSidecarId() []byte {
 	if x != nil {
 		return x.ReceiverSidecarId
+	}
+	return nil
+}
+
+func (x *MailDeposit) GetMerged() *IndexEntry {
+	if x != nil {
+		return x.Merged
 	}
 	return nil
 }
@@ -1819,6 +1827,7 @@ type IndexEntry struct {
 	TlsBasis      *MailTlsBasis          `protobuf:"bytes,13,opt,name=tls_basis,json=tlsBasis,proto3" json:"tls_basis,omitempty"`            // absent on a same-network deposit
 	SpamScore     uint32                 `protobuf:"varint,14,opt,name=spam_score,json=spamScore,proto3" json:"spam_score,omitempty"`        // parts per thousand, 0 to 1,000: an integer, so no leg rounds it differently
 	OneTimeCode   string                 `protobuf:"bytes,15,opt,name=one_time_code,json=oneTimeCode,proto3" json:"one_time_code,omitempty"` // a sign-up code found in the message, or ""
+	Merged        bool                   `protobuf:"varint,16,opt,name=merged,proto3" json:"merged,omitempty"`                               // carried from another store by a merge (§11.12), its labels the source's
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1956,6 +1965,13 @@ func (x *IndexEntry) GetOneTimeCode() string {
 		return x.OneTimeCode
 	}
 	return ""
+}
+
+func (x *IndexEntry) GetMerged() bool {
+	if x != nil {
+		return x.Merged
+	}
+	return false
 }
 
 type MailAttachment struct {
@@ -3667,7 +3683,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\x04sets\x18\x02 \x03(\v2\x19.urnetwork.sidecar.ArcSetR\x04sets\"S\n" +
 	"\bMailHint\x123\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1f.urnetwork.sidecar.MailHintKindR\x04kind\x12\x12\n" +
-	"\x04host\x18\x02 \x01(\tR\x04host\"\xee\x02\n" +
+	"\x04host\x18\x02 \x01(\tR\x04host\"\xa5\x03\n" +
 	"\vMailDeposit\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x128\n" +
 	"\aingress\x18\x02 \x01(\v2\x1e.urnetwork.sidecar.MailIngressR\aingress\x12?\n" +
@@ -3681,7 +3697,9 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\vtls_version\x18\a \x01(\rR\n" +
 	"tlsVersion\x12\x1b\n" +
 	"\ttls_suite\x18\b \x01(\rR\btlsSuite\x12.\n" +
-	"\x13receiver_sidecar_id\x18\t \x01(\fR\x11receiverSidecarId\"\xb2\x01\n" +
+	"\x13receiver_sidecar_id\x18\t \x01(\fR\x11receiverSidecarId\x125\n" +
+	"\x06merged\x18\n" +
+	" \x01(\v2\x1d.urnetwork.sidecar.IndexEntryR\x06merged\"\xb2\x01\n" +
 	"\vMailAddress\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".urnetwork.sidecar.MailAddressKindR\x04kind\x12\x18\n" +
 	"\amailbox\x18\x02 \x01(\fR\amailbox\x12\x18\n" +
@@ -3702,7 +3720,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
 	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
 	"\x04ends\x18\n" +
-	" \x01(\x04R\x04ends\"\xaf\x04\n" +
+	" \x01(\x04R\x04ends\"\xc7\x04\n" +
 	"\n" +
 	"IndexEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x18\n" +
@@ -3723,7 +3741,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\ttls_basis\x18\r \x01(\v2\x1f.urnetwork.sidecar.MailTlsBasisR\btlsBasis\x12\x1d\n" +
 	"\n" +
 	"spam_score\x18\x0e \x01(\rR\tspamScore\x12\"\n" +
-	"\rone_time_code\x18\x0f \x01(\tR\voneTimeCode\"L\n" +
+	"\rone_time_code\x18\x0f \x01(\tR\voneTimeCode\x12\x16\n" +
+	"\x06merged\x18\x10 \x01(\bR\x06merged\"L\n" +
 	"\x0eMailAttachment\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +
@@ -4033,35 +4052,36 @@ var file_protocol_mail_proto_depIdxs = []int32{
 	4,  // 10: urnetwork.sidecar.MailHint.kind:type_name -> urnetwork.sidecar.MailHintKind
 	14, // 11: urnetwork.sidecar.MailDeposit.ingress:type_name -> urnetwork.sidecar.MailIngress
 	15, // 12: urnetwork.sidecar.MailDeposit.evidence:type_name -> urnetwork.sidecar.MailAuthEvidence
-	5,  // 13: urnetwork.sidecar.MailAddress.kind:type_name -> urnetwork.sidecar.MailAddressKind
-	6,  // 14: urnetwork.sidecar.MailBurner.state:type_name -> urnetwork.sidecar.MailBurnerState
-	27, // 15: urnetwork.sidecar.IndexEntry.attachments:type_name -> urnetwork.sidecar.MailAttachment
-	28, // 16: urnetwork.sidecar.IndexEntry.auth_results:type_name -> urnetwork.sidecar.MailAuthResults
-	7,  // 17: urnetwork.sidecar.IndexEntry.tls_label:type_name -> urnetwork.sidecar.MailTlsLabel
-	29, // 18: urnetwork.sidecar.IndexEntry.tls_basis:type_name -> urnetwork.sidecar.MailTlsBasis
-	0,  // 19: urnetwork.sidecar.MailAuthResults.spf:type_name -> urnetwork.sidecar.SpfVerdict
-	1,  // 20: urnetwork.sidecar.MailAuthResults.dkim:type_name -> urnetwork.sidecar.DkimVerdict
-	2,  // 21: urnetwork.sidecar.MailAuthResults.dmarc:type_name -> urnetwork.sidecar.DmarcVerdict
-	3,  // 22: urnetwork.sidecar.MailAuthResults.arc:type_name -> urnetwork.sidecar.ArcVerdict
-	8,  // 23: urnetwork.sidecar.MailTlsBasis.rule:type_name -> urnetwork.sidecar.MailTlsRule
-	26, // 24: urnetwork.sidecar.MailIndexSegment.entries:type_name -> urnetwork.sidecar.IndexEntry
-	9,  // 25: urnetwork.sidecar.MailFlagOp.op:type_name -> urnetwork.sidecar.MailFlagKind
-	31, // 26: urnetwork.sidecar.MailFlagSegment.ops:type_name -> urnetwork.sidecar.MailFlagOp
-	36, // 27: urnetwork.sidecar.VaultEntry.totp:type_name -> urnetwork.sidecar.VaultTotp
-	37, // 28: urnetwork.sidecar.VaultEntry.used_at:type_name -> urnetwork.sidecar.VaultUsedAt
-	10, // 29: urnetwork.sidecar.VaultEntry.state:type_name -> urnetwork.sidecar.VaultEntryState
-	35, // 30: urnetwork.sidecar.VaultEntry.passkey:type_name -> urnetwork.sidecar.VaultPasskey
-	11, // 31: urnetwork.sidecar.VaultTotp.algorithm:type_name -> urnetwork.sidecar.VaultTotpAlgorithm
-	12, // 32: urnetwork.sidecar.MailOutcome.mode:type_name -> urnetwork.sidecar.MailSendMode
-	13, // 33: urnetwork.sidecar.MailOutcome.outcome:type_name -> urnetwork.sidecar.MailOutcomeKind
-	43, // 34: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
-	45, // 35: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
-	49, // 36: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
-	37, // [37:37] is the sub-list for method output_type
-	37, // [37:37] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	26, // 13: urnetwork.sidecar.MailDeposit.merged:type_name -> urnetwork.sidecar.IndexEntry
+	5,  // 14: urnetwork.sidecar.MailAddress.kind:type_name -> urnetwork.sidecar.MailAddressKind
+	6,  // 15: urnetwork.sidecar.MailBurner.state:type_name -> urnetwork.sidecar.MailBurnerState
+	27, // 16: urnetwork.sidecar.IndexEntry.attachments:type_name -> urnetwork.sidecar.MailAttachment
+	28, // 17: urnetwork.sidecar.IndexEntry.auth_results:type_name -> urnetwork.sidecar.MailAuthResults
+	7,  // 18: urnetwork.sidecar.IndexEntry.tls_label:type_name -> urnetwork.sidecar.MailTlsLabel
+	29, // 19: urnetwork.sidecar.IndexEntry.tls_basis:type_name -> urnetwork.sidecar.MailTlsBasis
+	0,  // 20: urnetwork.sidecar.MailAuthResults.spf:type_name -> urnetwork.sidecar.SpfVerdict
+	1,  // 21: urnetwork.sidecar.MailAuthResults.dkim:type_name -> urnetwork.sidecar.DkimVerdict
+	2,  // 22: urnetwork.sidecar.MailAuthResults.dmarc:type_name -> urnetwork.sidecar.DmarcVerdict
+	3,  // 23: urnetwork.sidecar.MailAuthResults.arc:type_name -> urnetwork.sidecar.ArcVerdict
+	8,  // 24: urnetwork.sidecar.MailTlsBasis.rule:type_name -> urnetwork.sidecar.MailTlsRule
+	26, // 25: urnetwork.sidecar.MailIndexSegment.entries:type_name -> urnetwork.sidecar.IndexEntry
+	9,  // 26: urnetwork.sidecar.MailFlagOp.op:type_name -> urnetwork.sidecar.MailFlagKind
+	31, // 27: urnetwork.sidecar.MailFlagSegment.ops:type_name -> urnetwork.sidecar.MailFlagOp
+	36, // 28: urnetwork.sidecar.VaultEntry.totp:type_name -> urnetwork.sidecar.VaultTotp
+	37, // 29: urnetwork.sidecar.VaultEntry.used_at:type_name -> urnetwork.sidecar.VaultUsedAt
+	10, // 30: urnetwork.sidecar.VaultEntry.state:type_name -> urnetwork.sidecar.VaultEntryState
+	35, // 31: urnetwork.sidecar.VaultEntry.passkey:type_name -> urnetwork.sidecar.VaultPasskey
+	11, // 32: urnetwork.sidecar.VaultTotp.algorithm:type_name -> urnetwork.sidecar.VaultTotpAlgorithm
+	12, // 33: urnetwork.sidecar.MailOutcome.mode:type_name -> urnetwork.sidecar.MailSendMode
+	13, // 34: urnetwork.sidecar.MailOutcome.outcome:type_name -> urnetwork.sidecar.MailOutcomeKind
+	43, // 35: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
+	45, // 36: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
+	49, // 37: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
+	38, // [38:38] is the sub-list for method output_type
+	38, // [38:38] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_protocol_mail_proto_init() }

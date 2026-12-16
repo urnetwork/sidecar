@@ -602,6 +602,12 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
+	binding.Grace = func() *MailGrace {
+		limits, _ := sidecar.StorageLimits()
+		evs := sidecar.EvsClient()
+		return MailGraceOf(limits, evs != nil && evs.ReachesHostedStore())
+	}
 	// a mail search and IMAP SEARCH run on the Sidecar's engine, which answers unavailable until a host installs one
 	binding.Search = sidecar.Search
 	if zone, row, err := sidecar.networkLabelZoneRow(ctx); zone != nil {
@@ -733,6 +739,10 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 		},
 		Message: func(message *MailMessage) {
 			self.invalidateMonth(message.RepoId, message.Month)
+			if message.Merged {
+				// a merge's message is no new mail: nothing to judge or forward (mail_merge.go)
+				return
+			}
 			self.judgeReceiver(binding, message)
 			// an opted-in burner's mail forwarded, and a reply to a reverse alias relayed (MAIL-M9-04)
 			if _, err := self.considerForward(run.ctx, message); err != nil {
@@ -743,6 +753,8 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 			self.log.Warningf("[mail]ingest alarm %s on %s", alarm.Kind, alarm.RepoId)
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmDeposit, alarm.DepositorId, alarm.RepoId)
 		},
+		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
+		Waits:    self.mailWaits,
 		Clock:    self.clock,
 		Log:      self.log,
 		Settings: self.settings.Ingest,
