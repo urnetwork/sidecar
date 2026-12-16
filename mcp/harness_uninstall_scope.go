@@ -146,10 +146,12 @@ func (self harnessOwnershipDomain) proofName() string {
 
 // The exported file list and seal are a preview, not a way to supply
 // different write targets to an already authorized private installation.
+// Without the private registration, the release's Copilot CLI install is an
+// ordinary unowned install like any other harness's.
 func (self *HarnessInstallPlan) checkInstallScope() error {
 	args := self.args
 	scope := harnessScopeFor(args.Harness)
-	if scope != self.scope || !scope.matches(args.Home, args.StateDirectory) || args.Harness == pairedOwnershipHarness && scope == nil {
+	if scope != self.scope || !scope.matches(args.Home, args.StateDirectory) {
 		return harnessConfigError("install ownership is unavailable for this scope")
 	}
 	if scope == nil {

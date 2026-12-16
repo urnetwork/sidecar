@@ -1,41 +1,27 @@
 //go:build sidecar_testhooks && (darwin || linux) && !ios && !android && !ios_extension && !sdk_mobile_bind
 
-// A serial CLI test can exercise a dark install in its own home before
-// §16.7 specifies the command entry (QD-1592).
+// A serial test can exercise the dark Copilot CLI install (QD-1589) in its own home, under a private registration
+// that opts it and Codex into recorded first-write ownership.
 package mcp
 
 import (
-	"bytes"
 	"crypto/rand"
 	"os"
 	"syscall"
 	"testing"
 )
 
-// Only the dedicated hook file needs a substitute. Its opaque contents are
-// the existing design manifest, which defines no executable commands.
+// The release's Copilot CLI install, its hooks file rendered as the release renders it, bound to one private home
+// and state directory.
 type testCopilotInstallAdapter struct {
 	copilotInstallAdapter
-	scope    harnessInstallScope
-	manifest []byte
+	scope harnessInstallScope
 }
 
-// Leave the ordinary hook renderer's refusal intact for any other scope.
-func (self *testCopilotInstallAdapter) files(home string, projectDirectory string) []*harnessFile {
-	files := self.copilotInstallAdapter.files(home, projectDirectory)
-	if projectDirectory == "" && home == self.scope.home {
-		hooks := files[1].kind.(*harnessGatewayOwnFile)
-		hooks.render = func(*harnessTemplate) ([]byte, error) {
-			return bytes.Clone(self.manifest), nil
-		}
-	}
-	return files
-}
-
-// Register the real hook parser and the install with its one opaque test
-// file for the lifetime of a non-parallel test. Returns its home and state
-// directory without changing a release setting.
-func RegisterTestCopilotHarness(t *testing.T, manifest []byte) (string, string) {
+// Replaces the release's Copilot CLI registration with one whose install carries a private scope, for the lifetime
+// of a non-parallel test, and restores the release's registration afterwards. Returns its home and state directory
+// without changing a release setting.
+func RegisterTestCopilotHarness(t *testing.T) (string, string) {
 	t.Helper()
 	home, state := t.TempDir(), t.TempDir()
 	identity := func(directory string) os.FileInfo {
@@ -58,11 +44,15 @@ func RegisterTestCopilotHarness(t *testing.T, manifest []byte) (string, string) 
 		return info
 	}
 	t.Setenv("HOME", home)
-	if _, ok := mcpHarnesses[copilotHookHarness]; ok || harnessInstallAdapters[copilotHookHarness] != nil {
-		t.Fatal("Copilot CLI already has a registration")
+	release, registered := mcpHarnesses[copilotHookHarness]
+	releaseInstall := harnessInstallAdapters[copilotHookHarness]
+	if !registered || releaseInstall == nil {
+		t.Fatal("Copilot CLI has no release registration")
 	}
-	mcpHarnesses[copilotHookHarness] = mcpHarness{name: "Copilot CLI", hook: &copilotHookAdapter{}}
-	harnessInstallAdapters[copilotHookHarness] = &testCopilotInstallAdapter{
+	if _, scoped := releaseInstall.(harnessOwnedScope); scoped {
+		t.Fatal("Copilot CLI already has a private registration")
+	}
+	adapter := &testCopilotInstallAdapter{
 		scope: harnessInstallScope{
 			registration: rand.Text(),
 			home:         home, homeInfo: identity(home), state: state, stateInfo: identity(state),
@@ -77,11 +67,14 @@ func RegisterTestCopilotHarness(t *testing.T, manifest []byte) (string, string) 
 			// replacement until this private registration is gone.
 			pin: func(root *os.Root) { t.Cleanup(func() { root.Close() }) },
 		},
-		manifest: bytes.Clone(manifest),
 	}
+	registration := release
+	registration.install = adapter
+	mcpHarnesses[copilotHookHarness] = registration
+	harnessInstallAdapters[copilotHookHarness] = adapter
 	t.Cleanup(func() {
-		delete(harnessInstallAdapters, copilotHookHarness)
-		delete(mcpHarnesses, copilotHookHarness)
+		mcpHarnesses[copilotHookHarness] = release
+		harnessInstallAdapters[copilotHookHarness] = releaseInstall
 	})
 	return home, state
 }

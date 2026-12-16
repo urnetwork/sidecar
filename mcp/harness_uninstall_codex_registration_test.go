@@ -77,8 +77,10 @@ func testCodexRegistrationSnapshot(t *testing.T, home, state string) func() {
 // Only the original registration can finish the already previewed removal.
 func TestCodexOrdinaryOwnershipAcrossCopilotRegistration(t *testing.T) {
 	hooks, names := HookHarnesses(), HarnessNames()
+	release, releaseInstall := mcpHarnesses[copilotHookHarness], harnessInstallAdapters[copilotHookHarness]
 	t.Cleanup(func() {
-		if _, registered := harnessInstallAdapters[copilotHookHarness]; registered ||
+		if _, scoped := harnessInstallAdapters[copilotHookHarness].(harnessOwnedScope); scoped ||
+			harnessInstallAdapters[copilotHookHarness] != releaseInstall ||
 			!slices.Equal(hooks, HookHarnesses()) || !slices.Equal(names, HarnessNames()) {
 			t.Error("the serial fixture left a registration behind")
 		}
@@ -96,8 +98,9 @@ func TestCodexOrdinaryOwnershipAcrossCopilotRegistration(t *testing.T) {
 		if !ok || harnessScopeFor(codexHookHarness) == nil {
 			t.Fatal("missing paired registration")
 		}
-		delete(mcpHarnesses, copilotHookHarness)
-		delete(harnessInstallAdapters, copilotHookHarness)
+		// the release's Copilot CLI registration, which carries no private scope, takes the private one's place
+		mcpHarnesses[copilotHookHarness] = release
+		harnessInstallAdapters[copilotHookHarness] = releaseInstall
 		defer func() { harnessInstallAdapters[copilotHookHarness] = adapter }()
 		defer func() { mcpHarnesses[copilotHookHarness] = registration }()
 		if harnessScopeFor(codexHookHarness) != nil || !slices.Equal(hooks, HookHarnesses()) || !slices.Equal(names, HarnessNames()) {

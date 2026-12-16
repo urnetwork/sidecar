@@ -12,14 +12,10 @@ import (
 	"testing"
 )
 
-// The real Copilot installer with the design file under test-only registration.
+// The release's Copilot CLI installer under test-only registration.
 func testCopilotUninstallArgs(t *testing.T) (*HarnessInstallArgs, *HarnessUninstallArgs) {
 	t.Helper()
-	manifest, err := os.ReadFile(filepath.Join("..", "testdata", "harness", "uninstall", "copilot", "design-manifest.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, state := RegisterTestCopilotHarness(t, manifest)
+	home, state := RegisterTestCopilotHarness(t)
 	install := testHarnessArgs(copilotHookHarness, home, state)
 	// a registered install outside the release's list is refused as not in this release (QD-1589): this private
 	// registration joins the list for the test alone
@@ -860,7 +856,8 @@ func TestCopilotUninstallMissingSkillDirectoryUnknownKey(t *testing.T) {
 }
 
 // A Codex record created in the paired design fixture must never be
-// treated as an ordinary Codex install when the registration disappears.
+// treated as an ordinary Codex install when the registration disappears,
+// whether the release's Copilot CLI registration takes its place or none does.
 // Neither sharing nor the generated directory's identity survives that
 // boundary. The same live registration can still finish normally.
 func TestCopilotUninstallRegistrationBoundary(t *testing.T) {
@@ -877,34 +874,47 @@ func TestCopilotUninstallRegistrationBoundary(t *testing.T) {
 	active := testCodexUninstallPlan(t, remove)
 	adapter := harnessInstallAdapters[copilotHookHarness]
 	registration := mcpHarnesses[copilotHookHarness]
-	func() {
-		delete(mcpHarnesses, copilotHookHarness)
-		delete(harnessInstallAdapters, copilotHookHarness)
-		defer func() { harnessInstallAdapters[copilotHookHarness] = adapter }()
-		defer func() { mcpHarnesses[copilotHookHarness] = registration }()
-		if retirement == owner.Domain.retirementProof(owner.digest, install.Instance, install.Home, install.UrPath) {
-			t.Fatal("ordinary Codex can consume a private retirement marker")
+	release := registration
+	release.install = &copilotInstallAdapter{}
+	for _, without := range []*mcpHarness{&release, nil} {
+		if without == nil {
+			delete(mcpHarnesses, copilotHookHarness)
+			delete(harnessInstallAdapters, copilotHookHarness)
+		} else {
+			mcpHarnesses[copilotHookHarness] = *without
+			harnessInstallAdapters[copilotHookHarness] = without.install
 		}
-		if err := active.Write(); !errors.Is(err, ErrHarnessConfig) {
-			t.Fatalf("a retained plan outlived its registration: %v", err)
-		}
-		if plan, err := PlanHarnessUninstall(remove); plan != nil || !errors.Is(err, ErrHarnessConfig) {
-			t.Fatalf("ordinary Codex adopted scoped ownership: %v", err)
-		}
-		reinstall, err := PlanHarnessInstall(install)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer reinstall.Close()
-		if changed, err := reinstall.Changed(); !errors.Is(err, ErrHarnessConfig) || changed {
-			t.Fatalf("ordinary Codex acknowledged a private install: %v, %v", changed, err)
-		}
-		if err := reinstall.Write(); !errors.Is(err, ErrHarnessConfig) {
-			t.Fatalf("ordinary Codex repaired a private install: %v", err)
-		}
-	}()
+		testCopilotWithoutRegistration(t, install, remove, active, owner, retirement)
+		harnessInstallAdapters[copilotHookHarness] = adapter
+		mcpHarnesses[copilotHookHarness] = registration
+	}
 	unchanged()
 	if err := active.Write(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With the private registration gone, nothing ordinary Codex does reaches the private install.
+func testCopilotWithoutRegistration(t *testing.T, install *HarnessInstallArgs, remove *HarnessUninstallArgs, active *HarnessUninstallPlan, owner *harnessInstallOwnership, retirement harnessOwnershipProof) {
+	t.Helper()
+	if retirement == owner.Domain.retirementProof(owner.digest, install.Instance, install.Home, install.UrPath) {
+		t.Fatal("ordinary Codex can consume a private retirement marker")
+	}
+	if err := active.Write(); !errors.Is(err, ErrHarnessConfig) {
+		t.Fatalf("a retained plan outlived its registration: %v", err)
+	}
+	if plan, err := PlanHarnessUninstall(remove); plan != nil || !errors.Is(err, ErrHarnessConfig) {
+		t.Fatalf("ordinary Codex adopted scoped ownership: %v", err)
+	}
+	reinstall, err := PlanHarnessInstall(install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reinstall.Close()
+	if changed, err := reinstall.Changed(); !errors.Is(err, ErrHarnessConfig) || changed {
+		t.Fatalf("ordinary Codex acknowledged a private install: %v, %v", changed, err)
+	}
+	if err := reinstall.Write(); !errors.Is(err, ErrHarnessConfig) {
+		t.Fatalf("ordinary Codex repaired a private install: %v", err)
 	}
 }
