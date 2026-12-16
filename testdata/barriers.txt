@@ -165,6 +165,14 @@ barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
 barrier compute.catalog.publish.before computeservice/broker_catalog.go
+barrier compute.chutes_usdc.balance.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.balance.before computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.release.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.release.before computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.reserve.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.reserve.before computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.settle.after computeservice/chutes_usdc_store.go
+barrier compute.chutes_usdc.settle.before computeservice/chutes_usdc_store.go
 barrier compute.collateral.store.after computeservice/collateral.go
 barrier compute.collateral.store.before computeservice/collateral.go
 barrier compute.direct.record.after computeservice/broker_authorize.go
