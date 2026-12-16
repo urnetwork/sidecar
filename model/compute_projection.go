@@ -18,8 +18,8 @@
 //	                          reservations stand in the way; balance or budget where the room is not there. Each branch
 //	                          is a script of its own over computeHoldPrelude: the direct call's is
 //	                          compute_hold_direct.go's (BAL-M12-21), with the exposure rule, the search's
-//	                          compute_hold_search.go's (BAL-M13-02), and the interval branch's (BAL-M14-01) is refused
-//	                          until it lands
+//	                          compute_hold_search.go's (BAL-M13-02), and the interval's compute_hold_interval.go's
+//	                          (BAL-M14-01), which takes no budget lines
 //	ComputeProjectionConfirm  the hold confirmed once its operation row committed
 //	ComputeProjectionSettle   the hold turned into an unsettled charge of the outcome's amount
 //	ComputeProjectionVoid     the hold and its reservations released at no charge
@@ -56,7 +56,7 @@ const computeLuaMaxExactInteger int64 = 1<<53 - 1
 var (
 	// A call the projection cannot take: an amount out of range, a malformed line, a kind that is not written.
 	ErrComputeProjectionArgs = errors.New("compute projection: arguments refused")
-	// A hold path whose script has not landed: the enclave interval's (BAL-M14-01). Refused, never held some other way.
+	// A hold path with no script or no explicit enclave interval mode.
 	ErrComputeHoldPathUnbuilt = errors.New("compute projection: this hold path is not built")
 	// The network's policy names budgets the ledger cannot read until CACL's resolver lands (C§16.4): the broker
 	// answers budget.
@@ -317,6 +317,8 @@ type ComputeHoldRequest struct {
 	// A direct call's alone: the most its shortfall and the network's open shortfalls may come to, the settings'
 	// DirectExposureNanoUsd, which the mismatch record's refusal bounds over time (compute_hold_direct.go).
 	ShortfallMaxNanoUsd int64
+	// A requested incarnation needs its full first interval. A running incarnation may take a partial interval.
+	IntervalMode ComputeIntervalHoldMode
 }
 
 // What a hold came to.
@@ -329,14 +331,14 @@ type ComputeHoldResult struct {
 	Time time.Time
 	// For budget, the request's line that refused, so the refusal names its budget and period (§6.6); nil otherwise.
 	Line *ComputeBudgetLine
-	// For taken, the reservation the hold took in each line: the request's for a TEE call and a search, the script's
-	// for a direct call; zero for a refusal and for a repeat whose hold has settled.
+	// For taken, the reservation the hold took: the request's for a TEE call and a search, the script's for a direct
+	// call or an enclave interval. An interval's reservation is its actual hold and has no budget lines.
 	ReserveNanoUsd int64
 }
 
 // Takes request's hold (see the file header): a TEE call's by the TEE script, a direct call's by the direct path's
-// (computeHoldDirectScript), a search's by the search path's (computeHoldSearchScript). The interval path is refused
-// with ErrComputeHoldPathUnbuilt until its script lands.
+// (computeHoldDirectScript), a search's by the search path's (computeHoldSearchScript), and an interval's by
+// computeHoldIntervalScript.
 func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeHoldRequest) (*ComputeHoldResult, error) {
 	var script *operator.RedisScript
 	switch request.Path {
@@ -352,6 +354,8 @@ func ComputeProjectionHold(env operator.Env, ctx context.Context, settings *Comp
 			return nil, fmt.Errorf("%w: a search holds as web_search, not %s", ErrComputeProjectionArgs, request.Kind)
 		}
 		script = computeHoldSearchScript
+	case ComputeHoldPathInterval:
+		return computeProjectionHoldInterval(env, ctx, settings, request)
 	default:
 		return nil, ErrComputeHoldPathUnbuilt
 	}
@@ -436,6 +440,7 @@ const (
 	ComputeScriptSettled   ComputeScriptOutcome = "settled"
 	ComputeScriptVoid      ComputeScriptOutcome = "void"
 	ComputeScriptDropped   ComputeScriptOutcome = "dropped"
+	ComputeScriptHeld      ComputeScriptOutcome = "held"
 	// No projection, or, for a confirm, no hold of this key: a rebuild from the rows restores what is due.
 	ComputeScriptAbsent ComputeScriptOutcome = "absent"
 )
@@ -496,8 +501,9 @@ type ComputeSettleRequest struct {
 	SubjectIds []operator.Id
 }
 
-// Turns request's hold into an unsettled charge of its amount (§9.7). A TEE call, a search and an interval are held at
-// their worst case, so the charge is never above the hold, nor any counter's past the reservation, which is the hold.
+// Turns request's hold into an unsettled charge of its amount (§9.7). A TEE call and a search cap the charge and its
+// counters at the Redis reservation. An interval's committed outcome was already capped by its durable operation
+// and it has no budget counters.
 // A direct call is charged the provider's whole charge, past its hold and past its budget reservation where it runs
 // over (BAL-M12-21; Q-BAL-16 by the owner, QD-1678): the unsettled charge and every counter take the whole amount, so a
 // budget the overrun passes is spent past its cap and refuses the calls after it.
@@ -506,6 +512,12 @@ func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *Co
 	if request.Path == ComputeHoldPathDirect {
 		if request.Kind != ComputeChargeKindInference {
 			return "", fmt.Errorf("%w: a direct call settles as inference, not %s", ErrComputeProjectionArgs, request.Kind)
+		}
+		capAtHold = "0"
+	}
+	if request.Path == ComputeHoldPathInterval {
+		if (request.Kind != ComputeChargeKindEnclaveRun && request.Kind != ComputeChargeKindEnclaveHostEgress) || len(request.Lines) != 0 {
+			return "", fmt.Errorf("%w: the interval path settles enclave charges without budget lines", ErrComputeProjectionArgs)
 		}
 		capAtHold = "0"
 	}
@@ -550,11 +562,28 @@ func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *Co
 	if err != nil {
 		return "", err
 	}
-	return computeScriptOutcome(reply, ComputeScriptSettled, ComputeScriptVoid, ComputeScriptDropped, ComputeScriptAbsent)
+	return computeScriptOutcome(reply, ComputeScriptSettled, ComputeScriptVoid, ComputeScriptDropped, ComputeScriptAbsent, ComputeScriptHeld)
 }
 
 // Releases opKey's hold at no charge (§9.7); subjectIds as for ComputeProjectionConfirm.
 func ComputeProjectionVoid(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, opKey operator.Id, subjectIds []operator.Id) (ComputeScriptOutcome, error) {
+	return computeProjectionVoid(env, ctx, settings, networkId, opKey, subjectIds, 0)
+}
+
+// Releases the hold of a committed void interval while the caller holds its network's fence.
+func ComputeProjectionVoidInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, op *ComputeOp) (ComputeScriptOutcome, error) {
+	if op == nil || op.Kind != ComputeChargeKindEnclaveRun || op.State != ComputeOpStateVoid {
+		return "", fmt.Errorf("%w: the interval needs its committed void operation", ErrComputeProjectionArgs)
+	}
+	start, err := computeProjectionIntervalStart(settings, op.StartTime)
+	if err != nil {
+		return "", err
+	}
+	return computeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds(), start)
+}
+
+func computeProjectionVoid(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, opKey operator.Id,
+	subjectIds []operator.Id, intervalStartMs int64) (ComputeScriptOutcome, error) {
 	redis, err := computeProjectionRedis(env)
 	if err != nil {
 		return "", err
@@ -568,11 +597,13 @@ func ComputeProjectionVoid(env operator.Env, ctx context.Context, settings *Comp
 		hex.EncodeToString(opKey[:]),
 		computeMillis(settings.UnconfirmedHoldMaxAge),
 		computeMillis(settings.ProjectionMemoTtl),
+		strconv.FormatInt(intervalStartMs, 10),
+		strconv.Itoa(int(ComputeChargeKindEnclaveRun)),
 	})
 	if err != nil {
 		return "", err
 	}
-	return computeScriptOutcome(reply, ComputeScriptVoid, ComputeScriptSettled, ComputeScriptDropped, ComputeScriptAbsent)
+	return computeScriptOutcome(reply, ComputeScriptVoid, ComputeScriptSettled, ComputeScriptDropped, ComputeScriptAbsent, ComputeScriptHeld)
 }
 
 // The committed account a booked batch leaves (§9.7): what the drop takes when its version is newer.
@@ -614,6 +645,8 @@ func (self *ComputeProjectionAccount) args() ([]string, error) {
 type ComputeDropOp struct {
 	OpKey         operator.Id
 	AmountNanoUsd int64
+	// Grid start of an exact committed enclave interval, supplied under the network fence.
+	IntervalStart time.Time
 }
 
 // A booked batch's drop for one network.
@@ -657,8 +690,16 @@ func ComputeProjectionDrop(env operator.Env, ctx context.Context, settings *Comp
 		if err := computeProjectionAmount("a booked amount", op.AmountNanoUsd); err != nil {
 			return nil, err
 		}
-		args = append(args, hex.EncodeToString(op.OpKey[:]), strconv.FormatInt(op.AmountNanoUsd, 10))
+		start := int64(0)
+		if !op.IntervalStart.IsZero() {
+			start, err = computeProjectionIntervalStart(settings, op.IntervalStart)
+			if err != nil {
+				return nil, err
+			}
+		}
+		args = append(args, hex.EncodeToString(op.OpKey[:]), strconv.FormatInt(op.AmountNanoUsd, 10), strconv.FormatInt(start, 10))
 	}
+	args = append(args, strconv.Itoa(int(ComputeChargeKindEnclaveRun)))
 	projectionKey := ComputeProjectionKey(request.NetworkId)
 	keys := []string{projectionKey, computeUnconfirmedKey(request.NetworkId)}
 	for _, subjectId := range computeSubjectsOnce(request.SubjectIds) {
@@ -671,6 +712,9 @@ func ComputeProjectionDrop(env operator.Env, ctx context.Context, settings *Comp
 	values, err := computeReplyStrings(reply)
 	if err != nil {
 		return nil, err
+	}
+	if len(values) == 3 && values[0] == "held" {
+		return nil, ErrComputeIntervalTransferHeld
 	}
 	if len(values) != 3 || (values[0] != "dropped" && values[0] != "absent") {
 		return nil, fmt.Errorf("%w: %v", ErrComputeProjectionReply, values)
@@ -736,6 +780,8 @@ type ComputeProjectionSnapshot struct {
 	// The compute terms' web search clause's version the network accepted (compute_terms, §21.9), which the broker
 	// admits a search under; zero for none (BAL-M13-03).
 	SearchClauseVersion int64
+	// Ownership and evidence checked under the network fence. Nil initializes an absent hash.
+	RebuildGeneration *ComputeProjectionRebuildGeneration
 }
 
 // Writes snapshot's projection whole and clears the mark (§9.7): every counter the projection listed is deleted with
@@ -821,6 +867,11 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 		return err
 	}
 	args = append(args, strconv.FormatInt(snapshot.SearchClauseVersion, 10))
+	guard, err := computeRebuildGuardArgs(snapshot)
+	if err != nil {
+		return err
+	}
+	args = append(args, guard...)
 	// the subjects the projection listed, whose counters go with it
 	key := ComputeProjectionKey(snapshot.NetworkId)
 	fieldValues, err := redis.HashGetAll(ctx, key)
@@ -848,6 +899,9 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 	values, err := computeReplyStrings(reply)
 	if err != nil {
 		return err
+	}
+	if len(values) == 1 && values[0] == "held" {
+		return ErrComputeRebuildHeld
 	}
 	if len(values) != 1 || values[0] != "rebuilt" {
 		return fmt.Errorf("%w: %v", ErrComputeProjectionReply, values)
@@ -883,6 +937,7 @@ type ComputeProjection struct {
 	Present bool
 	// A rebuild is due: it admits nothing.
 	Marked           bool
+	IntervalTransfer *ComputeIntervalTransfer
 	SettledNanoUsd   int64
 	UnsettledNanoUsd int64
 	HoldsNanoUsd     int64
@@ -923,6 +978,10 @@ func ComputeProjectionRead(env operator.Env, ctx context.Context, networkId oper
 		return nil, fmt.Errorf("%w: a read answers 9 values", ErrComputeProjectionReply)
 	}
 	projection := &ComputeProjection{Present: values[0] != "", Marked: values[1] != "", Version: values[0]}
+	projection.IntervalTransfer, err = computeIntervalTransferMarker(values[1])
+	if err != nil {
+		return nil, err
+	}
 	for i, target := range []*int64{
 		&projection.SettledNanoUsd, &projection.UnsettledNanoUsd, &projection.HoldsNanoUsd, &projection.PromoNanoUsd,
 		&projection.FloorNanoUsd, &projection.AccruedNanoUsd,

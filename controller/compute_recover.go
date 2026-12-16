@@ -13,7 +13,8 @@
 // answers those by provider for §10.7's reconciliation.
 //
 // Recovery clears void rows' holds on a pass after the release. For searches it acknowledges the drop and keeps
-// their rows for the purge. Other void rows are deleted after the memo window.
+// their rows for the purge (§14.5). Other void rows are deleted after the memo window, but a reconciled interval's
+// void row, which claims its slot through charge retention and is deleted after it.
 
 package controller
 
@@ -150,12 +151,13 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 			result.WaitingCount += 1
 		}
 	}
-	// Retry interrupted search releases and clear other void rows past their memo window.
-	voids, err := model.ComputeOpListVoid(env, ctx, now.Add(-settings.ProjectionMemoTtl), settings.RecoverBatchRowCount)
+	// Retry interrupted search releases, and reconcile other missed releases before retiring their rows.
+	intervalBefore := now.Add(-settings.ChargeRetention)
+	voids, err := model.ComputeOpListVoid(env, ctx, now.Add(-settings.ProjectionMemoTtl), intervalBefore, settings.RecoverBatchRowCount)
 	if err != nil {
 		return result, err
 	}
-	deleteKeys := []operator.Id{}
+	reconciled := []operator.Id{}
 	for _, op := range voids {
 		if released[op.OpKey] {
 			continue
@@ -164,14 +166,20 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 			computeDropSearchVoid(env, ctx, settings, op)
 			continue
 		}
-		if _, err := model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds()); err != nil {
+		outcome, err := computeProjectOpVoid(env, ctx, settings, op)
+		if err != nil || outcome == model.ComputeScriptHeld {
 			continue
 		}
-		deleteKeys = append(deleteKeys, op.OpKey)
+		if op.Kind == model.ComputeChargeKindEnclaveRun &&
+			outcome != model.ComputeScriptVoid && outcome != model.ComputeScriptDropped && outcome != model.ComputeScriptAbsent {
+			continue
+		}
+		reconciled = append(reconciled, op.OpKey)
 	}
-	if err := model.ComputeOpDeleteVoid(env, ctx, deleteKeys); err != nil {
+	deleted, err := model.ComputeOpFinishVoidRecovery(env, ctx, reconciled, intervalBefore)
+	if err != nil {
 		return result, err
 	}
-	result.VoidDeletedCount = len(deleteKeys)
+	result.VoidDeletedCount = deleted
 	return result, nil
 }

@@ -1,7 +1,13 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // Cloud enclave evidence on the serial console (QD-1537). The console is untrusted.
 // Framing gives the caller bytes to verify, never authority to admit a guest.
+//
+// The format is the enclave's, shared by its two ends: the guest frames its answer onto the console
+// (enclave_guest_cloud.go), and the device's provider in the person's own cloud parses it (cloud_enclave.go).
+// It sits in the enclave family, not the cloud wizard's: the compute families link on ur.io's sidecar_page
+// leg as on the apps' leg (DESIGN-COMPUTE's QD-1410 amendment; owner decision 794), the guest among them,
+// while no cloud_ file builds there (D-REPO-11). The per-cloud bounds below are the defaults of both ends.
 
 package sidecar
 
@@ -30,6 +36,28 @@ type CloudEnclaveEvidenceSettings struct {
 	EvidenceMaxByteCount int
 	// Decoded bytes per part when writing and the maximum per part when reading.
 	PartByteCount int
+}
+
+// Google Cloud's bounds, whose serial port keeps about 1 MB of output (QD-1537): a 1 MiB snapshot, an answer of at
+// most 32 KiB, 768 bytes a line. The only place they are set: the device reads with them
+// (CloudEnclaveSettings.GcpEvidence) and the guest writes with them (EnclaveGuestCloudSettings.GcpEvidence).
+func defaultGcpCloudEnclaveEvidenceSettings() CloudEnclaveEvidenceSettings {
+	return CloudEnclaveEvidenceSettings{
+		ConsoleMaxByteCount:  1024 * 1024,
+		EvidenceMaxByteCount: 32 * 1024,
+		PartByteCount:        768,
+	}
+}
+
+// AWS's bounds, whose GetConsoleOutput answers the latest 64 KiB (QD-1537): a 64 KiB snapshot, the same answer and
+// lines, so a VLEK-signed report and its certificate table fit with room for the boot's own lines. The only place they
+// are set, for the device (CloudEnclaveSettings.AwsEvidence) and the guest (EnclaveGuestCloudSettings.AwsEvidence).
+func defaultAwsCloudEnclaveEvidenceSettings() CloudEnclaveEvidenceSettings {
+	return CloudEnclaveEvidenceSettings{
+		ConsoleMaxByteCount:  64 * 1024,
+		EvidenceMaxByteCount: 32 * 1024,
+		PartByteCount:        768,
+	}
 }
 
 // Reject missing bounds even for an empty snapshot.
