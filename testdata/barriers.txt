@@ -169,6 +169,10 @@ barrier cloud.create.enroll cloud_wizard.go
 barrier cloud.create.evidence cloud_wizard.go
 barrier cloud.create.invite cloud_wizard.go
 barrier cloud.delete.vm cloud_wizard.go
+barrier cloud.enclave.admit.after cloud_enclave.go
+barrier cloud.enclave.admit.before cloud_enclave.go
+barrier cloud.enclave.delete.after cloud_enclave.go
+barrier cloud.enclave.delete.before cloud_enclave.go
 barrier cloud.stack.write.after cloud_stack.go
 barrier cloud.stack.write.before cloud_stack.go
 barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
@@ -395,6 +399,10 @@ barrier enclave.firewall.apply.after enclave_firewall.go
 barrier enclave.firewall.apply.before enclave_firewall.go
 barrier enclave.guest.enroll.after enclave_guest.go
 barrier enclave.guest.enroll.before enclave_guest.go
+barrier enclave.guest_cloud.enroll.after enclave_guest_cloud.go
+barrier enclave.guest_cloud.enroll.before enclave_guest_cloud.go
+barrier enclave.guest_cloud.settings.after enclave_guest_cloud.go
+barrier enclave.guest_cloud.settings.before enclave_guest_cloud.go
 barrier enclave.settings.write.after enclave_store.go
 barrier enclave.settings.write.before enclave_store.go
 barrier enclave_container_socket.answer.after enclave_container_socket.go
@@ -756,12 +764,16 @@ barrier mail.auth.slots.take.after mail_auth_slots.go
 barrier mail.auth.slots.take.before mail_auth_slots.go
 barrier mail.burner.retire.after mail_burner_reply.go
 barrier mail.burner.retire.before mail_burner_reply.go
+barrier mail.burner.rotation.end.after mail_burner_rotate.go
+barrier mail.burner.rotation.end.before mail_burner_rotate.go
 barrier mail.client.bind.after mail_client.go
 barrier mail.client.bind.before mail_client.go
 barrier mail.client.config.install.after mail_client.go
 barrier mail.client.config.install.before mail_client.go
 barrier mail.config.remove.after mail_config_write.go
 barrier mail.config.remove.before mail_config_write.go
+barrier mail.config.rotate.after mail_config_rotate.go
+barrier mail.config.rotate.before mail_config_rotate.go
 barrier mail.config.write.after mail_config_write.go
 barrier mail.config.write.before mail_config_write.go
 barrier mail.deposit.durable mail_deposit.go
@@ -1294,6 +1306,7 @@ secret acme_eab_mac_key certsservice/accounts.go
 secret agent_subkey identity_agent.go
 secret auth_key api_routes_core.go
 secret auth_key config_authkey.go
+secret auth_key enclave_guest_cloud.go
 secret bridge-share-code bridge_share_invite.go
 secret bridge-share-key bridge_share_key.go
 secret bridge-share-signer bridge_share_key.go
@@ -1308,6 +1321,8 @@ secret by_jwt api_token_source.go
 secret cache_salt infer_cache_salt.go
 secret calendar_link_secret calendar_link_store.go
 secret close api_routes_core.go
+secret cloud_aws_session_secret cloud_aws_credential.go
+secret cloud_aws_session_token cloud_aws_credential.go
 secret cloud_device_key cloud_key.go
 secret cloud_invite cloud_invite.go
 secret commit_secret mls_treekem.go
