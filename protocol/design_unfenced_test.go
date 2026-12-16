@@ -930,7 +930,8 @@ message MailDeposit {
   bool require_tls = 5; repeated string recipients = 6; uint32 tls_version = 7; uint32 tls_suite = 8;
   bytes receiver_sidecar_id = 9;
 }
-// §15.7's addr/ and burner/ lists, with their kinds and states.
+// §15.7's addr/ and burner/ lists, with their kinds and states; a burner's name, predecessor, successor, rotated and
+// ends are §15.9's Rotation (owner decisions 911, 912; sdk-ui-mail-rotate), numbered in the order written.
 message MailAddress {
   MailAddressKind kind = 1; bytes mailbox = 2; repeated bytes members = 3; bytes creator = 4;
   bytes effect_key = 5;
@@ -941,6 +942,7 @@ enum MailAddressKind {
 }
 message MailBurner {
   bytes mailbox = 1; MailBurnerState state = 2; bool replying = 3; uint64 created = 4; bytes effect_key = 5;
+  string name = 6; string predecessor = 7; string successor = 8; uint64 rotated = 9; uint64 ends = 10;
 }
 enum MailBurnerState {
   MAIL_BURNER_STATE_UNSPECIFIED = 0; MAIL_BURNER_LIVE = 1; MAIL_BURNER_PAUSED = 2; MAIL_BURNER_BURNED = 3;

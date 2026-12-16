@@ -1693,6 +1693,11 @@ type MailBurner struct {
 	Replying      bool                   `protobuf:"varint,3,opt,name=replying,proto3" json:"replying,omitempty"`                   // has its own selector and records (15.9)
 	Created       uint64                 `protobuf:"varint,4,opt,name=created,proto3" json:"created,omitempty"`                     // ms since the epoch
 	EffectKey     []byte                 `protobuf:"bytes,5,opt,name=effect_key,json=effectKey,proto3" json:"effect_key,omitempty"` // as MailAddress's, and the seed of the DRBG that drew this label
+	Name          string                 `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`                            // the local part its category's address keeps (15.9's Rotation); empty for none kept
+	Predecessor   string                 `protobuf:"bytes,7,opt,name=predecessor,proto3" json:"predecessor,omitempty"`              // the label this one replaced in its category; empty for a category's first
+	Successor     string                 `protobuf:"bytes,8,opt,name=successor,proto3" json:"successor,omitempty"`                  // the label that replaced this one; set once, with rotated and ends
+	Rotated       uint64                 `protobuf:"varint,9,opt,name=rotated,proto3" json:"rotated,omitempty"`                     // when it was rotated, ms since the epoch; 0 until then
+	Ends          uint64                 `protobuf:"varint,10,opt,name=ends,proto3" json:"ends,omitempty"`                          // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1760,6 +1765,41 @@ func (x *MailBurner) GetEffectKey() []byte {
 		return x.EffectKey
 	}
 	return nil
+}
+
+func (x *MailBurner) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MailBurner) GetPredecessor() string {
+	if x != nil {
+		return x.Predecessor
+	}
+	return ""
+}
+
+func (x *MailBurner) GetSuccessor() string {
+	if x != nil {
+		return x.Successor
+	}
+	return ""
+}
+
+func (x *MailBurner) GetRotated() uint64 {
+	if x != nil {
+		return x.Rotated
+	}
+	return 0
+}
+
+func (x *MailBurner) GetEnds() uint64 {
+	if x != nil {
+		return x.Ends
+	}
+	return 0
 }
 
 type IndexEntry struct {
@@ -3556,7 +3596,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\amembers\x18\x03 \x03(\fR\amembers\x12\x18\n" +
 	"\acreator\x18\x04 \x01(\fR\acreator\x12\x1d\n" +
 	"\n" +
-	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xb5\x01\n" +
+	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xb7\x02\n" +
 	"\n" +
 	"MailBurner\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\fR\amailbox\x128\n" +
@@ -3564,7 +3604,13 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\breplying\x18\x03 \x01(\bR\breplying\x12\x18\n" +
 	"\acreated\x18\x04 \x01(\x04R\acreated\x12\x1d\n" +
 	"\n" +
-	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xaf\x04\n" +
+	"effect_key\x18\x05 \x01(\fR\teffectKey\x12\x12\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\x12 \n" +
+	"\vpredecessor\x18\a \x01(\tR\vpredecessor\x12\x1c\n" +
+	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
+	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
+	"\x04ends\x18\n" +
+	" \x01(\x04R\x04ends\"\xaf\x04\n" +
 	"\n" +
 	"IndexEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x18\n" +
