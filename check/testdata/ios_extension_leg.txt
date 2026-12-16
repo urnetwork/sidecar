@@ -333,7 +333,10 @@ record_log_note.go
 record_log_tree.go
 record_log_witness.go
 record_open_stream.go
+record_pages.go
+record_pin_session.go
 record_pins.go
+record_pins_other.go
 record_presence.go
 record_reader.go
 record_receipt.go
