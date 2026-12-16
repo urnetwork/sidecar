@@ -839,6 +839,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			// the authorization features, reserved with the hold before the first release a user runs (DESIGN-COMPUTE
 			// §16.6; owner decision 775; CACL-M11-02)
 			"auth_features": 11,
+			// the seal of the implicit tag inventory an Owner or Admin reviewed (QD-1754, QD-1801)
+			"implicit_tag_inventory_sha256": 12,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

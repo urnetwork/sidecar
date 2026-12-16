@@ -110,6 +110,9 @@ type AclCompileInput struct {
 	tagsFile aclCompileTagsFile
 	// L(folded_through)'s enclave tag claims, each binding its id to the one enclave name deriving it
 	tagClaims []*bridge.TagClaimRow
+	// the head's ServiceSettings' sealed implicit tag inventory, nil for none, which a flagged head with no document's
+	// tags file must match (acl_compile_implicit_tags.go)
+	implicitTagInventorySha256 []byte
 }
 
 // The input a head and the log's rows at its folded_through give.
@@ -212,6 +215,7 @@ func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags f
 		return nil, fmt.Errorf("%w: service_settings: %w", ErrAclCompile, err)
 	}
 	input.AuthFeatures = AuthFeature(settings.GetAuthFeatures())
+	input.implicitTagInventorySha256 = bytes.Clone(settings.GetImplicitTagInventorySha256())
 	input.head = head
 	return input, nil
 }
@@ -909,7 +913,7 @@ func (self *aclCompiler) compile() error {
 		return err
 	}
 	// QD-1587's implicit tag owners, last, once every other atom is materialized (acl_compile_implicit_tags.go)
-	if err := self.compileImplicitTagOwners(); err != nil {
+	if err := self.compileImplicitTagOwners(rows); err != nil {
 		return err
 	}
 
