@@ -206,8 +206,6 @@ var urComputeCommandUnbuilt = []string{
 	"approvals mode --kind",
 	"approvals digest --day --json",
 	"program export --goal",
-	"program import",
-	"program trust",
 	"program share --goal --history",
 	"program unshare --all",
 	"program schedule --runner",
