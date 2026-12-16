@@ -213,6 +213,30 @@ type AttestSettings struct {
 	// How far a token's issue, not-before and expiry times may be from this device's clock: 5 minutes, a reading.
 	NrasClockSkew time.Duration
 
+	// Google Cloud's Confidential VM evidence (§11.3, attest_gce.go, attest_gce_vtpm.go; STORAGE-814 T70). Where
+	// Google publishes its launch endorsements, each under its measurement's object name (QD-1538): its gce_tcb_integrity
+	// bucket, the plan's reading of gce-tcb-verifier's layout.
+	GceEndorsementUrl string
+	// The largest endorsement read: 64 KiB, a reading, some ten times a golden measurement with its certificate and CA
+	// bundle.
+	GceEndorsementMaxByteCount int
+	// The most certificates read beside a leaf, in an endorsement's CA bundle or a vTPM AK's chain with the roots the
+	// device holds: 8, a reading.
+	GceCertificateMaxCount int
+	// The least RSA modulus Google's endorsement signer and a vTPM AK may have: 2048 bits, a reading, the size of the
+	// AK template Google's Shielded VMs use; Google's own roots are pinned by hash whatever their size.
+	GceRsaMinBitCount int
+	// The largest piece of vTPM evidence read, a certificate, TPMS_ATTEST or TPMT_SIGNATURE: 16 KiB, a reading.
+	GceVtpmMaxByteCount int
+	// The PCRs a vTPM has, so the most a quote may cover and one past the highest index: 24, TPM 2.0's PC client bank.
+	GceVtpmPcrMaxCount int
+	// A cloud enclave's release (cloud_release.go): the largest SHA256SUMS read, 1 MiB as ur release verify's; the
+	// largest signature file, 64 KiB, as its; and the largest ur-cloud-images.json, 1 MiB, as cloud-images' manifest
+	// tool reads.
+	CloudReleaseSumsMaxByteCount      int
+	CloudReleaseSignatureMaxByteCount int
+	CloudReleaseManifestMaxByteCount  int
+
 	// §5.6's beacon nonces (ATTEST-M15-03, attest_beacon.go): drand's quicknet, pinned from its published chain info.
 	// Its BLS12-381 public key on G2, compressed, in hex; its genesis, in unix seconds, round 1's time; its period; and
 	// the chain hash that info hashes to, which names the chain at drand's relays (the broker's BeaconDrandUrls). The
@@ -306,6 +330,17 @@ func DefaultAttestSettings() *AttestSettings {
 		NrasKeysMaxByteCount:   256 * 1024,
 		NrasKeysMaxAge:         time.Hour,
 		NrasClockSkew:          5 * time.Minute,
+
+		GceEndorsementUrl:          "https://storage.googleapis.com/gce_tcb_integrity",
+		GceEndorsementMaxByteCount: 64 * 1024,
+		GceCertificateMaxCount:     8,
+		GceRsaMinBitCount:          2048,
+		GceVtpmMaxByteCount:        16 * 1024,
+		GceVtpmPcrMaxCount:         24,
+
+		CloudReleaseSumsMaxByteCount:      1024 * 1024,
+		CloudReleaseSignatureMaxByteCount: 64 * 1024,
+		CloudReleaseManifestMaxByteCount:  1024 * 1024,
 
 		BeaconPublicKey:          "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
 		BeaconGenesisUnixSeconds: 1692803367,

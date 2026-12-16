@@ -764,12 +764,16 @@ barrier mail.auth.slots.take.after mail_auth_slots.go
 barrier mail.auth.slots.take.before mail_auth_slots.go
 barrier mail.burner.retire.after mail_burner_reply.go
 barrier mail.burner.retire.before mail_burner_reply.go
+barrier mail.burner.rotation.end.after mail_burner_rotate.go
+barrier mail.burner.rotation.end.before mail_burner_rotate.go
 barrier mail.client.bind.after mail_client.go
 barrier mail.client.bind.before mail_client.go
 barrier mail.client.config.install.after mail_client.go
 barrier mail.client.config.install.before mail_client.go
 barrier mail.config.remove.after mail_config_write.go
 barrier mail.config.remove.before mail_config_write.go
+barrier mail.config.rotate.after mail_config_rotate.go
+barrier mail.config.rotate.before mail_config_rotate.go
 barrier mail.config.write.after mail_config_write.go
 barrier mail.config.write.before mail_config_write.go
 barrier mail.deposit.durable mail_deposit.go
