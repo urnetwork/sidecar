@@ -127,8 +127,9 @@ func TestGammaConfigReadsAsWritten(t *testing.T) {
 }
 
 // Each refusal of the file: a size past the settings', a field it does not know, a second document, an unknown or
-// unpaid provider, an unknown method, a gamma provider with no subnet, a malformed or shared hotkey, a manual provider
-// naming one, a floor out of bounds, a subnet past the chain's, no mint coldkey for gamma, and too many providers.
+// unpaid provider (web search, the reference provider, the person's own cloud), an unknown method, a gamma provider
+// with no subnet, a malformed or shared hotkey, a manual provider naming one, a floor out of bounds, a subnet past the
+// chain's, no mint coldkey for gamma, and too many providers.
 func TestGammaConfigRefusesWhatNoTreasuryRuns(t *testing.T) {
 	base := testGammaConfigText()
 	for label, text := range map[string]string{
@@ -137,6 +138,7 @@ func TestGammaConfigRefusesWhatNoTreasuryRuns(t *testing.T) {
 		"an unknown provider":     base + "  targon:\n    method: manual\n    floor_usd: 1\n",
 		"web search's gateway":    base + "  parallel:\n    method: manual\n    floor_usd: 1\n",
 		"the reference provider":  base + "  reference:\n    method: manual\n    floor_usd: 1\n",
+		"the person's own cloud":  base + "  gcp:\n    method: manual\n    floor_usd: 1\n",
 		"an unknown method":       strings.Replace(base, "method: manual", "method: alpha", 1),
 		"gamma on no subnet":      strings.Replace(base, "netuid: 53", "netuid: 0", 1),
 		"a subnet past the chain": strings.Replace(base, "netuid: 64", "netuid: 70000", 1),
