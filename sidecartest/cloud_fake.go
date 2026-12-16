@@ -152,6 +152,37 @@ func (self *FakeCloud) AppendConsole(stackId sidecar.Id, output []byte) error {
 	return nil
 }
 
+// One stack as the cloud holds it, for an oracle reading the cloud's own state (FI-35): its resources, the VM's state,
+// the identities its trust store holds by certificate fingerprint, and how many invites its metadata took.
+type FakeCloudStack struct {
+	Resources   *sidecar.CloudStackResources
+	MachineType string
+	DataDiskGiB int64
+	State       string
+	VmDeleted   bool
+	// the stack's trusted identities, by their certificates' SHA-256
+	Identities  []string
+	InviteCount int
+}
+
+// Every stack the cloud holds, a gone one included, in no order.
+func (self *FakeCloud) Stacks() []*FakeCloudStack {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stacks := make([]*FakeCloudStack, 0, len(self.stacks))
+	for _, stack := range self.stacks {
+		identities := []string{}
+		for _, identity := range stack.identities {
+			identities = append(identities, identity.CertificateSha256)
+		}
+		stacks = append(stacks, &FakeCloudStack{
+			Resources: cloneFakeCloudResources(stack.resources), MachineType: stack.plan.MachineType, DataDiskGiB: stack.plan.DataDiskGiB,
+			State: stack.state, VmDeleted: stack.vmDeleted, Identities: identities, InviteCount: stack.inviteCount,
+		})
+	}
+	return stacks
+}
+
 // Whether the stack's VM was deleted alone, its data disk standing.
 func (self *FakeCloud) VmDeleted(stackId sidecar.Id) bool {
 	self.stateLock.Lock()
