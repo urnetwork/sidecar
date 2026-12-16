@@ -5,6 +5,7 @@
 //	show      a program's page
 //	favorite  the person's act: stars a program, or with --off unstars it
 //	stop      the person's act: aborts the program's agents on this device, and lists those running elsewhere
+//	run       the person's act, from its own file (cmd_program_run.go, PROG-M13-05): starts a run from the manifest
 //
 // urProgramSubcommands is the table every later ur program subcommand registers into from its own file (export,
 // import, trust, run, share, unshare, schedule, unschedule). A person's act is called unconfirmed first; where the
@@ -43,7 +44,7 @@ var urProgramSubcommands = []*urProgramSubcommand{}
 // ur program itself: its usage is its subcommands', rebuilt as each registers.
 var urProgramCommand = &urCommand{
 	name:    "program",
-	summary: "your programs: list, show, favorite and stop",
+	summary: "your programs: list, show, run, favorite and stop",
 	run:     runUrProgram,
 }
 
