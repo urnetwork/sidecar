@@ -122,7 +122,9 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 				return nil, err
 			}
 			// ur harness --agent follows the run from its first prompt
-			args.openView = true
+			args.started = func(harness *Harness, agent Id) {
+				harness.OpenView(agent)
+			}
 			return run.Start(ctx, args)
 		},
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {

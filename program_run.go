@@ -114,8 +114,9 @@ type ProgramRunArgs struct {
 	Enclave string
 	// The caller's word that the person acts: the daemon's rule, or an app's UI.
 	Confirmed bool
-	// The daemon's: opens the entry agent's view before its first prompt, so ur harness follows the run from its start.
-	openView bool
+	// The daemon's: called with the entry agent once it has started, before its first prompt, to open its view so ur
+	// harness follows the run from its start (Harness.OpenView, which only the daemon's leg builds). Nil opens nothing.
+	started func(harness *Harness, agent Id)
 }
 
 // A run as it started.
@@ -251,8 +252,8 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		}
 		return nil, err
 	}
-	if args.openView {
-		harness.OpenView(agent.Id())
+	if args.started != nil {
+		args.started(harness, agent.Id())
 	}
 	// the inputs are the person's own
 	if err := agent.Prompt(ctx, prompt, nil); err != nil {
