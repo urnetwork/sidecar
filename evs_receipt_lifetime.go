@@ -30,6 +30,8 @@ func newEvsReceiptLifetime(client *EvsClient, writerDone <-chan struct{}) (*evsR
 	return &evsReceiptLifetime{client: client, writerDone: writerDone, done: make(chan struct{})}, nil
 }
 
+// Installs a depositor for receipts' writer on the client, owned by this lifetime; ErrEvsReceiptGate when there is no
+// writer.
 func (self *evsReceiptLifetime) prepare(receipts *RecordReceipts) error {
 	if receipts == nil || receipts.writer == nil {
 		return ErrEvsReceiptGate

@@ -386,6 +386,7 @@ func (self *SidecarRecord) hookErasures() {
 	})
 }
 
+// Marks logId for erasing's late pass.
 func (self *recordErasing) markSynced(logId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -701,6 +702,7 @@ type recordEraseDocumentReads struct {
 	current func() error
 }
 
+// What erasure's document pass reads of one entry: its kind, its run where it has one, and its copies.
 type recordEraseDocumentPoint struct {
 	kind   RecordKind
 	runId  Id
@@ -708,6 +710,8 @@ type recordEraseDocumentPoint struct {
 	copies func(func(*RecordEntryCopy) bool)
 }
 
+// The document pass's reads of logId, count entries at most: through the private reads where a private generation holds
+// the log, otherwise through the resident reader's streams.
 func (self *RecordEraser) documentReads(ctx context.Context, logId Id, count int) (*recordEraseDocumentReads, error) {
 	if reads := self.privateReads(logId); reads != nil {
 		return reads.documents(ctx, self, logId, count)
@@ -1031,6 +1035,7 @@ func (point recordEraseRereadPoint) planningKeys(entryId Id, found map[Id]bool, 
 	return keys
 }
 
+// Appends the point's slot keys that held does not hold yet to keys, marks each held, and returns keys.
 func (point recordEraseRereadPoint) appendKeys(keys []*RecordSlotKey, held map[RecordSlotKey]bool) []*RecordSlotKey {
 	add := func(key RecordSlotKey) {
 		if key.SlotId == (Id{}) || held[key] {
@@ -1487,11 +1492,13 @@ func (self *RecordEraser) indexParts(ctx context.Context, journal *recordEraseJo
 // snapshot only after the caller has read the erasure notes and journals.
 type recordEraseLateRead func(named map[Id]Id, journaled map[Id]bool, held map[RecordSlotKey]bool) (*recordEraseLateGroups, error)
 
+// The late pass's slot keys and entries, by group.
 type recordEraseLateGroups struct {
 	keys    map[Id][]*RecordSlotKey
 	entries map[Id][]Id
 }
 
+// Empty groups.
 func newRecordEraseLateGroups() *recordEraseLateGroups {
 	return &recordEraseLateGroups{keys: map[Id][]*RecordSlotKey{}, entries: map[Id][]Id{}}
 }
@@ -1505,6 +1512,8 @@ func (self *recordEraseLateGroups) add(group, entry Id, key RecordSlotKey) {
 	}
 }
 
+// The late pass's read of logId, after a Sync where sync asks for one: through the private reads where a private
+// generation holds the log, otherwise through the resident reader.
 func (self *RecordEraser) lateRead(ctx context.Context, logId Id, sync bool) (recordEraseLateRead, error) {
 	if reads := self.privateReads(logId); reads != nil {
 		return reads.late(ctx, self, logId, sync)
@@ -1831,6 +1840,7 @@ type recordPrivateEraseReads struct {
 	late      func(context.Context, *RecordEraser, Id, bool) (recordEraseLateRead, error)
 }
 
+// The private reads erasing has bound to logId, or nil.
 func (self *RecordEraser) privateReads(logId Id) *recordPrivateEraseReads {
 	self.record.stateLock.Lock()
 	state, _ := self.record.erasing.(*recordErasing)

@@ -33,8 +33,13 @@ func TestRecordReaderEntriesPage(t *testing.T) {
 	}
 	all := reader.Entries(logId)
 	for _, r := range []struct{ from, limit, start, end int }{
-		{0, 0, 0, 0}, {0, 2, 0, 2}, {1, 2, 1, 3}, {2, math.MaxInt, 2, 4},
-		{3, 2, 3, 4}, {4, 1, 4, 4}, {math.MaxInt, math.MaxInt, 4, 4},
+		{from: 0, limit: 0, start: 0, end: 0},
+		{from: 0, limit: 2, start: 0, end: 2},
+		{from: 1, limit: 2, start: 1, end: 3},
+		{from: 2, limit: math.MaxInt, start: 2, end: 4},
+		{from: 3, limit: 2, start: 3, end: 4},
+		{from: 4, limit: 1, start: 4, end: 4},
+		{from: math.MaxInt, limit: math.MaxInt, start: 4, end: 4},
 	} {
 		page, total, err := reader.EntriesPage(t.Context(), logId, r.from, r.limit)
 		if err != nil || total != len(all) || !reflect.DeepEqual(page, all[r.start:r.end]) {

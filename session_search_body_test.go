@@ -184,12 +184,12 @@ func TestSessionSearchExactBody(t *testing.T) {
 		source testSessionSearchRead
 		want   error
 	}{
-		{testSessionSearchRead{2, nil}, nil},
-		{testSessionSearchRead{2, io.EOF}, nil},
-		{testSessionSearchRead{2, fault}, fault},
-		{testSessionSearchRead{1, io.EOF}, io.ErrUnexpectedEOF},
-		{testSessionSearchRead{1, nil}, io.ErrUnexpectedEOF},
-		{testSessionSearchRead{0, fault}, fault},
+		{source: testSessionSearchRead{n: 2, err: nil}, want: nil},
+		{source: testSessionSearchRead{n: 2, err: io.EOF}, want: nil},
+		{source: testSessionSearchRead{n: 2, err: fault}, want: fault},
+		{source: testSessionSearchRead{n: 1, err: io.EOF}, want: io.ErrUnexpectedEOF},
+		{source: testSessionSearchRead{n: 1, err: nil}, want: io.ErrUnexpectedEOF},
+		{source: testSessionSearchRead{n: 0, err: fault}, want: fault},
 	} {
 		remaining := 2
 		body, err := sessionSearchBody(&RecordReadEntry{BodyBlob: test.source}, &remaining)

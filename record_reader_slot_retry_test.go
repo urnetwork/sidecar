@@ -64,7 +64,7 @@ func TestRecordReaderLocalSlotRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	fault := errors.New("read slot")
-	streams := &testInlineSlotRetry{testInlineStreams{
+	streams := &testInlineSlotRetry{testInlineStreams: testInlineStreams{
 		world: world, store: &testInlineStore{SidecarStore: scratchStoreOf(reader.store)}, fault: fault,
 		slot:  RecordSlot{SlotId: NewEvsSlotId(), Rows: []*RecordSlotRow{first.SlotRow(0), second.SlotRow(1), first.SlotRow(2)}},
 		notes: []*RecordSealedEntry{first, second},

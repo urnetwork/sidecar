@@ -299,7 +299,7 @@ func TestRecordPayloadApprovalFailure(t *testing.T) {
 		g.reader.noteErased(id, []Id{g.rows[2].entry.EntryId}, nil)
 		return n, nil
 	}
-	if err := refuse(testNoticeDeadline{deadline}, context.DeadlineExceeded); !errors.Is(err, errRecordPayloadBusy) {
+	if err := refuse(testNoticeDeadline{Context: deadline}, context.DeadlineExceeded); !errors.Is(err, errRecordPayloadBusy) {
 		t.Fatalf("lost simultaneous withdrawal: %v", err)
 	}
 	last.after = func(n int) (int, error) {

@@ -218,7 +218,7 @@ func TestRecordPinInlineCopy(t *testing.T) {
 	host, reader, streams := testPinInline(t, StorageModeHosted, false)
 	logId := streams.world.auth.logId
 	var prior *RecordReadEntry
-	streams.auth = &testPinInlineAuth{streams.auth, func() {
+	streams.auth = &testPinInlineAuth{RecordAuthView: streams.auth, beforeKind: func() {
 		rows := reader.Entries(logId)
 		if len(rows) == 1 && prior == nil {
 			prior = rows[0]

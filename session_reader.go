@@ -195,6 +195,7 @@ func (self *SessionReader) view(logId Id, runId Id, fetched int) (*SessionRunVie
 	return self.viewWithParts(logId, runId, fetched, nil)
 }
 
+// The run's view over the reader's resident entries, with treeParts and alarms.
 func (self *SessionReader) viewWithParts(logId Id, runId Id, fetched int, treeParts sessionTreeParts) (*SessionRunView, error) {
 	auth := self.record.writer.auth()
 	return self.viewEntries(context.Background(), logId, runId, self.record.reader.sessionViewEntries(logId, runId), auth,

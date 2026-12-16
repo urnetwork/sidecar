@@ -31,11 +31,11 @@ func TestSessionContinueAgentOrder(t *testing.T) {
 		agent []byte
 		want  Id
 	}{
-		{nil, next},
-		{first[:len(first)-1], next},
-		{append(first.Bytes(), 1), next},
-		{make([]byte, len(first)), Id{}},
-		{first.Bytes(), first},
+		{agent: nil, want: next},
+		{agent: first[:len(first)-1], want: next},
+		{agent: append(first.Bytes(), 1), want: next},
+		{agent: make([]byte, len(first)), want: Id{}},
+		{agent: first.Bytes(), want: first},
 	} {
 		log.ordered = []*RecordReadEntry{
 			row(Id{6}, other.Bytes()), row(Id{9}, next.Bytes()),

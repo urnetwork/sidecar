@@ -40,13 +40,13 @@ func TestRecordReaderRetainsConflictingWriterPin(t *testing.T) {
 		want    RecordChainHead
 		alarm   SidecarRecordAlarm
 	}{
-		{"equal fork", chain(11, 22), head(2, 12), SidecarRecordAlarmChainFork},
-		{"longer fork", chain(11, 22, 23), head(2, 12), SidecarRecordAlarmChainFork},
-		{"repeated fork", chain(11, 22, 23), head(2, 12), SidecarRecordAlarmChainFork},
-		{"shorter", chain(11), head(2, 12), SidecarRecordAlarmChainGap},
-		{"absent", nil, head(2, 12), SidecarRecordAlarmChainGap},
-		{"same head", chain(11, 12), head(2, 12), ""},
-		{"matching extension", chain(11, 12, 13), head(3, 13), ""},
+		{name: "equal fork", offered: chain(11, 22), want: head(2, 12), alarm: SidecarRecordAlarmChainFork},
+		{name: "longer fork", offered: chain(11, 22, 23), want: head(2, 12), alarm: SidecarRecordAlarmChainFork},
+		{name: "repeated fork", offered: chain(11, 22, 23), want: head(2, 12), alarm: SidecarRecordAlarmChainFork},
+		{name: "shorter", offered: chain(11), want: head(2, 12), alarm: SidecarRecordAlarmChainGap},
+		{name: "absent", offered: nil, want: head(2, 12), alarm: SidecarRecordAlarmChainGap},
+		{name: "same head", offered: chain(11, 12), want: head(2, 12), alarm: ""},
+		{name: "matching extension", offered: chain(11, 12, 13), want: head(3, 13), alarm: ""},
 	} {
 		prior, err := readRecordPins(store, logId)
 		if err != nil {

@@ -203,7 +203,7 @@ func TestRecordStoreClaimContenders(t *testing.T) {
 			client := &EvsClient{args: &EvsClientArgs{NetworkId: id}}
 			<-start
 			claim, err := instance.claimRecordStore(store, client, writer)
-			results <- result{claim, err}
+			results <- result{claim: claim, err: err}
 		}()
 	}
 	close(start)

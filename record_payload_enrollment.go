@@ -222,6 +222,7 @@ func (self *recordPayloadEnrollment) release() {
 	self.follower.sidecar.retireRecordPinSession(self.owner.pinHost)
 }
 
+// The follower's current config state, and whether it has one, read under the follower's state lock.
 func (self *recordPayloadEnrollment) snapshot() (*ConfigState, bool) {
 	follower := self.follower
 	follower.stateLock.Lock()
@@ -352,6 +353,7 @@ func (self *recordPayloadEnrollment) syncLog(ctx context.Context, logId Id) erro
 	})
 }
 
+// Syncs the private owner through the enrollment's refresh gate.
 func (self *recordPayloadEnrollment) sync(ctx context.Context) error {
 	return self.refresh(func() error { return self.owner.sync(ctx) })
 }

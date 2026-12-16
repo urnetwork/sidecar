@@ -65,12 +65,14 @@ func (self *EvsClient) installReceiptDepositor(deposit EvsReceiptDepositFunction
 	return owner, nil
 }
 
+// Whether this owner is still the client's receipt owner and has not stopped.
 func (self *evsReceiptOwner) current() bool {
 	self.client.stateLock.Lock()
 	defer self.client.stateLock.Unlock()
 	return self.client.receiptOwner == self && !self.stopped
 }
 
+// Admits one call and counts it active while this owner is current; false once it is not.
 func (self *evsReceiptOwner) enter() bool {
 	self.client.stateLock.Lock()
 	defer self.client.stateLock.Unlock()

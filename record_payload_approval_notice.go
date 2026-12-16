@@ -13,14 +13,18 @@ type recordNoticeReadError struct {
 	cause error
 }
 
+// A fixed message, so no path or backend detail reaches a display.
 func (self *recordNoticeReadError) Error() string {
 	return "record: could not read the approval notice snapshot"
 }
 
+// The read's cause, for errors.Is and errors.As.
 func (self *recordNoticeReadError) Unwrap() error {
 	return self.cause
 }
 
+// The error a notice read reports: a cancellation as ctx's own error where ctx ended, the known refusals as they are,
+// and anything else wrapped as a recordNoticeReadError.
 func recordNoticeFailure(ctx context.Context, err error) error {
 	switch err {
 	case context.Canceled:

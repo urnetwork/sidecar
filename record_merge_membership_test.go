@@ -43,10 +43,10 @@ func TestRecordMergeMembershipParity(t *testing.T) {
 		indexed bool
 		files   int
 	}{
-		{"disk", disk, 0, true, 2},
-		{"within budget", disk, DefaultRecordMergeSettings().MemoryByteCount, true, 0},
-		{"memory", memory, 0, false, 0},
-		{"unknown", &mergeOrderScratch{SidecarStore: scratchStoreOf(disk)}, 0, false, 0},
+		{name: "disk", store: disk, limit: 0, indexed: true, files: 2},
+		{name: "within budget", store: disk, limit: DefaultRecordMergeSettings().MemoryByteCount, indexed: true, files: 0},
+		{name: "memory", store: memory, limit: 0, indexed: false, files: 0},
+		{name: "unknown", store: &mergeOrderScratch{SidecarStore: scratchStoreOf(disk)}, limit: 0, indexed: false, files: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := &recordVaultMerge{scratch: tc.store, budget: NewBlobBudget(tc.limit), limits: &RecordMergeSettings{OrderRunEntryCount: 2}}
@@ -180,7 +180,7 @@ func (self *mergeMembershipFault) Create(name string) (SidecarStoreWriter, error
 	self.created++
 	writer, err := self.SidecarStore.Create(name)
 	if err == nil && self.created == self.failAt {
-		return &mergeMembershipWriter{writer}, nil
+		return &mergeMembershipWriter{SidecarStoreWriter: writer}, nil
 	}
 	return writer, err
 }
@@ -239,16 +239,16 @@ func TestRecordMergeMembershipFilingOrder(t *testing.T) {
 		want                   string
 		keepKey, held          bool
 	}{
-		{"erased", true, false, false, "", "EH", false, false},
-		{"live", true, false, false, "", "EH", true, false},
-		{"already held", true, false, false, "", "EH", true, true},
-		{"stream", true, true, false, "", "E", true, true},
-		{"taken", true, false, true, "", "E", true, true},
-		{"keyless", false, false, false, "", "H", false, false},
-		{"keyless duplicate", false, false, true, "", "", false, true},
-		{"early failure", true, false, false, "E", "E", false, false},
-		{"duplicate failure", true, false, true, "E", "E", false, false},
-		{"late failure", true, false, false, "H", "EH", false, false},
+		{name: "erased", keyed: true, existing: false, taken: false, fail: "", want: "EH", keepKey: false, held: false},
+		{name: "live", keyed: true, existing: false, taken: false, fail: "", want: "EH", keepKey: true, held: false},
+		{name: "already held", keyed: true, existing: false, taken: false, fail: "", want: "EH", keepKey: true, held: true},
+		{name: "stream", keyed: true, existing: true, taken: false, fail: "", want: "E", keepKey: true, held: true},
+		{name: "taken", keyed: true, existing: false, taken: true, fail: "", want: "E", keepKey: true, held: true},
+		{name: "keyless", keyed: false, existing: false, taken: false, fail: "", want: "H", keepKey: false, held: false},
+		{name: "keyless duplicate", keyed: false, existing: false, taken: true, fail: "", want: "", keepKey: false, held: true},
+		{name: "early failure", keyed: true, existing: false, taken: false, fail: "E", want: "E", keepKey: false, held: false},
+		{name: "duplicate failure", keyed: true, existing: false, taken: true, fail: "E", want: "E", keepKey: false, held: false},
+		{name: "late failure", keyed: true, existing: false, taken: false, fail: "H", want: "EH", keepKey: false, held: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream := &recordMergeStreamRead{leaves: map[[sha256.Size]byte]bool{leaf: tc.existing}, taken: map[[sha256.Size]byte]bool{leaf: tc.taken}}

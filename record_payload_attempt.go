@@ -143,6 +143,7 @@ func (self *recordPayloadAttempt) observeHost(cancel context.CancelFunc) {
 	self.stop()
 }
 
+// Whether the attempt is shutting down: its shutdown was requested or the host's context ended.
 func (self *recordPayloadAttempt) closing() bool {
 	select {
 	case <-self.shutdown.request:
@@ -166,6 +167,8 @@ func (self *recordPayloadAttempt) begin() func() {
 	return sync.OnceFunc(self.calls.Done)
 }
 
+// One sync of the binding inside the attempt: ErrSidecarClosed once the attempt stops, canceled when the host ends, and
+// the attempt stopped afterwards if its owner retired.
 func (self *recordPayloadAttempt) sync(ctx context.Context) error {
 	finish := self.begin()
 	if finish == nil {

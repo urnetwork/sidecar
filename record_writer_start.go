@@ -196,6 +196,7 @@ func NewSidecarRecord(args *SidecarRecordArgs) (*SidecarRecord, error) {
 // for any resources it acquired. No consumer sees an unsuccessful result.
 type recordReaderFactory func(*RecordReaderArgs) (*RecordReader, error)
 
+// The resident reader factory: a reader over args, never an error.
 func newResidentRecordReader(args *RecordReaderArgs) (*RecordReader, error) {
 	return NewRecordReader(args), nil
 }

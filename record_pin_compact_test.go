@@ -21,7 +21,7 @@ func (self *testPinNoteStore) Open(name string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &testPinNoteFile{input, self.after}, nil
+	return &testPinNoteFile{ReadCloser: input, after: self.after}, nil
 }
 
 type testPinNoteFile struct {

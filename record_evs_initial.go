@@ -238,12 +238,16 @@ const (
 	recordInitialEnd
 )
 
+// One item's frame in an initial push: its tag (recordInitialEntry, recordInitialBody or recordInitialEnd), its
+// counter, and its length or padded size.
 type recordInitialItem struct {
 	Kind    byte
 	Counter uint64
 	Size    uint64
 }
 
+// The row that ends an initial push: the version, push id, time and chain it commits, the auth pin's version and chain,
+// and the key slot.
 type recordInitialEndRow struct {
 	Version     uint64
 	PushId      Id
@@ -260,6 +264,7 @@ type recordInitialInput struct {
 	reader *BlobReader
 }
 
+// Reads from the blob, failing with the context's error once it ends.
 func (self *recordInitialInput) Read(p []byte) (int, error) {
 	if err := self.ctx.Err(); err != nil {
 		return 0, err

@@ -262,6 +262,8 @@ func (self *evsReceiptOwner) stopWithLock(replaced bool) {
 	self.finishWithLock()
 }
 
+// Ends a stopped owner once no call is active: hands the pre-decrypt hook back to the predecessor unless it was
+// replaced, clears the client's receipt owner and closes done. The caller holds the client's state lock.
 func (self *evsReceiptOwner) finishWithLock() {
 	if self.stopped && self.active == 0 {
 		// Do not lend the predecessor a still-busy writer's store.

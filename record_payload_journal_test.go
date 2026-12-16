@@ -162,10 +162,10 @@ func TestRecordPayloadJournalLimits(t *testing.T) {
 		query  recordPayloadJournalQuery
 		limits recordPayloadArchiveLimits
 	}{
-		{recordPayloadJournalQuery{read: recordPayloadJournalKeys, entryId: Id{1}}, recordPayloadArchiveLimits{journalCopies: 3}},
-		{recordPayloadJournalQuery{read: recordPayloadJournalDocument, entryId: Id{1}}, recordPayloadArchiveLimits{journalCopies: 4, journalPathBytes: 8}},
-		{recordPayloadJournalQuery{read: recordPayloadJournalStreams}, recordPayloadArchiveLimits{journalStreams: 1}},
-		{testPayloadJournalLateQuery(), recordPayloadArchiveLimits{journalCopies: 6}},
+		{query: recordPayloadJournalQuery{read: recordPayloadJournalKeys, entryId: Id{1}}, limits: recordPayloadArchiveLimits{journalCopies: 3}},
+		{query: recordPayloadJournalQuery{read: recordPayloadJournalDocument, entryId: Id{1}}, limits: recordPayloadArchiveLimits{journalCopies: 4, journalPathBytes: 8}},
+		{query: recordPayloadJournalQuery{read: recordPayloadJournalStreams}, limits: recordPayloadArchiveLimits{journalStreams: 1}},
+		{query: testPayloadJournalLateQuery(), limits: recordPayloadArchiveLimits{journalCopies: 6}},
 	} {
 		got, err := testPayloadJournalSnapshot(reader, log, tc.query, tc.limits)
 		if got != nil || err != ErrBlobTooLarge || errors.Is(err, ErrRecordEraseInvalid) || errors.Is(err, ErrRecordEraseTooLarge) {
@@ -253,7 +253,7 @@ func TestRecordPayloadJournalCurrency(t *testing.T) {
 	g.rows[last].entry = prior
 	deadline, expire := context.WithCancel(t.Context())
 	expire()
-	refuse(testNoticeDeadline{deadline}, context.DeadlineExceeded)
+	refuse(testNoticeDeadline{Context: deadline}, context.DeadlineExceeded)
 	called := false
 	refuse(testPayloadJournalRoute{Context: t.Context(), arm: func() {
 		w.clock.hook = func() {

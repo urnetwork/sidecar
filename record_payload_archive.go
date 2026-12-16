@@ -72,6 +72,8 @@ type recordPayloadArchive struct {
 	pending bool
 }
 
+// An archive pass over reader within limits, observing with reader's auth, clock and settings and the default retention
+// settings.
 func newRecordPayloadArchive(reader *RecordReader, limits recordPayloadArchiveLimits) *recordPayloadArchive {
 	archive := &recordPayloadArchive{
 		observer: recordArchiveObserver{
@@ -313,6 +315,7 @@ func (self *recordPayloadGeneration) archiveDecision(ctx context.Context, retry 
 	return err
 }
 
+// Publishes the generation's rows and the log's completeness once the archive decision admits it.
 func (self *recordPayloadGeneration) publishArchive(ctx context.Context, log *recordReadLog, entries []*RecordReadEntry, complete bool, committed, retry *bool) error {
 	archive := self.archive
 	if err := self.archiveDecision(ctx, retry, func() {

@@ -22,6 +22,7 @@ const (
 	recordPayloadJournalReread
 )
 
+// One journal read of a private generation: which read, the entry it points at, and a dry run's targets.
 type recordPayloadJournalQuery struct {
 	read    recordPayloadJournalRead
 	entryId Id
@@ -44,6 +45,7 @@ type recordPayloadJournalQuery struct {
 	held      map[RecordSlotKey]bool
 }
 
+// What a point lookup found of one entry: whether it is there, its position, and which of its header and fields it has.
 type recordPayloadJournalMetadata struct {
 	// Point lookup. A first match can have no header or no copies.
 	entryId   Id
@@ -65,6 +67,7 @@ type recordPayloadJournalMetadata struct {
 	reread  []recordEraseRereadPoint
 }
 
+// One copy of an entry as the journal records it: its key slot, stream, version and path.
 type recordPayloadJournalCopy struct {
 	key      RecordSlotKey
 	streamId Id
@@ -72,6 +75,7 @@ type recordPayloadJournalCopy struct {
 	path     string
 }
 
+// A key slot the late pass removes, with the erasure and the entry it belongs to.
 type recordPayloadJournalLateKey struct {
 	erasureId Id
 	entryId   Id
@@ -201,6 +205,7 @@ func (query recordPayloadJournalQuery) snapshotWithLock(log *recordReadLog, limi
 	}
 }
 
+// The metadata of the query's entry in log, within limits; stops when done closes. The caller holds the reader lock.
 func (query recordPayloadJournalQuery) pointWithLock(log *recordReadLog, limits recordPayloadArchiveLimits, done <-chan struct{}) (*recordPayloadJournalMetadata, error) {
 	out := &recordPayloadJournalMetadata{}
 	for i, entry := range log.ordered {

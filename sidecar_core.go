@@ -396,6 +396,7 @@ func (self *Sidecar) requestRecordStopWithLock() <-chan struct{} {
 	return shutdown.done
 }
 
+// Asks the record attempt to stop and waits until it has.
 func (self *Sidecar) joinRecordAttempt() {
 	self.stateLock.Lock()
 	done := self.requestRecordStopWithLock()

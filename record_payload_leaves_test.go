@@ -49,7 +49,7 @@ func TestRecordPayloadLeafCopies(t *testing.T) {
 	streams.version = 2
 	reader, id, writer := g.reader, g.logId, streams.world.writerId
 	log := reader.readLog(id)
-	reader.streams = func() RecordStreams { return &testPayloadLeafStreams{streams} }
+	reader.streams = func() RecordStreams { return &testPayloadLeafStreams{testPayloadArchiveStreams: streams} }
 	if err := g.sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}

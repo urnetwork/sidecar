@@ -13,6 +13,7 @@ type recordPayloadIngestReader struct {
 	binding *recordPayloadEnrollment
 }
 
+// Syncs logId through the binding.
 func (self *recordPayloadIngestReader) Sync(ctx context.Context, logId Id) error {
 	return self.binding.syncLog(ctx, logId)
 }
@@ -23,6 +24,7 @@ func (self *recordPayloadIngestReader) Erased(logId Id, entryId Id) bool {
 	return self.binding.record.reader.Erased(logId, entryId)
 }
 
+// Whether the resident reader holds leaf in logId's stream streamId.
 func (self *recordPayloadIngestReader) HoldsIn(logId Id, streamId Id, leaf [sha256.Size]byte) bool {
 	return self.binding.record.reader.HoldsIn(logId, streamId, leaf)
 }

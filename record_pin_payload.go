@@ -58,20 +58,25 @@ type recordPinChunks struct {
 	session *recordPinHost
 }
 
+// A chunk opened for reading, whose close also leaves the pin session.
 type recordPinChunkReader struct {
 	io.ReadCloser
 	closeFile func() error
 }
 
+// Closes the file and leaves the session, once.
 func (self *recordPinChunkReader) Close() error { return self.closeFile() }
 
+// A chunk created for writing, whose close also leaves the pin session.
 type recordPinChunkWriter struct {
 	SidecarStoreWriter
 	closeFile func() error
 }
 
+// Closes the file and leaves the session, once.
 func (self *recordPinChunkWriter) Close() error { return self.closeFile() }
 
+// A close of file that runs once and then leaves the session.
 func (self *recordPinChunks) closeFile(file io.Closer) func() error {
 	return sync.OnceValue(func() error {
 		defer self.session.leave()
@@ -79,6 +84,7 @@ func (self *recordPinChunks) closeFile(file io.Closer) func() error {
 	})
 }
 
+// Opens name inside the pin session, which the reader holds until it closes.
 func (self *recordPinChunks) Open(name string) (io.ReadCloser, error) {
 	if err := self.session.enter(); err != nil {
 		return nil, err
@@ -88,9 +94,10 @@ func (self *recordPinChunks) Open(name string) (io.ReadCloser, error) {
 		self.session.leave()
 		return nil, err
 	}
-	return &recordPinChunkReader{in, self.closeFile(in)}, nil
+	return &recordPinChunkReader{ReadCloser: in, closeFile: self.closeFile(in)}, nil
 }
 
+// Creates name inside the pin session, which the writer holds until it closes.
 func (self *recordPinChunks) Create(name string) (SidecarStoreWriter, error) {
 	if err := self.session.enter(); err != nil {
 		return nil, err
@@ -100,7 +107,7 @@ func (self *recordPinChunks) Create(name string) (SidecarStoreWriter, error) {
 		self.session.leave()
 		return nil, err
 	}
-	return &recordPinChunkWriter{out, self.closeFile(out)}, nil
+	return &recordPinChunkWriter{SidecarStoreWriter: out, closeFile: self.closeFile(out)}, nil
 }
 
 // After detachment, the session sweeps this entire subtree once the
@@ -113,6 +120,7 @@ func (self *recordPinChunks) Remove(name string) error {
 	return self.store.Remove(name)
 }
 
+// Lists prefix inside the pin session.
 func (self *recordPinChunks) List(prefix string) ([]SidecarStoreEntry, error) {
 	if err := self.session.enter(); err != nil {
 		return nil, err
@@ -121,6 +129,7 @@ func (self *recordPinChunks) List(prefix string) ([]SidecarStoreEntry, error) {
 	return self.store.List(prefix)
 }
 
+// The store's directory name of class, in the same pin session.
 func (self *recordPinChunks) Directory(name, class string) (SidecarStore, error) {
 	dir, err := self.store.Directory(name, class)
 	if err != nil {

@@ -275,6 +275,8 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 	return requests, nil
 }
 
+// Files an approval entry's request into requests; an entry of another kind, without a body or that does not parse
+// adds nothing.
 func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
 	if entry.Kind() != RecordKindApproval || entry.Body == nil {
 		return
@@ -296,6 +298,7 @@ func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *Re
 	}
 }
 
+// Marks the request an answer entry names as decided or cancelled; an answer to no request in requests changes nothing.
 func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
 	approvalId, ok := recordAnswerApprovalId(entry)
 	if !ok {
@@ -402,6 +405,7 @@ type approvalNoticeSource struct {
 	snapshot   func(context.Context) (map[Id]*approvalNoticeRequest, error)
 }
 
+// Whether this source serves reader's log logId.
 func (self *approvalNoticeSource) matches(reader *RecordReader, logId Id) bool {
 	return self.reader == reader && self.logId == logId
 }
@@ -425,6 +429,8 @@ func (self *ApprovalNotices) scanVault(logId Id) (ApprovalNoticeVault, error) {
 	return vault, nil
 }
 
+// The approval requests of logId with their answers: from the bound private source, which refuses any other log, or
+// else from the reader after a Sync.
 func (self *ApprovalNotices) requests(ctx context.Context, logId Id) (map[Id]*approvalNoticeRequest, error) {
 	if source := self.source; source != nil {
 		if !source.matches(self.approvals.reader, logId) {
@@ -444,6 +450,7 @@ func (self *SidecarRecord) ApprovalNotices() *ApprovalNotices {
 	return self.approvalNotices(nil)
 }
 
+// The record's one ApprovalNotices, made with source on first use; later calls get that one whatever source they pass.
 func (self *SidecarRecord) approvalNotices(source *approvalNoticeSource) *ApprovalNotices {
 	if notices := self.approvals.noticesPart(); notices != nil {
 		return notices

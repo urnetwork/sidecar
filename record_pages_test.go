@@ -174,8 +174,13 @@ func TestRecordDisplayPage(t *testing.T) {
 		{EntryId: Id{7}, State: RecordEntryLive},
 	}
 	for _, r := range []struct{ from, limit, start, end int }{
-		{0, 0, 0, 0}, {0, 1, 0, 1}, {1, 3, 1, 4}, {2, math.MaxInt, 2, 5},
-		{4, 1, 4, 5}, {5, 1, 5, 5}, {math.MaxInt, math.MaxInt, 5, 5},
+		{from: 0, limit: 0, start: 0, end: 0},
+		{from: 0, limit: 1, start: 0, end: 1},
+		{from: 1, limit: 3, start: 1, end: 4},
+		{from: 2, limit: math.MaxInt, start: 2, end: 5},
+		{from: 4, limit: 1, start: 4, end: 5},
+		{from: 5, limit: 1, start: 5, end: 5},
+		{from: math.MaxInt, limit: math.MaxInt, start: 5, end: 5},
 	} {
 		page, total, err := display.DisplayPage(t.Context(), logId, r.from, r.limit)
 		if err != nil || total != len(want) || !reflect.DeepEqual(page, want[r.start:r.end]) {

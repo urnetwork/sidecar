@@ -45,6 +45,8 @@ type recordPayloadGeneration struct {
 	withdrawalErr error
 }
 
+// Where one row's payload lives in a generation: its inline note or entry, the header and committed blobs, and its
+// place in them.
 type recordPayloadRef struct {
 	note      *recordInlineNote
 	entry     *RecordReadEntry
@@ -73,6 +75,7 @@ type recordPayloadValue struct {
 	BodyBlob, CommittedBlob         BlobSource
 }
 
+// A private payload generation of logId, synced once and closed again if that first sync fails.
 func newRecordPayloadGeneration(ctx context.Context, args *RecordReaderArgs, logId Id) (*recordPayloadGeneration, error) {
 	generation, err := newRecordPayloadOwner(args, logId, nil)
 	if err != nil {
@@ -333,6 +336,7 @@ func (self *recordPayloadGeneration) close() error {
 	return self.release()
 }
 
+// Takes a reference on the generation, after checking the pin host's session where there is one.
 func (self *recordPayloadGeneration) acquire() error {
 	if self.pinHost != nil {
 		if err := self.pinHost.check(); err != nil {
@@ -354,6 +358,7 @@ func (self *recordPayloadGeneration) acquire() error {
 	return nil
 }
 
+// Drops a reference acquire took.
 func (self *recordPayloadGeneration) release() error {
 	_, err := self.dropReference(nil)
 	return err
@@ -453,6 +458,7 @@ func (self *recordPayloadGeneration) readLiveHold(ctx context.Context) (*recordL
 	return self.holdSnapshot(ctx, true)
 }
 
+// The live-hold inputs read from the generation under one reference; current asks for a current, complete vault.
 func (self *recordPayloadGeneration) holdSnapshot(ctx context.Context, current bool) (inputs *recordLiveHoldInputs, err error) {
 	if err = self.acquire(); err != nil {
 		return nil, err
@@ -641,6 +647,7 @@ func (self *recordPayloadGeneration) walk(ctx context.Context, id *Id, limit int
 	return ctx.Err()
 }
 
+// The row's payload value, its body and salt within limit bytes; ErrBlobTooLarge past them.
 func (self *recordPayloadRef) read(headers *BlobReader, limit int64) (*recordPayloadValue, error) {
 	entry := self.entry
 	if limit < int64(self.size) || limit-int64(self.size) < int64(len(entry.Salt)) {

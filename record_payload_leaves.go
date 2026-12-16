@@ -17,6 +17,7 @@ import (
 // sorted run per occupied bit of the completed batch count.
 const recordPayloadLeafWidth = sha256.Size + 8
 
+// A generation's sorted runs of leaves, one for each set bit of batch, the count of completed batches.
 type recordPayloadLeaves struct {
 	batch int
 	runs  []*Blob

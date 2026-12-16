@@ -159,7 +159,10 @@ func TestRecordPayloadPreviewLimits(t *testing.T) {
 		targets, rows, copies int
 		signed                int64
 	}{
-		{4, 12, 12, size}, {5, 11, 12, size}, {5, 12, 11, size}, {5, 12, 12, size - 1},
+		{targets: 4, rows: 12, copies: 12, signed: size},
+		{targets: 5, rows: 11, copies: 12, signed: size},
+		{targets: 5, rows: 12, copies: 11, signed: size},
+		{targets: 5, rows: 12, copies: 12, signed: size - 1},
 	} {
 		w.limits(limit.targets, limit.rows, limit.copies, limit.signed)
 		if got, err := w.plan(t.Context(), ids...); got != nil || err != ErrBlobTooLarge {
@@ -189,7 +192,7 @@ func TestRecordPayloadPreviewFault(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w.onHeader = cancel
-	if got, err := w.plan(testNoticeDeadline{ctx}, a, note); got != nil || err != context.DeadlineExceeded {
+	if got, err := w.plan(testNoticeDeadline{Context: ctx}, a, note); got != nil || err != context.DeadlineExceeded {
 		t.Fatalf("continued after a canceled signed read, error %v", err)
 	}
 	w.events(t, "sync", "open", "kind", "signed")

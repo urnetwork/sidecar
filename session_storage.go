@@ -426,6 +426,7 @@ func sessionTreeOf(view *SessionRunView) []*SessionTreeNode {
 	return sessionTreeRows(view, nil)
 }
 
+// The tree rows of view's nodes, with the part counts parts holds.
 func sessionTreeRows(view *SessionRunView, parts sessionTreeParts) []*SessionTreeNode {
 	tree := []*SessionTreeNode{}
 	for _, node := range view.Nodes {
@@ -633,10 +634,12 @@ type sessionHoldReadError struct {
 	cause error
 }
 
+// A fixed message, so no path or backend detail reaches a display.
 func (self *sessionHoldReadError) Error() string {
 	return "session storage could not read the current live-run dependencies"
 }
 
+// The read's cause, for errors.Is and errors.As.
 func (self *sessionHoldReadError) Unwrap() error {
 	return self.cause
 }

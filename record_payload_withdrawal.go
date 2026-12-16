@@ -71,6 +71,7 @@ type recordPayloadBorrow struct {
 	size   int64
 }
 
+// The borrowed payload's length in bytes.
 func (self *recordPayloadBorrow) Size() int64 {
 	return self.size
 }

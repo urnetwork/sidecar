@@ -283,7 +283,7 @@ func TestRecordPayloadCardFaults(t *testing.T) {
 		expire()
 		return n, nil
 	}
-	refuse(testNoticeDeadline{deadline}, context.DeadlineExceeded)
+	refuse(testNoticeDeadline{Context: deadline}, context.DeadlineExceeded)
 	last.after = func(n int) (int, error) {
 		w.clock.hook = func() {
 			w.clock.hook = nil

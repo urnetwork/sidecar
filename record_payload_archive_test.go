@@ -265,12 +265,12 @@ func TestRecordPayloadArchiveFirstPublication(t *testing.T) {
 		after func(int) (int, error)
 		want  error
 	}{
-		{func(n int) (int, error) { return n - 1, nil }, io.ErrUnexpectedEOF},
-		{func(n int) (int, error) { return n, fault }, fault},
-		{func(n int) (int, error) {
+		{after: func(n int) (int, error) { return n - 1, nil }, want: io.ErrUnexpectedEOF},
+		{after: func(n int) (int, error) { return n, fault }, want: fault},
+		{after: func(n int) (int, error) {
 			cancel()
 			return n, nil
-		}, context.Canceled},
+		}, want: context.Canceled},
 	} {
 		after = tc.after
 		if err := g.sync(ctx); err != tc.want || auth.decisions != 0 || g.published {

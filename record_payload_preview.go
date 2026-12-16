@@ -19,6 +19,7 @@ type recordPayloadPreviewPoint struct {
 	item    RecordErasePlanItem
 }
 
+// An erase plan's preview of one log at one revision: the entries asked for and the points found for them.
 type recordPayloadPreview struct {
 	log      *recordReadLog
 	revision uint64
@@ -124,6 +125,7 @@ func (p *recordPayloadPreview) currentWithLock(binding *recordPayloadEnrollment,
 	return nil
 }
 
+// Checks that the preview is still current for binding, under the reader's and the generation's locks.
 func (p *recordPayloadPreview) current(binding *recordPayloadEnrollment, done <-chan struct{}) error {
 	reader, g := binding.record.reader, binding.owner
 	reader.stateLock.Lock()

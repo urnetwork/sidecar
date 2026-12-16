@@ -85,6 +85,7 @@ func (self *recordMergeIndex) has(ctx context.Context, key [sha256.Size]byte) (b
 	return found, nil
 }
 
+// Closes the index's spill file once; closing a closed index answers nil.
 func (self *recordMergeIndex) close() error {
 	if self.data == nil {
 		return nil
@@ -101,6 +102,7 @@ type recordMergeMembership struct {
 	retained    *recordMergeSnapshot
 }
 
+// An entry id as an index key, zero-padded to a leaf's width.
 func recordMergeIndexId(id Id) [sha256.Size]byte {
 	var key [sha256.Size]byte
 	copy(key[:], id[:])
@@ -170,6 +172,7 @@ func (self *recordVaultMerge) diskMembership(ctx context.Context, snapshot *reco
 	return &recordMergeMembership{leaves: leaves, ids: ids}, nil
 }
 
+// Whether leaf is a member, from the retained map or the spilled index; ErrBlobClosed after close.
 func (self *recordMergeMembership) holds(ctx context.Context, leaf [sha256.Size]byte) (bool, error) {
 	if self.retained != nil {
 		return self.retained.holds(leaf), nil
@@ -180,6 +183,7 @@ func (self *recordMergeMembership) holds(ctx context.Context, leaf [sha256.Size]
 	return self.leaves.has(ctx, leaf)
 }
 
+// Whether the entry id was erased, from the retained map or the spilled index; ErrBlobClosed after close.
 func (self *recordMergeMembership) erased(ctx context.Context, id Id) (bool, error) {
 	if self.retained != nil {
 		return self.retained.erased(id), nil
@@ -190,6 +194,7 @@ func (self *recordMergeMembership) erased(ctx context.Context, id Id) (bool, err
 	return self.ids.has(ctx, recordMergeIndexId(id))
 }
 
+// Drops the retained maps and closes both spilled indexes, joining their errors.
 func (self *recordMergeMembership) close() error {
 	self.retained = nil
 	if self.leaves == nil {

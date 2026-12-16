@@ -425,6 +425,7 @@ func recordRetentionResidentRows(log *recordReadLog) []*RecordReadEntry {
 	return entries
 }
 
+// A retention row of entry that carries body and only the entry's first copy.
 func recordRetentionRow(entry *RecordReadEntry, body []byte) *RecordReadEntry {
 	row := &RecordReadEntry{
 		EntryId: entry.EntryId, Header: entry.Header, PushTimeMillis: entry.PushTimeMillis,
@@ -453,6 +454,7 @@ type recordArchiveObserver struct {
 	alarmedEntryIds map[Id]bool
 }
 
+// An archive observer over the record's reader and writer bindings, sharing the retention's lock and alarmed entries.
 func (self *RecordRetention) observer() recordArchiveObserver {
 	writer := self.record.writer
 	return recordArchiveObserver{
@@ -488,10 +490,12 @@ type recordPolicyReadError struct {
 	cause error
 }
 
+// A fixed message, so no path or backend detail reaches a display.
 func (self *recordPolicyReadError) Error() string {
 	return "record retention could not read the current policies"
 }
 
+// The read's cause, for errors.Is and errors.As.
 func (self *recordPolicyReadError) Unwrap() error {
 	return self.cause
 }
@@ -526,6 +530,7 @@ func (self *RecordRetention) governing(logId Id) map[RecordClass]*RecordRetentio
 	return self.observer().governing(logId, self.record.reader.retentionPolicyEntries(logId))
 }
 
+// The policies that govern logId's entries, raising an alarm for each floor policy they ignore.
 func (self recordArchiveObserver) governing(logId Id, entries []*RecordReadEntry) map[RecordClass]*RecordRetentionPolicy {
 	policies, ignored := RecordRetentionGoverning(self.auth(), logId, entries, self.recordSettings, self.settings)
 	for _, entry := range ignored {
@@ -573,6 +578,7 @@ func (self *RecordRetention) ReadPolicies(ctx context.Context, logId Id) ([]*Rec
 	return orderedRetentionPolicies(governing), nil
 }
 
+// The governing policies in recordRetentionClasses' order, nil for a class with none.
 func orderedRetentionPolicies(governing map[RecordClass]*RecordRetentionPolicy) []*RecordRetentionPolicy {
 	policies := []*RecordRetentionPolicy{}
 	for _, class := range recordRetentionClasses {
@@ -649,10 +655,12 @@ func (self *RecordRetention) mark(logId Id) []Id {
 	return self.observer().mark(logId, self.record.reader.retentionPolicyEntries(logId))
 }
 
+// Marks logId's entries that their governing policies make due for archive, and answers their ids.
 func (self recordArchiveObserver) mark(logId Id, entries []*RecordReadEntry) []Id {
 	return self.applyMark(logId, self.governing(logId, entries))
 }
 
+// Marks logId's entries that policies make due for archive on the reader, and answers their ids.
 func (self recordArchiveObserver) applyMark(logId Id, policies map[RecordClass]*RecordRetentionPolicy) []Id {
 	archived := self.due(logId, true, nil, policies)
 	self.reader.setArchived(logId, archived)
@@ -955,6 +963,8 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 // immutable strings and value IDs. No entry, copy or payload is retained.
 type recordRetentionBasePaths map[Id]map[string]struct{}
 
+// The paths of logId's erased entries' copies, by stream, that a base pass removes; log-class entries and those pending
+// names are left out.
 func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

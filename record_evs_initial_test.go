@@ -187,7 +187,7 @@ func TestRecordInitialReplaySelectionAndEmpty(t *testing.T) {
 	world := testRecordWriterHistory(t)
 	osStore := recordInitialDisk(t)
 	streams := testRecordHistoryReader(t, world, osStore, 2)
-	wrapper := &struct{ *RecordEvsStreams }{streams}
+	wrapper := &struct{ *RecordEvsStreams }{RecordEvsStreams: streams}
 	if got, err := streams.initialVersions(t.Context(), wrapper, world.repoId, world.signer.sidecarId); got != nil || err != nil {
 		t.Fatalf("accepted a wrapper, %T %v", got, err)
 	}

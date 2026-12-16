@@ -107,6 +107,7 @@ func (self *evsRecordQueueOwner) enter(streams RecordStreams) bool {
 	return true
 }
 
+// Ends one admitted call, and finishes a stopped owner when it was the last.
 func (self *evsRecordQueueOwner) leave() {
 	queue := self.queue
 	queue.recordLock.Lock()
@@ -127,6 +128,8 @@ func (self *evsRecordQueueOwner) stop() <-chan struct{} {
 	return self.done
 }
 
+// Stops admitting calls, unregisters the writer where this is the queue's active record owner, and finishes at once
+// when no call is in flight. The caller holds the queue's record lock.
 func (self *evsRecordQueueOwner) stopWithLock() {
 	if self.stopped {
 		return
@@ -140,6 +143,8 @@ func (self *evsRecordQueueOwner) stopWithLock() {
 	}
 }
 
+// Gives up the queue's record owner slot if this owner holds it and closes done. The caller holds the queue's record
+// lock.
 func (self *evsRecordQueueOwner) finishWithLock() {
 	if self.queue.recordOwner == self {
 		self.queue.recordOwner = nil

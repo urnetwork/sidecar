@@ -41,6 +41,7 @@ func (self *recordPayloadRef) compactBody() {
 	self.note, self.inner, self.committed = note, note, nil
 }
 
+// The note's file name in the blob directory, its slot in hex.
 func (self *recordInlineNote) name() string {
 	var name [len(blobDirectory) + 2*len(Id{})]byte
 	copy(name[:], blobDirectory)
@@ -57,8 +58,10 @@ func (self *recordInlineNote) handle() *Blob {
 	}
 }
 
+// The note's length in bytes.
 func (self *recordInlineNote) Size() int64 { return self.size }
 
+// Reads the note at off; ErrBlobClosed once it is closed.
 func (self *recordInlineNote) ReadAt(p []byte, off int64) (int, error) {
 	if self.closed.Load() {
 		return 0, ErrBlobClosed

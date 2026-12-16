@@ -64,7 +64,7 @@ func TestSessionHeldRunOrder(t *testing.T) {
 	for _, tc := range []struct {
 		seq  uint64
 		want Id
-	}{{7, first}, {8, later}, {9, Id{}}, {10, Id{}}} {
+	}{{seq: 7, want: first}, {seq: 8, want: later}, {seq: 9, want: Id{}}, {seq: 10, want: Id{}}} {
 		if got := caps.heldRunId(vault, &recordHeldBody{Seq: tc.seq}); got != tc.want {
 			t.Fatalf("sequence %d: got %v, want %v", tc.seq, got, tc.want)
 		}

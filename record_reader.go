@@ -651,6 +651,7 @@ func (self *RecordReader) Sync(ctx context.Context, logId Id) error {
 
 var errRecordPayloadMode = errors.New("record: payload storage mode does not match the log")
 
+// Syncs logId, filing payloads into payloads where a private generation passes one, after checking the pin session.
 func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recordPayloadSink) error {
 	if self.pinSession != nil {
 		if err := self.pinSession.check(); err != nil {
@@ -971,6 +972,7 @@ type recordInlineCursor struct {
 	row       recordInlineRow
 }
 
+// An inline row as the cursor yields it: its header, state, whether its body is invalid, and the body.
 type recordInlineRow struct {
 	header  *StoredRecordHeader
 	state   RecordEntryState
@@ -978,6 +980,7 @@ type recordInlineRow struct {
 	body    []byte
 }
 
+// A cursor over logId's resident rows of kinds, which stops when done closes. The caller holds the reader lock.
 func (self *RecordReader) inlineBodiesWithLock(logId Id, done <-chan struct{}, kinds ...RecordKind) recordInlineCursor {
 	cursor := recordInlineCursor{done: done, kinds: kinds}
 	if log := self.logs[logId]; log != nil {
@@ -1047,6 +1050,7 @@ type recordMergeReadInput struct {
 	failed bool
 }
 
+// Reads through, marking the input failed on a short read.
 func (self *recordMergeReadInput) ReadAt(p []byte, off int64) (int, error) {
 	n, err := self.BlobReader.ReadAt(p, off)
 	if n != len(p) {
@@ -1140,7 +1144,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 				return false, err
 			}
 			if local && err == nil {
-				sealedBody = recordInlineBody{sealedBody}
+				sealedBody = recordInlineBody{BlobSource: sealedBody}
 			}
 		} else {
 			entryBytes, readErr := RecordStreamBytes(streamEntry.Entry)
@@ -2136,6 +2140,8 @@ func (self *RecordReader) publishFetch(ctx context.Context, apply func()) error 
 	return err
 }
 
+// Fetches the selected bodies of logId and answers how many it fetched; refused for a log whose payloads a private
+// generation holds.
 func (self *RecordReader) fetchBodies(ctx context.Context, logId Id, selection recordBodySelection) (int, error) {
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err
@@ -2671,7 +2677,7 @@ func (self *RecordReader) Entries(logId Id) []*RecordReadEntry {
 	return entries
 }
 
-// EntriesPage returns at most limit entries starting at the zero-based
+// At most limit entries starting at the zero-based
 // index from, and the full log count from the same snapshot. It does no
 // sync or body fetch. Order, visibility and ownership are as in Entries,
 // including reader-owned blob handles. An index past the log or a zero

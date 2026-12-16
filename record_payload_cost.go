@@ -17,6 +17,7 @@ func (self *recordPayloadGeneration) costEntries(ctx context.Context, auth Recor
 	return staged.resolve(auth), nil
 }
 
+// Stages the generation's cost rows into staged, under one generation reference.
 func (self *recordPayloadGeneration) stageCosts(ctx context.Context, staged *recordCostProjection) (err error) {
 	if err = self.acquire(); err != nil {
 		return err

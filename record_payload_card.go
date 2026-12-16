@@ -21,6 +21,7 @@ func (self *recordPayloadEnrollment) cardStream(stream *indexRecordReaderStream)
 	return &recordPayloadCardStream{indexRecordReaderStream: stream, binding: self}
 }
 
+// A card stream over a binding's private generation, read through the binding rather than the bulk interface.
 type recordPayloadCardStream struct {
 	*indexRecordReaderStream
 	binding *recordPayloadEnrollment
@@ -49,6 +50,8 @@ func recordCardFailure(ctx context.Context, err error) error {
 	return err
 }
 
+// The stream's head after a sync through the binding; refused for any reader but the binding's and for a log that is
+// not a vault.
 func (self *recordPayloadCardStream) head(ctx context.Context) (head uint64, err error) {
 	defer func() { err = recordCardFailure(ctx, err) }()
 	if self.reader != self.binding.record.reader || self.logKind != protocol.RepoKind_REPO_KIND_VAULT {

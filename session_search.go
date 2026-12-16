@@ -421,6 +421,8 @@ type sessionSearchLease struct {
 	log    *recordReadLog
 }
 
+// Takes the reader's state lock and the log's sync lock without waiting, while the log and its search revision are
+// still the ones this witness saw; false otherwise.
 func (self sessionSearchWitness) acquire(reader *RecordReader, vault Id) (sessionSearchLease, bool) {
 	if !reader.stateLock.TryLock() {
 		return sessionSearchLease{}, false
@@ -437,6 +439,7 @@ func (self sessionSearchWitness) acquire(reader *RecordReader, vault Id) (sessio
 	return lease, true
 }
 
+// Unlocks what acquire took.
 func (self sessionSearchLease) release() {
 	self.log.syncLock.Unlock()
 	self.reader.stateLock.Unlock()
@@ -448,10 +451,12 @@ type sessionSearchBodyError struct {
 	cause error
 }
 
+// A fixed message, so no path or backend detail reaches a display.
 func (self *sessionSearchBodyError) Error() string {
 	return "session search could not read a held body"
 }
 
+// The read's cause, for errors.Is and errors.As.
 func (self *sessionSearchBodyError) Unwrap() error {
 	return self.cause
 }

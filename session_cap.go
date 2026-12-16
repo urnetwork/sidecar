@@ -221,6 +221,7 @@ func sessionVaultTotals(reader *RecordReader, logId Id) (recordSessionTotals, er
 	return totals, nil
 }
 
+// Counts size into the vault's total, and into history's for a session entry or blob.
 func (self *recordSessionTotals) add(entry *RecordReadEntry, size int64) {
 	self.vault += size
 	if entry.Kind() == RecordKindSessionEntry || entry.Kind() == RecordKindSessionBlob {
@@ -233,10 +234,12 @@ type sessionCapReadError struct {
 	cause error
 }
 
+// A fixed message, so no path or backend detail reaches a display.
 func (self *sessionCapReadError) Error() string {
 	return "session caps could not read the current vault totals"
 }
 
+// The read's cause, for errors.Is and errors.As.
 func (self *sessionCapReadError) Unwrap() error {
 	return self.cause
 }

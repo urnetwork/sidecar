@@ -137,7 +137,7 @@ func TestRecordPayloadRetentionObserver(t *testing.T) {
 	testPayloadArchiveStates(t, g, RecordEntryLive, RecordEntryArchived, RecordEntryWithheld, RecordEntryLive)
 	alarms := 0
 	g.reader.alarm = func(*RecordAlarm) { alarms++ }
-	retention.record.Bind(nil, func() RecordAuthView { return testPayloadRetentionTeam{auth} })
+	retention.record.Bind(nil, func() RecordAuthView { return testPayloadRetentionTeam{testPayloadArchiveAuth: auth} })
 	if err := g.sync(t.Context()); err != nil || alarms != 1 || !retention.alarmedEntryIds[streams.more[2].EntryId] {
 		t.Fatalf("observer lost the shared alarm history: %d, %v", alarms, err)
 	}

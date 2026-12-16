@@ -132,6 +132,7 @@ func (self *evsQueue) admitRecord(writer *recordWriter, plan *recordPushPlan) (*
 	return record, nil
 }
 
+// Whether this queued record is writer's waiting entry for plan: the same repo, deposit, queue id and source.
 func (self *evsQueueRecord) isPlanOf(writer *recordWriter, plan *recordPushPlan) bool {
 	return self.Kind == EvsQueueKindRecord && self.State == EvsQueueWaiting && self.Record != nil && self.Source != nil &&
 		plan != nil && plan.Order != nil && self.Record.WriterId == writer.sidecarId && self.RepoId == plan.LogId &&
@@ -193,6 +194,8 @@ func (self *RecordEvsStreams) dispatchRecord(ctx context.Context, writer *record
 	return nil
 }
 
+// Sends writer's plan through the queue, refused with ErrRecordStreamsUnavailable unless writer is the queue's
+// registered writer under the current identity.
 func (self *evsQueue) runRecord(ctx context.Context, streams *RecordEvsStreams, writer *recordWriter, plan *recordPushPlan) error {
 	identity := self.client.args.Identity()
 	if self.recordWriter.Load() != writer || identity == nil || identity.SidecarId != writer.sidecarId {

@@ -284,6 +284,8 @@ func recordEvsRefusal(err error) error {
 // using the same context, still has its own journal and must receive an immediate answer.
 type recordEvsDispatchKey struct{}
 
+// A push the queue dispatches for one repo and push id, carried in the context: whether it must be replayed, and how to
+// post it.
 type recordEvsDispatch struct {
 	repoId     Id
 	pushId     Id
@@ -291,6 +293,7 @@ type recordEvsDispatch struct {
 	post       func(context.Context, *recordEvsJournal, *protocol.EvsPushRequest) (*protocol.EvsPushReply, error)
 }
 
+// The dispatch ctx carries for repoId's push pushId, or nil.
 func recordDispatchOf(ctx context.Context, repoId, pushId Id) *recordEvsDispatch {
 	dispatch, _ := ctx.Value(recordEvsDispatchKey{}).(*recordEvsDispatch)
 	if dispatch == nil || dispatch.repoId != repoId || dispatch.pushId != pushId {

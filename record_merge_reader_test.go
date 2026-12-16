@@ -117,7 +117,7 @@ func TestRecordMergeReaderMembership(t *testing.T) {
 	type expected struct{ held, erased bool }
 	want := map[byte]expected{}
 	for n := range byte(22) {
-		want[n] = expected{reader.Holds(logId, [sha256.Size]byte{n}), reader.Erased(logId, Id{n})}
+		want[n] = expected{held: reader.Holds(logId, [sha256.Size]byte{n}), erased: reader.Erased(logId, Id{n})}
 	}
 	view, err := reader.takeMergeSnapshot(logId)
 	if err != nil {

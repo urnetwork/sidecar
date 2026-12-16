@@ -623,10 +623,12 @@ type recordCostProjection struct {
 	costs    []*RecordCostEntry
 }
 
+// An empty projection, ready to take rows.
 func newRecordCostProjection() *recordCostProjection {
 	return &recordCostProjection{projects: map[Id]string{}, costs: []*RecordCostEntry{}}
 }
 
+// A selected row's header and the run and writer it belongs to, kept for take until its body is read.
 type recordCostInput struct {
 	header          *StoredRecordHeader
 	runId, writerId Id
@@ -657,6 +659,8 @@ func (self *recordCostProjection) selectRow(header *StoredRecordHeader, state Re
 	return input, err == nil
 }
 
+// Folds one selected row's body in: a context body sets its run's project, a run cost body adds a cost entry, and a
+// body that does not parse adds nothing.
 func (self *recordCostProjection) take(input recordCostInput, data []byte) {
 	if input.header.Kind() == RecordKindContext {
 		body := &protocol.ContextBody{}
@@ -676,6 +680,7 @@ func (self *recordCostProjection) take(input recordCostInput, data []byte) {
 	})
 }
 
+// Finishes the staged costs: each takes its run's project, and its writer's member or else sponsor from auth.
 func (self *recordCostProjection) resolve(auth RecordAuthView) []*RecordCostEntry {
 	for _, cost := range self.costs {
 		cost.Project = self.projects[cost.RunId]
@@ -688,6 +693,8 @@ func (self *recordCostProjection) resolve(auth RecordAuthView) []*RecordCostEntr
 	return self.costs
 }
 
+// The log's cost entries from the resident reader's inline bodies, staged under the reader lock and resolved against
+// auth after it; stops when ctx ends.
 func (self *RecordReader) costEntries(ctx context.Context, logId Id, auth RecordAuthView) ([]*RecordCostEntry, error) {
 	staged := newRecordCostProjection()
 	done := ctx.Done()
