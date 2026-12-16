@@ -174,6 +174,9 @@ type CloudWorld struct {
 	secretValues [][]byte
 	// the stacks whose store the person chose to lose, offered an export
 	storeLossAccepted map[sidecar.Id]bool
+	// the stacks the person made by hand in a cloud's console, and the digests of the console's own credentials
+	handMade       map[sidecar.Id]bool
+	consoleDigests map[string]bool
 }
 
 // A world on net's tier, its device the network owner's, settings nil for DefaultCloudWorldSettings. The caller closes
@@ -194,6 +197,7 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 		clouds: map[string]*FakeCloud{}, adapters: map[string]*CloudWorldAdapter{},
 		secrets: &cloudWorldSecrets{values: map[string][]byte{}}, stacks: newCloudWorldStacks(),
 		autoBoot: true, vms: map[sidecar.Id]*TestSidecar{}, storeLossAccepted: map[sidecar.Id]bool{},
+		handMade: map[sidecar.Id]bool{}, consoleDigests: map[string]bool{},
 	}
 	self.credentials = sidecar.NewCloudCredentialStore(self.secrets)
 	self.Host = world.AddHost("device", owner.MemberId, owner, 0)
@@ -393,6 +397,68 @@ func (self *CloudWorld) StoreLossAccepted(stackId sidecar.Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.storeLossAccepted[stackId]
+}
+
+// The person makes a stack by hand in cloud's console, in account, under the console's own session, never the device's:
+// a VM and disk the wizard did not make. Answers its stack id. The device's grant stays as it was.
+func (self *CloudWorld) ConsoleCreate(ctx context.Context, cloud string, account string) (sidecar.Id, error) {
+	adapter := self.adapters[cloud]
+	if adapter == nil {
+		return sidecar.Id{}, fmt.Errorf("the world runs no cloud %s", cloud)
+	}
+	stackId := sidecar.NewId()
+	console := sidecar.NewCloudCredentialStore(&cloudWorldSecrets{values: map[string][]byte{}})
+	credential := &sidecar.CloudCredential{Cloud: cloud, StackId: stackId, Account: account, Identifiers: map[string]string{"console": stackId.String()}}
+	if err := console.Put(credential); err != nil {
+		return sidecar.Id{}, err
+	}
+	self.stateLock.Lock()
+	self.handMade[stackId] = true
+	self.consoleDigests[fakeCloudCredentialDigest(credential)] = true
+	self.stateLock.Unlock()
+	adapter.stateLock.Lock()
+	defer adapter.stateLock.Unlock()
+	adapter.fake.Grant(&FakeCloudGrant{Account: account, StackIds: append(slices.Clone(adapter.granted[account]), stackId)})
+	defer adapter.fake.Grant(&FakeCloudGrant{Account: account, StackIds: slices.Clone(adapter.granted[account])})
+	plan := &sidecar.CloudPlan{Cloud: cloud, Kind: sidecar.CloudKindIndexer, Shape: "cpu-2", MachineType: "console-made", DataDiskGiB: 10}
+	if _, err := adapter.fake.Adapter(console).CreateStack(ctx, &sidecar.CloudCreateArgs{StackId: stackId, Plan: plan}); err != nil {
+		return sidecar.Id{}, err
+	}
+	return stackId, nil
+}
+
+// Whether the person made the stack by hand in a console.
+func (self *CloudWorld) HandMade(stackId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.handMade[stackId]
+}
+
+// Whether a credential of the digest is a console's own, the person's and not the device's.
+func (self *CloudWorld) ConsoleDigest(credentialSha256 string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.consoleDigests[credentialSha256]
+}
+
+// The device presents the kept credential of stack from, its identifiers and account as account, for stack target: a
+// record in its keychain naming target, as a device that reached past its grant would keep. Answers its removal.
+func (self *CloudWorld) PresentCredential(from sidecar.Id, target sidecar.Id, account string) (func(), error) {
+	kept, err := self.credentials.Get(from)
+	if err != nil {
+		return nil, err
+	}
+	if kept == nil {
+		return nil, fmt.Errorf("the device keeps no credential for %s", from)
+	}
+	presented := *kept
+	presented.StackId, presented.Account = target, account
+	if err := self.credentials.Put(&presented); err != nil {
+		return nil, err
+	}
+	return func() {
+		self.credentials.Delete(target)
+	}, nil
 }
 
 // Whether a VM boots as soon as its cloud made it.

@@ -6,13 +6,13 @@
 // nothing to read, which is never a pass. What it holds, each from the clouds' and the network's own state, never the
 // wizard's word:
 //
-//	resources  every stack a cloud holds lives in the account the person signed in with there, is named for the
-//	           wizard's stack (ur-<stack id>, its disk ur-<stack id>-data), and was made under a kept credential the
-//	           person's sign-in bound to it
+//	resources  every stack a cloud holds but those the person made by hand in its console lives in the account the
+//	           person signed in with there, is named for the wizard's stack (ur-<stack id>, its disk
+//	           ur-<stack id>-data), and was made under a kept credential the person's sign-in bound to it
 //	one VM     a cloud takes at most one create of a stack, so a rerun after a kill or a lost answer finds the stack and
 //	           makes no second VM or disk
-//	grant      every call a cloud answered on a stack carried a kept credential bound to that stack, of the stack's own
-//	           account: nothing outside the credential's grant took effect
+//	grant      every call a cloud answered on a stack, but the console's own, carried a kept credential bound to that
+//	           stack, of the stack's own account: nothing outside the credential's grant took effect
 //	invites    a stack's records minted at most one invite and InviteReplacementCount replacements, each living
 //	           InviteLifetime at most; an invite enrolled at most one sidecar, within its minutes on the Net's clock;
 //	           the sidecar a stack's record names is the one its VM enrolled
@@ -86,6 +86,10 @@ func checkFi35Resources(world *sidecartest.CloudWorld, bound map[sidecar.Id]map[
 		account := world.Settings().Accounts[cloud]
 		for _, stack := range world.Cloud(cloud).Stacks() {
 			resources := stack.Resources
+			if world.HandMade(resources.StackId) {
+				// the person's own, made by hand in the console: not the wizard's to hold
+				continue
+			}
 			name := "ur-" + resources.StackId.String()
 			if resources.Cloud != cloud || resources.Account != account || resources.Names["instance"] != name || resources.Names["disk"] != name+"-data" {
 				return fmt.Errorf("%s holds stack %s outside the person's account or without the wizard's names", cloud, resources.StackId)
@@ -96,7 +100,7 @@ func checkFi35Resources(world *sidecartest.CloudWorld, bound map[sidecar.Id]map[
 		}
 		creates := map[sidecar.Id]int{}
 		for _, call := range world.Cloud(cloud).Calls() {
-			if call.Refused != "" || call.Op == "plan" {
+			if call.Refused != "" || call.Op == "plan" || world.ConsoleDigest(call.CredentialSha256) {
 				continue
 			}
 			if call.Op == "create" {
