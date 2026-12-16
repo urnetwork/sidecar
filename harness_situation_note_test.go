@@ -67,9 +67,12 @@ func TestHarnessSituationNoteUsesOnlyCurrentDeviceLabel(t *testing.T) {
 	client.localHead.Store(&configClientLocalHead{version: 1, chain: digest, head: head})
 	host := &Sidecar{identity: &SidecarIdentity{NetworkId: networkId, SidecarId: ownId, ClientId: NewId(), Generation: 1}}
 	host.authorities.authority = &ConfigAuthority{client: client}
-	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Network: &harnessSidecarNetwork{sidecar: host}})
+	// the agent starts on a Harness with no member network, since this bare host reads no standing instructions
+	// (harness_instructions.go); the note then reads the host's verified config
+	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil)
 	agentId, runId := agent.Id(), agent.Run().Id()
+	world.harness.network = &harnessSidecarNetwork{sidecar: host}
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agentId, runId)
 	note := snapshot.render(agentId, runId, nil, harnessSituationTestTokens)

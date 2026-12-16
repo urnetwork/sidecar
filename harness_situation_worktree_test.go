@@ -246,9 +246,12 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 		host := &Sidecar{identity: &SidecarIdentity{NetworkId: networkId, SidecarId: deviceId, ClientId: NewId(), Generation: 1}}
 		authority := &ConfigAuthority{client: client}
 		host.authorities.authority = authority
-		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Network: &harnessSidecarNetwork{sidecar: host}})
+		// the agent starts with no member network, since this bare host reads no standing instructions
+		// (harness_instructions.go); the note then reads the host's verified config
+		world := newHarnessTestWorld(t, nil, nil, nil)
 		agent := world.agent(t, nil)
 		agentId, runId := agent.Id(), agent.Run().Id()
+		world.harness.network = &harnessSidecarNetwork{sidecar: host}
 		const label = "\nDevice fixture-device"
 		if note := world.harness.situationNote(t.Context(), agentId, runId, nil, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
 			t.Fatalf("%s: the current device label was absent", change)
