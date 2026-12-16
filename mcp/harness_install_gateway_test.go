@@ -136,6 +136,8 @@ func TestOwnConfigUntouched(t *testing.T) {
 	}
 }
 
+// The gateway uninstall plans only for the instance the install sealed, the default instance sealed as none, and
+// refuses every other instance's request as another install's seal.
 func TestGatewayUninstallMatchesRenderedInstance(t *testing.T) {
 	defaultInstance := sidecar.DefaultSidecarSettings().Instance
 	const namedInstance = "coding"
@@ -145,34 +147,34 @@ func TestGatewayUninstallMatchesRenderedInstance(t *testing.T) {
 		{instance: defaultInstance, sealed: ""},
 		{instance: namedInstance, sealed: namedInstance},
 	} {
-		t.Run(fixture.instance, func(t *testing.T) {
-			home, state := t.TempDir(), t.TempDir()
-			install := testGatewayInstallArgs(home, state, testHarnessGateway())
-			install.Instance = fixture.instance
-			installed := testInstallHarness(t, install)
-			seal, err := readHarnessSeal(installed.Seal.path(state), install.Ingest.HarnessConfigByteCount)
-			if err != nil {
-				t.Fatal(err)
+		home, state := t.TempDir(), t.TempDir()
+		install := testGatewayInstallArgs(home, state, testHarnessGateway())
+		install.Instance = fixture.instance
+		installed := testInstallHarness(t, install)
+		seal, err := readHarnessSeal(installed.Seal.path(state), install.Ingest.HarnessConfigByteCount)
+		if err != nil {
+			t.Errorf("installed for %q: the seal does not read: %v", fixture.instance, err)
+			continue
+		}
+		if seal.Instance != fixture.sealed {
+			t.Errorf("installed for %q: the install sealed instance %q, want %q", fixture.instance, seal.Instance, fixture.sealed)
+			continue
+		}
+		for _, instance := range []string{defaultInstance, namedInstance, "", "other"} {
+			uninstall := &HarnessGatewayUninstallArgs{
+				Harness: codexHookHarness, Instance: instance, Home: home, StateDirectory: state,
+				UrPath: install.UrPath, Ingest: install.Ingest,
 			}
-			if seal.Instance != fixture.sealed {
-				t.Fatalf("the install sealed instance %q, want %q", seal.Instance, fixture.sealed)
-			}
-			for _, instance := range []string{defaultInstance, namedInstance, "", "other"} {
-				uninstall := &HarnessGatewayUninstallArgs{
-					Harness: codexHookHarness, Instance: instance, Home: home, StateDirectory: state,
-					UrPath: install.UrPath, Ingest: install.Ingest,
+			plan, err := PlanHarnessGatewayUninstall(uninstall)
+			matches := instance == fixture.instance || (instance == "" && fixture.sealed == "")
+			if matches {
+				if err != nil || plan == nil || plan.Seal == nil || plan.Seal.Instance != fixture.sealed {
+					t.Errorf("installed for %q: the matching instance %q could not plan removal: %v", fixture.instance, instance, err)
 				}
-				plan, err := PlanHarnessGatewayUninstall(uninstall)
-				matches := instance == fixture.instance || (instance == "" && fixture.sealed == "")
-				if matches {
-					if err != nil || plan == nil || plan.Seal == nil || plan.Seal.Instance != fixture.sealed {
-						t.Errorf("the matching instance %q could not plan removal: %v", instance, err)
-					}
-				} else if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "the gateway seal is for another install") {
-					t.Errorf("request for instance %q did not refuse the foreign seal: %v", instance, err)
-				}
+			} else if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "the gateway seal is for another install") {
+				t.Errorf("installed for %q: request for instance %q did not refuse the foreign seal: %v", fixture.instance, instance, err)
 			}
-		})
+		}
 	}
 }
 
