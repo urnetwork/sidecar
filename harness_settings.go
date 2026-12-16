@@ -87,6 +87,9 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
+	// the design's bound. Non-positive takes the default.
+	ToolRefusalByteCount int
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
@@ -100,6 +103,8 @@ type HarnessSettings struct {
 	QuestionRecordByteCount int
 	// The longest model tool call id a question record keeps: 512 bytes. A call with a longer id is refused.
 	QuestionCallIdByteCount int
+	// §33.8's situation note, the trusted note that opens each new prompt before the person's words.
+	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -257,10 +262,12 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
+		ToolRefusalByteCount:    1024,
 		QuestionGuidedCallCount: 3,
 		QuestionLeanCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
 		QuestionCallIdByteCount: 512,
+		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 
@@ -317,5 +324,31 @@ func DefaultHarnessSettings() *HarnessSettings {
 		PageRequestByteCount:   1024 * 1024,
 		PageRequestIdByteCount: 64,
 		PageEventMaxByteCount:  4 * 1024 * 1024,
+	}
+}
+
+// DESIGN-COMPUTE §33.8: the situation note's bounds on one prompt. Each is also a ceiling: a larger value takes the
+// default, since the design caps the note at 400 tokens.
+type HarnessSituationSettings struct {
+	// The most tokens the note takes, counted by the selected model's tokenizer where the network gives one, else by
+	// the Harness's estimate (TokenEstimateByteCount): 400. The note is withheld whole where it would pass this or
+	// what the model's window has left before its answer and the compaction reserve. Zero turns the note off.
+	TokenCount int64 `settings:"zero"`
+	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
+	// is left is left out.
+	ByteCount int
+	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
+	DeviceLabelByteCount int `settings:"zero"`
+	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
+	CommitCount int `settings:"zero"`
+}
+
+// The note's defaults, which are also its ceilings.
+func DefaultHarnessSituationSettings() *HarnessSituationSettings {
+	return &HarnessSituationSettings{
+		TokenCount:           400,
+		ByteCount:            400,
+		DeviceLabelByteCount: 63,
+		CommitCount:          3,
 	}
 }

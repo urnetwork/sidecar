@@ -66,10 +66,24 @@ type testCloudDaemonWorld struct {
 	adapter   *testCloudAdapter
 	minter    *testCloudMinter
 	vmId      Id
+	vmSafety  string
+	clock     *testCloudClock
 }
 
 // The world (the type's comment).
 func newTestCloudDaemonWorld(t *testing.T) *testCloudDaemonWorld {
+	t.Helper()
+	return newTestCloudDaemonWorldWith(t, func(world *testCloudDaemonWorld, keyring *CloudKeyring, credentials *CloudCredentialStore, now func() time.Time) map[string]CloudAdapter {
+		adapter := newTestCloudAdapter(CloudGcp)
+		adapter.vmSidecarId, adapter.vmSafety = world.vmId, world.vmSafety
+		world.adapter = adapter
+		return map[string]CloudAdapter{CloudGcp: adapter}
+	})
+}
+
+// The world over the adapters the caller makes on the wizard's keyring, credential store and clock, once the VM's
+// enrollment and safety number are in the world.
+func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDaemonWorld, keyring *CloudKeyring, credentials *CloudCredentialStore, now func() time.Time) map[string]CloudAdapter) *testCloudDaemonWorld {
 	t.Helper()
 	revoke := newRevokeTestWorld(t)
 	sidecar := revoke.sidecar
@@ -116,8 +130,6 @@ func newTestCloudDaemonWorld(t *testing.T) *testCloudDaemonWorld {
 	api.SetByJwt("a-synthetic-client-token-for-the-cloud-tests")
 	sidecar.sidecarApi = api
 
-	adapter := newTestCloudAdapter(CloudGcp)
-	adapter.vmSidecarId, adapter.vmSafety = vmId, safety
 	minter := &testCloudMinter{}
 	vaultId := testConfigId("the member's vault")
 	vault := newTestEnclaveVault()
@@ -144,9 +156,11 @@ func newTestCloudDaemonWorld(t *testing.T) *testCloudDaemonWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
+	credentials := NewCloudCredentialStore(sidecar.currentCoreSecrets())
+	world := &testCloudDaemonWorld{revokeTestWorld: revoke, transport: transport, minter: minter, vmId: vmId, vmSafety: safety, clock: clock}
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
-		Sidecar: sidecar, Adapters: map[string]CloudAdapter{CloudGcp: adapter}, Stacks: stacks, Keyring: keyring,
-		Credentials: NewCloudCredentialStore(sidecar.currentCoreSecrets()), Minter: minter, Now: clock.Now, Wait: clock.Wait,
+		Sidecar: sidecar, Adapters: adapters(world, keyring, credentials, clock.Now), Stacks: stacks, Keyring: keyring,
+		Credentials: credentials, Minter: minter, Now: clock.Now, Wait: clock.Wait,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +174,8 @@ func newTestCloudDaemonWorld(t *testing.T) *testCloudDaemonWorld {
 			t.Fatal(err)
 		}
 	}
-	return &testCloudDaemonWorld{revokeTestWorld: revoke, daemon: daemon, transport: transport, adapter: adapter, minter: minter, vmId: vmId}
+	world.daemon = daemon
+	return world
 }
 
 // One call in mode, confirmed as asked: its reply decoded into reply, or the rpc's error.

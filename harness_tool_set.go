@@ -8,7 +8,7 @@
 // is refused before the agent starts.
 //
 // Tokens are estimated as Pi does, bytes over HarnessSettings.TokenEstimateByteCount, over each tool's name,
-// description and schema, the recURd skill's text, and once each, the text of a skill the tools come with (§28.4).
+// description and schema, the sidecar skill's text, and once each, the text of a skill the tools come with (§28.4).
 
 package sidecar
 

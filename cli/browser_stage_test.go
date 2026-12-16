@@ -229,12 +229,21 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 			var p struct {
 				SidecarID sidecar.Id
 				Safety    string
+				Mode      string
 			}
 			if json.NewDecoder(r.Body).Decode(&p) != nil {
 				w.WriteHeader(400)
 				return
 			}
-			preview, err := owner.PreviewBrowserAdmission(r.Context(), p.SidecarID, sidecar.BrowserAdmissionTerms{Mode: sidecar.BrowserAdmissionPage})
+			if p.Mode == "" {
+				p.Mode = sidecar.BrowserAdmissionPage
+			}
+			if p.Mode != sidecar.BrowserAdmissionPage &&
+				(p.Mode != sidecar.BrowserAdmissionMemberPage || os.Getenv("PAGESTACK_MEMBER_DEVICE") != "1") {
+				w.WriteHeader(400)
+				return
+			}
+			preview, err := owner.PreviewBrowserAdmission(r.Context(), p.SidecarID, sidecar.BrowserAdmissionTerms{Mode: p.Mode})
 			if err != nil || sidecar.FormatSafetyNumber(preview.SafetyNumber) != p.Safety {
 				w.WriteHeader(403)
 				return

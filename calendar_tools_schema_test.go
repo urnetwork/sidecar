@@ -2,7 +2,7 @@
 
 // The calendar tools' schemas (DESIGN-COMPUTE §23.8; MAILCAL-M13-05): each byte for byte its golden in
 // testdata/calendar/tools/, calendar_list's and calendar_add's §23.8's own, and the four tools registered for the local
-// profile alone, built into sidecar.
+// and enclave profiles (MAILCAL-M14-01), built into sidecar.
 
 package sidecar
 
@@ -55,7 +55,7 @@ func TestCalendarToolSchemasGolden(t *testing.T) {
 	}
 	for _, name := range []string{CalendarToolList, CalendarToolAdd, CalendarToolUpdate, CalendarToolDelete} {
 		spec, ok := harnessToolSpecs[name]
-		if !ok || !spec.BuiltIn || !slices.Equal(spec.Profiles, []HarnessProfile{HarnessProfileLocal}) {
+		if !ok || !spec.BuiltIn || !slices.Equal(spec.Profiles, []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}) {
 			t.Errorf("%s's registration: %+v", name, spec)
 		}
 	}

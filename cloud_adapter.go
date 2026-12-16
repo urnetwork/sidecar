@@ -48,6 +48,11 @@ type CloudCreateArgs struct {
 	Invite string
 	// This device's identity, which the stack's trust store takes first.
 	Identity *CloudDeviceIdentity
+	// An enclave kind's B and the device's nonce for its evidence (DESIGN-COMPUTE §11.7's step 2 in the person's own
+	// cloud), which the adapter writes beside the invite and nothing else: GCP's attributes ur-bootstrap and ur-nonce,
+	// AWS's user data lines (QD-1840), each base64url. Neither is a secret. Nil for a cloud indexer.
+	Bootstrap []byte
+	Nonce     []byte
 }
 
 // A stack's resources as its cloud names them: the account (a GCP project or an AWS account number) and region, and
@@ -114,9 +119,30 @@ type CloudInviteReplacer interface {
 	ReplaceInvite(ctx context.Context, stack *CloudStackResources, invite string) error
 }
 
+// An adapter that deletes a stack's VM alone, its data disk and the stack's identities kept: what an enclave whose
+// evidence the device refused loses (D-ENC-19), so the disk the network's store lives on, and the store choice, stand
+// for the next incarnation. An adapter without it creates no enclave kind: the wizard refuses before anything is made.
+type CloudVmDeleter interface {
+	DeleteVm(ctx context.Context, stack *CloudStackResources) error
+}
+
 // An adapter's setup sign-in (§11.3's row): GCP's sign-in by §25.5's flow, AWS's quick-create link. Begin answers
 // what the person opens; End takes what came back and keeps this device's credential (cloud_credential.go).
 type CloudSignInAdapter interface {
 	BeginSignIn(ctx context.Context, args *CloudSignInBeginArgs) (*CloudSignInStart, error)
 	EndSignIn(ctx context.Context, start *CloudSignInStart, answer string) (*CloudCredential, error)
+}
+
+// An adapter whose stack the person makes in their own cloud's console, not the device through the cloud's API: AWS's
+// quick-create link (§11.7's step 3 on AWS; question storage-plan-cloud-restarts, the invite minted at link time).
+// Create's create step, finding no stack, asks it for the console's page with the invite and this device's identity
+// in its parameters, opens that page as a setup sign-in and answers pending CloudPendingSignIn; the person approves
+// the stack there, its Return to the app ends the sign-in (cloud.sign_in_end) and keeps this device's credential, and
+// the next create finds the stack (FindStack) and goes on. The page carries the invite, so it goes only to the person's
+// browser through a control session's reply, never to a log or an agent's context (I-7). The wizard never calls such
+// an adapter's CreateStack.
+type CloudConsoleCreator interface {
+	CloudSignInAdapter
+	// The console's page that creates the stack args name, and the adapter's state for EndSignIn.
+	BeginConsoleCreate(ctx context.Context, args *CloudCreateArgs) (*CloudSignInStart, error)
 }
