@@ -1,0 +1,518 @@
+// ur storage export, import and migrate against an in-process daemon whose methods a test scripts (D-CORE-22;
+// STORAGE-814 T23; DESIGN-UI.md's ST7 to ST11; FS-132's, FS-133's and FS-138's CLI legs): export polls the job it
+// started until it ends; import asks y/N first and sends nothing on a no or with no terminal; the wizard walks a
+// migration from its destination's choice through each clash, with only its choices, to done with the readmit list,
+// every act confirmed and every read plain; --resolve answers one clash among its choices; pause asks first; and the
+// native host relays the plain reads and refuses the acts. The root's handlers are tested in
+// daemon_storage_migrate_test.go.
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The migration, export and import methods, scripted: each list call takes the next list, the last staying; each act
+// the next reply; each export call the next job, the last staying. Every call is recorded.
+type testUrMigrations struct {
+	stateLock sync.Mutex
+	calls     []*testUrStorageCall
+	lists     [][]*sidecar.DaemonStorageMigration
+	acts      []*sidecar.DaemonStorageMigrateReply
+	exports   []*sidecar.DaemonStorageExportReply
+	imported  *sidecar.DaemonStorageImportReply
+	status    *sidecar.DaemonStorageReply
+	// runs after each act is answered, under the lock
+	afterAct func(call *testUrStorageCall)
+}
+
+// The next of replies, the last staying.
+func testUrNext[T any](replies *[]T) T {
+	var reply T
+	if len(*replies) == 0 {
+		return reply
+	}
+	reply = (*replies)[0]
+	if 1 < len(*replies) {
+		*replies = (*replies)[1:]
+	}
+	return reply
+}
+
+func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
+	method := func(name string, confirm bool, answer func(call *testUrStorageCall) any) *sidecar.DaemonMethod {
+		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: call.Params}
+			self.calls = append(self.calls, recorded)
+			return answer(recorded), nil
+		}}
+	}
+	act := func(call *testUrStorageCall) any {
+		var reply *sidecar.DaemonStorageMigrateReply
+		if 0 < len(self.acts) {
+			reply, self.acts = self.acts[0], self.acts[1:]
+		}
+		if self.afterAct != nil {
+			self.afterAct(call)
+		}
+		return reply
+	}
+	return []*sidecar.DaemonMethod{
+		method(sidecar.DaemonMethodStorageMigrations, false, func(*testUrStorageCall) any {
+			return &sidecar.DaemonStorageMigrationsReply{Migrations: testUrNext(&self.lists)}
+		}),
+		method(sidecar.DaemonMethodStorageExport, false, func(*testUrStorageCall) any { return testUrNext(&self.exports) }),
+		method(sidecar.DaemonMethodStorageImport, true, func(*testUrStorageCall) any { return self.imported }),
+		method(sidecar.DaemonMethodStorageMigrate, true, act),
+		method(sidecar.DaemonMethodStoragePause, true, act),
+		method(sidecar.DaemonMethodStorageResume, true, act),
+		method(sidecar.DaemonMethodStorageStatus, false, func(*testUrStorageCall) any { return self.status }),
+		method(sidecar.DaemonMethodEvents, false, func(*testUrStorageCall) any {
+			return &sidecar.DaemonEventsReply{Events: []*sidecar.DaemonEvent{}, Cursor: "ring:1"}
+		}),
+	}
+}
+
+// The calls taken so far, in order.
+func (self *testUrMigrations) taken() []*testUrStorageCall {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return append([]*testUrStorageCall{}, self.calls...)
+}
+
+// The acts taken so far: the Confirm methods' calls.
+func (self *testUrMigrations) actsTaken() []*testUrStorageCall {
+	acts := []*testUrStorageCall{}
+	for _, call := range self.taken() {
+		switch call.method {
+		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport:
+			acts = append(acts, call)
+		}
+	}
+	return acts
+}
+
+func startTestMigrationsDaemon(t *testing.T, migrations *testUrMigrations) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range migrations.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// A ur whose terminal answers lines, its waits none.
+func newTestMigrateUrCli(socketPath string, lines ...string) (*urCli, *bytes.Buffer, *testTty, *bytes.Buffer) {
+	cli, stdout, stderr := newTestUrCli(socketPath)
+	cli.settings.StorageExportPollInterval = 0
+	cli.settings.StorageEventsWait = 0
+	tty := &testTty{lines: lines}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	return cli, stdout, tty, stderr
+}
+
+// Sam's phone's island, moving up on an upgrade to nas or the hosted store: notes and a vault.
+type testUrMigrationScene struct {
+	migrationId sidecar.Id
+	nasId       sidecar.Id
+	notesId     sidecar.Id
+	vaultId     sidecar.Id
+	notesClash  sidecar.Id
+	vaultClash  sidecar.Id
+	readmitId   sidecar.Id
+}
+
+func newTestUrMigrationScene() *testUrMigrationScene {
+	return &testUrMigrationScene{
+		migrationId: sidecar.NewId(), nasId: sidecar.NewId(), notesId: sidecar.NewId(), vaultId: sidecar.NewId(),
+		notesClash: sidecar.NewId(), vaultClash: sidecar.NewId(), readmitId: sidecar.NewId(),
+	}
+}
+
+// The migration in state, its repos at their steps, its clashes as given.
+func (self *testUrMigrationScene) migration(state sidecar.SidecarMigrationState, running bool, notesStep string, vaultStep string, clashes ...*sidecar.DaemonStorageMigrationClash) *sidecar.DaemonStorageMigration {
+	nasId := self.nasId
+	nas := sidecar.DaemonStorageStore{Mode: "network", HolderId: &nasId, Name: "nas"}
+	migration := &sidecar.DaemonStorageMigration{
+		MigrationId: self.migrationId, Reason: "upgrade", State: string(state), Running: running,
+		Source:  sidecar.DaemonStorageStore{Mode: "island", Name: "sam-phone"},
+		Choices: []sidecar.DaemonStorageStore{nas, {Mode: "hosted"}},
+		Repos: []*sidecar.DaemonStorageMigrationRepo{
+			{RepoId: self.notesId, Name: "notes", Kind: "REPO_KIND_GENERAL", ByteCount: 2 << 20, Admin: true, Step: notesStep,
+				Finished: notesStep == string(sidecar.SidecarMigrationStepFreed)},
+			{RepoId: self.vaultId, Kind: "REPO_KIND_VAULT", ByteCount: 1 << 20, Vault: true, Admin: true, Step: vaultStep,
+				Finished: vaultStep == string(sidecar.SidecarMigrationStepSkipped)},
+		},
+		Clashes: clashes, ByteCount: 3 << 20, RoomByteCount: 100 << 30, EstimateMs: 90_000,
+	}
+	if state != sidecar.SidecarMigrationPending {
+		migration.Destination = &nas
+	}
+	for _, repo := range migration.Repos {
+		if repo.Finished {
+			migration.FinishedRepoCount += 1
+			migration.FinishedByteCount += repo.ByteCount
+		}
+	}
+	return migration
+}
+
+// The notes clash, answered with choice where given.
+func (self *testUrMigrationScene) notes(choice string) *sidecar.DaemonStorageMigrationClash {
+	return &sidecar.DaemonStorageMigrationClash{
+		Clash: self.notesClash.String(), Detected: true, RepoId: self.notesId, Reason: sidecar.SidecarMigrationClashName,
+		Name: "notes", Kind: "REPO_KIND_GENERAL", Choices: []string{"keep-both", "merge", "skip"},
+		KeepBothName: "notes (sam-phone)", Order: 1, Choice: choice, Open: choice == "",
+	}
+}
+
+// The vault clash, a singleton's, answered with choice where given.
+func (self *testUrMigrationScene) vault(choice string) *sidecar.DaemonStorageMigrationClash {
+	return &sidecar.DaemonStorageMigrationClash{
+		Clash: self.vaultClash.String(), Detected: true, RepoId: self.vaultId, Reason: sidecar.SidecarMigrationClashSingleton,
+		Kind: "REPO_KIND_VAULT", Choices: []string{"skip"}, Order: 2, Choice: choice, Open: choice == "",
+	}
+}
+
+// A params object as a map, for its fields.
+func testUrParams(t *testing.T, call *testUrStorageCall) map[string]string {
+	t.Helper()
+	params := map[string]string{}
+	if err := json.Unmarshal(call.params, &params); err != nil {
+		t.Fatalf("%s's params %s: %v", call.method, call.params, err)
+	}
+	return params
+}
+
+// The wizard on the terminal: what moves, the destination chosen by its number, Continue; the first clash by its
+// number in D-UI-5's order with only its choices, answered by its word; the second with its one choice; moving
+// followed through the events; done with what each clash became, what stayed and the readmit list. Each act is a
+// confirmed call; each read plain.
+func TestUrStorageMigrateWizardWalksEachStep(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	moving := scene.migration(sidecar.SidecarMigrationRunning, true, "", "")
+	clashed := scene.migration(sidecar.SidecarMigrationClashed, false, "inventoried", "inventoried", scene.notes(""), scene.vault(""))
+	notesAnswered := scene.migration(sidecar.SidecarMigrationClashed, false, "inventoried", "inventoried", scene.notes("merge"), scene.vault(""))
+	running := scene.migration(sidecar.SidecarMigrationRunning, true, "copied", "skipped", scene.notes("merge"), scene.vault("skip"))
+	done := scene.migration(sidecar.SidecarMigrationDone, false, "freed", "skipped", scene.notes("merge"), scene.vault("skip"))
+	done.Readmit = []*sidecar.StorageMigrateReadmit{{SidecarId: scene.readmitId, Kind: sidecar.StorageMigrateReadmitAgent}}
+	migrations := &testUrMigrations{
+		lists: [][]*sidecar.DaemonStorageMigration{
+			{scene.migration(sidecar.SidecarMigrationPending, false, "", "")},
+			{moving},
+			{clashed},
+			{running},
+			{done},
+		},
+		acts: []*sidecar.DaemonStorageMigrateReply{{Migration: moving}, {Migration: notesAnswered}, {Migration: running}},
+	}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath, "1", "y", "merge", "1")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	out, asked := stdout.String(), tty.written.String()
+	for _, want := range []string{
+		"what moves (upgrade): from sam-phone to nas or the plan's hosted storage",
+		"  notes (files), 2 MiB",
+		"  vault, 1 MiB, a vault's history",
+		"total: 3 MiB of 100 GiB room there, about 1m30s",
+		"running: 0 of 2 repos, 0 B of 3 MiB",
+		"clash 1 of 2: notes (files) on sam-phone meets one of nas's with the same name.",
+		"clash 2 of 2: vault on sam-phone meets nas's. Your network has one of these, so it can't keep two.",
+		"running: 1 of 2 repos, 1 MiB of 3 MiB; now notes (files), copied",
+		"done: 1 repos, 2 MiB, moved to nas and freed on sam-phone",
+		"  notes (files): merge",
+		"  stays on sam-phone: vault",
+		"admit again under nas's settings, from a device that may:\n  agent " + scene.readmitId.String(),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+	for _, want := range []string{
+		"Where does it go?\n  1) nas\n  2) the plan's hosted storage\n",
+		"Move it from sam-phone to nas?",
+		"Your choice?\n  1) keep-both: sam-phone's comes over beside nas's as \"notes (sam-phone)\"\n" +
+			"  2) merge: every file from both; where both changed one, both versions are kept\n" +
+			"  3) skip: notes stays only on sam-phone until you move or delete it there\n",
+		"Your choice?\n  1) skip: it stays only on sam-phone until you move or delete it there\n",
+	} {
+		if !strings.Contains(asked, want) {
+			t.Errorf("the terminal lacks %q:\n%s", want, asked)
+		}
+	}
+	acts := migrations.actsTaken()
+	if len(acts) != 3 {
+		t.Fatalf("%d acts", len(acts))
+	}
+	for i, want := range []map[string]string{
+		{"migration": scene.migrationId.String(), "destination": scene.nasId.String()},
+		{"migration": scene.migrationId.String(), "clash": scene.notesClash.String(), "choice": "merge"},
+		{"migration": scene.migrationId.String(), "clash": scene.vaultClash.String(), "choice": "skip"},
+	} {
+		params := testUrParams(t, acts[i])
+		if acts[i].method != sidecar.DaemonMethodStorageMigrate || !acts[i].confirmed || len(params) != len(want) {
+			t.Fatalf("act %d: %s %v %s", i, acts[i].method, acts[i].confirmed, acts[i].params)
+		}
+		for key, value := range want {
+			if params[key] != value {
+				t.Errorf("act %d's %s: %q", i, key, params[key])
+			}
+		}
+	}
+	for _, call := range migrations.taken() {
+		if (call.method == sidecar.DaemonMethodStorageMigrations || call.method == sidecar.DaemonMethodEvents) && call.confirmed {
+			t.Errorf("a read sent confirmed: %s", call.method)
+		}
+	}
+}
+
+// Enter at a choice, a no at a yes/no, and no terminal at all each stop the wizard with nothing sent.
+func TestUrStorageMigrateStopsWithNothingSent(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	for _, c := range []struct {
+		name  string
+		lines []string
+		tty   bool
+		ok    bool
+	}{
+		{name: "enter", lines: []string{""}, tty: true, ok: true},
+		{name: "another word", lines: []string{"everything"}, tty: true, ok: true},
+		{name: "a no", lines: []string{"2", "n"}, tty: true, ok: true},
+		{name: "no terminal"},
+	} {
+		migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{scene.migration(sidecar.SidecarMigrationPending, false, "", "")}}}
+		daemon := startTestMigrationsDaemon(t, migrations)
+		cli, stdout, _, stderr := newTestMigrateUrCli(daemon.socketPath, c.lines...)
+		if !c.tty {
+			cli, stdout, stderr = newTestUrCli(daemon.socketPath)
+		}
+		code := cli.main(context.Background(), []string{"ur", "storage", "migrate"})
+		if (code == urExitOk) != c.ok {
+			t.Errorf("%s: exit %d, %s", c.name, code, stderr.String())
+		}
+		if acts := migrations.actsTaken(); len(acts) != 0 {
+			t.Errorf("%s: sent %d acts", c.name, len(acts))
+		}
+		if c.ok && !strings.Contains(stdout.String(), "stopped") {
+			t.Errorf("%s: %q", c.name, stdout.String())
+		}
+		if !c.tty && !strings.Contains(stderr.String(), "terminal") {
+			t.Errorf("no terminal: %q", stderr.String())
+		}
+	}
+	// nothing waits: nothing asked
+	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{scene.migration(sidecar.SidecarMigrationDone, false, "freed", "freed")}}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, tty, _ := newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate"}); code != urExitOk || !strings.Contains(stdout.String(), "no migration waits") || tty.written.Len() != 0 {
+		t.Fatalf("nothing waits: exit %d, %q", code, stdout.String())
+	}
+}
+
+// --resolve answers one clash: an answer it does not offer and a clash no migration holds are refused with nothing
+// sent; an offered one is asked y/N and sent confirmed with its migration.
+func TestUrStorageMigrateResolveAnswersOneClash(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	clashed := scene.migration(sidecar.SidecarMigrationClashed, false, "inventoried", "inventoried", scene.notes(""), scene.vault(""))
+	migrations := &testUrMigrations{
+		lists: [][]*sidecar.DaemonStorageMigration{{clashed}},
+		acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: scene.migration(sidecar.SidecarMigrationClashed, false, "inventoried", "inventoried", scene.notes(""), scene.vault("skip"))}},
+	}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	for _, args := range [][]string{
+		{"--resolve=" + scene.vaultClash.String(), "keep-both"},
+		{"--resolve=" + sidecar.NewId().String(), "skip"},
+		{"--resolve=" + scene.vaultClash.String()},
+	} {
+		cli, _, _, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+		if code := cli.main(context.Background(), append([]string{"ur", "storage", "migrate"}, args...)); code == urExitOk {
+			t.Errorf("%v: answered", args)
+		} else if stderr.Len() == 0 {
+			t.Errorf("%v: no reason given", args)
+		}
+	}
+	if acts := migrations.actsTaken(); len(acts) != 0 {
+		t.Fatalf("refused answers sent %d acts", len(acts))
+	}
+	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "--resolve=" + scene.vaultClash.String(), "skip"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	acts := migrations.actsTaken()
+	if len(acts) != 1 || !acts[0].confirmed {
+		t.Fatalf("acts %+v", acts)
+	}
+	params := testUrParams(t, acts[0])
+	if params["migration"] != scene.migrationId.String() || params["clash"] != scene.vaultClash.String() || params["choice"] != "skip" {
+		t.Errorf("params %s", acts[0].params)
+	}
+	if !strings.Contains(tty.written.String(), "Answer vault with skip") || !strings.Contains(stdout.String(), "clash: 0 of 2 repos") {
+		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
+	}
+}
+
+// pause asks first and pauses the migration that runs; resume goes on with a paused one.
+func TestUrStorageMigratePausesAndResumes(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	paused := scene.migration(sidecar.SidecarMigrationPaused, false, "copied", "")
+	migrations := &testUrMigrations{
+		lists: [][]*sidecar.DaemonStorageMigration{{scene.migration(sidecar.SidecarMigrationRunning, true, "copied", "")}},
+		acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: paused}},
+	}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, _, _, _ := newTestMigrateUrCli(daemon.socketPath, "n")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "pause"}); code != urExitOk || len(migrations.actsTaken()) != 0 {
+		t.Fatalf("a no: exit %d, %d acts", code, len(migrations.actsTaken()))
+	}
+	cli, stdout, _, _ := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "pause"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	acts := migrations.actsTaken()
+	if len(acts) != 1 || acts[0].method != sidecar.DaemonMethodStoragePause || !acts[0].confirmed ||
+		testUrParams(t, acts[0])["migration"] != scene.migrationId.String() || !strings.Contains(stdout.String(), "paused: 0 of 2 repos") {
+		t.Fatalf("pause: %+v, %q", acts, stdout.String())
+	}
+
+	migrations.lists = [][]*sidecar.DaemonStorageMigration{{paused}}
+	migrations.acts = []*sidecar.DaemonStorageMigrateReply{{Migration: scene.migration(sidecar.SidecarMigrationRunning, true, "copied", "")}}
+	cli, _, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "resume"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	acts = migrations.actsTaken()
+	if len(acts) != 2 || acts[1].method != sidecar.DaemonMethodStorageResume || !acts[1].confirmed {
+		t.Fatalf("resume: %+v", acts)
+	}
+}
+
+// FS-132's CLI leg: ur storage export sends the folder absolute and plain, prints the job's progress as it changes and
+// how it ended; a refusal comes back as its code, and a failed job says it resumes.
+func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
+	exportId := sidecar.NewId()
+	dir := t.TempDir()
+	migrations := &testUrMigrations{exports: []*sidecar.DaemonStorageExportReply{
+		{Export: &sidecar.DaemonStorageExportJob{Dir: dir, State: sidecar.DaemonStorageExportRunning}},
+		{Export: &sidecar.DaemonStorageExportJob{Dir: dir, State: sidecar.DaemonStorageExportRunning, ExportId: &exportId, ObjectCount: 3, ByteCount: 3 << 20, WrittenByteCount: 1 << 20}},
+		{Export: &sidecar.DaemonStorageExportJob{Dir: dir, State: sidecar.DaemonStorageExportRunning, ExportId: &exportId, ObjectCount: 3, ByteCount: 3 << 20, WrittenByteCount: 1 << 20}},
+		{Export: &sidecar.DaemonStorageExportJob{Dir: dir, State: sidecar.DaemonStorageExportDone, ExportId: &exportId, Directory: "urnetwork-export",
+			ObjectCount: 3, ByteCount: 3 << 20, WrittenByteCount: 2 << 20, KeptByteCount: 1 << 20}},
+	}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "export", dir}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if got, want := stdout.String(), "exporting: 0 objects, 0 B listed, 0 B written\n"+
+		"exporting: 3 objects, 3 MiB listed, 1 MiB written\n"+
+		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"; got != want {
+		t.Errorf("stdout %q, want %q", got, want)
+	}
+	calls := migrations.taken()
+	if len(calls) != 4 || tty.written.Len() != 0 {
+		t.Fatalf("%d calls, tty %q", len(calls), tty.written.String())
+	}
+	for _, call := range calls {
+		if call.method != sidecar.DaemonMethodStorageExport || call.confirmed || testUrParams(t, call)["dir"] != dir {
+			t.Errorf("call %s %v %s", call.method, call.confirmed, call.params)
+		}
+	}
+
+	// a relative folder goes absolute, against ur's working directory
+	migrations.exports = []*sidecar.DaemonStorageExportReply{{Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalNotDriver, Message: "only the device that holds the store exports it"}}}
+	cli, _, _, stderr = newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "export", "relative"}); code == urExitOk || !strings.Contains(stderr.String(), "STORAGE_NOT_DRIVER") {
+		t.Fatalf("a refusal: exit %d, %q", code, stderr.String())
+	}
+	calls = migrations.taken()
+	if absolute, _ := filepath.Abs("relative"); testUrParams(t, calls[len(calls)-1])["dir"] != absolute {
+		t.Errorf("relative sent as %s", calls[len(calls)-1].params)
+	}
+	migrations.exports = []*sidecar.DaemonStorageExportReply{{Export: &sidecar.DaemonStorageExportJob{Dir: dir, State: sidecar.DaemonStorageExportFailed, Error: "the disk went away"}}}
+	cli, _, _, stderr = newTestMigrateUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "export", dir}); code == urExitOk ||
+		!strings.Contains(stderr.String(), "the disk went away") || !strings.Contains(stderr.String(), "resume") {
+		t.Fatalf("a failed job: exit %d, %q", code, stderr.String())
+	}
+}
+
+// ur storage import asks y/N first: a no and no terminal send nothing; a yes sends the folder confirmed, prints the
+// check, and fails with the daemon's refusal of what is not built.
+func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
+	networkId, exportId := sidecar.NewId(), sidecar.NewId()
+	dir := t.TempDir()
+	migrations := &testUrMigrations{imported: &sidecar.DaemonStorageImportReply{
+		Import:  &sidecar.DaemonStorageImportCheck{Directory: "urnetwork-export", NetworkId: networkId, ExportId: &exportId, RepoCount: 2, ObjectCount: 7},
+		Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalRefused, Message: "the export checked whole, but importing it as a migration source is not built yet"},
+	}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, _, _ := newTestMigrateUrCli(daemon.socketPath, "n")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "nothing changed") {
+		t.Fatalf("a no: exit %d, %q", code, stdout.String())
+	}
+	cli, _, _ = newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code == urExitOk {
+		t.Fatal("import ran with no terminal")
+	}
+	if len(migrations.taken()) != 0 {
+		t.Fatalf("calls %+v", migrations.taken())
+	}
+	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code == urExitOk || !strings.Contains(stderr.String(), "STORAGE_REFUSED") {
+		t.Fatalf("a yes: exit %d, %q", code, stderr.String())
+	}
+	calls := migrations.taken()
+	if len(calls) != 1 || calls[0].method != sidecar.DaemonMethodStorageImport || !calls[0].confirmed || testUrParams(t, calls[0])["dir"] != dir {
+		t.Fatalf("calls %+v", calls)
+	}
+	if !strings.Contains(tty.written.String(), "never changed or deleted") ||
+		!strings.Contains(stdout.String(), "checked whole: "+filepath.Join(dir, "urnetwork-export")+", network "+networkId.String()+", 2 repos, 7 objects") {
+		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
+	}
+}
+
+// FS-141's CLI part: the extension's native host relays storage.migrations and storage.export, the bar's wizard list and
+// an export that changes no store, and refuses storage.migrate and storage.import, the person's acts, before the daemon.
+func TestNativeHostRelaysMigrationsAndRefusesMigrate(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{scene.migration(sidecar.SidecarMigrationPending, false, "", "")}}}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	stdout, _, code := runTestNativeHost(t, daemon.socketPath, nil, []string{"chrome-extension://" + testNativeHostChromeId + "/"},
+		`{"jsonrpc":"2.0","id":1,"method":"storage.migrations"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"storage.migrate","params":{"migration":"`+scene.migrationId.String()+`"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"storage.import","params":{"dir":"/x"}}`,
+	)
+	if code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	replies := testNativeHostReplies(t, stdout)
+	if len(replies) != 3 {
+		t.Fatalf("%d replies", len(replies))
+	}
+	result, _ := replies[0]["result"].(map[string]any)
+	if listed, _ := result["migrations"].([]any); len(listed) != 1 {
+		t.Errorf("migrations relayed %v", replies[0])
+	}
+	for _, reply := range replies[1:] {
+		if code, message := testNativeHostError(reply); code != -32601 || !strings.Contains(message, "does not relay") {
+			t.Errorf("an act answered %d %q", code, message)
+		}
+	}
+	if acts := migrations.actsTaken(); len(acts) != 0 {
+		t.Errorf("an act reached the daemon: %+v", acts)
+	}
+}

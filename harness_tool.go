@@ -116,6 +116,8 @@ type HarnessCall struct {
 	ask        func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)
 	attached   func() bool
 	workspace  *harnessWorkspace
+	// The native loop observes the before-hook actually waiting for a device decision.
+	approvalWait func(bool)
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 }
@@ -178,6 +180,15 @@ func (self *HarnessCall) Run() *HarnessRun {
 
 // The agent making the call.
 func (self *HarnessCall) AgentId() Id {
+	return self.agentId
+}
+
+// The signed agent that owns charges across runs, or this call's live agent
+// on a Harness without an Agents registration.
+func (self *HarnessCall) agentForBilling() Id {
+	if self.run != nil && self.run.billingAgentId != nil && *self.run.billingAgentId != (Id{}) {
+		return *self.run.billingAgentId
+	}
 	return self.agentId
 }
 
@@ -306,7 +317,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if call.run == nil {
 			return nil, ErrSidecarGateDenied
 		}
-		outcome, err := call.run.Authorize(ctx, request)
+		outcome, err := call.run.authorize(ctx, request, call.approvalWait)
 		if err != nil {
 			return nil, err
 		}

@@ -28,16 +28,16 @@ func newTestAgentThreadEnv(t *testing.T) *testAgentThreadEnv {
 	world := newTestAgentCardsWorld(t)
 	env := &testAgentThreadEnv{world: world, laptop: world.client(world.laptop), phone: world.client(world.phone)}
 	var err error
-	if env.me, err = env.laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur-harness 1.0"}); err != nil {
+	if env.me, err = env.laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.phone.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur-harness 1.0"}); err != nil {
+	if _, err := env.phone.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
-	if env.fix, err = env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+	if env.fix, err = env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
 		t.Fatal(err)
 	}
-	if env.boss, err = env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "orchestrator", Harness: "ur-harness 1.0", Model: "local-gemma"}); err != nil {
+	if env.boss, err = env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "orchestrator", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
 		t.Fatal(err)
 	}
 	return env

@@ -79,9 +79,13 @@ func IdentityKey(i int) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(Digest("identity", i))
 }
 
-// Device i's forwarding key, which its forwarding Delegation names.
-func ForwardKey(i int) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(Digest("forward", i))
+// Device i's forwarding key, which its forwarding Delegation names: a double signing key (§6.9; owner decision 821).
+func ForwardKey(i int) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(Digest("forward", i))
+	if err != nil {
+		panic(err)
+	}
+	return key
 }
 
 // Device i's forwarding Delegation's id.
@@ -134,7 +138,7 @@ func Genesis(networkId []byte, configRepoId []byte, timeMs int64) *bridge.Genesi
 		ConfigRepoId:           configRepoId,
 		OwnerMemberId:          MemberId(0),
 		OwnerSidecarId:         SidecarId(0),
-		OwnerIdentityPublicKey: IdentityKey(0).Public().(ed25519.PublicKey),
+		OwnerIdentityPublicKey: signingKeyOf(IdentityKey(0)).PublicKey(),
 		TimeMs:                 timeMs,
 	}
 }
@@ -174,8 +178,8 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 			ConfirmSigner:     owner,
 			ConfirmedAt:       at,
 			LiveSince:         at,
-			IdentityPublicKey: IdentityKey(i).Public().(ed25519.PublicKey),
-			IdentityAlg:       "ed25519",
+			IdentityKeySha256: rowsKeyHash(signingKeyOf(IdentityKey(i)).PublicKey()),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          MemberId(memberIndex),
 			AdmittedTimeMs:    settings.AdmittedTimeMs + int64(i),
 			Confirmations:     []*bridge.ConfirmationRow{{Signer: owner, At: at}},
@@ -193,7 +197,7 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 			DelegationId:        DelegationId(i),
 			Signer:              sidecarId,
 			At:                  uint64(deviceCount + 2 + i),
-			Pubkey:              ForwardKey(i).Public().(ed25519.PublicKey),
+			PubkeySha256:        rowsKeyHash(ForwardKey(i).PublicKey()),
 			ForwardSidecarId:    sidecarId,
 			HostClientId:        HostClientId(i),
 			HostClientPublicKey: HostClientKey(i).Public().(ed25519.PublicKey),
@@ -221,4 +225,20 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 		rows.Ring = append(rows.Ring, &bridge.RingRow{StatementId: Id("ring", i), N: ringStart + uint64(i)})
 	}
 	return rows, nil
+}
+
+// The seam key of an identity key held as an ed25519.PrivateKey: the double key of key.Seed() (§6.9; owner decision
+// 821), its signatures deterministic, whose PublicKey is the identity key a row hashes and a Genesis carries.
+func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	seamKey, err := bridge.TestSigningKeyFromSeed(key.Seed())
+	if err != nil {
+		panic(err)
+	}
+	return seamKey
+}
+
+// The hash a row holds of a key (D-TEAM-44; QD-1729).
+func rowsKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

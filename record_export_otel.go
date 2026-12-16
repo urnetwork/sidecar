@@ -8,7 +8,10 @@
 // gen_ai.agent.id and its label gen_ai.agent.name. context and model_call map model to gen_ai.request.model,
 // input_tokens and output_tokens to gen_ai.usage.input_tokens and gen_ai.usage.output_tokens and provider to
 // gen_ai.provider.name; tool_call adds gen_ai.tool.name and gen_ai.tool.call.id. Other kinds go out as plain log
-// records.
+// records. A channel-4 decision and a verdict (kind 56) are the device's check's, never the person's (DESIGN-COMPUTE
+// §27.9): sidecar.decided_by is device_check, sidecar.note the decision's "approved automatically by this device's
+// check", and no sidecar.body.approver_member_id; sidecar.writer is the device and the verdict's model is among the
+// body's identifiers.
 
 package sidecar
 
@@ -105,6 +108,13 @@ func recordExportOtel(entry *RecordReadEntry, fields map[string]any, agentLabel 
 		"sidecar.state":   string(entry.State),
 	}
 	safe := recordExportSafeFields(fields)
+	if recordExportAutoDecision(kind, fields) {
+		delete(safe, recordExportAutoApprover)
+		attributes["sidecar.decided_by"] = recordExportAutoDecided
+		if kind == RecordKindApprovalDecision {
+			attributes["sidecar.note"] = RecordAutoDecisionNote
+		}
+	}
 	recordOtelFlatten(recordOtelAttributeStem+"body.", safe, attributes)
 	if len(header.GetRunId()) != 0 {
 		attributes["gen_ai.conversation.id"] = recordExportHex(header.GetRunId())

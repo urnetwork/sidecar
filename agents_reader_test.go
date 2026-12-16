@@ -16,7 +16,7 @@ import (
 func TestCardForgedWriterIgnored(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop, phone := world.client(world.laptop), world.client(world.phone)
-	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0", Model: "local-gemma"})
+	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0", Model: "local-gemma"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,11 +63,11 @@ func TestCardForgedWriterIgnored(t *testing.T) {
 func TestCardRetireOnRevokeAndIdle(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop, phone := world.client(world.laptop), world.client(world.phone)
-	revoked, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur-harness 1.0"})
+	revoked, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	idle, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "idle", Harness: "ur-harness 1.0"})
+	idle, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "idle", Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}

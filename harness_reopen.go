@@ -38,17 +38,18 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	AgentId      Id             `json:"agent_id"`
-	StatusCardId Id             `json:"status_card_id,omitzero"`
-	RunId        Id             `json:"run_id"`
-	Name         string         `json:"name"`
-	Model        string         `json:"model"`
-	Profile      HarnessProfile `json:"profile"`
-	Tools        []string       `json:"tools,omitempty"`
-	Budget       *HarnessBudget `json:"budget,omitempty"`
-	MaxTurnCount int            `json:"max_turn_count,omitempty"`
-	Parent       *Id            `json:"parent,omitempty"`
-	Depth        int            `json:"depth,omitempty"`
+	AgentId        Id             `json:"agent_id"`
+	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
+	StatusCardId   Id             `json:"status_card_id,omitzero"`
+	RunId          Id             `json:"run_id"`
+	Name           string         `json:"name"`
+	Model          string         `json:"model"`
+	Profile        HarnessProfile `json:"profile"`
+	Tools          []string       `json:"tools,omitempty"`
+	Budget         *HarnessBudget `json:"budget,omitempty"`
+	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
+	Parent         *Id            `json:"parent,omitempty"`
+	Depth          int            `json:"depth,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
 	// version a reopened run's next prompt writes where none stands yet (program_session.go).
 	Program       *Id  `json:"program,omitempty"`
@@ -260,7 +261,8 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth, Program: harnessProgramCopy(agent.spec.Program), PromptProgram: agent.promptProgram != nil}
+		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
+		PromptProgram: agent.promptProgram != nil}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
@@ -354,6 +356,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		if node == nil || node.Entry == nil {
 			continue
 		}
+		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
+			return nil, err
+		}
 		keyNodes[node.Entry.Id()] = node
 		order = append(order, node.Entry.Id())
 	}
@@ -366,6 +371,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
+		if harnessQuestionStoppedEntry(entry) {
+			continue
+		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
 			parentKey, _ := entry.ParentId()
 			if parent := keyNodes[parentKey]; parent != nil {
@@ -398,6 +406,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	slices.Reverse(path)
 	path = harnessCompleteModePath(path)
+	path = harnessCompleteToolsLoadPath(path)
 	if 0 < len(path) {
 		leafKey = path[len(path)-1].Entry.Id()
 	} else {
@@ -448,8 +457,12 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		// a run that changed mode keeps declaring every tool it declared
 		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
 	}
+	// the tools tools_load declared, rebuilt from the registry under the ceiling, never taken from the record's names
+	toolsLoad := harnessReopenedToolsLoad(path)
+	toolsLoadAt := harnessToolsLoadPatchAt(path)
+	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
 	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
-		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit})
+		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
 	if err != nil {
 		return nil, err
 	}
@@ -504,6 +517,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		meter:        harnessRestoreMeter(nodes),
 
 		modePatchSections: modeSections,
+		toolsLoad:         toolsLoad,
 	}
 	if trustedSalt {
 		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)
@@ -515,6 +529,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
+	}
+	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)
 	}
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
@@ -531,13 +550,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			}
 			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
 				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
-				needsModePatch: i < modePatchAt,
+				needsModePatch: i < modePatchAt, needsToolsLoadPatch: i < toolsLoadAt,
 			})
 		}
 	}
 	if reopener, ok := self.journal.(harnessJournalReopener); ok {
 		// the journal takes the run's nodes back, so the reopened run's next call renders from them
-		if err := reopener.Reopened(ctx, open.RunId, nodes); err != nil {
+		if err := reopener.Reopened(self.questions.reopenContext(ctx, agent, keyNodes), open.RunId, nodes); err != nil {
 			workspace.Remove()
 			lifeCancel()
 			return nil, err
@@ -561,6 +580,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}()
 	if restoredWork {
 		agent.workChanged()
+	}
+	if agent.paused != nil {
+		if err := agent.Resume(ctx); err != nil {
+			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+		}
 	}
 	self.listenSupport()
 	return agent, nil

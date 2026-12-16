@@ -44,6 +44,8 @@ type testCalendarDispatch struct {
 	supportLog sidecar.SupportLogWriter
 	// a client of the calendar, for the test's own reads and setup writes
 	client sidecar.CalendarClient
+	// an OAuth front's connections, whose account its actions bind; nil for the stand's caldav link
+	oauth *testCalendarOauthConnections
 }
 
 // The stand, alice's personal calendar linked, a ledger on a fake store and the component over them.

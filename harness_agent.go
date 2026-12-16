@@ -2,9 +2,9 @@
 
 // An agent of the Harness (DESIGN-COMPUTE §7.4): §7.4's HarnessAgent, the interface value NewAgent returns (the design
 // writes *HarnessAgent, a pointer to an interface, whose intended reading is the interface itself). An agent is one
-// run: NewAgent registers it (§20.5), opens its run (a RunStore run of ur-harness, harness_run.go), makes its workspace
-// in the local profile, picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
-// system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the recURd skill, before any
+// run: NewAgent registers it (§20.5), opens its run (harness_run.go), makes its workspace in the local profile,
+// picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
+// system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the sidecar skill, before any
 // other instruction (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's schema. A run that continues
 // or forks another keeps that run's salt; any other draws its own.
 //
@@ -47,7 +47,7 @@ type HarnessAgentSpec struct {
 	Parent *Id
 	// USD per day, per month and per run (§16.4); nil spends from no agent budget.
 	Budget *HarnessBudget
-	// After the recURd skill and before the person's prompt.
+	// After the sidecar skill and before the person's prompt.
 	Instructions string
 	// The turns one prompt runs; 0 takes HarnessSettings.MaxTurnCount.
 	MaxTurnCount int
@@ -112,6 +112,8 @@ type harnessContextNode struct {
 	needsCacheSaltPatch bool
 	// The node predates the system message of the run's newest mode change (harness_mode_dispatch.go).
 	needsModePatch bool
+	// The node predates the run's newest tools_load patch (harness_tools_load_run.go).
+	needsToolsLoadPatch bool
 }
 
 // One agent.
@@ -140,6 +142,8 @@ type harnessAgent struct {
 	saltLine string
 	// the sections the run's mode changes gave, which a branch from before the newest carries
 	modePatchSections []*HarnessPiSection
+	// the tools tools_load declared and accepted (harness_tools_load.go)
+	toolsLoad harnessToolsLoadState
 	// a SetModel waiting for the next call, and who asked
 	pendingModel     string
 	pendingChangedBy string
@@ -161,6 +165,8 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
+	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
+	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
@@ -241,7 +247,7 @@ type harnessAgentStart struct {
 
 // The tool budget for model: the catalog's entry for it, resolved.
 func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalogResolution, error) {
-	catalog, err := self.router.Catalog(ctx)
+	catalog, err := inferCatalogForModel(ctx, self.router, model)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +314,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	runArgs := &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
-		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks}
+		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
+		billingAgentId: registration.billingAgentId}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
@@ -381,7 +388,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	}
 	self.saltLine = saltLine
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the agent's
-	// tools come with, after recURd's (§28.4's support), and the instructions
+	// tools come with, after the sidecar skill (§28.4's support), and the instructions
 	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, self.spec.Instructions)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(self.toolSet), self.harness.settings.SystemToolByteCount)
@@ -404,7 +411,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		}
 		parentId = linkEntry.Id()
 	}
-	for _, entry := range harnessPiSystemEntries(parentId, sections, toolRuns, now) {
+	entries := harnessPiSystemEntries(parentId, sections, toolRuns, now)
+	if err := self.checkSystemEntries(entries, parentRunId != nil); err != nil {
+		return err
+	}
+	for _, entry := range entries {
 		if err := self.journalWith(ctx, entry, parentRunId, false, ""); err != nil {
 			return err
 		}
@@ -419,6 +430,24 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	// the run's first model_change records the mode it starts in
 	change := newHarnessModeChangeEntry(self.leafNodeId, self.harness.clock.Now(), modelChange, self.mode)
 	return self.journalWith(ctx, change, nil, false, "")
+}
+
+// Checks every system message against the journal's item format before any is written, so a declaration that cannot
+// fit on its own leaves no partial system. A journal that cannot check takes them as they are written.
+func (self *harnessAgent) checkSystemEntries(entries []*HarnessPiEntry, continued bool) error {
+	checker, canCheck := self.harness.journal.(interface {
+		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+	})
+	if !canCheck {
+		return nil
+	}
+	for _, entry := range entries {
+		if err := checker.checkSystemItem(entry, continued); err != nil {
+			return err
+		}
+		continued = false
+	}
+	return nil
 }
 
 // Builds the system message with sections and the first tool run, followed by messages that add the remaining tools.
@@ -801,8 +830,9 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	if err != nil {
 		return err
 	}
-	runId, agentId := self.run.Id(), self.id
-	checkErr := self.harness.router.Check(ctx, &InferRequest{Model: resolution.Name, RunId: &runId, AgentId: &agentId})
+	request := &InferRequest{Model: resolution.Name}
+	self.run.bindInferRequest(request)
+	checkErr := self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(checkErr) {
 	case InferErrorModelRefused, InferErrorServiceModel, InferErrorTeeUnverified:
 		return checkErr
@@ -926,10 +956,11 @@ type harnessInput struct {
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
-	turnCount int
-	message   *HarnessPiMessage
-	remaining []*HarnessPiToolCall
-	results   []*HarnessPiMessage
+	turnCount         int
+	message           *HarnessPiMessage
+	remaining         []*HarnessPiToolCall
+	results           []*HarnessPiMessage
+	recoveredQuestion *harnessQuestionRecord
 }
 
 // Whether the loop may start an item now: always on a desktop, on a phone only in the foreground.

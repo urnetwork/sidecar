@@ -226,7 +226,7 @@ func openRepository(moduleDirectory string, settings *checkSettings, legs []*bui
 // What goEnvironment sets, each to what every rule's go command runs with. GOENV=off keeps the
 // caller's go env file, which go env -w writes, from every rule: the go command reads a setting from
 // that file whenever its variable is empty, so clearing a variable alone hands the file's value to
-// every leg.
+// every leg. GOFLAGS also gets the caller's -toolexec, when it has one (callerToolexec).
 var goEnvironmentSet = []string{"GOFLAGS=-trimpath", "GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off"}
 
 // What goEnvironment clears, so the go command takes its own default: everything that picks a target,
@@ -253,10 +253,11 @@ var goEnvironmentKept = []string{
 var goEnvironmentComputed = []string{"GOEXE", "GOGCCFLAGS", "GOHOSTARCH", "GOHOSTOS"}
 
 // The environment every go command runs in. A leg is exactly what it names, so what the caller
-// configured never reaches a build: GOFLAGS is the shared -trimpath and nothing else, the go env file
-// is not read, and every setting that could change a closure or a compile is cleared.
-// TestGoEnvironmentDecidesEveryGoSetting holds the lists above to the go command's own. A tag in the
-// host's GOFLAGS, wherever the host keeps it, is read by hostGoflagsFindings instead.
+// configured never reaches a build: GOFLAGS is the shared -trimpath and, of the caller's flags, only
+// its -toolexec (callerToolexec), the go env file is not read, and every setting that could change a
+// closure or a compile is cleared. TestGoEnvironmentDecidesEveryGoSetting holds the lists above to
+// the go command's own. A tag in the host's GOFLAGS, wherever the host keeps it, is read by
+// hostGoflagsFindings instead.
 func goEnvironment(extra ...string) []string {
 	return goEnvironmentOver(os.Environ(), extra...)
 }
@@ -264,11 +265,101 @@ func goEnvironment(extra ...string) []string {
 // goEnvironment over a given caller's environment.
 func goEnvironmentOver(base []string, extra ...string) []string {
 	environment := slices.Clone(base)
-	environment = append(environment, goEnvironmentSet...)
+	toolexec := callerToolexec(base)
+	for _, entry := range goEnvironmentSet {
+		if toolexec != "" && strings.HasPrefix(entry, "GOFLAGS=") {
+			entry += " " + toolexec
+		}
+		environment = append(environment, entry)
+	}
 	for _, key := range goEnvironmentCleared {
 		environment = append(environment, key+"=")
 	}
 	return append(environment, extra...)
+}
+
+// The caller's -toolexec as one GOFLAGS word, read from the last GOFLAGS entry in base, or "" when
+// it has none. It is the one flag of the caller's GOFLAGS that a rule's go command keeps. The owner
+// limited this machine to 3 Go compiles at once (2026-12-15), and lowgo enforces it with
+// -toolexec=compile-gate in GOFLAGS, so every compile waits for one of 3 slots; a leg that dropped
+// it would run its 10-12 GB compiles of the root package beside the gate's 3. Keeping it changes no
+// leg: -toolexec only wraps how the go command runs its tools, and the go command keys its build
+// cache on the tool ID it reads through the wrapper. Every other caller flag, -tags among them,
+// stays dropped.
+//
+// The go command splits GOFLAGS as cmd/internal/quoted does (splitGoflags), and each word must be a
+// flag of its own: -toolexec=VALUE or --toolexec=VALUE, where VALUE may hold spaces when the whole
+// word is quoted. The two-word form -toolexec VALUE cannot be in GOFLAGS (the go command fails on
+// the bare -toolexec, and on VALUE as a non-flag word). The last -toolexec wins, as it does for the
+// go command, and an empty VALUE means none. A word with a space in it is quoted again, with the
+// quote it lacks (a word Split returns with a space came from inside one kind of quote). A GOFLAGS
+// that does not split keeps nothing, and the caller's own go command fails on it anyway.
+func callerToolexec(base []string) string {
+	words, err := splitGoflags(environmentValue(base, "GOFLAGS"))
+	if err != nil {
+		return ""
+	}
+	toolexec := ""
+	for _, word := range words {
+		flag, found := strings.CutPrefix(word, "-")
+		if !found {
+			continue
+		}
+		if value, found := strings.CutPrefix(strings.TrimPrefix(flag, "-"), "toolexec="); found {
+			toolexec = value
+		}
+	}
+	if toolexec == "" {
+		return ""
+	}
+	word := "-toolexec=" + toolexec
+	switch {
+	case !strings.ContainsAny(word, " \t\n\r"):
+		return word
+	case strings.Contains(word, "'"):
+		return `"` + word + `"`
+	default:
+		return "'" + word + "'"
+	}
+}
+
+// The value a command run with environment gets for key: its last entry's, or "" without one.
+func environmentValue(environment []string, key string) string {
+	value := ""
+	for _, entry := range environment {
+		if entryValue, found := strings.CutPrefix(entry, key+"="); found {
+			value = entryValue
+		}
+	}
+	return value
+}
+
+// GOFLAGS split into words as the go command splits it (cmd/internal/quoted.Split): at spaces, tabs
+// and line ends, except that a word starting with ' or " runs to the next of the same quote, spaces
+// and all, and loses both quotes. A quote anywhere else is part of its word.
+func splitGoflags(goflags string) ([]string, error) {
+	words := []string{}
+	for {
+		goflags = strings.TrimLeft(goflags, " \t\n\r")
+		if goflags == "" {
+			return words, nil
+		}
+		if quote := goflags[:1]; quote == "'" || quote == `"` {
+			word, rest, found := strings.Cut(goflags[1:], quote)
+			if !found {
+				return nil, fmt.Errorf("unterminated %s string in GOFLAGS", quote)
+			}
+			words = append(words, word)
+			goflags = rest
+			continue
+		}
+		end := strings.IndexAny(goflags, " \t\n\r")
+		if end < 0 {
+			end = len(goflags)
+		}
+		words = append(words, goflags[:end])
+		goflags = goflags[end:]
+	}
 }
 
 // Runs the go command in directory and returns its stdout. stderr carries progress such as module

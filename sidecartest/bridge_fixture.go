@@ -68,7 +68,7 @@ func BridgeFixtureMemberId(seed byte) []byte {
 
 // The synthetic identity key a seed stands for.
 func BridgeFixtureIdentityKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureKeyMark, seed, ed25519.SeedSize))
+	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureKeyMark, seed, bridge.SigningSeedByteCount))
 }
 
 // The synthetic route_id, map_id and grant_id a seed stands for, 32 bytes each.
@@ -94,9 +94,19 @@ func BridgeFixtureNetworkId(seed byte) []byte {
 	return bridgeFixtureBytes(bridgeFixtureNetworkMark, seed, 16)
 }
 
-// The synthetic ShareKey a seed stands for, which a share's pin names and its certs are signed by.
-func BridgeFixtureShareKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureShareKeyMark, seed, ed25519.SeedSize))
+// The synthetic ShareKey a seed stands for, a double signing key (§6.9; owner decision 821), which a share's pin names
+// and its certs are signed by.
+func BridgeFixtureShareKey(seed byte) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(BridgeFixtureShareKeySeed(seed))
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// The 32-byte seed of BridgeFixtureShareKey(seed), which bridge.ShareCertSigned signs with.
+func BridgeFixtureShareKeySeed(seed byte) []byte {
+	return bridgeFixtureBytes(bridgeFixtureShareKeyMark, seed, bridge.SigningKeySeedSize)
 }
 
 // A device's rules as a literal. See the file's comment.
@@ -150,10 +160,11 @@ func (self BridgeRulesFixtureShare) keySeed() byte {
 
 // The share as a row.
 func (self BridgeRulesFixtureShare) rule() *bridge.BridgeRuleShare {
+	shareKeyHash := bridge.SigningKeyHash(BridgeFixtureShareKey(self.keySeed()).PublicKey())
 	share := &bridge.BridgeRuleShare{
 		ShareId:            BridgeFixtureShareId(self.Share),
 		AcceptingNetworkId: BridgeFixtureNetworkId(self.Network),
-		SharePublicKey:     BridgeFixtureShareKey(self.keySeed()).Public().(ed25519.PublicKey),
+		ShareKeySha256:     shareKeyHash[:],
 		GrantId:            BridgeFixtureGrantId(self.Grant),
 		Expires:            self.Expires,
 	}
@@ -372,7 +383,7 @@ func (self BridgeRulesFixtureLink) rule() *bridge.BridgeRuleLink {
 	link := &bridge.BridgeRuleLink{
 		TargetClientId:          clientId[:],
 		TargetSidecarId:         BridgeFixtureSidecarId(self.Target),
-		TargetIdentityPublicKey: BridgeFixtureIdentityKey(self.Target).Public().(ed25519.PublicKey),
+		TargetIdentityKeySha256: SigningKeyHashOf(IdentityPublicKeyOf(BridgeFixtureIdentityKey(self.Target))),
 		Weight:                  max(self.Weight, 1),
 		DrainingSince:           self.DrainingSince,
 		DrainUntil:              self.DrainUntil,
@@ -583,6 +594,7 @@ type FakeBridgeLink struct {
 	stateLock           sync.Mutex
 	packets             [][]byte
 	closed              bool
+	closedWithTcpReset  bool
 	localSecurityBypass bool
 }
 
@@ -603,6 +615,14 @@ func (self *FakeBridgeLink) Close() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.closed = true
+}
+
+// Records a close that resets the link's local TCP flows.
+func (self *FakeBridgeLink) CloseWithTcpReset() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+	self.closedWithTcpReset = true
 }
 
 func (self *FakeBridgeLink) Shuffle() {}
@@ -629,6 +649,13 @@ func (self *FakeBridgeLink) Closed() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.closed
+}
+
+// Whether the link was retired with local TCP reset.
+func (self *FakeBridgeLink) ClosedWithTcpReset() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closedWithTcpReset
 }
 
 // What SetLocalSecurityBypass last set, on from the build: a bridge sets it off on every link (BRIDGE-M4-12).

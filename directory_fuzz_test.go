@@ -81,7 +81,7 @@ func testDirectoryDecode(selector uint, data []byte) (proto.Message, []byte, int
 func testDirectorySignedFile(key ed25519.PrivateKey, signerId []byte, signedType bridge.SignedType, body []byte) *bridge.Signed {
 	return &bridge.Signed{
 		Body: body, SignerId: signerId, Type: uint32(signedType),
-		Signature: ed25519.Sign(key, bridge.SignedBytes(DirectorySignedPurpose, signedType, body)),
+		Signature: testRecordSigningKey(key).Sign(DirectorySignedPurpose, signedType, body),
 	}
 }
 

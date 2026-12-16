@@ -1,0 +1,16 @@
+bash
+ca-certificates
+coreutils
+cryptsetup-bin
+dracut-core
+dracut-network
+e2fsprogs
+iproute2
+linux-image-ur-enclave
+nftables
+systemd
+systemd-boot-efi
+systemd-container
+systemd-ukify
+udev
+util-linux

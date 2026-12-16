@@ -1,6 +1,7 @@
 // §9.4's namespace hooks: what each edge namespace's owner checks before a lease is written, and what
 // it is told when a name gains its first listener or loses its last. §13 registers tls/ (TLS-M5-22),
-// §15 smtp/ (MAIL-M7-22) and the platform ur/ (SOCK-M9-01); SOCK-M6-01 adds scope hosts. A namespace no
+// §15 smtp/ (MAIL-M7-22) and the platform ur/ (SOCK-M9-01); SOCK-M6-01 adds scope hosts; the engine itself
+// registers evs/store's (D-SOCK-17, namespace_store.go). A namespace no
 // owner has registered is refused, so smtp/ and ur/ stay closed until M7 and M9, and an application or
 // share name needs no hook, since the gate alone decides it (§9.10).
 //
@@ -72,12 +73,12 @@ func newSocketNamespaceRegistry() *socketNamespaceRegistry {
 	}
 }
 
-// Registers the owner of an edge namespace. Only tls/, smtp/ and ur/ take hooks: an application or
-// share name is the gate's alone, and a reserved name has no owner at all. A second registration of
-// one namespace is a host's bug.
+// Registers the owner of an edge namespace. Only tls/, smtp/, ur/ and evs/store take hooks: an application or
+// share name is the gate's alone, and a reserved name has no owner at all. evs/store's are built in, registered by
+// NewSocketsService (namespace_store.go). A second registration of one namespace is a host's bug.
 func (self *socketNamespaceRegistry) register(namespace sidecar.SocketNamespace, hooks SocketNamespaceHooks) error {
 	switch namespace {
-	case sidecar.SocketNamespaceTls, sidecar.SocketNamespaceSmtp, sidecar.SocketNamespacePlatform:
+	case sidecar.SocketNamespaceTls, sidecar.SocketNamespaceSmtp, sidecar.SocketNamespacePlatform, sidecar.SocketNamespaceStore:
 	default:
 		return fmt.Errorf("namespace %d takes no hooks", namespace)
 	}

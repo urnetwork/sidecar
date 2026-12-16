@@ -187,10 +187,10 @@ func newTestAgentsCrossEnv(t *testing.T) *testAgentsCrossEnv {
 	world.settings.WatchPassMinInterval = 0
 	env := &testAgentsCrossEnv{world: world, a: world.client(world.laptop), b: world.client(world.otherDevice)}
 	var err error
-	if env.alice, err = env.a.Register(world.ctx, &AgentRegisterArgs{Name: "alice", Harness: "ur-harness 1.0"}); err != nil {
+	if env.alice, err = env.a.Register(world.ctx, &AgentRegisterArgs{Name: "alice", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
-	if env.bob, err = env.b.Register(world.ctx, &AgentRegisterArgs{Name: "bob", Harness: "ur-harness 1.0"}); err != nil {
+	if env.bob, err = env.b.Register(world.ctx, &AgentRegisterArgs{Name: "bob", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
 	if env.alice.InboxRepoId == (Id{}) || env.bob.InboxRepoId == (Id{}) {

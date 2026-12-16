@@ -145,6 +145,7 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			"- Read `sidecar-network` for private names and addresses, port forwards, subnet routes, and the listeners list.\n" +
 			"- Read `sidecar-sharing` for listening on a socket name and sharing files by link.\n" +
 			"- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n" +
+			"- Read `sidecar-programs` for saved program Favorites and the person's schedule approvals.\n" +
 			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
@@ -152,7 +153,8 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 		withoutAreas, err := SkillTextForSet(profile, nil)
 		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-approvals`") ||
 			strings.Contains(withoutAreas, "`sidecar-network`") || strings.Contains(withoutAreas, "`sidecar-sharing`") ||
-			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-support`") {
+			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-programs`") ||
+			strings.Contains(withoutAreas, "`sidecar-support`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
 		}
 	}
@@ -198,5 +200,24 @@ func TestSkillRenderingIgnoresTheNetwork(t *testing.T) {
 	}
 	if after := render(); !maps.Equal(before, after) {
 		t.Fatal("network content changed the skill rendering")
+	}
+}
+
+// An install's recorded names select the release's rows in the release's order, whatever the record's order, with no
+// tier or switch applied; a name the release does not hold selects nothing.
+func TestSkillsNamedKeepTheReleaseOrder(t *testing.T) {
+	names := func(skills []*SidecarSkill) []string {
+		result := []string{}
+		for _, skill := range skills {
+			result = append(result, skill.Name)
+		}
+		return result
+	}
+	got := names(SkillsNamed([]string{SupportSkillName, "sidecar-unknown", SkillGitName, SkillName}))
+	if want := []string{SkillName, SkillGitName, SupportSkillName}; !slices.Equal(got, want) {
+		t.Fatalf("named %v, want %v", got, want)
+	}
+	if got := SkillsNamed(nil); len(got) != 0 {
+		t.Fatalf("no names selected %v", names(got))
 	}
 }

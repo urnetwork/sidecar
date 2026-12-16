@@ -36,6 +36,12 @@ var skillPublishText string
 // name.
 const SkillPublishName = "sidecar-publish"
 
+//go:embed skill/sidecar-programs/SKILL.md
+var skillProgramsText string
+
+// The programs' area (DESIGN-COMPUTE §29): its directory and the exact name a reader takes.
+const SkillProgramsName = "sidecar-programs"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -66,6 +72,11 @@ var sidecarSkills = []SidecarSkill{
 		Name:       SkillPublishName,
 		WhenToRead: "for publishing a local web service on the TLS edge and its sign-in",
 		source:     skillPublishText,
+	},
+	{
+		Name:       SkillProgramsName,
+		WhenToRead: "for saved program Favorites and the person's schedule approvals",
+		source:     skillProgramsText,
 	},
 	{
 		Name:       SupportSkillName,
@@ -104,6 +115,18 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 			continue
 		}
 		if skillAllowedByTiers(selection.NetworkTiers, tiers[skill.Name]) {
+			skills = append(skills, &skill)
+		}
+	}
+	return skills
+}
+
+// The release's skills with these names, in the release's order, as an install recorded them; a name the release does
+// not hold selects nothing. Tiers and switches are not applied: the names say what was installed.
+func SkillsNamed(names []string) []*SidecarSkill {
+	var skills []*SidecarSkill
+	for _, skill := range sidecarSkills {
+		if slices.Contains(names, skill.Name) {
 			skills = append(skills, &skill)
 		}
 	}

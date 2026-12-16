@@ -78,7 +78,7 @@ func testHarnessGuidedRows(t *testing.T, store SidecarStore, world *testRecordBo
 			t.Fatal(err)
 		}
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-			bridge.SignedKeyAlgEd25519, world.auth.publicKey); err != nil {
+			bridge.SignedKeyAlgSigning, world.auth.publicKey); err != nil {
 			t.Fatal(err)
 		}
 		header := stored.Header

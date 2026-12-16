@@ -721,7 +721,6 @@ func (self *SessionGatewayCall) requestSha256() ([sha256.Size]byte, error) {
 		return [sha256.Size]byte{}, fmt.Errorf("%w: %w", ErrSessionGatewayUnrendered, err)
 	}
 	input.Params = self.params
-	input.SignInWithheld = false
 	requestSha256, err := SessionRequestSha256(renderer, input)
 	if err != nil {
 		return [sha256.Size]byte{}, fmt.Errorf("%w: %w", ErrSessionGatewayUnrendered, err)

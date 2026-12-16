@@ -54,7 +54,7 @@ type AgentCard struct {
 	MemberId Id
 	// The writer's word for where it runs, never shown as the host (AgentCardView.Host).
 	Host string
-	// The harness and its version, such as ur-harness 1.0 or claude-code 2.1.300.
+	// The harness and its version, such as ur 1.0 or claude 2.1.300.
 	Harness string
 	// The model's canonical name (§6.3), the writer's word.
 	Model string

@@ -85,7 +85,7 @@ type mcpSessionBinding struct {
 	bound            bool
 }
 
-// Whether a harness's config changed since `ur install-harness` sealed its hashes (MCP-M3-16's HarnessConfigHashes),
+// Whether a harness's config changed since `ur install` sealed its hashes (MCP-M3-16's HarnessConfigHashes),
 // for a session working in cwd. An error reads changed.
 type HarnessConfigCheck func(ctx context.Context, harness string, cwd string) (changed bool, err error)
 
