@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // The guest's side of §11.7's steps in the person's own cloud (DESIGN-COMPUTE §11.7, §11.10; D-ENC-20; STORAGE-814's
 // T71), where no broker takes part: the VM enrolls with the invite its metadata carries before any device admits it,
@@ -291,9 +291,8 @@ type EnclaveGuestCloudSettings struct {
 	AwsEvidence CloudEnclaveEvidenceSettings
 }
 
-// The design's values; the console framing the device's own.
+// The design's values; the console framing the device's own (enclave_cloud_evidence.go).
 func DefaultEnclaveGuestCloudSettings() *EnclaveGuestCloudSettings {
-	console := DefaultCloudEnclaveSettings()
 	return &EnclaveGuestCloudSettings{
 		MetadataTimeout:                    5 * time.Second,
 		MetadataResponseHeaderMaxByteCount: 16 * 1024,
@@ -302,8 +301,8 @@ func DefaultEnclaveGuestCloudSettings() *EnclaveGuestCloudSettings {
 		InviteMaxByteCount:                 2 * 1024,
 		UserDataMaxByteCount:               8 * 1024,
 		SettingsWaitTimeout:                30 * time.Minute,
-		GcpEvidence:                        console.GcpEvidence,
-		AwsEvidence:                        console.AwsEvidence,
+		GcpEvidence:                        defaultGcpCloudEnclaveEvidenceSettings(),
+		AwsEvidence:                        defaultAwsCloudEnclaveEvidenceSettings(),
 	}
 }
 

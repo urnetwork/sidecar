@@ -18,7 +18,7 @@
 // models, and the gateway only added the model calls (§8.8). A file changed since the diff was shown stops the write
 // before the seal. The grant is revoked through the instance's daemon; where none answers, the command names
 // ur gateway grants revoke. Neither form asks the mail and calendar question QD-1528 gave the gateway form: the
-// person's mcp_mail switch replaced it (QD-1658; DESIGN-SECOND-PASS.md entry 26 item 3).
+// person's mcp_mail switch replaced it (QD-1658; DESIGN-SECOND-PASS.md entry 29 item 3).
 
 package main
 
