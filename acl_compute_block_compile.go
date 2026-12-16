@@ -6,7 +6,8 @@
 //	           providers and enclave shapes sorted, empty where left out, read as every one; search's switch, on unless
 //	           the block turns it off, and its day cap, 0 where left out, the broker's own; and the budgets by subject
 //	           atom, each selector resolved as a rule's src is (self.atom), one row per subject with its per and its
-//	           amounts in nano-USD, sorted and without repeats
+//	           amounts in nano-USD, sorted and without repeats; and programs.share as written, 0 where the block leaves
+//	           it out, read as anyone, which the sockets service and DNS read beside every device (§29.12; QD-1521)
 //	device     modes, fetch, calendar, connect, support, approvals, disclosures and history: the parsed block, which
 //	           ComputePolicyView reads with §16.5's defaults
 //	source     the document's compute key, or, for a network with no document, the head's block-alone record
@@ -75,6 +76,9 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	}
 	if block.Search != nil {
 		computeRows.SearchDayMax = block.Search.DayMax
+	}
+	if block.Programs != nil {
+		computeRows.ProgramsShare = block.Programs.Share
 	}
 	for i, budget := range block.Budgets {
 		for _, subject := range budget.Subjects {

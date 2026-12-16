@@ -1,7 +1,8 @@
 //go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !ios_extension
 
 // FS-138 on T2: the row under §22.8's rules by the gate's convention, then the registered refusal schedule and its
-// twin, the whole export restored (fs138.go), each on a fresh Net.
+// twin, the whole export restored (fs138.go), and the lost holder's recovery past the export (fs138_recover.go), each
+// on a fresh Net.
 
 package fault
 
@@ -23,6 +24,10 @@ func TestFs138ImportRefusesDamage(t *testing.T) {
 
 func TestFs138ExportRestores(t *testing.T) {
 	RunTest(t, Fs138ExportRestores(nil), nil)
+}
+
+func TestFs138HolderRecovers(t *testing.T) {
+	RunTest(t, Fs138HolderRecovers(nil), nil)
 }
 
 func TestFs138TwinIsNamed(t *testing.T) {

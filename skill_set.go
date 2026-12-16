@@ -35,7 +35,7 @@ var sidecarSkills = []SidecarSkill{
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
 	{
 		Name:       SkillProgramsName,
-		WhenToRead: "for saved program Favorites and the person's schedule approvals",
+		WhenToRead: "for the program list and pages, and the actions that are the person's",
 		source:     skillProgramsText,
 	},
 	{
