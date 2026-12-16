@@ -1024,7 +1024,7 @@ func harnessReplaceFile(root *os.Root, path string, content []byte, mode os.File
 // Recheck the project's directory just before publishing the completed replacement.
 func harnessReplaceFileChecked(root *os.Root, path string, content []byte, mode os.FileMode, beforeRename func() error) error {
 	directory := filepath.Dir(path)
-	suffix := make([]byte, 8)
+	suffix := make([]byte, harnessInstallSuffixByteCount)
 	rand.Read(suffix)
 	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+".ur-install-"+hex.EncodeToString(suffix))
 	temporary, err := root.OpenFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
