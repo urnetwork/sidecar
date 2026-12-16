@@ -7,6 +7,12 @@
 //
 // The seam has no write for o/, which MAIL makes at §15.10's step 4, so the caller passes its own:
 // FakeSmtpMailbox.PutOutbox here, MailOutbox.Queue's path for the real one.
+//
+// A mailbox that is also a sidecar.SmtpHolderMailbox (D-SMTP-24) runs the holder cases too, with its holder
+// reachable: a write at the holder over no record or one take accepts replaces or/ as WriteOutcomes does, take seeing
+// the record the holder has; one take refuses writes nothing and answers ErrSmtpMailboxNotTaken; and with nothing
+// queued, ListQueuedOutbox names no planted entry. The holder's absence is each mailbox's own tests' (the fake's
+// SetHolderAway, evs's write queue for MAIL's).
 
 package sidecartest
 
@@ -56,7 +62,110 @@ func smtpMailboxSuiteCases() []smtpMailboxSuiteCase {
 		{name: "an outcome the wire cannot carry is refused and changes nothing", run: caseSmtpMailboxOutcomesRefused},
 		{name: "a prover record lists by its sidecar, every field kept, and a rewrite replaces it", run: caseSmtpMailboxProverMeasure},
 		{name: "a dsn is taken, and one with no bytes is refused", run: caseSmtpMailboxDsn},
+		{name: "a write at the holder over a record take accepts replaces it, take seeing what stands", run: caseSmtpMailboxAtHolderTakes},
+		{name: "a write at the holder over a record take refuses writes nothing", run: caseSmtpMailboxAtHolderRefused},
+		{name: "with nothing queued, no planted entry is listed as queued", run: caseSmtpMailboxNothingQueued},
 	}
+}
+
+// The mailbox's holder side, nil where it has none, whose cases then pass with nothing to hold.
+func smtpMailboxSuiteHolder(mailbox sidecar.SmtpMailbox) sidecar.SmtpHolderMailbox {
+	holder, _ := mailbox.(sidecar.SmtpHolderMailbox)
+	return holder
+}
+
+func caseSmtpMailboxAtHolderTakes(ctx context.Context, mailbox sidecar.SmtpMailbox, plant SmtpMailboxPlantOutbox) error {
+	holder := smtpMailboxSuiteHolder(mailbox)
+	if holder == nil {
+		return nil
+	}
+	effectKey := smtpMailboxSuiteEffectKey()
+	outcomes := smtpMailboxSuiteOutcomes()
+	var seen [][]*sidecar.SmtpDomainOutcome
+	take := func(standing []*sidecar.SmtpDomainOutcome) bool {
+		seen = append(seen, standing)
+		return true
+	}
+	if err := holder.WriteOutcomesAtHolder(ctx, effectKey, outcomes, take); err != nil {
+		return err
+	}
+	if len(seen) != 1 || seen[0] != nil {
+		return fmt.Errorf("take over no record saw %v", seen)
+	}
+	read, err := mailbox.ReadOutcomes(ctx, effectKey)
+	if err != nil {
+		return err
+	}
+	if err := smtpMailboxSuiteSameOutcomes(read, outcomes); err != nil {
+		return err
+	}
+	replaced := []*sidecar.SmtpDomainOutcome{{Domain: "mail.example", Outcome: sidecar.SmtpOutcomeQueued, UpdateTime: outcomes[0].UpdateTime}}
+	if err := holder.WriteOutcomesAtHolder(ctx, effectKey, replaced, take); err != nil {
+		return err
+	}
+	if len(seen) != 2 {
+		return fmt.Errorf("take asked %d times", len(seen))
+	}
+	if err := smtpMailboxSuiteSameOutcomes(seen[1], outcomes); err != nil {
+		return fmt.Errorf("take saw another record: %w", err)
+	}
+	read, err = mailbox.ReadOutcomes(ctx, effectKey)
+	if err != nil {
+		return err
+	}
+	return smtpMailboxSuiteSameOutcomes(read, replaced)
+}
+
+func caseSmtpMailboxAtHolderRefused(ctx context.Context, mailbox sidecar.SmtpMailbox, plant SmtpMailboxPlantOutbox) error {
+	holder := smtpMailboxSuiteHolder(mailbox)
+	if holder == nil {
+		return nil
+	}
+	effectKey := smtpMailboxSuiteEffectKey()
+	outcomes := smtpMailboxSuiteOutcomes()
+	if err := mailbox.WriteOutcomes(ctx, effectKey, outcomes); err != nil {
+		return err
+	}
+	queued := []*sidecar.SmtpDomainOutcome{{Domain: "mail.example", Outcome: sidecar.SmtpOutcomeQueued, UpdateTime: outcomes[0].UpdateTime}}
+	refuse := func([]*sidecar.SmtpDomainOutcome) bool { return false }
+	if err := holder.WriteOutcomesAtHolder(ctx, effectKey, queued, refuse); !errors.Is(err, sidecar.ErrSmtpMailboxNotTaken) {
+		return fmt.Errorf("a refused take answered %v", err)
+	}
+	read, err := mailbox.ReadOutcomes(ctx, effectKey)
+	if err != nil {
+		return err
+	}
+	if err := smtpMailboxSuiteSameOutcomes(read, outcomes); err != nil {
+		return fmt.Errorf("a refused take wrote: %w", err)
+	}
+	// none stands under a fresh key either
+	other := smtpMailboxSuiteEffectKey()
+	if err := holder.WriteOutcomesAtHolder(ctx, other, queued, refuse); !errors.Is(err, sidecar.ErrSmtpMailboxNotTaken) {
+		return fmt.Errorf("a refused take over no record answered %v", err)
+	}
+	if _, err := mailbox.ReadOutcomes(ctx, other); !errors.Is(err, sidecar.ErrSmtpMailboxNotFound) {
+		return fmt.Errorf("a refused take over no record wrote one: %v", err)
+	}
+	return nil
+}
+
+func caseSmtpMailboxNothingQueued(ctx context.Context, mailbox sidecar.SmtpMailbox, plant SmtpMailboxPlantOutbox) error {
+	holder := smtpMailboxSuiteHolder(mailbox)
+	if holder == nil {
+		return nil
+	}
+	effectKey := smtpMailboxSuiteEffectKey()
+	if err := plant(ctx, effectKey, []byte("signed"), []byte("message")); err != nil {
+		return err
+	}
+	queued, err := holder.ListQueuedOutbox(ctx)
+	if err != nil {
+		return err
+	}
+	if smtpMailboxSuiteContains(queued, effectKey) {
+		return errors.New("an entry written at the holder is listed as queued")
+	}
+	return nil
 }
 
 // 32 random octets, as D-MCP-11's keys are.

@@ -20,6 +20,12 @@
 //	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold)
 //	remove    o/ goes once every domain's outcome is an end and the approval's retry window, its not_after, has
 //	          passed (§15.7, D-MCP-11); or/ stays its 30 days
+//	holder    on Community, where another device holds the member's store (D-SMTP-24; owner decision 816), the mailbox is
+//	          an SmtpHolderMailbox: a host starts an entry, or takes one over, only once its queued or/ record has
+//	          committed at the holder, the send's first write made there over the record the holder has, never judged
+//	          from the cache, which cannot show another host's progress while the holder is away. While the holder is
+//	          away the host reads only the entries its own write queue holds and sends those it signed itself, its or/
+//	          writes queued (a desktop sending its own mail); any other entry, a phone's, waits for the holder
 //
 // The TL4 domains an entry names pass only from an entry whose signature verified, for that message alone
 // (plan-SMTP-small-readings#11): the runner hands them to Send as the message's own, and never keeps them. The
@@ -232,6 +238,15 @@ type SmtpOutboxPass struct {
 	Removed int
 	// The queue was held for this whole pass.
 	Held bool
+	// The holder of the mailbox's store was away: only the entries this host's write queue holds were read.
+	Away bool
+}
+
+// The claim a send's first write makes at the holder of a mailbox another device may hold (the file header's holder
+// row): the mailbox, and whether this host still takes the entry over the record the holder has.
+type smtpOutboxClaim struct {
+	mailbox SmtpHolderMailbox
+	take    func(standing []*SmtpDomainOutcome) bool
 }
 
 // The prover host's runner over the member's o/. See the file header.
@@ -394,11 +409,18 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	}
 	effectKeys, err := self.args.Mailbox.ListOutbox(ctx)
 	if err != nil {
-		return nil, err
+		if effectKeys, err = self.queuedWhileAway(ctx, err); err != nil {
+			return nil, err
+		}
+		pass.Away = true
 	}
 	records, err := self.memberRecords(ctx)
 	if err != nil {
-		return nil, err
+		if !pass.Away || !SmtpMailboxHolderAway(err) {
+			return nil, err
+		}
+		// no p/ record reads while the holder is away, and none is asked: this host's own entries alone go
+		records = map[Id]*SmtpProverRecord{}
 	}
 	for _, effectKey := range effectKeys {
 		if err := ctx.Err(); err != nil {
@@ -411,12 +433,28 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	return pass, nil
 }
 
+// The o/ entries this host can read while the holder of the mailbox's store is away: those its write queue holds
+// (SmtpHolderMailbox.ListQueuedOutbox). listErr itself where the mailbox is no SmtpHolderMailbox or listErr is not the
+// holder's absence.
+func (self *SmtpOutboxRunner) queuedWhileAway(ctx context.Context, listErr error) ([][]byte, error) {
+	mailbox, ok := self.args.Mailbox.(SmtpHolderMailbox)
+	if !ok || !SmtpMailboxHolderAway(listErr) {
+		return nil, listErr
+	}
+	return mailbox.ListQueuedOutbox(ctx)
+}
+
 // One o/ entry of a pass (RunOnce), counted in pass: its message read at offsets from the blob the mailbox read the
 // entry into, verified, then sent, removed or left, the blob given back once the entry is done (owner decision 815).
 // An error is the mailbox's, which stops the pass.
 func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, records map[Id]*SmtpProverRecord, pass *SmtpOutboxPass) error {
 	file, err := self.args.Mailbox.ReadOutbox(ctx, effectKey)
 	if errors.Is(err, ErrSmtpMailboxNotFound) {
+		return nil
+	}
+	if pass.Away && SmtpMailboxHolderAway(err) {
+		// what the cache cannot answer while the holder is away waits for it
+		pass.Left += 1
 		return nil
 	}
 	if err != nil {
@@ -433,6 +471,10 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	}
 	message := verified.Message
 	outcomes, err := self.args.Mailbox.ReadOutcomes(ctx, effectKey)
+	if pass.Away && SmtpMailboxHolderAway(err) {
+		pass.Left += 1
+		return nil
+	}
 	if err != nil && !errors.Is(err, ErrSmtpMailboxNotFound) {
 		return err
 	}
@@ -450,11 +492,33 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		}
 		return nil
 	}
-	if self.args.Sender.localMeasure() == nil || !self.takes(message, outcomes, records, now) {
+	own := verified.SignerId == self.args.SidecarId
+	holderMailbox, community := self.args.Mailbox.(SmtpHolderMailbox)
+	var claim *smtpOutboxClaim
+	switch {
+	case self.args.Sender.localMeasure() == nil:
 		pass.Left += 1
 		return nil
+	case pass.Away:
+		// the file header's holder row: this host's own entries alone go while the holder is away, their writes queued
+		if !own || self.liveElsewhere(outcomes, now) {
+			pass.Left += 1
+			return nil
+		}
+	case !self.takes(message, outcomes, records, now):
+		pass.Left += 1
+		return nil
+	case community:
+		// started, or taken over, only once its queued record commits at the holder, over the record the holder has
+		claim = &smtpOutboxClaim{mailbox: holderMailbox, take: func(standing []*SmtpDomainOutcome) bool {
+			return !smtpOutcomesEnded(standing, domainCount) && self.takes(message, standing, records, now)
+		}}
 	}
-	result, err := self.args.Sender.send(ctx, message, verified.signedBody)
+	result, err := self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
+	if err != nil && claim != nil && own && SmtpMailboxHolderAway(err) {
+		// the holder went away since the listing: this host's own entry goes as it does while the holder is away
+		result, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, nil)
+	}
 	if err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
