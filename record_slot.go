@@ -56,6 +56,8 @@ type recordPushPlan struct {
 	LogId   Id   `json:"log_id"`
 	Deposit bool `json:"deposit"`
 	PushId  Id   `json:"push_id"`
+	// A remote Community plan keeps this identity across new statements and interrupted delivery.
+	Order *recordPlanOrder `json:"order,omitempty"`
 	// a stream push's slot object
 	SlotId Id `json:"slot_id"`
 	// a deposit's id in its ref
@@ -93,8 +95,10 @@ type recordPlanBody struct {
 // An ingested entry as a plan carries it: its RecordEntry bytes as deposited, or past DepositByteCount the file that
 // holds them, with their size, SHA-256 and header's Signed; its key and salt; and the deposit.
 type recordPlanIngested struct {
-	Entry          []byte `json:"entry,omitempty"`
-	EntryFile      string `json:"entry_file,omitempty"`
+	Entry     []byte `json:"entry,omitempty"`
+	EntryFile string `json:"entry_file,omitempty"`
+	// A path conflict can move the stream entry while its local sealed file keeps its original name.
+	FileCounter    uint64 `json:"file_counter,omitempty"`
 	EntryByteCount int64  `json:"entry_byte_count,omitempty"`
 	EntrySha256    []byte `json:"entry_sha256,omitempty"`
 	Signed         []byte `json:"signed,omitempty"`
@@ -292,14 +296,24 @@ func (self *recordWriter) readPlans() ([]*recordPushPlan, error) {
 			return nil, err
 		}
 		plan := &recordPushPlan{}
-		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name {
+		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name || len(plan.Entries) == 0 {
 			return nil, fmt.Errorf("%w: plan %s", ErrRecordChainCorrupt, entry.Name)
 		}
 		// an ingested entry journaled apart is at its counter's name, of the size and hash it names
 		for _, planEntry := range plan.Entries {
+			if planEntry == nil || !plan.Deposit && planEntry.Counter == 0 {
+				return nil, fmt.Errorf("%w: an invalid entry in plan %s", ErrRecordChainCorrupt, entry.Name)
+			}
 			planned := planEntry.Ingested
-			if planned != nil && planned.EntryFile != "" && (planned.EntryFile != recordIngestedName(plan.LogId, planEntry.Counter) ||
-				planned.EntryByteCount <= 0 || len(planned.EntrySha256) != sha256.Size || len(planned.Entry) != 0 || len(planned.Signed) == 0) {
+			if planned == nil || planned.EntryFile == "" {
+				continue
+			}
+			counter := planned.FileCounter
+			if counter == 0 {
+				counter = planEntry.Counter
+			}
+			if planned.EntryFile != recordIngestedName(plan.LogId, counter) ||
+				planned.EntryByteCount <= 0 || len(planned.EntrySha256) != sha256.Size || len(planned.Entry) != 0 || len(planned.Signed) == 0 {
 				return nil, fmt.Errorf("%w: plan %s names an ingested entry's file it may not", ErrRecordChainCorrupt, entry.Name)
 			}
 		}
@@ -418,6 +432,14 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 	if pin == nil {
 		return nil, fmt.Errorf("record: no auth pin to declare")
 	}
+	var order *recordPlanOrder
+	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
+		var err error
+		ctx, order, err = binding.newRecordOrder(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var counter uint64
 	if !deposit {
 		loaded, err := self.loadCounter(ctx, logId)
@@ -436,6 +458,7 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 	}
 	plan := &recordPushPlan{
 		Version:    recordPlanVersion,
+		Order:      order,
 		LogId:      logId,
 		Deposit:    deposit,
 		PushId:     pushId,
@@ -579,21 +602,29 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		self.restoreTaken(logId, taken, takenIngested)
 		return nil, err
 	}
+	if err := self.installPlan(plan); err != nil {
+		self.restoreTaken(logId, taken, takenIngested)
+		return nil, err
+	}
+	return plan, nil
+}
+
+// Publishing the pointer follows the durable replacement, including when a refusal spends only the statement.
+func (self *recordWriter) installPlan(plan *recordPushPlan) error {
 	content, err := json.Marshal(plan)
 	if err == nil {
-		testHookBarrier("record.plan.before", recordChainIdText(logId))
-		err = self.chain.writeFile(recordPlanName(logId), content)
-		testHookBarrier("record.plan.after", recordChainIdText(logId))
+		testHookBarrier("record.plan.before", recordChainIdText(plan.LogId))
+		err = self.chain.writeFile(recordPlanName(plan.LogId), content)
+		testHookBarrier("record.plan.after", recordChainIdText(plan.LogId))
 	}
 	clear(content)
 	if err != nil {
-		self.restoreTaken(logId, taken, takenIngested)
-		return nil, fmt.Errorf("record: plan: %w", err)
+		return fmt.Errorf("record: plan: %w", err)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.queueWithLock(logId).plan = plan
-	return plan, nil
+	self.queueWithLock(plan.LogId).plan = plan
+	return nil
 }
 
 // Returns entries a plan took to the waiting set, when the plan was never journaled.
@@ -625,6 +656,12 @@ type recordEntryFields struct {
 // Reads entryBytes field by field, refusing a field repeated, a known field in another wire type, and an entry with
 // no header: a repeated header would merge two Signed messages, and which bytes were signed would be unclear.
 func (self *recordEntryFields) parse(entryBytes []byte) error {
+	return self.parseFields(entryBytes, true)
+}
+
+// A reader needs the same fields and checks as a rewrite. Only a rewrite needs the original
+// wire bytes of all the fields outside the slot.
+func (self *recordEntryFields) parseFields(entryBytes []byte, keepForRewrite bool) error {
 	seen := map[protowire.Number]bool{}
 	for rest := entryBytes; 0 < len(rest); {
 		number, wireType, tagLength := protowire.ConsumeTag(rest)
@@ -673,7 +710,7 @@ func (self *recordEntryFields) parse(entryBytes []byte) error {
 			self.bodyApart = varint != 0
 		}
 		seen[number] = true
-		if number != recordEntryKeySlotIdField && number != recordEntryKeyIndexField {
+		if keepForRewrite && number != recordEntryKeySlotIdField && number != recordEntryKeyIndexField {
 			self.kept = append(self.kept, field...)
 		}
 	}

@@ -30,7 +30,8 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite, DaemonMethodProgramStop}) {
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite, DaemonMethodProgramStop,
+		DaemonMethodProgramRun}) {
 		t.Fatalf("program methods = %v", names)
 	}
 	program := NewId().String()
@@ -58,6 +59,11 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramRun, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","trusted":true}`, confirm: true, code: DaemonRpcFailed, text: "do not decode"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"synthetic"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 	} {
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + row.method + `","params":` + row.params
 		if row.confirm {

@@ -1229,7 +1229,7 @@ func (self *BridgeComponent) fetchBindings() {
 				networkId, identityKey := self.args.NetworkId, state.IdentityKey(sidecarId)
 				if host, ok := shareHosts[sidecarId]; ok && len(identityKey) == 0 {
 					// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
-					networkId, identityKey = host.NetworkId, host.IdentityPublicKey[:]
+					networkId, identityKey = host.NetworkId, []byte(host.IdentityPublicKey)
 				}
 				return VerifyBridgeBinding(record.Binding, networkId, sidecarId, identityKey)
 			}()

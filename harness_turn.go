@@ -320,6 +320,10 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if !reopenedQuestion {
 					self.emitResponseUsage(message.Model(), response, meter)
 				}
+				// an edit the turn's context_edit accepted, taken now its results are journaled (harness_context_edit.go)
+				if err := self.applyContextEdit(ctx); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 			}
 			self.emit(NewHarnessTurnEndEvent(message, results))
 			self.hooks(func(hook HarnessTurnHook) { hook.TurnEnd(self) })
