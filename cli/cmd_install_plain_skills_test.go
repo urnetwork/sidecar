@@ -56,7 +56,7 @@ func TestInstallHarnessPlainSkillConsent(t *testing.T) {
 	run := func(answer string) string {
 		t.Helper()
 		cli, tty := newTestPlainInstallCli(t, home, state, answer)
-		if code := cli.main(t.Context(), []string{"ur", "install-harness", "codex"}); code != urExitOk {
+		if code := cli.main(t.Context(), []string{"ur", "install", "codex"}); code != urExitOk {
 			t.Fatalf("install exited %d: %s", code, cli.stderr)
 		}
 		log := tty.written.String()
@@ -143,7 +143,7 @@ func TestInstallHarnessReleaseInventoryConsent(t *testing.T) {
 	for _, project := range []bool{false, true} {
 		home, state := t.TempDir(), t.TempDir()
 		base := home
-		command := []string{"ur", "install-harness", "codex"}
+		command := []string{"ur", "install", "codex"}
 		if project {
 			command = append(command, "--project")
 			base = t.TempDir()

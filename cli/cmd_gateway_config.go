@@ -5,7 +5,7 @@
 // harness runs under the runner, which gives it a base URL on a loopback port of its own and a session key, both in its
 // environment alone, and relays each call under an hour-long token it renews, so no token outlives its hour and no
 // credential reaches a file. A harness whose settings name a fixed URL takes the runner's --port. Codex and Claude Code
-// are ur install-harness's; Cursor is refused (Q-GW-2).
+// are ur install's; Cursor is refused (Q-GW-2).
 //
 // The model is --model, else the models key's default (§16.4), and must be one this device's catalog offers. Each
 // harness's settings are read from its documentation as of 2026-11-23 ([Rpt:bb]'s gateway_harness_compat.md), which
@@ -88,7 +88,7 @@ func runUrGatewayConfig(ctx context.Context, cli *urCli, options docopt.Opts) er
 		if err := mcp.HarnessGatewayRefusal(harness); err != nil {
 			return err
 		}
-		cli.printf("%s takes the gateway's settings from its own files, which ur install-harness %s --gateway writes and seals\n", harness, harness)
+		cli.printf("%s takes the gateway's settings from its own files, which ur install %s --gateway writes and seals\n", harness, harness)
 		return nil
 	case slices.Contains(mcp.HarnessNames(), harness):
 		return mcp.HarnessGatewayRefusal(harness)
@@ -100,7 +100,7 @@ func runUrGatewayConfig(ctx context.Context, cli *urCli, options docopt.Opts) er
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		return fmt.Errorf("no gateway settings for %q: ur gateway config takes %s, and ur install-harness codex --gateway sets Codex",
+		return fmt.Errorf("no gateway settings for %q: ur gateway config takes %s, and ur install codex --gateway sets Codex",
 			sidecar.HarnessSanitizeLine(harness), strings.Join(names, ", "))
 	}
 	port := urGatewayConfigExamplePort

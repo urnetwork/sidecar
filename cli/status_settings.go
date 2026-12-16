@@ -3,8 +3,8 @@
 // record as well as the member's vault, and says when record_required asks each member for fail-closed hooks, as this
 // device honors them, or that it opens no config head to know them; and while a hosted network requires fail-closed
 // hooks, each harness installed fail-open is named, since the daemon's config check reads it as changed and taints its
-// runs until ur install-harness runs again (harness_hash.go). A personal network prints nothing here. ur
-// install-harness reads the same method from a running daemon, and the daemon's config check the same settings
+// runs until ur install runs again (harness_hash.go). A personal network prints nothing here. ur
+// install reads the same method from a running daemon, and the daemon's config check the same settings
 // (urDaemonRecordRequired). The lines carry network ids, harness names and the person's own directories, nothing
 // else (I-13).
 
@@ -19,7 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-// The control method `ur status` and `ur install-harness` read the settings by.
+// The control method `ur status` and `ur install` read the settings by.
 const urMethodStatusSettings = "status.settings"
 
 func init() {
@@ -81,7 +81,7 @@ func urSidecarTeamSettings(running *sidecar.Sidecar) (*sidecar.ConfigTeamSetting
 
 // Whether a network the daemon hosts requires fail-closed hooks now: the daemon's config check reads a fail-open
 // install as changed while one does (§16.7; owner decision 305). A network whose head this device cannot open
-// requires nothing here, since nothing says it does; ur status and ur install-harness say it is not known.
+// requires nothing here, since nothing says it does; ur status and ur install say it is not known.
 func urDaemonRecordRequired(hosted []sidecar.DaemonNetwork) bool {
 	required, _ := urStatusSettingsOf(hosted, urSidecarTeamSettings).required()
 	return 0 < len(required)
@@ -137,7 +137,7 @@ func printUrSettingsReply(cli *urCli, reply *urStatusSettingsReply) {
 			fmt.Fprintf(cli.stdout, "team:       network %s: record_cost off: per-run cost totals stay in your vault\n", network.NetworkId)
 		}
 		if network.RecordRequired {
-			fmt.Fprintf(cli.stdout, "team:       network %s: record_required on: ur install-harness writes fail-closed hooks\n", network.NetworkId)
+			fmt.Fprintf(cli.stdout, "team:       network %s: record_required on: ur install writes fail-closed hooks\n", network.NetworkId)
 		}
 	}
 }
@@ -168,7 +168,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 		if seal.ProjectDirectory != "" {
 			where = seal.ProjectDirectory
 		}
-		fmt.Fprintf(cli.stdout, "harness:    %s in %s: fail-open while network %s requires fail-closed hooks, so its runs are tainted until ur install-harness %s runs again\n",
+		fmt.Fprintf(cli.stdout, "harness:    %s in %s: fail-open while network %s requires fail-closed hooks, so its runs are tainted until ur install %s runs again\n",
 			seal.Harness, where, strings.Join(ids, ", "), seal.Harness)
 	}
 }
