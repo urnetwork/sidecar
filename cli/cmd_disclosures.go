@@ -29,7 +29,7 @@
 // and when (§2.8's network row), through status.disclosures.
 //
 // urAskDisclosureOnTty is the same acknowledgment for a command about to use what a disclosure covers, `ur infer`, `ur
-// search`, `ur enclave create`, `ur listeners`, `ur connect` and `ur install-harness --gateway` among them, each its
+// search`, `ur enclave create`, `ur listeners`, `ur connect` and `ur install --gateway` among them, each its
 // owner's call: nothing where the use is covered, the text and the question on a terminal, disclosure_required without
 // one. This file also gives ur harness the registry's texts for its disclosure prompt and, where ur reads the person's
 // lines from a terminal, the acknowledgment (urHarnessDisclosureEntry).

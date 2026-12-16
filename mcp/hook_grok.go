@@ -42,7 +42,43 @@ func init() {
 		hookAnswer: GrokHookAnswer,
 		install:    &grokInstallAdapter{},
 		ownModels:  "the models of its cloud",
+		// Cursor names no permission mode: there the ask ur hook answered is the prompt
+		evidenceEvent:    "beforeMCPExecution",
+		evidenceByAnswer: true,
+		restoreBefore:    grokRestoreBefore,
+		versionField:     grokVersionField,
+		toolInputOutput:  grokToolInputOutput,
+		telemetryNone:    "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
+		gatewayRefusal:   "Cursor calls custom endpoints from its own cloud, which cannot reach the gateway on this device's loopback; publishing the gateway would show Cursor's servers every prompt (Q-GW-2), so Cursor keeps its own models",
+		failClosedNote:   harnessFailClosedStops,
+		otlpNames:        []string{"cursor", "grok"},
 	})
+}
+
+// Cursor's payload field for its own version.
+const grokVersionField = "cursor_version"
+
+// A tool event's input and output: Cursor's tool_input, else its command, and its result, else its output, each as
+// JSON or text.
+func grokToolInputOutput(payload []byte) ([]byte, []byte) {
+	raw := json.RawMessage(payload)
+	input := hookObjectRaw(raw, "tool_input")
+	if input == nil {
+		if command := hookObjectRaw(raw, "command"); command != nil {
+			input = command
+		}
+	}
+	output := hookObjectRaw(raw, "result")
+	if output == nil {
+		output = hookObjectRaw(raw, "output")
+	}
+	return ingestValueText(input), ingestValueText(output)
+}
+
+// A file's bytes before an afterFileEdit, its edits reversed on the bytes after (restoreCursorReverse): Cursor names no
+// call before it runs, so nothing holds its paths.
+func grokRestoreBefore(after []byte, payload []byte) ([]byte, bool) {
+	return restoreCursorReverse(after, hookObjectRaw(payload, "edits"))
 }
 
 // Grok Build's adapter for version 1 of the hook protocol.

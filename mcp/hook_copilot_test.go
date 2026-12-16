@@ -292,7 +292,7 @@ func TestCopilotPermissionRequestIsNoEvidence(t *testing.T) {
 	if harnessAskingEvent(event) || HookAnswerFor(event) != nil {
 		t.Error("a Copilot permission request stands as evidence or answers")
 	}
-	if _, named := harnessEvidenceEvents[copilotHookHarness]; named {
+	if harnessEvidenceEventName(copilotHookHarness) != "" {
 		t.Error("§16.6 names no evidence event of Copilot CLI's")
 	}
 }
