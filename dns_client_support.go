@@ -11,6 +11,7 @@ import (
 	"strings"
 )
 
+// Installs the DNS write diagnostics on every leg that builds the support log, so the page Worker's leg has none.
 func init() {
 	dnsRecordWriteSupport = logDnsRecordWrite
 }
