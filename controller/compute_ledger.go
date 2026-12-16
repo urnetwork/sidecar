@@ -8,9 +8,9 @@
 //	                     committed open in PostgreSQL; the hold confirmed; then the provider's capacity where a caller
 //	                     sets one (§10.4; none does since QD-1638). Only
 //	                     an admitted answer lets the caller forward, since the row precedes the liability. A
-//	                     PostgreSQL that cannot take the row voids the hold and answers capacity with a retry, so
-//	                     nothing reaches a provider without its row; a caller stopped between the hold and its row
-//	                     strands no room, since a hold unconfirmed past the settings' 60 s is dropped by the
+//	                     PostgreSQL that cannot take the row answers capacity with a retry, so nothing reaches a
+//	                     provider without its row. A requested interval keeps the reservation while the row's
+//	                     commit is uncertain. A hold unconfirmed past the settings' 60 s is dropped by the
 //	                     network's next script. A projection lost or marked after a failover is rebuilt first, under
 //	                     the network's fence, where the caller gives its budget lines (ComputeRebuild); until then
 //	                     its calls answer held with the settings' one-second retry
@@ -28,8 +28,8 @@
 // Built here: a remote TEE call's hold (path tee, kind inference), a direct call's (path direct, kind inference, by the
 // exposure rule's script, with its reservation cut to its budgets' room; compute_direct.go's ComputeDirectHold asks
 // ComputeDirectAllowed first, BAL-M12-21) and a search's (path search, kind web_search, by compute_search.go's
-// ComputeSearchHold under its derived key, BAL-M13-02). The enclave interval's hold path (BAL-M14-01) is refused with
-// model.ErrComputeHoldPathUnbuilt until its script lands, never held some other way. A kind with no remote path is
+// ComputeSearchHold under its derived key, BAL-M13-02), and an enclave's hold (path interval, kind enclave_run,
+// by ComputeHoldInterval, BAL-M14-01). A kind with no remote path is
 // refused: local inference never reaches the ledger (R-BAL-5, IC-5), and budgets bound calls and searches, never an
 // enclave's running time.
 //
@@ -132,6 +132,8 @@ type ComputeHoldRequest struct {
 	Budgets ComputeBudgetLines
 	// The provider's capacity check; nil admits, as every broker path passes since QD-1638.
 	Capacity ComputeProviderCapacity
+	// Set by ComputeHoldInterval from the committed incarnation state.
+	intervalMode model.ComputeIntervalHoldMode
 }
 
 // What an admission came to.
@@ -144,6 +146,9 @@ type ComputeHoldAnswer struct {
 	// For an admission, the reservation taken in each budget: the hold for a TEE call and a search, a direct call's
 	// its script's (D-BAL-15).
 	ReserveNanoUsd int64
+	// A running enclave's hold is confirmed but its operation row needs another write attempt. Its committed
+	// lifecycle records supply the usage while PostgreSQL is unavailable.
+	IntervalRowPending bool
 	// Why not, where neither admitted nor finished.
 	Refusal *ComputeRefusal
 	// A derived key's operation that has already finished, released or booked: a repeat, and nothing to forward.
@@ -251,6 +256,7 @@ func computeHoldScript(env operator.Env, ctx context.Context, settings *model.Co
 		ReserveNanoUsd:      request.ReserveNanoUsd,
 		Lines:               request.Lines,
 		ShortfallMaxNanoUsd: shortfallMax,
+		IntervalMode:        request.intervalMode,
 	})
 	testHookBarrier("compute_ledger.hold.after", opKey.String())
 	return result, err
@@ -323,6 +329,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			return nil, err
 		}
 	}
+	interval := request.Path == model.ComputeHoldPathInterval
 	result, err := computeHoldAttempt(env, ctx, settings, request, opKey)
 	if err != nil {
 		return nil, err
@@ -340,9 +347,24 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		}
 	}
 	switch result.Outcome {
-	case model.ComputeHoldHeld:
-		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: result.RetryAfter}), nil
-	case model.ComputeHoldBalance:
+	case model.ComputeHoldHeld, model.ComputeHoldBalance:
+		if interval {
+			// An interval's durable claim may outlive its Redis memo. Check for a cancellation or charge
+			// or a reservation that needs restoration.
+			lookupCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
+			claim, err := model.ComputeEnclaveOpClaim(env, lookupCtx,
+				computeHoldRow(request, opKey, request.StartTime, request.ReserveNanoUsd))
+			cancel()
+			if err != nil && result.Outcome == model.ComputeHoldBalance {
+				return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry}), nil
+			}
+			if claim != nil {
+				return computeIntervalClaimAnswer(env, ctx, settings, request, claim), nil
+			}
+		}
+		if result.Outcome == model.ComputeHoldHeld {
+			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: result.RetryAfter}), nil
+		}
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalBalance}), nil
 	case model.ComputeHoldBudget:
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalBudget, Line: result.Line}), nil
@@ -365,22 +387,48 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		}
 	}
 	reserve := result.ReserveNanoUsd
+	if request.intervalMode == model.ComputeIntervalHoldRequested && reserve != request.HoldNanoUsd {
+		return nil, fmt.Errorf("%w: a requested enclave's reservation differs from its pinned price", ErrComputeLedgerArgs)
+	}
+	effective := request
+	running := request.intervalMode == model.ComputeIntervalHoldRunning
+	if interval {
+		// A partial interval's row records the hold the script took, including on replay.
+		adjusted := *request
+		adjusted.HoldNanoUsd = reserve
+		effective = &adjusted
+	}
 	// the row, before anything can bind URnetwork to a provider for the call; bounded well inside the unconfirmed
 	// hold's age, so the confirm below follows its hold
+	row := computeHoldRow(effective, opKey, start, reserve)
 	inserted, stands, err := func() (bool, *model.ComputeOp, error) {
 		testHookBarrier("compute_ledger.row.before", opKey.String())
 		defer testHookBarrier("compute_ledger.row.after", opKey.String())
 		rowCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
 		defer cancel()
-		return model.ComputeOpInsertOpen(env, rowCtx, settings, computeHoldRow(request, opKey, start, reserve))
+		return model.ComputeOpInsertOpen(env, rowCtx, settings, row)
 	}()
-	if err != nil {
-		// a PostgreSQL that cannot take the row refuses the call: the hold is voided now where Redis answers, and
-		// dropped at its age by the network's next script where it does not
-		computeHoldUndo(env, ctx, settings, request, opKey)
+	rowPending := err != nil
+	if rowPending && (!running || errors.Is(err, model.ErrComputeOpArgs)) {
+		// An interval retry may have found a confirmed hold, or its SQL commit may have succeeded.
+		// Leave its hold available to the same key. The sweep reclaims an unconfirmed hold at its age.
+		if !interval {
+			computeHoldUndo(env, ctx, settings, request, opKey)
+		}
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry}), nil
 	}
-	if !inserted {
+	if interval {
+		if stands != nil {
+			return computeIntervalClaimAnswer(env, ctx, settings, request, stands), nil
+		}
+		if rowPending {
+			if err := computeIntervalRetentionCheck(env, settings, row.StartTime); err != nil {
+				return nil, err
+			}
+		}
+		return computeIntervalConfirm(env, ctx, settings, request.intervalMode, row, false, rowPending), nil
+	}
+	if !rowPending && !inserted {
 		// a derived key's repeat: the first admission's row stands
 		if stands.State != model.ComputeOpStateOpen {
 			return &ComputeHoldAnswer{OpKey: opKey, Finished: true}, nil
@@ -392,8 +440,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	confirmed, err := model.ComputeProjectionConfirm(env, ctx, settings, request.NetworkId, opKey, computeHoldSubjects(request))
 	testHookBarrier("compute_ledger.confirm.after", opKey.String())
 	if err != nil || confirmed != model.ComputeScriptConfirmed {
-		// the room is not held for certain: dropped past its age, lost with the projection, or unanswered. Nothing is
-		// forwarded, and the row goes to void so nothing is booked for it
+		// The room is not held for certain, so the call is not forwarded and the row is released.
 		computeHoldReleaseRow(env, ctx, settings, request.NetworkId, opKey)
 		if err == nil && confirmed == model.ComputeScriptAbsent {
 			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.ProjectionRebuildRetry}), nil
@@ -415,7 +462,13 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: retryAfter}), nil
 		}
 	}
-	return &ComputeHoldAnswer{Admitted: true, OpKey: opKey, StartTime: start, ReserveNanoUsd: reserve}, nil
+	return &ComputeHoldAnswer{
+		Admitted:           true,
+		OpKey:              opKey,
+		StartTime:          start,
+		ReserveNanoUsd:     reserve,
+		IntervalRowPending: rowPending,
+	}, nil
 }
 
 // The subjects a request's hold may name, a superset of its lines' subjects: their counters are where its
@@ -546,7 +599,11 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 		// late: a booking may already have dropped this operation, and its memo gone; the drop counts it instead
 		return answer, nil
 	}
-	answer.Projected = computeSettleScript(env, ctx, settings, request.Path, request.Budgets, op)
+	if request.Path == model.ComputeHoldPathInterval {
+		answer.Projected = computeEnclaveSettleProjection(env, ctx, settings, op)
+	} else {
+		answer.Projected = computeSettleScript(env, ctx, settings, request.Path, request.Budgets, op)
+	}
 	return answer, nil
 }
 
@@ -624,14 +681,59 @@ func ComputeRelease(env operator.Env, ctx context.Context, settings *model.Compu
 	if moved.Op.State != model.ComputeOpStateVoid {
 		return ComputeReleaseSettled, nil
 	}
+	// the row is void, so nothing is booked for it whatever the script does; where Redis does not answer, the hold is
+	// dropped by a later release, or by a rebuild, which reads no void row
 	if moved.Op.Kind == model.ComputeChargeKindWebSearch {
 		if !moved.Op.ProjectionDropped {
 			computeDropSearchVoid(env, ctx, settings, moved.Op)
 		}
 	} else {
-		model.ComputeProjectionVoid(env, ctx, settings, networkId, opKey, moved.Op.SubjectIds())
+		computeProjectOpVoid(env, ctx, settings, moved.Op)
 	}
 	return ComputeReleaseReleased, nil
+}
+
+// Drops an operation's reservation after its void row stands. An interval release follows any rebuild that
+// captured the earlier open row, before recovery can clear its retry marker.
+func computeProjectOpVoid(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, op *model.ComputeOp) (model.ComputeScriptOutcome, error) {
+	if op.Kind != model.ComputeChargeKindEnclaveRun {
+		return model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds())
+	}
+	db, err := env.Db()
+	if err != nil {
+		return "", err
+	}
+	var outcome model.ComputeScriptOutcome
+	var transfer *model.ComputeIntervalTransfer
+	project := func() error {
+		return db.Tx(ctx, func(tx operator.DbTx) error {
+			transfer = nil
+			if err := model.ComputeFenceInTx(env, ctx, tx, op.NetworkId); err != nil {
+				return err
+			}
+			var err error
+			outcome, err = model.ComputeProjectionVoidInterval(env, ctx, settings, op)
+			if err != nil || outcome != model.ComputeScriptHeld {
+				return err
+			}
+			projection, err := model.ComputeProjectionRead(env, ctx, op.NetworkId)
+			if err == nil && projection.IntervalTransfer != nil && projection.IntervalTransfer.Contains(op.OpKey) {
+				transfer = projection.IntervalTransfer
+			}
+			return err
+		}, operator.DbIsolationReadCommitted)
+	}
+	if err := project(); err != nil || outcome != model.ComputeScriptHeld {
+		return outcome, err
+	}
+	if transfer != nil {
+		if _, err := model.ComputeReconcileIntervalTransfer(env, ctx, settings, op.NetworkId, transfer); err != nil {
+			return outcome, err
+		}
+	}
+	// An older repair can win before we see its owner. Only the ordinary terminal script acknowledges cleanup.
+	err = project()
+	return outcome, err
 }
 
 // Clears a retained search's hold under its network fence. A rebuild that already read it as open can finish first.
@@ -753,7 +855,7 @@ func ComputeWriteSettled(env operator.Env, ctx context.Context, settings *model.
 	}
 	if write.Kind == model.ComputeChargeKindEnclaveHostEgress {
 		// an enclave's kind holds no budget line; a failure leaves the charge to compute_settle's booking
-		computeSettleScript(env, ctx, settings, model.ComputeHoldPathInterval, nil, op)
+		computeEnclaveSettleProjection(env, ctx, settings, op)
 	}
 	return &ComputeWriteAnswer{Written: true, StartTime: op.StartTime, Outcome: op.Outcome}, nil
 }
