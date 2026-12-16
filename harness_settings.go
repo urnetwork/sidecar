@@ -106,8 +106,9 @@ type HarnessSettings struct {
 	WorkUpdateMinInterval time.Duration
 
 	// §7.5's workspace: the most an agent's temp directory may hold, its files and git worktrees counted together,
-	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser (Later, Q-HARN-3).
-	// Non-positive refuses every write.
+	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser, whose workspace is
+	// memory and counts its entries' paths beside their bytes (harness_workspace_memory.go). Non-positive refuses
+	// every write.
 	WorkspaceDesktopByteCount int64
 	WorkspacePhoneByteCount   int64
 	WorkspaceBrowserByteCount int64
@@ -216,6 +217,15 @@ type HarnessSettings struct {
 	// The closed agents whose events the view still keeps, the oldest dropped past it, so a view sees a closed run's
 	// last events: 64. Non-positive keeps none once an agent closes.
 	DaemonViewClosedAgentCount int
+	// ur.io's page host (harness_page_host.go): the largest request the page may send it, 1 MiB, a prompt's text
+	// among it, past which it is refused unread. Non-positive refuses every request.
+	PageRequestByteCount int
+	// The longest correlation id a page request carries, 64 bytes of [A-Za-z0-9_-], the page Worker's
+	// (sidecarworker's RequestIdMaxByteCount). A longer one is refused, its reply naming no id.
+	PageRequestIdByteCount int
+	// The largest event the page host posts whole to the page: 4 MiB, the daemon view's. A larger one is posted as a
+	// stub naming its type, agent, seq and size. Non-positive stubs every event.
+	PageEventMaxByteCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -303,5 +313,9 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,
 		DaemonViewWait:              25 * time.Second,
 		DaemonViewClosedAgentCount:  64,
+
+		PageRequestByteCount:   1024 * 1024,
+		PageRequestIdByteCount: 64,
+		PageEventMaxByteCount:  4 * 1024 * 1024,
 	}
 }
