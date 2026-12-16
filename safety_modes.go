@@ -3,10 +3,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -29,11 +31,69 @@ type SafetyApprovalSettings struct {
 	DisclosureVersion uint32 `json:"disclosure_version"`
 	// The member's config acknowledges that exact version.
 	Acknowledged bool `json:"acknowledged"`
+
+	// The member whose config this is, for auto_ok's check that it decides under that member's settings alone.
+	memberId Id
+}
+
+// What the approvals settings show (DESIGN-COMPUTE §27.10, §27.11): the stored switch and the acknowledgment, beside
+// the network's say, this device's count today and approvals:auto's summary line, each left out where it does not read
+// on this device now. Only the stored switch and the acknowledgment are the person's; the rest is context.
+type SafetyApprovalOverview struct {
+	SafetyApprovalSettings
+	// Whether the network's compute block lets the check decide every kind it may decide (ComputePolicyView's
+	// ApprovalAutoAllowed; one boolean since QD-1676), nil where the policy does not read. A person's ask stands
+	// whatever it says.
+	NetworkAllows *bool `json:"network_allows,omitempty"`
+	// This device's automatic approvals in the current UTC day, nil where its safety component does not read.
+	TodayCount *int `json:"today_count,omitempty"`
+	// approvals:auto's summary line, empty where none renders.
+	Summary string `json:"summary,omitempty"`
+}
+
+// The overview of settings on this Sidecar.
+func (self *Sidecar) safetyApprovalOverview(settings *SafetyApprovalSettings) *SafetyApprovalOverview {
+	overview := &SafetyApprovalOverview{SafetyApprovalSettings: *settings}
+	if view, err := self.ComputePolicy(); err == nil {
+		allows := true
+		for _, kind := range safetyAutoKinds {
+			allows = allows && view.ApprovalAutoAllowed(kind)
+		}
+		overview.NetworkAllows = &allows
+	}
+	if component, err := self.Safety(); err == nil {
+		if count, err := component.Limits().TodayCount(); err == nil {
+			overview.TodayCount = &count
+		}
+	}
+	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
+		if line, err := registry.Line(safetyApprovalDisclosureId, ""); err == nil {
+			overview.Summary = line
+		}
+	}
+	return overview
+}
+
+// The settings and what the settings surfaces show beside them, through this Sidecar's native replica: an app's
+// AutoApprovals().Settings.
+func (self *Sidecar) SafetyApprovalOverview(ctx context.Context) (*SafetyApprovalOverview, error) {
+	settings, err := self.SafetyApprovalSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return self.safetyApprovalOverview(settings), nil
 }
 
 // Reads the member's preference and acknowledgment through this Sidecar's already-open native
 // replica. The answer is a read-only snapshot. An unavailable or superseded scope returns no settings.
 func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprovalSettings, error) {
+	return self.safetyApprovalSettingsFrom(ctx, self.safetyApprovalScope, nil, self.checkSafetyApprovalScope)
+}
+
+// Reads one vault snapshot. The optional source observation can wait, so the release judges the signed disclosure
+// afterward and then checks ownership without the source's callbacks.
+func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope func() (safetyApprovalScope, error),
+	observeSource, checkScope func(safetyApprovalScope) error) (*SafetyApprovalSettings, error) {
 	if self.isClosed() {
 		return nil, ErrSidecarClosed
 	}
@@ -52,7 +112,7 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if err != nil {
 		return nil, err
 	}
-	scope, err := self.safetyApprovalScope()
+	scope, err := takeScope()
 	if err != nil {
 		return nil, err
 	}
@@ -70,8 +130,8 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stopReplica := context.AfterFunc(scope.replica.ctx, cancel)
-	defer stopReplica()
+	stopScope := context.AfterFunc(scope.lifetime, cancel)
+	defer stopScope()
 	stopOwner := context.AfterFunc(self.ctx, cancel)
 	defer stopOwner()
 	bindingMatches := func() bool {
@@ -84,7 +144,12 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if !bindingMatches {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	if err := self.checkSafetyApprovalScope(scope); err != nil {
+	if observeSource != nil {
+		if err := observeSource(scope); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkScope(scope); err != nil {
 		return nil, err
 	}
 	if err := readCtx.Err(); err != nil {
@@ -95,7 +160,10 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if readErr == nil {
 		settings, readErr = readSafetyApprovalSettings(config, version)
 	}
-	if current, scopeErr := self.safetyApprovalScope(); scopeErr != nil {
+	if settings != nil {
+		settings.memberId = place.memberId
+	}
+	if current, scopeErr := takeScope(); scopeErr != nil {
 		return nil, scopeErr
 	} else if current != scope {
 		return nil, ErrHarnessConfigUnavailable
@@ -108,8 +176,13 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 	if !self.safetyApprovalBindingMatches(scope.identity) {
 		return nil, ErrHarnessConfigUnavailable
 	}
+	if observeSource != nil {
+		if err := observeSource(scope); err != nil {
+			return nil, err
+		}
+	}
 	currentPolicy, currentVersion, err := safetyApprovalDisclosure(gate, registry)
-	if scopeErr := self.checkSafetyApprovalScope(scope); scopeErr != nil {
+	if scopeErr := checkScope(scope); scopeErr != nil {
 		return nil, scopeErr
 	}
 	if err := readCtx.Err(); err != nil {
@@ -127,14 +200,21 @@ func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprova
 // Sets the member's one approval preference on their confirmed act on an approval-capable native device.
 // An app confirms this in its own UI. Disclosure acknowledgment is its own act.
 func (self *Sidecar) SetSafetyApprovalSettings(ctx context.Context, args *MemberHarnessConfigUpdateArgs, settingsJson string) error {
+	return self.setSafetyApprovalSettingsFrom(ctx, args, settingsJson, self.safetyApprovalScope, nil, self.checkSafetyApprovalScope)
+}
+
+// Writes the one switch through the owner takeScope selects: the native replica's, or the daemon's follower and EVS
+// component (approvals.mode). observeSource, where set, checks the EVS client's own view at each binding check.
+func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *MemberHarnessConfigUpdateArgs, settingsJson string,
+	takeScope func() (safetyApprovalScope, error), observeSource, checkScope func(safetyApprovalScope) error) error {
 	if err := checkHarnessConfigConfirmation(args); err != nil {
 		return err
 	}
-	mode, err := parseSafetyApprovalMode([]byte(settingsJson))
+	mode, err := SafetyApprovalModeOf(settingsJson)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrHarnessConfigEdit, err)
+		return err
 	}
-	scope, err := self.safetyApprovalScope()
+	scope, err := takeScope()
 	if err != nil {
 		return err
 	}
@@ -153,25 +233,32 @@ func (self *Sidecar) SetSafetyApprovalSettings(ctx context.Context, args *Member
 		return fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
 	}
 
-	writeCtx, cancel := context.WithCancel(ctx)
+	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil,
+		safetyApprovalModeChange(mode))
+	return err
+}
+
+// Binds the confirmed edit to one scope (the native replica's, or the daemon's follower and EVS component) during the
+// read, each signing call and each send. observeSource, where set, checks the EVS client's own view at each binding
+// check; withReview, where set, holds a native review's signed policy across each check and signing call.
+func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope safetyApprovalScope, store *MemberHarnessConfig,
+	place *memberHarnessConfigPlace, observeSource, checkScope func(safetyApprovalScope) error,
+	withReview func(func() error) error, change MemberHarnessConfigChange) (bool, error) {
+	writeCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
 	defer cancel()
-	go func() {
-		select {
-		case <-scope.instanceChanged:
-		case <-scope.followerChanged:
-		case <-scope.replica.ctx.Done():
-		case <-self.ctx.Done():
-		case <-writeCtx.Done():
-		}
-		cancel()
-	}()
 	check := func() error {
-		return self.withSafetyApprovalWriteBinding(writeCtx, scope, nil)
+		if observeSource != nil {
+			if err := observeSource(scope); err != nil {
+				return err
+			}
+		}
+		return self.withSafetyApprovalWriteBinding(writeCtx, scope, checkScope, withReview, nil)
 	}
 	if err := check(); err != nil {
-		return err
+		return false, err
 	}
 	pin := scope.state.Pin()
+	var admittedSends atomic.Uint64
 	guard := &evsFileWriteGuard{
 		sign: func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error) {
 			if plan.RepoId != place.vaultId || plan.SignerSidecarId != place.sidecarId ||
@@ -179,7 +266,7 @@ func (self *Sidecar) SetSafetyApprovalSettings(ctx context.Context, args *Member
 				return nil, ErrHarnessConfigUnavailable
 			}
 			var signed *bridge.Signed
-			err := self.withSafetyApprovalWriteBinding(writeCtx, scope, func() error {
+			err := self.withSafetyApprovalWriteBinding(writeCtx, scope, checkScope, withReview, func() error {
 				var err error
 				signed, err = sign()
 				return err
@@ -195,13 +282,61 @@ func (self *Sidecar) SetSafetyApprovalSettings(ctx context.Context, args *Member
 				cancel()
 				return err
 			}
+			admittedSends.Add(1)
 			return nil
 		},
 	}
-	_, err = store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	var edited bool
+	_, err := store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}
+		edits, err := change(config)
+		edited = len(edits) != 0
+		return edits, err
+	}, guard)
+	if withReview == nil {
+		return edited, err
+	}
+	if err != nil {
+		if sends := admittedSends.Load(); sends != 0 {
+			// A refusal can settle a sole submission. A lost answer or an earlier submission may have committed.
+			refusal, refused := EvsErrorOf(err)
+			definitiveRefusal := (refused && !refusal.OutcomeUnknown) || errors.Is(err, ErrSafetyApprovalSettingsChanged)
+			if sends != 1 || !definitiveRefusal {
+				return false, fmt.Errorf("%w: %w", ErrSafetyApprovalSettingsUnconfirmed, err)
+			}
+		}
+		return false, err
+	}
+	if err := check(); err != nil {
+		if edited {
+			return true, fmt.Errorf("%w: %w", ErrSafetyApprovalSettingsCommitted, err)
+		}
+		return false, err
+	}
+	return edited, nil
+}
+
+// Ends an operation when the owner or any part of its captured lifetime ends.
+func (self *Sidecar) safetyApprovalOperationContext(ctx context.Context, scope safetyApprovalScope) (context.Context, context.CancelFunc) {
+	operation, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-scope.instanceChanged:
+		case <-scope.followerChanged:
+		case <-scope.lifetime.Done():
+		case <-self.ctx.Done():
+		case <-operation.Done():
+		}
+		cancel()
+	}()
+	return operation, cancel
+}
+
+// Edits only the approvals key and skips a write where the preference already matches.
+func safetyApprovalModeChange(mode string) MemberHarnessConfigChange {
+	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		previous, err := safetyApprovalMode(config)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
@@ -212,12 +347,12 @@ func (self *Sidecar) SetSafetyApprovalSettings(ctx context.Context, args *Member
 		return []*MemberHarnessConfigEdit{{
 			Path: []string{harnessApprovalsKey}, Value: json.RawMessage(`{"mode":"` + mode + `"}`),
 		}}, nil
-	}, guard)
-	return err
+	}
 }
 
 // Checks the same binding across local signing. Vault reads and network sends take place outside enrollLock.
-func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope safetyApprovalScope, sign func() error) error {
+func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope safetyApprovalScope,
+	checkScope func(safetyApprovalScope) error, withReview func(func() error) error, sign func() error) error {
 	if !self.enrollLock.TryLock() {
 		return ErrHarnessConfigUnavailable
 	}
@@ -226,7 +361,12 @@ func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope s
 		if !self.safetyApprovalBindingMatches(scope.identity) {
 			return ErrHarnessConfigUnavailable
 		}
-		if err := self.checkSafetyApprovalScope(scope); err != nil {
+		if withReview != nil {
+			if err := withReview(nil); err != nil {
+				return err
+			}
+		}
+		if err := checkScope(scope); err != nil {
 			return err
 		}
 		return ctx.Err()
@@ -234,7 +374,13 @@ func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope s
 	if err := check(); err != nil || sign == nil {
 		return err
 	}
-	if err := sign(); err != nil {
+	var err error
+	if withReview == nil {
+		err = sign()
+	} else {
+		err = withReview(sign)
+	}
+	if err != nil {
 		return err
 	}
 	return check()
@@ -243,6 +389,8 @@ func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope s
 // The lifetime and verified config that own one vault read.
 type safetyApprovalScope struct {
 	replica          *MemberReplica
+	follower         *SidecarConfigFollower
+	lifetime         context.Context
 	identity         *SidecarIdentity
 	client           *ConfigClient
 	state            *ConfigState
@@ -259,7 +407,7 @@ func (self safetyApprovalScope) ended() bool {
 		return true
 	case <-self.followerChanged:
 		return true
-	case <-self.replica.ctx.Done():
+	case <-self.lifetime.Done():
 		return true
 	default:
 		return false
@@ -306,8 +454,8 @@ func (self *Sidecar) safetyApprovalScope() (safetyApprovalScope, error) {
 		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
 	}
 	return safetyApprovalScope{
-		replica: replica, identity: identity, client: client, state: state, evs: evs, authorityChanges: changes,
-		instanceChanged: instanceChanged, followerChanged: followerChanged,
+		replica: replica, lifetime: replica.ctx, identity: identity, client: client, state: state, evs: evs,
+		authorityChanges: changes, instanceChanged: instanceChanged, followerChanged: followerChanged,
 	}, nil
 }
 
@@ -389,11 +537,16 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 	}
-	ack := readComputeDisclosureAcks(config)
 	return &SafetyApprovalSettings{
 		Preference: preference, DisclosureVersion: version,
-		Acknowledged: ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version,
+		Acknowledged: safetyApprovalAcknowledged(config, version),
 	}, nil
+}
+
+// The personal acknowledgment matches exactly. A version in grace applies to other disclosure checks.
+func safetyApprovalAcknowledged(config *MemberHarnessConfigRead, version uint32) bool {
+	ack := readComputeDisclosureAcks(config)
+	return ack.Gap == "" && ack.Versions[safetyApprovalDisclosureId] == version
 }
 
 // Returns the stored preference, or its default where the key is absent.
@@ -403,6 +556,16 @@ func safetyApprovalMode(config *MemberHarnessConfigRead) (string, error) {
 		return safetyApprovalModeAuto, nil
 	}
 	return parseSafetyApprovalMode(raw)
+}
+
+// The one switch settingsJson names, auto or ask, as SetSafetyApprovalSettings reads it: for a remote-mode app, which
+// sends the switch to the daemon's approvals.mode, so it refuses what the local write would before anything is sent.
+func SafetyApprovalModeOf(settingsJson string) (string, error) {
+	mode, err := parseSafetyApprovalMode([]byte(settingsJson))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrHarnessConfigEdit, err)
+	}
+	return mode, nil
 }
 
 // Parses exactly one switch in the format shared by the vault and the SDK.
@@ -418,4 +581,169 @@ func parseSafetyApprovalMode(raw []byte) (string, error) {
 		return "", errors.New("approvals mode must be ask or auto")
 	}
 	return mode, nil
+}
+
+// The person's settings as this Sidecar reads them now: through its native replica where it runs one (an app's), else
+// through the daemon's standing follower and its attached EVS component (the daemon's, and approvals.settings'). Either
+// owner must still hold the read when it returns, or it reads nothing.
+func (self *Sidecar) safetyApprovalSettingsHere(ctx context.Context) (*SafetyApprovalSettings, error) {
+	if self.MemberReplica() != nil {
+		return self.SafetyApprovalSettings(ctx)
+	}
+	return self.safetyApprovalSettingsFrom(ctx, self.daemonSafetyApprovalScope, self.observeDaemonApprovalEvs,
+		self.checkDaemonSafetyApprovalScope)
+}
+
+// The person's approvals key and acknowledgment as auto_ok reads them at each taint-driven decision (SafetyModeSource;
+// DESIGN-COMPUTE §27.10, §27.11; SAFE-M13-10; Q-SAFE-5 (b), QD-1348; QD-1676's one switch). Each call reads the
+// member's vault again, nothing cached, so the person's ask stands from the next decision on, and an approval already
+// sent to the person stays theirs: ask at once for every approval not yet decided, auto from the next. The answer is
+// the one switch for every kind and whether approvals:auto is acknowledged at the version the newest verified policy
+// carries; the network's own say is SafetyPolicySource's. A read that fails, times out, or reads another member's file
+// answers an error, which asks, not_acknowledged. A version an enclave or a tagged sidecar wrote is never taken: the
+// member's config store passes it over and alarms on it (IC-23). Safe for concurrent use.
+type SafetyModes struct {
+	read     func(ctx context.Context) (*SafetyApprovalSettings, error)
+	settings *SafetySettings
+}
+
+// SafetyModes over read, the settings' timeouts bounding each read.
+func NewSafetyModes(read func(ctx context.Context) (*SafetyApprovalSettings, error), settings *SafetySettings) (*SafetyModes, error) {
+	if read == nil {
+		return nil, errors.New("the approvals modes need a reader")
+	}
+	if settings == nil {
+		settings = DefaultSafetySettings()
+	}
+	return &SafetyModes{read: read, settings: settings}, nil
+}
+
+// See SafetyModeSource.
+func (self *SafetyModes) Mode(ctx context.Context, memberId Id, kind SidecarActionKind) (bool, bool, error) {
+	if !safetyAutoKind(kind) {
+		return false, false, fmt.Errorf("kind %d has no automatic approvals", kind)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, self.settings.ModeReadTimeout)
+	defer cancel()
+	settings, err := self.read(readCtx)
+	if err != nil {
+		return false, false, err
+	}
+	if settings == nil || settings.memberId != memberId || memberId == (Id{}) {
+		return false, false, errors.New("the approvals setting read is not this member's")
+	}
+	switch settings.Preference {
+	case safetyApprovalModeAuto:
+		return true, settings.Acknowledged, nil
+	case safetyApprovalModeAsk:
+		return false, settings.Acknowledged, nil
+	default:
+		return false, false, errors.New("the approvals mode does not read")
+	}
+}
+
+// The component's modes over its Sidecar's settings.
+func (self *SafetyComponent) newModes() SafetyModeSource {
+	modes, err := NewSafetyModes(self.sidecar.safetyApprovalSettingsHere, self.settings)
+	if err != nil {
+		return nil
+	}
+	return modes
+}
+
+// Takes the existing daemon follower and file client under the member's verified network authority.
+func (self *Sidecar) daemonSafetyApprovalScope() (safetyApprovalScope, error) {
+	if self.isClosed() || self.ctx == nil || self.ctx.Err() != nil {
+		return safetyApprovalScope{}, ErrSidecarClosed
+	}
+	identity := self.safetyApprovalIdentity()
+	follower := self.ConfigFollower()
+	if identity == nil || self.instance == nil || follower == nil || follower.sidecar != self {
+		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	}
+	instanceState, instanceChanged := self.instance.State()
+	client, followerChanged := follower.daemonApprovalClient(identity.NetworkId)
+	evs := self.installedDaemonApprovalEvs()
+	if instanceState != SidecarInstanceOpen || client == nil || evs == nil || evs.NetworkId() != identity.NetworkId ||
+		client.NetworkId() != identity.NetworkId || client.Fork() != nil {
+		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	}
+	state := client.State()
+	self.authorities.stateLock.Lock()
+	authority, _ := self.authorities.authority.(*ConfigAuthority)
+	changes := self.authorities.changes
+	self.authorities.stateLock.Unlock()
+	if authority == nil || authority.client != client || state == nil || state.NetworkId() != identity.NetworkId ||
+		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
+		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	}
+	return safetyApprovalScope{
+		follower: follower, lifetime: follower.ctx, identity: identity, client: client, state: state, evs: evs,
+		authorityChanges: changes, instanceChanged: instanceChanged, followerChanged: followerChanged,
+	}, nil
+}
+
+// Returns the client's standing lifetime only while the anchored network remains trusted.
+func (self *SidecarConfigFollower) daemonApprovalClient(networkId Id) (*ConfigClient, <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, changed := self.state.Get()
+	client := self.client
+	if state != SidecarConfigFollowerStanding || self.genesisRefused || self.ctx == nil || self.ctx.Err() != nil ||
+		self.removeAuthority == nil || self.networkId == nil || *self.networkId != networkId ||
+		client == nil || client.ctx == nil || client.ctx.Err() != nil {
+		return nil, nil
+	}
+	return client, changed
+}
+
+// Observes the daemon file client's verified config and device generation. Its getters can wait.
+func (self *Sidecar) observeDaemonApprovalEvs(scope safetyApprovalScope) error {
+	evs := self.installedDaemonApprovalEvs()
+	if evs != scope.evs || evs.args.Config == nil || evs.args.Identity == nil {
+		return ErrHarnessConfigUnavailable
+	}
+	state, _ := evs.args.Config().(*ConfigState)
+	identity := evs.args.Identity()
+	if state != scope.state || identity == nil || identity.NetworkId != scope.identity.NetworkId ||
+		identity.SidecarId != scope.identity.SidecarId || identity.ClientId != scope.identity.ClientId ||
+		identity.Generation != scope.identity.Generation ||
+		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) {
+		return ErrHarnessConfigUnavailable
+	}
+	return nil
+}
+
+// Rechecks the installed ownership after the file client's observations and the signed policy judgment.
+func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) error {
+	if err := self.checkSafetyApprovalScope(scope); err != nil {
+		return err
+	}
+	if self.installedDaemonApprovalEvs() != scope.evs || self.ConfigFollower() != scope.follower {
+		return ErrHarnessConfigUnavailable
+	}
+	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
+	if client != scope.client || changed != scope.followerChanged {
+		return ErrHarnessConfigUnavailable
+	}
+	return nil
+}
+
+// Reads the daemon's attached EVS client from the component registry without invoking a client callback.
+func (self *Sidecar) installedDaemonApprovalEvs() *EvsClient {
+	if !self.memberReplicaLock.TryLock() {
+		return nil
+	}
+	hasReplica := self.memberReplica != nil
+	self.memberReplicaLock.Unlock()
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok || hasReplica {
+		return nil
+	}
+	for _, component := range leg.componentList() {
+		if evs, ok := component.(*EvsComponent); ok {
+			return evs.Client()
+		}
+	}
+	return nil
 }

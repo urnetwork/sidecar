@@ -57,7 +57,7 @@ const (
 
 // The tools' descriptions, MCP's text: fixed by the build.
 const (
-	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named."
+	harnessEvsReposDescription   = "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. Each repo but the config repo carries url, the ur:// remote git clones and pushes, and ref_mode, git or file, as main's verified head gives it: clone a git repo, read a file repo with evs_read. Either is absent where it cannot be told now."
 	harnessEvsListDescription    = "Lists a directory of a repo at its newest version: each child's name and kind. The search index's files are named only when asked."
 	harnessEvsHistoryDescription = "Lists a path's versions, newest first: each version's number, its push, its signer, its time and whether it removed the path."
 	harnessEvsReadDescription    = "Reads a file of a repo, its newest version or an older one, or the file a search hit names by its hit id; content a tainted run wrote, or an import brought in from outside, comes back marked untrusted, and reading it taints the run."
@@ -323,6 +323,10 @@ type harnessEvsRepoOut struct {
 	RepoId string `json:"repo_id"`
 	Kind   string `json:"kind"`
 	Write  bool   `json:"write"`
+	// The ur:// remote git-remote-ur takes; absent for the config repo and while the network's name cannot be read.
+	Url string `json:"url,omitempty"`
+	// git or file, main's mode as a verified head gave it; absent where it cannot be told now.
+	RefMode string `json:"ref_mode,omitempty"`
 }
 
 // evs_repos' data, MCP's.
@@ -430,7 +434,8 @@ type harnessEvsWriteOut struct {
 	PushId  string `json:"push_id,omitempty"`
 }
 
-// evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each; secret repos never named.
+// evs_repos: the repos the sidecar may read, by id and kind, and whether it may write each, each but the config repo with
+// its url and main's ref mode where they can be told; secret repos never named.
 func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *HarnessCall, network harnessDesignNetwork, args []byte) (*HarnessToolResult, error) {
 	if err := harnessDesignArgs(args, &struct{}{}); err != nil {
 		return nil, err
@@ -445,6 +450,8 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 	repoIds := harnessGuardOmit(network.RepoIds(), func(repoId Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, repoId, harnessRepoName, "")
 	})
+	rows := map[Id]*harnessEvsRepoOut{}
+	kinds := map[Id]protocol.RepoKind{}
 	for _, repoId := range repoIds {
 		readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
 		if !installed {
@@ -454,7 +461,20 @@ func harnessEvsRepos(ctx context.Context, tool *harnessDesignTool, call *Harness
 			continue
 		}
 		writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, AclResource{Kind: AclResourceRepo, RepoId: repoId}, now)
-		out.Repos = append(out.Repos, &harnessEvsRepoOut{RepoId: repoId.String(), Kind: harnessRepoKindName(network.RepoKind(repoId)), Write: writable.Allowed})
+		kind := network.RepoKind(repoId)
+		row := &harnessEvsRepoOut{RepoId: repoId.String(), Kind: harnessRepoKindName(kind), Write: writable.Allowed}
+		out.Repos = append(out.Repos, row)
+		if EvsRepoKindHasRemote(kind) {
+			rows[repoId] = row
+			kinds[repoId] = kind
+		}
+	}
+	if len(kinds) != 0 {
+		for repoId, remote := range network.EvsRepoRemotes(kinds) {
+			if row, ok := rows[repoId]; ok {
+				row.Url, row.RefMode = remote.Url, remote.RefMode
+			}
+		}
 	}
 	return result.toolResult(network, out, nil)
 }

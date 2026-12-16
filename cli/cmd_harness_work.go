@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -56,6 +57,32 @@ func urHarnessWorkSample(update *sidecar.HarnessWorkUpdate) time.Time {
 // Whether the update carries a frozen terminal projection.
 func urHarnessWorkEnded(update *sidecar.HarnessWorkUpdate) bool {
 	return update != nil && update.Work != nil && update.Work.Progress != nil && update.Work.Progress.Ended != nil
+}
+
+// The optional snapshot is decoded after the close has been accepted.
+type urHarnessCloseReply struct {
+	WorkRunId sidecar.Id      `json:"work_run"`
+	Work      json.RawMessage `json:"work"`
+}
+
+// A close fallback can carry an ended plan or an explicit clear. The view
+// still checks the run, revision, and order against its drained events.
+func (self *urHarnessCloseReply) finalWork() *sidecar.HarnessWorkUpdate {
+	var wire struct {
+		sidecar.HarnessWorkUpdate
+		Plan json.RawMessage `json:"work"`
+	}
+	if err := json.Unmarshal(self.Work, &wire); err != nil || wire.Plan == nil {
+		return nil
+	}
+	update := wire.HarnessWorkUpdate
+	if err := json.Unmarshal(wire.Plan, &update.Work); err != nil {
+		return nil
+	}
+	if !urHarnessWorkEnded(&update) && (update.Work != nil || update.ProgressRevision != 0) {
+		return nil
+	}
+	return &update
 }
 
 // A closed poll may omit activity because the agent was removed. Keep its
@@ -119,10 +146,9 @@ func (self *urHarnessWorkView) showStatus(notice func(string)) {
 	if self.latest == nil {
 		return
 	}
-	plan := self.latest.Work
-	line := "Work · No goal"
-	if plan != nil {
-		progress := plan.Progress
+	var progress *sidecar.AgentWorkProgress
+	if plan := self.latest.Work; plan != nil {
+		progress = plan.Progress
 		if progress == nil {
 			// An older native view supplies plan counts without a timed sample.
 			fallback := sidecar.ProjectAgentWorkRun(self.runId, self.agentId, []sidecar.AgentWorkMember{{
@@ -130,8 +156,8 @@ func (self *urHarnessWorkView) showStatus(notice func(string)) {
 			}}, nil)
 			progress = &fallback.Progress
 		}
-		line = urHarnessWorkStatus(self.activity, progress)
 	}
+	line := urHarnessWorkStatus(self.activity, progress)
 	if self.lastStatus != line {
 		notice(line)
 		self.lastStatus = line
@@ -289,6 +315,9 @@ func urHarnessWorkStatus(activity *sidecar.AgentWorkActivity, progress *sidecar.
 		if activity.NeedsYou > 0 {
 			parts = append(parts, fmt.Sprintf("Needs you (%d)", activity.NeedsYou))
 		}
+	}
+	if progress == nil {
+		return strings.Join(append(parts, "No goal"), " · ")
 	}
 	parts = append(parts, urHarnessWorkBar(progress))
 	if progress.Failed > 0 {

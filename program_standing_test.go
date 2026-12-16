@@ -16,8 +16,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,6 +231,56 @@ func (self *testStandingGate) spend(ctx context.Context, canonical []byte) conte
 	return sidecar.WithApprovalSpendForTest(ctx, &sidecar.ApprovalSpend{ApprovalId: self.approvalId, Action: bytes.Clone(canonical)})
 }
 
+type testStandingSupportEvent struct {
+	code   sidecar.SupportLogCode
+	fields []sidecar.SupportLogField
+}
+
+// A support log that keeps each event for a standing test to read back, and passes it on to next.
+type testStandingSupportLog struct {
+	stateLock sync.Mutex
+	written   []testStandingSupportEvent
+	// where each event goes on to, nil for nowhere
+	next sidecar.SupportLogWriter
+}
+
+// Keeps the event and passes it on.
+func (self *testStandingSupportLog) Event(code sidecar.SupportLogCode, fields ...sidecar.SupportLogField) {
+	next := func() sidecar.SupportLogWriter {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.written = append(self.written, testStandingSupportEvent{code: code, fields: slices.Clone(fields)})
+		return self.next
+	}()
+	if next != nil {
+		next.Event(code, fields...)
+	}
+}
+
+// The events written so far, in order.
+func (self *testStandingSupportLog) events() []testStandingSupportEvent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.written)
+}
+
+// The codes written so far, in order.
+func (self *testStandingSupportLog) codes() []sidecar.SupportLogCode {
+	events := self.events()
+	codes := make([]sidecar.SupportLogCode, len(events))
+	for i, event := range events {
+		codes[i] = event.code
+	}
+	return codes
+}
+
+// Points the events on at next.
+func (self *testStandingSupportLog) passTo(next sidecar.SupportLogWriter) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.next = next
+}
+
 // A member's vault holding the program a standing test schedules, and one life of the scheduling device's daemon.
 type testStandingWorld struct {
 	t        *testing.T
@@ -236,6 +288,8 @@ type testStandingWorld struct {
 	device   *testRecordDevice
 	gate     *testStandingGate
 	settings *sidecar.ProgramStandingSettings
+	// what the component writes to the support log, across the daemon's lives
+	log      *testStandingSupportLog
 	record   *sidecar.SidecarRecord
 	store    *sidecar.ProgramStore
 	standing *sidecar.ProgramStanding
@@ -254,6 +308,7 @@ func newTestStandingWorld(t *testing.T) *testStandingWorld {
 		device:   records.device(true),
 		gate:     &testStandingGate{approvalId: sidecar.NewId()},
 		settings: sidecar.DefaultProgramStandingSettings(),
+		log:      &testStandingSupportLog{},
 	}
 	world.open()
 	program := testVaultProgram()
@@ -270,10 +325,11 @@ func (self *testStandingWorld) open() {
 	self.t.Helper()
 	record := self.device.open()
 	standing, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{
-		Record:    func() (*sidecar.SidecarRecord, error) { return record, nil },
-		Authorize: self.gate.authorize,
-		Models:    testStandingModels{},
-		Settings:  self.settings,
+		Record:     func() (*sidecar.SidecarRecord, error) { return record, nil },
+		Authorize:  self.gate.authorize,
+		Models:     testStandingModels{},
+		SupportLog: self.log,
+		Settings:   self.settings,
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -310,7 +366,7 @@ func (self *testStandingWorld) request() *sidecar.ProgramStandingRequest {
 	catchUp := 30 * time.Minute
 	return &sidecar.ProgramStandingRequest{
 		ProgramId:       self.program.Id,
-		Trigger:         "every weekday at 07:00",
+		Trigger:         "weekly mon,tue,wed,thu,fri 07:00",
 		Zone:            "Europe/Lisbon",
 		RunnerSidecarId: self.device.sidecarId,
 		RunnerName:      "Laptop",
@@ -434,7 +490,7 @@ func TestStandingApprovalCardFields(t *testing.T) {
 		ProgramEntryId:    world.ref.EntryId,
 		Name:              "Example",
 		ManifestSha256:    testStandingManifest(t, world.program),
-		Trigger:           "every weekday at 07:00",
+		Trigger:           "weekly mon,tue,wed,thu,fri 07:00",
 		Zone:              "Europe/Lisbon",
 		RunnerSidecarId:   world.device.sidecarId,
 		RunnerName:        "Laptop",
@@ -545,6 +601,118 @@ func TestStandingApprovalCapsBudgetsAtCeilings(t *testing.T) {
 	}
 }
 
+// A malformed choice never reaches a card, a confirmation prompt or the journal.
+func TestStandingApprovalRefusesInvalidTriggers(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	for _, fields := range [][2]string{
+		{"daily 25:00", "UTC"}, {"every weekday at 07:00", "Europe/Lisbon"},
+		{"every 25h", "UTC"}, {"once 2026-02-29 06:30", "Europe/Lisbon"},
+		{"weekly mon 07:00", "posixrules"}, {"daily 07:00", "america/new_york"},
+	} {
+		request := world.request()
+		request.Trigger, request.Zone = fields[0], fields[1]
+		if review, err := world.standing.Review(ctx, request); review != nil ||
+			!errors.Is(err, sidecar.ErrProgramStandingInvalid) || !errors.Is(err, sidecar.ErrProgramTriggerInvalid) {
+			t.Errorf("review of %q in %q: %v", request.Trigger, request.Zone, err)
+		}
+	}
+	if len(world.gate.presented) != 0 {
+		t.Fatal("an invalid review reached the gate")
+	}
+}
+
+// Equivalent calendars can have different signed bytes. The gate must see exactly the choices
+// reviewed, and the schedule must still match both fields when the runner checks it.
+func TestStandingApprovalBindsTriggerAndZone(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	request := world.request()
+	request.Trigger, request.Zone = "weekly wed,mon 07:00", "US/Eastern"
+	review := world.review(request)
+	original := bytes.Clone(review.Action.Bytes)
+	changed := *review.Approval
+	changed.Schedule.Trigger = "weekly mon,wed 07:00"
+	other, err := sidecar.NewProgramScheduleAction(&changed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, attempt := range []*sidecar.ProgramStandingReview{
+		{Approval: &changed, Action: review.Action},
+		{Approval: review.Approval, Action: other},
+		{Approval: review.Approval, Action: &sidecar.StoredCanonicalAction{Bytes: original, Action: other.Action}},
+		{Approval: review.Approval, Action: &sidecar.StoredCanonicalAction{Bytes: other.Bytes, Action: review.Action.Action}},
+	} {
+		if filed, err := world.standing.File(ctx, attempt); filed != nil || !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+			t.Errorf("filed a different schedule: %v", err)
+		}
+	}
+	if len(world.gate.presented) != 0 || len(world.schedules(review.Approval.Schedule.ScheduleId)) != 0 {
+		t.Fatal("a mismatched review reached the gate or the vault")
+	}
+	filed := world.approve(review)
+	_, schedule := world.schedule(filed.ScheduleId)
+	if len(world.gate.presented) != 1 || !bytes.Equal(world.gate.presented[0], original) ||
+		schedule.GetTrigger() != request.Trigger || schedule.GetZone() != request.Zone {
+		t.Fatal("the gate or the journal changed the trigger or zone")
+	}
+	if start, err := world.standing.Check(ctx, world.gate.approvalId, original, schedule); err != nil ||
+		start == nil || start.Verdict != sidecar.ProgramStandingProceed {
+		t.Fatalf("the exact reviewed schedule: %+v, %v", start, err)
+	}
+	reordered := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	reordered.Trigger = changed.Schedule.Trigger
+	renamed := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	renamed.Zone = "America/New_York"
+	for _, body := range []*protocol.ProgramScheduleBody{reordered, renamed} {
+		if start, err := world.standing.Check(ctx, world.gate.approvalId, original, body); err != nil ||
+			start == nil || start.Verdict != sidecar.ProgramStandingNotCovered {
+			t.Errorf("a different spelling at start: %+v, %v", start, err)
+		}
+	}
+}
+
+// A runner with tighter bounds refuses the same approved interval before filing and at start.
+// Recovery still finds the completed use by its original action id.
+func TestStandingApprovalRechecksTriggerLimits(t *testing.T) {
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	request := world.request()
+	request.Trigger = "every 2h"
+	review := world.review(request)
+	filed := world.approve(review)
+	_, schedule := world.schedule(filed.ScheduleId)
+	settings := sidecar.DefaultProgramSettings()
+	settings.EveryMinHours = 3
+	runner, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{
+		Record:    func() (*sidecar.SidecarRecord, error) { return world.record, nil },
+		Authorize: world.gate.authorize, Models: testStandingModels{}, Program: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := runner.Review(ctx, request); fresh != nil || !errors.Is(err, sidecar.ErrProgramTriggerInvalid) {
+		t.Fatalf("review outside the runner's bounds: %v", err)
+	}
+	if again, err := runner.Rereview(ctx, review.Action.Bytes); again != nil || !errors.Is(err, sidecar.ErrProgramTriggerInvalid) {
+		t.Fatalf("rereview outside the runner's bounds: %v", err)
+	}
+	if again, err := runner.File(ctx, review); again != nil || !errors.Is(err, sidecar.ErrProgramTriggerInvalid) ||
+		len(world.gate.presented) != 1 {
+		t.Fatalf("an earlier review reached the gate after the limits changed: %v", err)
+	}
+	if start, err := runner.Check(ctx, world.gate.approvalId, review.Action.Bytes, schedule); err != nil ||
+		start == nil || start.Verdict != sidecar.ProgramStandingNotCovered || start.Version != nil {
+		t.Fatalf("the runner's interval check: %+v, %v", start, err)
+	}
+	spend := world.gate.spend(ctx, review.Action.Bytes)
+	outcome, err := runner.Lookup(spend, review.Action.Bytes, world.gate.effectKey)
+	if err != nil || outcome == nil || outcome.State != sidecar.ApprovalOutcomeDone ||
+		!bytes.Equal(outcome.EffectRef, filed.ScheduleEntryId[:]) || len(world.schedules(filed.ScheduleId)) != 1 {
+		t.Fatalf("the existing schedule's effect: %+v, %v", outcome, err)
+	}
+}
+
 // Approved, the effect writes the schedule's version once, naming the approval and the manifest hash under the use's
 // action id; a retry finds it; and after a crash between the write and the answer, the Lookup finds it from the stored
 // action and the key alone, and the retry writes no second one.
@@ -573,7 +741,7 @@ func TestStandingApprovalEffectWritesScheduleOnce(t *testing.T) {
 	want := &protocol.ProgramScheduleBody{
 		ScheduleId:        scheduleId[:],
 		ProgramId:         world.program.Id[:],
-		Trigger:           "every weekday at 07:00",
+		Trigger:           "weekly mon,tue,wed,thu,fri 07:00",
 		Zone:              "Europe/Lisbon",
 		RunnerSidecarId:   world.device.sidecarId[:],
 		CatchUpMinutes:    30,
@@ -870,13 +1038,17 @@ func TestStandingApprovalHoldsWhileHistoryUnproved(t *testing.T) {
 	}
 	manifest := testStandingManifest(t, original)
 	schedule := &protocol.ProgramScheduleBody{
-		ScheduleId: review.Approval.Schedule.ScheduleId[:], ProgramId: original.Id[:], Trigger: "every weekday at 07:00", Zone: "Europe/Lisbon",
+		ScheduleId: review.Approval.Schedule.ScheduleId[:], ProgramId: original.Id[:], Trigger: "weekly mon,tue,wed,thu,fri 07:00", Zone: "Europe/Lisbon",
 		RunnerSidecarId: world.device.sidecarId[:], CatchUpMinutes: 30, PauseLimitMinutes: 24 * 60, ApprovalId: world.gate.approvalId[:],
 		ManifestSha256: manifest[:], State: 1,
 	}
 	if start, err := world.standing.Check(ctx, world.gate.approvalId, review.Action.Bytes, schedule); err != nil ||
 		start.Verdict != sidecar.ProgramStandingUnproved {
 		t.Errorf("a run's start over an unproved history: %+v, %v", start, err)
+	}
+	if codes := world.log.codes(); !slices.Contains(codes, sidecar.SupportLogCodeProgramsStandingEffectHeld) ||
+		!slices.Contains(codes, sidecar.SupportLogCodeProgramsStandingStartUnproved) {
+		t.Errorf("the support log over an unproved history %v", codes)
 	}
 	if _, err := world.standing.Review(ctx, world.request()); !errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
 		t.Errorf("a review of a version with successors: %v", err)
@@ -936,7 +1108,6 @@ func TestStandingApprovalThroughTheGate(t *testing.T) {
 		Approvals: approvals.Log(),
 		Runs:      sidecartest.NewFakeRunView(),
 		States:    func() (sidecar.ApprovalStates, error) { return approvals.State(), nil },
-		Counter:   sidecartest.NewFakePresenceCounter(),
 		Clock:     net.Clock(),
 		Settings:  settings,
 	}
@@ -1031,4 +1202,131 @@ func (self testStandingDisclosures) ApprovalDisclosureLine(id string) (string, e
 		return "", errors.New("no such disclosure")
 	}
 	return line, nil
+}
+
+func init() {
+	registerProgramsSupportLogCanaryPart("standing", testStandingSupportLogCanary)
+}
+
+// The programs component's inputs driven with the support log's canary corpus (support_log_canary_test.go): the
+// program's name and description, the schedule sheet's texts, an agent's instructions and the approvals' ids are
+// canaries, through every standing code testStandingSupportLogDrive writes, so none reaches a ring or a bundle.
+func testStandingSupportLogCanary(t *testing.T, log *sidecar.SupportLog) {
+	ids := []sidecar.Id{}
+	for _, raw := range sidecar.SupportLogCanaryIdsForTest() {
+		id, err := sidecar.IdFromBytes(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	testStandingSupportLogDrive(t, log, sidecar.SupportLogCanaryStringsForTest(), ids)
+}
+
+// A standing approval driven through every code its component writes but standing_start_unproved
+// (TestStandingApprovalHoldsWhileHistoryUnproved's): filed and pending, approved and written, retried and found, a
+// run's start the approval does not cover, a Lookup with no spend, a read failure at start and during the effect,
+// and, once the program changed, a paused start and a later approval's held effect. texts[0], [4] and [7] to [10]
+// name the program, the schedule and its scope, and approvalIds[0] and [1] the approvals. Answers the codes the
+// component wrote, each event also passed on to next.
+func testStandingSupportLogDrive(t *testing.T, next sidecar.SupportLogWriter, texts []string, approvalIds []sidecar.Id) []sidecar.SupportLogCode {
+	t.Helper()
+	ctx := t.Context()
+	world := newTestStandingWorld(t)
+	world.log.passTo(next)
+	world.edit(func(program *sidecar.Program) {
+		program.Name = texts[0]
+		program.Description = texts[9]
+	})
+	request := world.request()
+	// The canaries are intentionally outside the trigger grammar. They must stay out of
+	// refusals and logs, and still travel in free text on the valid path below.
+	request.Trigger = texts[0]
+	request.Zone = texts[7]
+	if review, err := world.standing.Review(ctx, request); review != nil || !errors.Is(err, sidecar.ErrProgramTriggerInvalid) ||
+		strings.Contains(err.Error(), texts[0]) || strings.Contains(err.Error(), texts[7]) {
+		t.Fatal("the malformed schedule was accepted or repeated a private value")
+	}
+	request = world.request()
+	request.RunnerName = texts[8] + " " + texts[7]
+	request.Scope.MailRecipients = []string{texts[4]}
+	request.Scope.Calendars[0].Label = texts[9]
+	request.Scope.Connections = []*sidecar.ProgramStandingConnection{{Label: texts[10], Methods: []string{"POST"}}}
+	world.gate.approvalId = approvalIds[0]
+	review := world.review(request)
+	pending := &sidecar.ApprovalPendingError{}
+	if _, err := world.standing.File(ctx, review); !errors.As(err, &pending) {
+		t.Fatalf("the filing: %v", err)
+	}
+	world.approve(review)
+	if _, err := world.standing.File(ctx, review); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	_, schedule := world.schedule(review.Approval.Schedule.ScheduleId)
+	wider := proto.Clone(schedule).(*protocol.ProgramScheduleBody)
+	wider.CatchUpMinutes += 1
+	if start, err := world.standing.Check(ctx, approvalIds[0], review.Action.Bytes, wider); err != nil ||
+		start.Verdict != sidecar.ProgramStandingNotCovered {
+		t.Fatalf("a start the approval does not cover: %+v, %v", start, err)
+	}
+	key := sha256.Sum256([]byte(texts[0]))
+	if outcome, err := world.standing.Lookup(ctx, review.Action.Bytes, key[:]); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("a Lookup with no spend: %+v, %v", outcome, err)
+	}
+	beforeReadFailures := len(world.log.events())
+	world.device.tap.setDown(true)
+	if start, err := world.standing.Check(ctx, approvalIds[0], review.Action.Bytes, schedule); start != nil || err != errTestRecordEvsDown {
+		t.Fatalf("a start whose program history cannot be read: %+v, %v", start, err)
+	}
+	world.gate.approvalId = approvalIds[1]
+	if filed, err := world.standing.File(ctx, review); filed != nil || err != errTestRecordEvsDown {
+		t.Fatalf("an effect whose vault cannot be read: %+v, %v", filed, err)
+	}
+	world.device.tap.setDown(false)
+	readFailures := world.log.events()[beforeReadFailures:]
+	if len(readFailures) != 2 {
+		t.Fatalf("got %d events for two vault read failures", len(readFailures))
+	}
+	for i, event := range readFailures {
+		wantFields := []sidecar.SupportLogField{sidecar.SupportLogFieldRequest(approvalIds[i].Bytes())}
+		if event.code != sidecar.SupportLogCodeProgramsStandingReadFailed || !reflect.DeepEqual(event.fields, wantFields) {
+			t.Errorf("vault read failure %d logged %v with %d fields, want a read failure with its request token", i, event.code, len(event.fields))
+		}
+	}
+	world.schedule(review.Approval.Schedule.ScheduleId)
+
+	world.edit(func(program *sidecar.Program) {
+		agent := program.Agents[0]
+		agent.Spec.Instructions = texts[0] + "\n"
+		program.Agents[0] = agent
+	})
+	if start, err := world.standing.Check(ctx, approvalIds[0], review.Action.Bytes, schedule); err != nil ||
+		start.Verdict != sidecar.ProgramStandingChanged {
+		t.Fatalf("a start after the change: %+v, %v", start, err)
+	}
+	if _, err := world.standing.File(ctx, review); !errors.Is(err, sidecar.ErrSidecarEffectNotDone) {
+		t.Fatalf("a later approval of the earlier manifest: %v", err)
+	}
+	return world.log.codes()
+}
+
+// The component writes its codes (DESIGN-COMPUTE §28.7) where a standing approval waits for a person, is written or
+// found again, is held, or does not start, where a vault read fails, and where a Lookup cannot tell, in order.
+func TestStandingApprovalWritesSupportLogCodes(t *testing.T) {
+	texts := []string{"Example", "", "", "", "ops@example.com", "", "", "Europe/Lisbon", "Laptop", "Described", "Tracker"}
+	codes := testStandingSupportLogDrive(t, nil, texts, []sidecar.Id{sidecar.NewId(), sidecar.NewId()})
+	want := []sidecar.SupportLogCode{
+		sidecar.SupportLogCodeProgramsStandingPending,
+		sidecar.SupportLogCodeProgramsStandingScheduleWritten,
+		sidecar.SupportLogCodeProgramsStandingScheduleFound,
+		sidecar.SupportLogCodeProgramsStandingStartNotCovered,
+		sidecar.SupportLogCodeProgramsStandingLookupUncertain,
+		sidecar.SupportLogCodeProgramsStandingReadFailed,
+		sidecar.SupportLogCodeProgramsStandingReadFailed,
+		sidecar.SupportLogCodeProgramsStandingStartChanged,
+		sidecar.SupportLogCodeProgramsStandingEffectHeld,
+	}
+	if !slices.Equal(codes, want) {
+		t.Errorf("the codes written %v, want %v", codes, want)
+	}
 }

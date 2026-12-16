@@ -670,6 +670,12 @@ type sidecarRecords struct {
 	spool          *Spool
 	// the record's writer and push loop (RECORD-M3-02), built by Sidecar.Record
 	record *SidecarRecord
+	// A prior public writer may outlive the cache. Both markers belong
+	// to this host, independent of pin retirement and network changes.
+	recordPublished bool
+	recordAttempt   <-chan struct{}
+	// Owned by the host across component replacements and binding changes.
+	pinSession recordPinSession
 	// the team directory's client (RECORD-M6-13), built by Sidecar.DirectoryClient
 	directory *DirectoryClient
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept
@@ -681,7 +687,8 @@ type sidecarRecords struct {
 
 // One registered Lookup, compared by its entry so a stale removal leaves a newer one.
 type sidecarEffectLookupEntry struct {
-	lookup SidecarEffectLookup
+	lookup         SidecarEffectLookup
+	componentOwned bool
 }
 
 // The network's sealed local state, net/<network_id>/ (§5.9): Directory(name, class) reaches §16's approvals/, runs/

@@ -16,6 +16,10 @@
 // gateway call, ur without a terminal. A gateway call never asks: a harness behind the gateway has no one to show the
 // request to.
 //
+// A plan's model (§30.7) waits on its plan's disclosure, plan:<id> (§30.13), the same way, but only its person's own
+// acknowledgments cover it, an agents' enclave's sponsor's among them (§30.12): no network acknowledgment stands for a
+// plan, since no tagged or cloud sidecar holds one, so there the call is refused disclosure_required and no one is asked.
+//
 // The text of the disclosure is never here: CTRUST renders it from the signed policy by its id (D-ATTEST-7). A policy
 // that carries no disclosure for the provider refuses its models, since no one could acknowledge it.
 
@@ -59,7 +63,8 @@ func inferDisclosureCovered(acknowledged uint32, disclosure *ComputePolicyDisclo
 	return now.Before(graceEnd)
 }
 
-// Whether the acknowledgments that cover the caller cover disclosure now, and whose they are.
+// Whether the acknowledgments that cover the caller cover disclosure now, and whose they are. A plan's disclosure is
+// covered by its person's own alone, never by the network's.
 func (self *inferSourceChecker) disclosureCovered(ctx context.Context, disclosure *ComputePolicyDisclosure) (bool, InferAcknowledgmentScope, error) {
 	set, err := self.sources.Acknowledgments.Covering(ctx)
 	if err != nil {
@@ -68,16 +73,26 @@ func (self *inferSourceChecker) disclosureCovered(ctx context.Context, disclosur
 	if set == nil {
 		return false, "", errors.New("no acknowledgments")
 	}
+	if planDisclosurePersonal(disclosure.Id) && !inferAcknowledgmentPersonal(set.Scope) {
+		return false, set.Scope, nil
+	}
 	return inferDisclosureCovered(set.Versions[disclosure.Id], disclosure, self.sources.Policy.Now()), set.Scope, nil
+}
+
+// Whether scope's acknowledgments are a person's own: their own devices', or the sponsor's an agents' enclave reads.
+func inferAcknowledgmentPersonal(scope InferAcknowledgmentScope) bool {
+	return scope == InferAcknowledgmentPerson || scope == InferAcknowledgmentSponsor
 }
 
 // disclosure_required for call's disclosure, saying who may acknowledge it and how (§2.8's refusal row).
 func inferDisclosureRequired(call *InferCall, disclosure *ComputePolicyDisclosure, scope InferAcknowledgmentScope, reason string) *InferError {
 	fix := fmt.Sprintf("acknowledge %s in the app's settings, or with ur disclosures ack %s", disclosure.Id, disclosure.Id)
-	switch scope {
-	case InferAcknowledgmentNetwork:
+	switch {
+	case planDisclosurePersonal(disclosure.Id) && !inferAcknowledgmentPersonal(scope):
+		fix = fmt.Sprintf("a plan's models run only on its person's own devices, where the person acknowledges %s; no network acknowledgment stands for it", disclosure.Id)
+	case scope == InferAcknowledgmentNetwork:
 		fix = fmt.Sprintf("an Owner or Admin acknowledges %s for the network, in its settings or with ur disclosures ack %s --network", disclosure.Id, disclosure.Id)
-	case InferAcknowledgmentSponsor:
+	case scope == InferAcknowledgmentSponsor:
 		fix = fmt.Sprintf("the enclave's sponsor acknowledges %s on one of their devices", disclosure.Id)
 	}
 	message := fmt.Sprintf("%s's provider runs outside any TEE, and its disclosure %s version %d is not acknowledged: %s", call.Name, disclosure.Id, disclosure.Version, fix)
@@ -96,7 +111,11 @@ func inferDisclosureRequired(call *InferCall, disclosure *ComputePolicyDisclosur
 
 // A none model's disclosure check, over policy's text for its provider.
 func (self *inferSourceChecker) checkDisclosure(ctx context.Context, call *InferCall, policy *ComputePolicy) error {
-	id := call.Entry.DisclosureId()
+	return self.checkDisclosureOf(ctx, call, policy, call.Entry.DisclosureId())
+}
+
+// call's check of the disclosure id, over policy's text for it: the provider's, or a plan's model's plan:<id>.
+func (self *inferSourceChecker) checkDisclosureOf(ctx context.Context, call *InferCall, policy *ComputePolicy, id string) error {
 	disclosure := policy.Disclosure(id)
 	if disclosure == nil {
 		return inferRefused(call, InferRefusedRuleDisclosure, "the policy carries no disclosure %s, which a model labeled none waits for", id)
@@ -110,8 +129,10 @@ func (self *inferSourceChecker) checkDisclosure(ctx context.Context, call *Infer
 	}
 	request := call.Request
 	asker := self.sources.Asker
+	// a plan's disclosure is asked of its own person alone, so a sidecar under the network's acknowledgments asks no one
+	personal := !planDisclosurePersonal(disclosure.Id) || inferAcknowledgmentPersonal(scope)
 	if request == nil || request.Binding != nil || request.RunId == nil || asker == nil || !inferCheckMayAsk(ctx) ||
-		!asker.Attached(*request.RunId) {
+		!personal || !asker.Attached(*request.RunId) {
 		return inferDisclosureRequired(call, disclosure, scope, InferDisclosureReasonUnacknowledged)
 	}
 	testHookBarrier("infer.disclosure.ask.before", disclosure.Id)

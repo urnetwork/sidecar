@@ -41,8 +41,9 @@ import (
 // The credential's formats (§10.4).
 const (
 	mlsCredentialPurpose = "mls-credential"
-	// identity_alg in v0 (owner decision 44).
-	mlsCredentialIdentityAlg = "ed25519"
+	// identity_alg: the double key's, the one value (owner decision 821), the credential carrying the whole key and a
+	// double identity_signature like any Signed (QD-1733).
+	mlsCredentialIdentityAlg = configIdentityAlgDouble
 	// UrMlsCredential's field numbers, in the order they are written.
 	mlsCredentialFieldSidecarId             protowire.Number = 1
 	mlsCredentialFieldIdentityPublicKey     protowire.Number = 2
@@ -57,7 +58,7 @@ const (
 // What a credential states, which SignUrMlsCredential signs.
 type UrMlsCredentialArgs struct {
 	SidecarId         Id
-	IdentityPublicKey ed25519.PublicKey
+	IdentityPublicKey []byte
 	// The leaf's Ed25519 key, which a self-update rotates.
 	MlsSignaturePublicKey []byte
 	// The signing time plus 90 days, a KeyPackage's life (QD-057).
@@ -100,8 +101,8 @@ func SignUrMlsCredential(args *UrMlsCredentialArgs, sign GkmSignFunction) ([]byt
 }
 
 // A credential's fields, once its encoding is the one form above, its cipher suite 0x0010, its identity
-// algorithm ed25519, every field at its size, and identity_signature verifies over the received bytes before
-// field 8 under the identity key it names.
+// algorithm mldsa65-ed25519, every field at its size (the identity key 1,984 bytes, its signature 3,373), and
+// identity_signature verifies, both halves, over the received bytes before field 8 under the identity key it names.
 func CheckUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 	malformed := func(reason string) error {
 		return fmt.Errorf("%w: credential %s", ErrGkmMalformed, reason)
@@ -178,7 +179,7 @@ func CheckUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 	if credential.GetIdentityAlg() != mlsCredentialIdentityAlg {
 		return nil, malformed("identity algorithm")
 	}
-	if len(credential.GetIdentityPublicKey()) != ed25519.PublicKeySize {
+	if len(credential.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount {
 		return nil, malformed("identity key")
 	}
 	if len(credential.GetMlsSignaturePublicKey()) != ed25519.PublicKeySize {
@@ -187,7 +188,7 @@ func CheckUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 	if len(credential.GetAdmissionSha256()) != gkmDigestByteCount {
 		return nil, malformed("admission hash")
 	}
-	if len(credential.GetIdentitySignature()) != ed25519.SignatureSize {
+	if len(credential.GetIdentitySignature()) != bridge.SigningSignatureByteCount {
 		return nil, malformed("signature")
 	}
 	signed := &bridge.Signed{
@@ -195,7 +196,7 @@ func CheckUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 		Signature: credential.GetIdentitySignature(),
 		Type:      uint32(bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL),
 	}
-	err := bridge.VerifySigned(signed, mlsCredentialPurpose, bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, bridge.SignedKeyAlgEd25519, credential.GetIdentityPublicKey())
+	err := bridge.VerifySigned(signed, mlsCredentialPurpose, bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, bridge.SignedKeyAlgSigning, credential.GetIdentityPublicKey())
 	if err != nil {
 		return nil, fmt.Errorf("%w: credential: %w", ErrGkmAuthentication, err)
 	}
@@ -239,7 +240,7 @@ func mlsReadUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 	if err := proto.Unmarshal(encoded, credential); err != nil {
 		return nil, fmt.Errorf("%w: credential: %w", errMlsMalformed, err)
 	}
-	if len(credential.GetSidecarId()) != gkmIdByteCount || len(credential.GetIdentityPublicKey()) != ed25519.PublicKeySize {
+	if len(credential.GetSidecarId()) != gkmIdByteCount || len(credential.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount {
 		return nil, fmt.Errorf("%w: credential ids", errMlsMalformed)
 	}
 	return credential, nil
@@ -248,7 +249,7 @@ func mlsReadUrMlsCredential(encoded []byte) (*protocol.UrMlsCredential, error) {
 // One identity pin: the identity key a sidecar_id is bound to, which §6's Hello and every MLS leaf share.
 type MlsIdentityPin struct {
 	SidecarId         Id
-	IdentityPublicKey ed25519.PublicKey
+	IdentityPublicKey []byte
 }
 
 // The pin a credential states, once CheckUrMlsCredential holds.
@@ -259,14 +260,14 @@ func MlsCredentialPin(credential []byte) (*MlsIdentityPin, error) {
 	}
 	return &MlsIdentityPin{
 		SidecarId:         Id(parsed.GetSidecarId()),
-		IdentityPublicKey: ed25519.PublicKey(bytes.Clone(parsed.GetIdentityPublicKey())),
+		IdentityPublicKey: bytes.Clone(parsed.GetIdentityPublicKey()),
 	}, nil
 }
 
 // Refuses a pin whose key differs from the one pinned for its sidecar, which pinnedIdentityKey answers, nil for
 // none. A sidecar with no pin passes: first use and the log's admissions are the pin source's to record.
 func CheckMlsIdentityPin(pinnedIdentityKey func(sidecarId Id) []byte, pin *MlsIdentityPin) error {
-	if pin == nil || len(pin.IdentityPublicKey) != ed25519.PublicKeySize {
+	if pin == nil || len(pin.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
 		return fmt.Errorf("%w: no identity key", ErrMlsIdentityPin)
 	}
 	pinned := pinnedIdentityKey(pin.SidecarId)

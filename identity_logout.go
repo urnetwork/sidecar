@@ -37,6 +37,19 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	if err := self.instance.stateError(); err != nil {
 		return err
 	}
+	if retained, ok := self.instance.retainedStartOverNetwork(*networkId); ok {
+		if !retained.ReplacementCommitted {
+			return ErrSidecarStartOverPending
+		}
+		// The current keychain is the proof that authorizes deleting the archive. Finish that
+		// cleanup before signing this client out or wiping its local proof.
+		if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
+			return err
+		}
+		if _, ok := self.instance.retainedStartOverNetwork(*networkId); ok {
+			return ErrSidecarStartOverCleanupPending
+		}
+	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	record, err := loadSidecarIdentity(secrets)
 	switch {
@@ -74,6 +87,9 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	}()
 	// the run loop ends the generation, and the wipe waits for it, so nothing of it writes under the keychain again
 	self.wake()
+	// Independent record readers can outlive a generation. Stop their pin I/O
+	// before the network wipe, including a logout with no running generation.
+	self.closeRecordPinSession()
 	for {
 		running, changed := self.runningGenerationNumber.Get()
 		if running == 0 {
@@ -117,9 +133,15 @@ func (self *Sidecar) clientLive() bool {
 	return true
 }
 
-// Wipes network networkId from this instance: its open keychain closed, every file under net/<network_id>/ removed,
-// and its sidecar.json record dropped, so a later enrollment there is a first one (§5.9). Only Logout calls this, after
-// api has removed the client.
+// A backend that removes a network's whole directory, empty subdirectories included, and syncs its parent. A file
+// listing omits empty directories, so a backend without this leaves them behind.
+type sidecarLogoutDirectoryBackend interface {
+	removeLogoutNetworkDirectory(networkId Id) error
+}
+
+// Wipes network networkId from this instance: its open keychain closed, net/<network_id>/ removed (the whole directory
+// where the backend can, else every file in it), and its sidecar.json record dropped, so a later enrollment there is a
+// first one (§5.9). Only Logout calls this, after api has removed the client.
 func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
@@ -136,8 +158,15 @@ func (self *SidecarInstance) forgetNetwork(networkId Id) error {
 	if opened != nil {
 		opened.close()
 	}
-	if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
-		return err
+	if backend, ok := self.backend.(sidecarLogoutDirectoryBackend); ok {
+		self.forgetWrap(keychainWrapPath(networkId))
+		if err := backend.removeLogoutNetworkDirectory(networkId); err != nil {
+			return err
+		}
+	} else {
+		if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
+			return err
+		}
 	}
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
 		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {

@@ -7,6 +7,7 @@
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
 //	providers                `*` alone, or remote inference providers' slugs, never model names
+//	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
 //	                         UTC day or month or both, each a positive decimal in USD read exactly into nano-USD, more
@@ -18,11 +19,13 @@
 //	connect                  {enabled, services, generic, custom, egress}: §25's connections, egress as calendar's
 //	support                  {egress, agents, logs}: FB section 5's feedback.egress, on, persons, auto_only or off, and
 //	                         whether agents write to support and attach the support log (§28.6)
-//	approvals                {auto}: the kinds among 23 to 27 the safety classifier may decide (§27.10), by name
+//	approvals                {auto}: one boolean for all automatic approvals, allowed by default (QD-1676)
 //	disclosures              {id: statement}: the network's acknowledgments by disclosure id, each an Owner's or Admin's
 //	                         signed disclosure-ack statement in base64, kept opaque for CTRUST-M12-02 to verify (§2.8)
 //	history                  {member_share}: auto, or a share of the network's storage from 0.05 to 1 (§24.10,
 //	                         Q-CTXH-16), which §16.4's example omits
+//	programs                 {share}: anyone, team or off, who may see a member's shared program (§29.12; QD-1521,
+//	                         PROG-M13-14), compiled into AclComputeRows.programs_share for every reader alike
 //
 // Each key narrows where §16.4 says so, and none lets an admin read a member's connection. A network with no document
 // keeps the block alone in the config head's compute.hujson (ConfigHeadComputePath), a document holding the compute key
@@ -151,6 +154,16 @@ var aclComputeAssurances = map[string]protocol.ComputeAssurance{
 	"A2":   protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2,
 }
 
+// Which model egress choices the network's compute block allows (§30.8).
+type AclComputeModelEgress string
+
+const (
+	AclComputeModelEgressAny    AclComputeModelEgress = "any"
+	AclComputeModelEgressExits  AclComputeModelEgress = "exits"
+	AclComputeModelEgressAuto   AclComputeModelEgress = "auto"
+	AclComputeModelEgressDevice AclComputeModelEgress = "device"
+)
+
 // An egress a tool's traffic leaves by (§22, §23.7, §25.8).
 type AclComputeEgress string
 
@@ -163,19 +176,17 @@ const (
 	AclComputeEgressDirect AclComputeEgress = "direct"
 )
 
-// The kinds automatic approvals may decide (§27.4, §27.10), by name.
-var aclComputeApprovalKinds = map[string]SidecarActionKind{
-	"fetch_unlisted_url": SidecarActionFetchUnlistedUrl,
-	"tainted_send":       SidecarActionTaintedSend,
-	"calendar_write":     SidecarActionCalendarWrite,
-	"service_write":      SidecarActionServiceWrite,
-	"support_send":       SidecarActionSupportSend,
-}
-
-// The kinds automatic approvals decide by default, all five (§16.5), in order.
+// The only action kinds eligible for channel 4 (§27.4), independent of the network switch.
 var aclComputeApprovalKindsAll = []SidecarActionKind{
 	SidecarActionFetchUnlistedUrl, SidecarActionTaintedSend, SidecarActionCalendarWrite, SidecarActionServiceWrite,
 	SidecarActionSupportSend,
+}
+
+// programs.share's values by name (§29.12; QD-1521).
+var aclComputeProgramsShares = map[string]protocol.ProgramsShareMode{
+	"anyone": protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
+	"team":   protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+	"off":    protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
 }
 
 // FB section 5's feedback.egress values (§28.6).
@@ -192,6 +203,8 @@ type AclComputeBlock struct {
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
 	Providers []string
+	// Empty where left out: any.
+	ModelEgress AclComputeModelEgress
 	// 0 where left out: AP.
 	EnclaveAssuranceFloor protocol.ComputeAssurance
 	Budgets               []AclComputeBudget
@@ -206,6 +219,7 @@ type AclComputeBlock struct {
 	Approvals   *AclComputeApprovals
 	Disclosures []AclComputeDisclosure
 	History     *AclComputeHistory
+	Programs    *AclComputePrograms
 }
 
 // One budget (§16.4).
@@ -256,10 +270,16 @@ type AclComputeSupport struct {
 	Logs   *bool
 }
 
-// approvals (§27.10).
+// The network's one switch for the safety classifier (§27.10, QD-1676).
 type AclComputeApprovals struct {
-	// The kinds the classifier may decide, in the order written; empty sends every such approval to a person.
+	AutoAllowed bool
+	// Deprecated: retained for callers constructing the former type. A list always forces ask.
 	Auto []SidecarActionKind
+}
+
+// A missing block or approvals key keeps the default. A legacy list cannot grant permission.
+func (self *AclComputeBlock) approvalAutoAllowed() bool {
+	return self == nil || self.Approvals == nil || (self.Approvals.Auto == nil && self.Approvals.AutoAllowed)
 }
 
 // One acknowledgment the network holds (§2.8, CO-41).
@@ -277,6 +297,12 @@ type AclComputeHistory struct {
 	MemberShareAuto bool
 	// Otherwise the share in millionths, within the settings' bounds.
 	MemberSharePpm uint32
+}
+
+// programs (§29.12).
+type AclComputePrograms struct {
+	// anyone, team or off as written, never 0: a programs key names its share.
+	Share protocol.ProgramsShareMode
 }
 
 // Every selector the block names, budgets' subjects and egress exits, in the order written: what a writer's tables must
@@ -319,6 +345,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		case "providers":
 			return func() (err error) {
 				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSlug)
+				return err
+			}
+		case "egress":
+			return func() (err error) {
+				block.ModelEgress, err = aclPolicyRead(self, readAclComputeModelEgress)
 				return err
 			}
 		case "enclave_assurance_floor":
@@ -383,6 +414,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 				block.History, err = self.readComputeHistory(settings)
 				return err
 			}
+		case "programs":
+			return func() (err error) {
+				block.Programs, err = self.readComputePrograms()
+				return err
+			}
 		}
 		return nil
 	})
@@ -390,6 +426,17 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		return nil, err
 	}
 	return block, nil
+}
+
+// Accepts the four model egress policy modes.
+func readAclComputeModelEgress(text string) (AclComputeModelEgress, error) {
+	mode := AclComputeModelEgress(text)
+	switch mode {
+	case AclComputeModelEgressAny, AclComputeModelEgressExits, AclComputeModelEgressAuto, AclComputeModelEgressDevice:
+		return mode, nil
+	default:
+		return "", aclPolicyRefusal("an unknown model egress policy")
+	}
 }
 
 // A floor by name: none, AP, A1 or A2, the enclaves' AP or above, since a network only raises theirs (Q-PROV-2).
@@ -743,42 +790,25 @@ func (self *aclPolicyReader) readComputeSupport() (*AclComputeSupport, error) {
 	return support, nil
 }
 
-// approvals: {auto: [kind names]}, which may be empty, each kind once.
+// An explicit approvals object must supply a boolean, including when it selects the default.
 func (self *aclPolicyReader) readComputeApprovals() (*AclComputeApprovals, error) {
-	approvals := &AclComputeApprovals{}
-	hasAuto := false
+	var allowed *bool
 	err := self.readFields(func(key string) func() error {
 		if key != "auto" {
 			return nil
 		}
-		return func() error {
-			hasAuto = true
-			kinds, err := aclPolicyReadList(self, func(text string) (SidecarActionKind, error) {
-				kind, known := aclComputeApprovalKinds[text]
-				if !known {
-					return 0, aclPolicyRefusal("a kind automatic approvals do not decide")
-				}
-				return kind, nil
-			}, true)
-			if err != nil {
-				return err
-			}
-			sorted := slices.Clone(kinds)
-			slices.Sort(sorted)
-			if len(slices.Compact(sorted)) != len(kinds) {
-				return self.refuse(aclPolicyRefusal("a kind given twice"))
-			}
-			approvals.Auto = kinds
-			return nil
+		return func() (err error) {
+			allowed, err = self.readBool()
+			return err
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
-	if !hasAuto {
+	if allowed == nil {
 		return nil, self.refuse(aclPolicyRefusal("approvals with no auto"))
 	}
-	return approvals, nil
+	return &AclComputeApprovals{AutoAllowed: *allowed}, nil
 }
 
 // Whether id is a disclosure id of a family §2.8 names: <family>:<slug>.
@@ -867,6 +897,34 @@ var ErrAclComputeRecordInvalid = errors.New("invalid compute record")
 // The network has a document, which holds its own compute block: a block-alone record has no place beside it, and a
 // first document that names a block of its own while the network keeps one alone needs the person to reconcile them.
 var ErrAclComputeRecordBesideDocument = errors.New("the network's document holds its compute block, so no block-alone record stands beside it")
+
+// programs: {share: anyone, team or off}, the share named, since a programs key that names none would read as no
+// choice.
+func (self *aclPolicyReader) readComputePrograms() (*AclComputePrograms, error) {
+	programs := &AclComputePrograms{}
+	err := self.readFields(func(key string) func() error {
+		if key != "share" {
+			return nil
+		}
+		return func() (err error) {
+			programs.Share, err = aclPolicyRead(self, func(text string) (protocol.ProgramsShareMode, error) {
+				share, known := aclComputeProgramsShares[text]
+				if !known {
+					return 0, aclPolicyRefusal("an unknown programs share")
+				}
+				return share, nil
+			})
+			return err
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if programs.Share == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_UNSPECIFIED {
+		return nil, self.refuse(aclPolicyRefusal("programs with no share"))
+	}
+	return programs, nil
+}
 
 // The block a network with no document keeps alone (ConfigHeadComputePath): HuJSON holding {"compute": {...}} and no
 // other key, parsed as a document's block is. nil and an error wrapping ErrAclPolicyInvalid, and ErrAclComputeRecordInvalid

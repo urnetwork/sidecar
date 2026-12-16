@@ -35,6 +35,9 @@ type MailSettings struct {
 	// The member's vault (mail_vault.go) and what OneTimeCodes reads (mail_codes.go).
 	Vault *MailVaultSettings
 	Codes *MailCodeSettings
+	// The bounds of the password generator's draws for the vault's entries (mail_password.go); nil takes
+	// DefaultMailPasswordSettings.
+	Password *MailPasswordSettings
 	// Burners' labels, limits and sites (mail_burner.go, mail_burner_labels.go).
 	Burner *MailBurnerSettings
 	// Mail's search join (mail_search.go); nil takes DefaultMailSearchSettings.
@@ -85,6 +88,7 @@ func DefaultMailSettings() *MailSettings {
 		Forward:                     DefaultMailForwardSettings(),
 		Vault:                       DefaultMailVaultSettings(),
 		Codes:                       DefaultMailCodeSettings(),
+		Password:                    DefaultMailPasswordSettings(),
 		Burner:                      DefaultMailBurnerSettings(),
 		Search:                      DefaultMailSearchSettings(),
 		Inbox:                       DefaultMailInboxSettings(),
@@ -111,7 +115,7 @@ func DefaultMailSettings() *MailSettings {
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Codes.valid() && self.Burner.valid() &&
-		(self.Inbox == nil || self.Inbox.valid()) &&
+		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout

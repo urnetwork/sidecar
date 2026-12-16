@@ -1,0 +1,69 @@
+# plans owns identifiers 38000–38999. Bump version when adding definitions.
+version: 1
+
+enums:
+  # a plan by its id in §30.4's closed set, any other id the caller named as other
+  plan: {38200: chatgpt, 38201: grok, 38202: other}
+  # why the plans line of the device's newest verified policy was refused whole (plan_definition.go): the class of the
+  # step that refused it, never its text
+  plan_definitions_refusal:
+    # the line is past its byte limit
+    38300: too_long
+    # a member is undeclared, repeated or null, a limit is passed, or something follows the line
+    38301: not_strict
+    # the line does not decode into definitions
+    38302: not_decoded
+    # a definition's enablement, public client id or disclosure id is not the format's
+    38303: definition
+    # an issuer or API origin is not a DNS host over HTTPS on port 443
+    38304: hosts
+    # the Responses or models request is not the safe one, or storage is on or streaming off
+    38305: api
+    # the renewal is not strict with no grace, or an access token's lifetime is out of range
+    38306: renewal
+    # the sign-in is not the plan's own kind with its inputs
+    38307: sign_in
+    # a definition names a plan outside §30.4's ids
+    38308: unknown_plan
+    # a sign-in scope is invalid or repeated
+    38309: scopes
+    # an error outcome has no code, or a code is invalid or repeated
+    38310: error_codes
+    # two definitions name one plan
+    38311: id_repeated
+  # why connecting a plan was refused, not waiting on the person (plan_disclosure.go)
+  plan_disclosure_refusal:
+    # the id is no disclosure id of §2.8's families
+    38400: id_invalid
+    # the device holds no verified compute policy
+    38401: policy_unavailable
+    # the newest policy carries no such disclosure
+    38402: not_carried
+    # the newest policy carries it in a form this device does not show
+    38403: refused
+    # the disclosure asks nothing, which no plan's may
+    38404: asks_nothing
+    # the person's acknowledgments did not read
+    38405: acks_unreadable
+    # this sidecar reads no person's acknowledgments, and no network acknowledgment stands for a plan
+    38406: not_personal
+
+fields:
+  - {name: plan, number: 38100, type: enum, enum: plan}
+  - {name: plan_definitions_refusal, number: 38101, type: enum, enum: plan_definitions_refusal}
+  - {name: plan_disclosure_refusal, number: 38102, type: enum, enum: plan_disclosure_refusal}
+  # whether the person acknowledged an earlier version of the disclosure, whose grace has ended
+  - {name: plan_acknowledged_before, number: 38103, type: boolean}
+
+codes:
+  # the plans line of a newly verified policy read: the count of plans it lists on (plan_support.go writes each
+  # policy version's outcome once)
+  - {code: definitions_read, number: 38000, severity: info, fields: [count]}
+  # the plans line of a newly verified policy refused whole: no plan is listed until a policy whose line reads
+  - {code: definitions_refused, number: 38001, severity: degraded, fields: [plan_definitions_refusal]}
+  # connecting a plan waits for the person to read and acknowledge its disclosure's current version
+  - {code: disclosure_required, number: 38010, severity: info, fields: [plan, plan_acknowledged_before]}
+  # a plan connected under the previous version's grace: the person is asked again when it ends
+  - {code: disclosure_in_grace, number: 38011, severity: info, fields: [plan]}
+  # connecting a plan refused, by the class of why, with no one asked
+  - {code: disclosure_refused, number: 38012, severity: degraded, fields: [plan, plan_disclosure_refusal]}

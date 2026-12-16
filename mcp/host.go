@@ -111,3 +111,8 @@ func (self *mcpSidecarNetwork) RepoKind(repoId sidecar.Id) protocol.RepoKind {
 	}
 	return state.Repo(repoId).GetKind()
 }
+
+// The remote and held main mode for each repo this listing may expose.
+func (self *mcpSidecarNetwork) EvsRepoRemotes(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote {
+	return self.Sidecar.EvsRepoRemotes(self.evsClient(), kinds)
+}

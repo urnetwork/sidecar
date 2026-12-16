@@ -120,7 +120,7 @@ func TestDirectoryReaderIgnoresEntriesPastTheirCaps(t *testing.T) {
 	reader := world.newReader(nil, nil)
 	read := reader.sync(t, world)
 	if len(read) != len(entries) {
-		t.Fatalf("%d entries read of %d", len(read), len(entries))
+		t.Fatalf("%d entries read of %d, alarms %v", len(read), len(entries), reader.reasons())
 	}
 	for index, entry := range read[:4] {
 		if !entry.BodyInvalid || entry.Body != nil || entry.State != sidecar.RecordEntryLive {

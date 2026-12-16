@@ -85,7 +85,7 @@ func TestHygieneFailsOnAMovedForkReplace(t *testing.T) {
 func TestHygieneFailsOnAModuleLinkingAForkWithoutItsReplace(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.edit("go.mod", "replace @glog@ => ../glog\n", "replace @glog@ => ../glog\n\nreplace github.com/emersion/go-smtp => ./third_party/go-smtp\n")
-	fixture.edit("mlsinterop/go.mod", "go 1.27.4\n", "go 1.27.4\n\nrequire github.com/emersion/go-smtp v0.25.1 // indirect\n")
+	fixture.edit("mlsinterop/go.mod", "go 1.27.5\n", "go 1.27.5\n\nrequire github.com/emersion/go-smtp v0.25.1 // indirect\n")
 	wantFindings(t, fixture.open().replaceFindings(t),
 		"mlsinterop: requires github.com/emersion/go-smtp and does not replace it with QD-193's fork at ../third_party/go-smtp")
 }
@@ -123,8 +123,8 @@ func TestHygieneAllowsTheForkReplacesOnARelease(t *testing.T) {
 
 func TestHygieneFailsOnAnotherGoLine(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.edit("mlsinterop/go.mod", "go 1.27.4", "go 1.27.2")
-	wantFindings(t, fixture.open().moduleLineFindings(t), "mlsinterop: go 1.27.2, and §4.7's is 1.27.4")
+	fixture.edit("mlsinterop/go.mod", "go 1.27.5", "go 1.27.2")
+	wantFindings(t, fixture.open().moduleLineFindings(t), "mlsinterop: go 1.27.2, and §4.7's is 1.27.5")
 }
 
 // A tool line adds its requirements to every consumer's graph, which is why govulncheck is not one.
@@ -136,7 +136,7 @@ func TestHygieneFailsOnAnExtraToolLine(t *testing.T) {
 
 func TestHygieneFailsOnAGoWorkFile(t *testing.T) {
 	fixture := newFixture(t)
-	fixture.write("go.work", "go 1.27.4\n\nuse .\n")
+	fixture.write("go.work", "go 1.27.5\n\nuse .\n")
 	wantFindings(t, fixture.open().workFileFindings(t), "go.work changes what builds resolve")
 }
 
@@ -269,7 +269,7 @@ func TestHygieneFailsOnTwoFilesDeclaringOneMessage(t *testing.T) {
 func TestHygieneFailsOnAConflictWithConnect(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("root linux/amd64")
-	fixture.writeSibling("connect/protocol/frame.proto", "syntax = \"proto3\";\npackage bringyour;\noption go_package = \"@connect@/protocol\";\n\nmessage Frame {\n  bytes body = 1;\n}\n")
+	fixture.writeSibling("connect/protocol/frame.proto", "syntax = \"proto3\";\npackage bringyour;\noption go_package = \"@connect@/protocol\";\n\nmessage ConnectFrame {\n  bytes body = 1;\n}\n")
 	generateProtos(t, filepath.Join(fixture.directory, "connect", "protocol"), "frame.proto")
 	fixture.writeSibling("connect/connect.go", "package connect\n\nimport (\n\t_ \"@connect@/protocol\"\n\t_ \"@glog@\"\n\t_ \"github.com/pion/sctp\"\n\t_ \"gvisor.dev/gvisor/pkg/tcpip\"\n)\n\nfunc Connect() {}\n")
 	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire google.golang.org/protobuf v1.36.12\n")
@@ -280,7 +280,7 @@ func TestHygieneFailsOnAConflictWithConnect(t *testing.T) {
 	fixture.writeSibling("connect/go.sum", string(goSum))
 	fixture.write("protocol/frame.proto", "syntax = \"proto3\";\npackage urnetwork.sidecar;\noption go_package = \"@module@/protocol\";\n\nmessage Ours {\n  bytes body = 1;\n}\n")
 	generateProtos(t, filepath.Join(fixture.directory, "sidecar", "protocol"), "frame.proto")
-	wantFindings(t, fixture.open().registryFindings(t), "linking every registering package failed")
+	wantFindings(t, fixture.open().registryFindings(t), `file "frame.proto" is already registered`)
 }
 
 // Nothing is linked twice, so nothing panics, but the name is §4.9's to keep: a file generated from

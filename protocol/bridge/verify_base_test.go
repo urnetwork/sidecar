@@ -4,7 +4,6 @@ package bridge
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -13,7 +12,7 @@ import (
 )
 
 // The config writer's key in these tests.
-var testBaseKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x42}, ed25519.SeedSize))
+var testBaseKey = testSeamKey(bytes.Repeat([]byte{0x42}, SigningSeedByteCount))
 
 // A base's parts, each a test may change before building its entry.
 type testBase struct {
@@ -22,7 +21,7 @@ type testBase struct {
 	kind   uint32
 	n      uint64
 	prev   []byte
-	key    ed25519.PrivateKey
+	key    *SigningSeamKey
 	// the type the Signed claims
 	signedType SignedType
 }
@@ -55,7 +54,7 @@ func (self *testBase) entry(t *testing.T) *AuthEntry {
 	}
 	signed := &Signed{
 		Body:      body,
-		Signature: ed25519.Sign(self.key, SignedBytes(SignedPurposeAuthority, self.signedType, body)),
+		Signature: self.key.Sign(SignedPurposeAuthority, self.signedType, body),
 		Type:      uint32(self.signedType),
 	}
 	signedBytes, err := proto.Marshal(signed)
@@ -67,21 +66,21 @@ func (self *testBase) entry(t *testing.T) *AuthEntry {
 
 func TestVerifyBaseKeylessPassesABase(t *testing.T) {
 	base := newTestBase()
-	header, err := VerifyBaseKeyless(base.entry(t), testBaseKey.Public().(ed25519.PublicKey), base.rows, testPreviousBase())
+	header, err := VerifyBaseKeyless(base.entry(t), testBaseKey.PublicKey(), base.rows, testPreviousBase())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !proto.Equal(header, base.header) {
 		t.Errorf("got %v", header)
 	}
-	if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.Public().(ed25519.PublicKey), base.rows, nil); err != nil {
+	if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.PublicKey(), base.rows, nil); err != nil {
 		t.Errorf("base 1 has no previous: %v", err)
 	}
 }
 
 // Each keyless check, failing alone.
 func TestVerifyBaseKeylessRefusesEachCheck(t *testing.T) {
-	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x43}, ed25519.SeedSize))
+	otherKey := testSeamKey(bytes.Repeat([]byte{0x43}, SigningSeedByteCount))
 	cases := []struct {
 		name   string
 		mutate func(base *testBase)
@@ -101,7 +100,7 @@ func TestVerifyBaseKeylessRefusesEachCheck(t *testing.T) {
 	for _, c := range cases {
 		base := newTestBase()
 		c.mutate(base)
-		if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.Public().(ed25519.PublicKey), base.rows, testPreviousBase()); !errors.Is(err, ErrBaseRefused) {
+		if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.PublicKey(), base.rows, testPreviousBase()); !errors.Is(err, ErrBaseRefused) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -113,7 +112,7 @@ func TestVerifyBaseKeylessRefusesRowsOver4MiB(t *testing.T) {
 	base.rows = make([]byte, baseRowsMaxByteCount+1)
 	rowsSha256 := sha256.Sum256(base.rows)
 	base.header.RowsSha256, base.header.RowsByteCount = rowsSha256[:], uint32(len(base.rows))
-	if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.Public().(ed25519.PublicKey), base.rows, testPreviousBase()); !errors.Is(err, ErrBaseRefused) {
+	if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.PublicKey(), base.rows, testPreviousBase()); !errors.Is(err, ErrBaseRefused) {
 		t.Errorf("got %v", err)
 	}
 }
@@ -123,7 +122,7 @@ func TestVerifyBaseKeylessRefusesRowsOver4MiB(t *testing.T) {
 func TestVerifyBaseKeylessDigestHoldsTheRowsForm(t *testing.T) {
 	base := newTestBase()
 	rowsSha256 := sha256.Sum256(base.rows)
-	key := testBaseKey.Public().(ed25519.PublicKey)
+	key := testBaseKey.PublicKey()
 	header, err := VerifyBaseKeylessDigest(base.entry(t), key, rowsSha256[:], int64(len(base.rows)), testPreviousBase())
 	if err != nil {
 		t.Fatal(err)
