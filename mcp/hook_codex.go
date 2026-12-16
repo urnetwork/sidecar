@@ -9,7 +9,7 @@
 // Codex reports no session's start in the table §16.7 read, so a session's first event opens its run, which inherits
 // its harness process's taint (plan-MCP-taint-new-session). A SessionStart it does send reads as Claude Code's does.
 //
-// PostModelRequest is §16.18's model call, Codex's one source of them (QD-835): ur install-harness hooks it
+// PostModelRequest is §16.18's model call, Codex's one source of them (QD-835): ur install hooks it
 // (harness_install_codex.go), and Ingest records each as one model_call entry with its request id, tokens and
 // duration while Ingest.ModelCalls is on (ingest_model.go). Its own fields, provider, request_id, duration_ms and
 // usage, with model among the common ones, are the plan's names (MCP-M6-03), not a pinned build's: MCP-M3-28's
@@ -26,6 +26,23 @@ import (
 
 // `ur hook`'s argument for Codex.
 const codexHookHarness = "codex"
+
+// Registers Codex: its hook parser and its install.
+func init() {
+	registerMcpHarness(mcpHarness{
+		name:           "Codex",
+		hook:           &codexHookAdapter{},
+		install:        &codexInstallAdapter{},
+		ownModels:      "OpenAI's models, or the provider its own settings name,",
+		evidenceEvent:  "PermissionRequest",
+		holdsPaths:     true,
+		telemetryNone:  "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
+		failClosedNote: "fail-closed only while each hook runs: Codex documents no fail-closed setting",
+		otlpNames:      []string{"codex"},
+		// its model calls come from its PostModelRequest hook alone (QD-835)
+		otlpPassedOver: true,
+	})
+}
 
 // Codex's adapter, version 1.
 type codexHookAdapter struct{}

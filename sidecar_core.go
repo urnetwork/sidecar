@@ -100,7 +100,11 @@ func (self *Sidecar) wake() {
 // done.
 func (self *Sidecar) run() {
 	defer close(self.done)
+	defer self.closeRecordPinSession()
 	defer func() {
+		// Parent cancellation can also end the loop without a Close.
+		// Join before generation, replica, component and pin teardown.
+		self.joinRecordAttempt()
 		if boundary := self.workBoundaryOf(); boundary != nil {
 			boundary.close()
 		}
@@ -172,6 +176,8 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	}()
 	switch instanceState {
 	case SidecarInstanceOpen:
+		// a store component serves before the first generation, so an island serves its Sidecar offline
+		self.reconcileStoreOpen()
 		self.reconcileOpen()
 	case SidecarInstanceLost:
 		// D-CORE-15: only the pass, a recovery code or the person's confirmation goes on from here
@@ -187,6 +193,47 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	default:
 		self.stopGeneration()
 		self.enterLocked()
+	}
+	if instanceState != SidecarInstanceOpen {
+		self.reconcileStoreLocked()
+	}
+}
+
+// A leg whose components may serve from the instance's store with no generation (SidecarStoreComponent).
+type sidecarStoreLeg interface {
+	storeOpened(networkId Id)
+	storeLocked()
+}
+
+// The open instance's network, to the store components, once per Open transition and network: a network that changed
+// meanwhile, as at a logout and a new enrollment, locks the old one's first. Runs on the run loop only.
+func (self *Sidecar) reconcileStoreOpen() {
+	leg, ok := self.leg.(sidecarStoreLeg)
+	if !ok {
+		return
+	}
+	networkId := self.enrolledNetworkId()
+	opened := self.storage.openedFor
+	if opened != nil && (networkId == nil || *opened != *networkId) {
+		self.reconcileStoreLocked()
+	}
+	if networkId == nil || self.storage.openedFor != nil {
+		return
+	}
+	self.storage.openedFor = networkId
+	leg.storeOpened(*networkId)
+}
+
+// The instance left Open: the store components close what they serve, after the generation ended. Runs on the run loop
+// only.
+func (self *Sidecar) reconcileStoreLocked() {
+	if self.storage.openedFor == nil {
+		return
+	}
+	self.storage.openedFor = nil
+	self.forgetStorageStateRecord()
+	if leg, ok := self.leg.(sidecarStoreLeg); ok {
+		leg.storeLocked()
 	}
 }
 
@@ -327,6 +374,38 @@ func (self *Sidecar) addQueuedEventCallback(callback func(sidecarQueuedEvent)) f
 	}
 }
 
+// Only a stop request and exact completion cross into the host. Neither
+// channel gives the host a handle to a writer or an opening binding.
+type sidecarRecordShutdown struct {
+	request chan struct{}
+	done    <-chan struct{}
+}
+
+// The caller holds stateLock. Close can run inside a callback holding
+// records or client locks. Do not acquire another lock or wait here.
+func (self *Sidecar) requestRecordStopWithLock() <-chan struct{} {
+	shutdown := self.recordShutdown
+	if shutdown == nil {
+		return nil
+	}
+	select {
+	case <-shutdown.request:
+	default:
+		close(shutdown.request)
+	}
+	return shutdown.done
+}
+
+// Asks the record attempt to stop and waits until it has.
+func (self *Sidecar) joinRecordAttempt() {
+	self.stateLock.Lock()
+	done := self.requestRecordStopWithLock()
+	self.stateLock.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
 // Stops the Sidecar without waiting: the run loop ends its generation and closes each component on its own
 // goroutine. Safe to call from a callback and to call again. The instance is the host's, and stays open.
 func (self *Sidecar) Close() {
@@ -334,6 +413,7 @@ func (self *Sidecar) Close() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
+		self.requestRecordStopWithLock()
 	}()
 	if self.cancel != nil {
 		self.cancel()

@@ -30,6 +30,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -332,6 +333,8 @@ type SupportLog struct {
 	log       Logger
 	key       []byte
 	registry  *supportLogRegistryTable
+	// The protected page keeps only field-free member-page events.
+	memberPage bool
 	// one wake for the writer, when the held events pass half their bound
 	flushSignal chan struct{}
 	runDone     chan struct{}
@@ -347,6 +350,9 @@ type SupportLog struct {
 	// deferred one until Start; and whether its key was drawn and is not on disk yet
 	started    bool
 	keyUnsaved bool
+	// The page's attached keychain, and when the writer may retry an attachment. Both are guarded by fileLock.
+	memberPageKeychain    *keychain
+	memberPageAttachAfter time.Time
 
 	stateLock sync.Mutex
 	// guarded by stateLock
@@ -355,6 +361,8 @@ type SupportLog struct {
 	refusedCount     int64
 	writeFailedCount int64
 	closed           bool
+	// The exact keychain permitted by the verified page channel, guarded by stateLock.
+	memberPageAttachKeychain *keychain
 }
 
 // One segment file of the ring.
@@ -388,32 +396,16 @@ func OpenSupportLog(args *SupportLogArgs) (*SupportLog, error) {
 			return nil, fmt.Errorf("support log: %w", err)
 		}
 	}
-	log := args.Log
-	if log == nil {
-		log = NewNoopLogger()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	self := &SupportLog{
-		ctx:         ctx,
-		cancel:      cancel,
-		directory:   args.Directory,
-		settings:    args.Settings,
-		clock:       clockOrReal(args.Clock),
-		log:         log,
-		registry:    supportLogRegistry,
-		flushSignal: make(chan struct{}, 1),
-		runDone:     make(chan struct{}),
-		unreadables: map[string]bool{},
-	}
+	self := newSupportLog(args)
 	key, saved, err := self.loadKey()
 	if err != nil {
-		cancel()
+		self.cancel()
 		return nil, err
 	}
 	self.key = key
 	segments, err := self.readSegments()
 	if err != nil && !(args.Deferred && errors.Is(err, os.ErrNotExist)) {
-		cancel()
+		self.cancel()
 		return nil, err
 	}
 	self.segments = segments
@@ -427,6 +419,27 @@ func OpenSupportLog(args *SupportLogArgs) (*SupportLog, error) {
 		return nil, err
 	}
 	return self, nil
+}
+
+// Sets up the bounded buffer and lifecycle before either kind of ring opens its segments.
+func newSupportLog(args *SupportLogArgs) *SupportLog {
+	log := args.Log
+	if log == nil {
+		log = NewNoopLogger()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &SupportLog{
+		ctx:         ctx,
+		cancel:      cancel,
+		directory:   args.Directory,
+		settings:    args.Settings,
+		clock:       clockOrReal(args.Clock),
+		log:         log,
+		registry:    supportLogRegistry,
+		flushSignal: make(chan struct{}, 1),
+		runDone:     make(chan struct{}),
+		unreadables: map[string]bool{},
+	}
 }
 
 // Starts writing to disk: creates the ring's directory, writes its key where it was drawn, prunes, records that the
@@ -534,25 +547,40 @@ func (self *SupportLog) readSegments() ([]*supportLogSegment, error) {
 	}
 	segments := []*supportLogSegment{}
 	for _, entry := range entries {
-		match := supportLogSegmentNamePattern.FindStringSubmatch(entry.Name())
-		if match == nil || !entry.Type().IsRegular() {
+		segment := parseSupportLogSegment(entry.Name())
+		if segment == nil || !entry.Type().IsRegular() {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		start, _ := strconv.ParseInt(match[1], 10, 64)
-		sequence, _ := strconv.Atoi(match[2])
-		segments = append(segments, &supportLogSegment{name: entry.Name(), start: start, sequence: sequence, byteCount: info.Size()})
+		segment.byteCount = info.Size()
+		segments = append(segments, segment)
 	}
+	sortSupportLogSegments(segments)
+	return segments, nil
+}
+
+// A segment's name gives its start and sequence within that second.
+func parseSupportLogSegment(name string) *supportLogSegment {
+	match := supportLogSegmentNamePattern.FindStringSubmatch(name)
+	if match == nil {
+		return nil
+	}
+	start, _ := strconv.ParseInt(match[1], 10, 64)
+	sequence, _ := strconv.Atoi(match[2])
+	return &supportLogSegment{name: name, start: start, sequence: sequence}
+}
+
+// Restores the ring's chronological order after reading its segment names.
+func sortSupportLogSegments(segments []*supportLogSegment) {
 	slices.SortFunc(segments, func(a *supportLogSegment, b *supportLogSegment) int {
 		if a.start != b.start {
-			return int(a.start - b.start)
+			return cmp.Compare(a.start, b.start)
 		}
-		return a.sequence - b.sequence
+		return cmp.Compare(a.sequence, b.sequence)
 	})
-	return segments, nil
 }
 
 // Writes one event, if code is the registry's and declares each field. A field the code does not declare, a second
@@ -589,6 +617,9 @@ func (self *SupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
 // One event's framed record, and how many of its fields were refused. Nil for a code the registry does not hold,
 // which counts as one refusal.
 func (self *SupportLog) encodeEvent(t int64, code SupportLogCode, fields []SupportLogField) ([]byte, int64) {
+	if self.memberPage && (len(fields) != 0 || !isMemberPageSupportCode(code)) {
+		return nil, 0
+	}
 	row, ok := self.registry.codes[code]
 	if !ok {
 		return nil, 1
@@ -671,7 +702,7 @@ func (self *SupportLog) run() {
 	for {
 		select {
 		case <-self.ctx.Done():
-			self.flush()
+			self.flushEvents(true)
 			return
 		case <-self.flushSignal:
 		case <-self.clock.After(self.settings.FlushInterval):
@@ -683,8 +714,16 @@ func (self *SupportLog) run() {
 // Writes the held events to the ring, with the counts of what was dropped, refused or not written since the last
 // flush, and prunes.
 func (self *SupportLog) flush() {
+	self.flushEvents(false)
+}
+
+// The writer tries the protected page's authorized attachment before draining its queue. Close makes one last attempt.
+func (self *SupportLog) flushEvents(closing bool) {
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
+	if self.memberPage && !self.started {
+		self.attachMemberPageWithFileLock(closing)
+	}
 	self.flushWithFileLock()
 }
 
@@ -705,6 +744,9 @@ func (self *SupportLog) flushWithFileLock() {
 		droppedCount, refusedCount, writeFailedCount = self.droppedCount, self.refusedCount, self.writeFailedCount
 		self.droppedCount, self.refusedCount, self.writeFailedCount = 0, 0, 0
 	}()
+	if self.memberPage {
+		pending = keepFreshMemberPageEvents(pending, now-int64(self.settings.RingMaxAge/time.Second))
+	}
 	// the counts ride with the flush they belong to, past the held events' bound
 	if 0 < droppedCount {
 		record, _ := self.encodeEvent(now, SupportLogCodeSupportLogEventsDropped, []SupportLogField{SupportLogFieldCount(droppedCount)})
@@ -719,6 +761,9 @@ func (self *SupportLog) flushWithFileLock() {
 		pending = append(pending, record...)
 	}
 	if len(pending) == 0 {
+		if self.memberPage {
+			self.pruneWithFileLock(now)
+		}
 		return
 	}
 	if err := self.appendWithFileLock(now, pending); err != nil {
@@ -752,19 +797,34 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 	if 0 < len(self.segments) {
 		newest = self.segments[len(self.segments)-1]
 	}
+	appendByteCount := int64(len(records))
+	segmentMaxByteCount := self.settings.SegmentMaxByteCount
+	if self.memberPage {
+		appendByteCount += storeLogFrameByteCount + storeLogSealedMinByteCount
+		segmentMaxByteCount = min(segmentMaxByteCount, self.settings.RingMaxByteCount)
+	}
 	rotate := newest == nil || !newest.appendable ||
-		self.settings.SegmentMaxByteCount < newest.byteCount+int64(len(records)) ||
+		segmentMaxByteCount < newest.byteCount+appendByteCount ||
 		int64(self.settings.SegmentMaxAge/time.Second) <= now-newest.start
 	if rotate {
-		if self.current != nil {
-			self.current.Close()
-			self.current = nil
+		if self.memberPage && newest != nil {
+			// Sealed logs append to a name. A clock adjustment must never reuse an older segment's name.
+			now = max(now, newest.start)
 		}
 		sequence := 0
 		if newest != nil && newest.start == now {
 			sequence = newest.sequence + 1
 		}
 		newest = &supportLogSegment{name: fmt.Sprintf("%012d-%06d.seg", now, sequence), start: now, sequence: sequence, appendable: true}
+	}
+	if self.memberPage {
+		return self.appendMemberPageSegment(newest, rotate, records)
+	}
+	if rotate {
+		if self.current != nil {
+			self.current.Close()
+			self.current = nil
+		}
 		file, err := os.OpenFile(self.path(newest.name), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			return err
@@ -799,16 +859,27 @@ func (self *SupportLog) byteCountWithFileLock() int64 {
 	return byteCount
 }
 
-// Removes the oldest segments while the ring passes RingMaxByteCount, keeping the newest, and every segment whose
-// successor began past RingMaxAge, whose events are all older. Each removal is recorded as segment_pruned.
+// Prunes old and oversized segments. The native ring keeps its newest segment. A protected page can also remove
+// a singleton once its whole possible span has expired or its sealed size exceeds the byte limit.
 func (self *SupportLog) pruneWithFileLock(now int64) {
 	ageCount, sizeCount := 0, 0
-	for 1 < len(self.segments) && now-self.segments[1].start >= int64(self.settings.RingMaxAge/time.Second) {
-		self.removeOldestWithFileLock()
+	maxAgeSeconds := int64(self.settings.RingMaxAge / time.Second)
+	for len(self.segments) != 0 {
+		oldSuccessor := 1 < len(self.segments) && now-self.segments[1].start >= maxAgeSeconds
+		oldPageSegment := self.memberPage && now-self.segments[0].start >= maxAgeSeconds+int64(self.settings.SegmentMaxAge/time.Second)
+		if !oldSuccessor && !oldPageSegment {
+			break
+		}
+		if !self.removeOldestWithFileLock() {
+			break
+		}
 		ageCount += 1
 	}
-	for 1 < len(self.segments) && self.settings.RingMaxByteCount < self.byteCountWithFileLock() {
-		self.removeOldestWithFileLock()
+	for len(self.segments) != 0 && (self.memberPage || 1 < len(self.segments)) &&
+		self.settings.RingMaxByteCount < self.byteCountWithFileLock() {
+		if !self.removeOldestWithFileLock() {
+			break
+		}
 		sizeCount += 1
 	}
 	records := []byte{}
@@ -833,13 +904,21 @@ func (self *SupportLog) pruneWithFileLock(now int64) {
 	}
 }
 
-// Removes the oldest segment.
-func (self *SupportLog) removeOldestWithFileLock() {
+// Removes the oldest segment. A sealed ring keeps failed removals in its byte accounting.
+func (self *SupportLog) removeOldestWithFileLock() bool {
 	oldest := self.segments[0]
+	if self.memberPage {
+		if err := self.removeMemberPageSegment(oldest.name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+			return false
+		}
+		self.segments = self.segments[1:]
+		return true
+	}
 	self.segments = self.segments[1:]
 	if err := os.Remove(self.path(oldest.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		self.log.Warningf("[support_log] prune failed: %v", supportLogErrorClass(err))
 	}
+	return true
 }
 
 // One event as the ring holds it.
@@ -893,8 +972,10 @@ func (self *SupportLog) read(from int64, to int64) []*supportLogRecord {
 			record, _ := self.encodeEvent(now, SupportLogCodeSupportLogSegmentUnreadable, []SupportLogField{SupportLogFieldUnreadableReason(reason)})
 			encoded = append(encoded, record...)
 		}
-		if err := self.appendWithFileLock(now, encoded); err != nil {
-			self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		if len(encoded) != 0 {
+			if err := self.appendWithFileLock(now, encoded); err != nil {
+				self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+			}
 		}
 	}
 	return records
@@ -902,13 +983,7 @@ func (self *SupportLog) read(from int64, to int64) []*supportLogRecord {
 
 // One segment's records, up to the first that cannot be read, and why it stopped there; 0 for none.
 func (self *SupportLog) readSegmentWithFileLock(segment *supportLogSegment) ([]*supportLogRecord, SupportLogUnreadableReason) {
-	file, err := os.Open(self.path(segment.name))
-	if err != nil {
-		return nil, SupportLogUnreadableReasonUnopened
-	}
-	defer file.Close()
-	// a segment is never longer than its bound and one flush past it
-	data, err := io.ReadAll(io.LimitReader(file, self.settings.SegmentMaxByteCount+int64(self.settings.PendingMaxByteCount)+int64(len(supportLogSegmentMagic))))
+	data, err := self.readSegmentBytes(segment.name)
 	if err != nil {
 		return nil, SupportLogUnreadableReasonUnopened
 	}
@@ -940,6 +1015,20 @@ func (self *SupportLog) readSegmentWithFileLock(segment *supportLogSegment) ([]*
 	return records, 0
 }
 
+// Reads up to a segment's bound and one flush past it.
+func (self *SupportLog) readSegmentBytes(name string) ([]byte, error) {
+	limit := self.settings.SegmentMaxByteCount + int64(self.settings.PendingMaxByteCount) + int64(len(supportLogSegmentMagic))
+	if self.memberPage {
+		return self.readMemberPageSegment(name, limit)
+	}
+	file, err := os.Open(self.path(name))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, limit))
+}
+
 // A record's body, as encodeEvent wrote it. False for one that does not parse whole.
 func (self *SupportLog) decodeRecord(body []byte) (*supportLogRecord, bool) {
 	reader := bytes.NewReader(body)
@@ -956,6 +1045,9 @@ func (self *SupportLog) decodeRecord(body []byte) (*supportLogRecord, bool) {
 		return nil, false
 	}
 	record := &supportLogRecord{t: int64(t), code: SupportLogCode(code)}
+	if self.memberPage && (fieldCount != 0 || !isMemberPageSupportCode(record.code)) {
+		return nil, false
+	}
 	for range fieldCount {
 		number, err := binary.ReadUvarint(reader)
 		if err != nil {

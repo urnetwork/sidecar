@@ -4,7 +4,8 @@
 // where a reviewer reads what this repository added to the design's wire, and a field an owner's answer adds to a
 // fenced message before design-records folds it in is in testFenceAdditions, with the question that holds the answer,
 // as one it takes out, its number reserved, is in testFenceReservations, and an enum value it takes out in
-// testFenceValueReservations.
+// testFenceValueReservations. What a folded DESIGN-SECOND-PASS.md entry writes ahead of the second pass's
+// implementation (QD-1838) is in testSecondPassFields and testSecondPassMessages, held to its fence and undeclared.
 //
 // DESIGN-COMPUTE.md's fences (CARCH-M11-04) name no file as DESIGN.md's do, and the plan moved some of their messages
 // (CONTRACTS C-36), so testComputeFencePlacements places each declaration; three extend a declaration DESIGN.md or
@@ -12,13 +13,13 @@
 // and no file declares yet, a whole message or enum or an extension's field or value, is reported as unbuilt rather
 // than as a mismatch; a compute message a file declares is compared whole, as any.
 //
-// During the draft, what this finds of compute's wire is reported and never failed (S-GOV-8, the owner's answer of
+// During the draft, what this found of compute's wire was reported and never failed (S-GOV-8, the owner's answer of
 // 2026-12-02, QD-1677): a difference between a declaration and DESIGN-COMPUTE.md's fences or design_unfenced_test.go's
-// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences finds, each goes to t.Log beside a summary.
-// DESIGN.md's and RECORD.md's own fences fail as before, and wire_lock_test.go's freeze of released numbers is not
-// touched. compute-amendments-fold (QD-1483) is the one reconciliation of compute's code and fences; until it lands,
-// testComputeFencesReportOnly (design_fence_report_test.go) holds the mode, and testMarkComputeWire says whose wire a
-// declaration is.
+// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences found, each went to t.Log beside a summary.
+// compute-amendments-fold (QD-1483, QD-1834) was the one reconciliation of compute's code and fences, and since it
+// testComputeFencesReportOnly (design_fence_report_test.go) is off, so those fail as DESIGN.md's and RECORD.md's own
+// fences always have; wire_lock_test.go's freeze of released numbers is not touched, and testMarkComputeWire still
+// says whose wire a declaration is.
 
 package protocol
 
@@ -147,6 +148,8 @@ type testFenceMessage struct {
 	reservedNames   []string
 	// An implementation track that has yet to declare this exact DESIGN.md message.
 	pendingTrack string
+	// A folded DESIGN-SECOND-PASS.md entry whose implementation has yet to declare this message (testSecondPassMessages).
+	pendingEntry string
 	// only DESIGN-COMPUTE.md's fences write it, so it is unbuilt until a file declares it
 	compute bool
 	// compute's wire whole (testMarkComputeWire): DESIGN-COMPUTE.md's fences alone write it, or design_unfenced_test.go
@@ -455,6 +458,21 @@ func testReadFences(t *testing.T) *testFences {
 		if designEnums[name] != enum {
 			ownNames[name] = true
 		}
+	}
+	for _, rename := range testFenceRenames {
+		message := fences.messages[rename.message]
+		if message == nil {
+			t.Errorf("%s renames %s by %s, and no fence writes that message", rename.message, rename.from, rename.question)
+			continue
+		}
+		index := slices.IndexFunc(message.fields, func(field testFenceField) bool {
+			return field.name == rename.from && field.number == rename.number
+		})
+		if index < 0 {
+			t.Errorf("the design no longer writes %s.%s at %d: drop its line from testFenceRenames (%s)", rename.message, rename.from, rename.number, rename.question)
+			continue
+		}
+		message.fields[index].name = rename.to
 	}
 	for _, addition := range testFenceAdditions {
 		message := fences.messages[addition.message]
@@ -837,6 +855,8 @@ func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
 	fences, differences = testOwner821WireFences(fences)
+	fences, secondPassFindings := testSecondPassWireFences(fences)
+	differences = append(differences, secondPassFindings...)
 	computeDifferences = []string{}
 	unbuilt = []string{}
 	// compute says the finding is about compute's wire
@@ -1031,6 +1051,12 @@ func testWireReport(
 			if _, err := files.FindDescriptorByName(fullName); err == nil {
 				report(false, "%s is declared while its owner decision 821 entry is pending (%s)", fullName, fence.pendingTrack)
 			}
+		case fence.pendingEntry != "":
+			// A message a folded second-pass entry writes stays absent until its implementation declares it.
+			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
+			if _, err := files.FindDescriptorByName(fullName); err == nil {
+				report(false, "%s is declared while its second-pass %s is pending: drop its line from testSecondPassMessages", fullName, fence.pendingEntry)
+			}
 		case declared[name]:
 		case fence.compute:
 			unbuilt = append(unbuilt, "message "+name)
@@ -1052,10 +1078,10 @@ func testWireReport(
 }
 
 // §4.9, and the rule that numbers stay as written. What DESIGN-COMPUTE.md writes and no file declares yet is listed,
-// never a mismatch, until its task lands (CARCH-M11-04). During the draft, what differs of compute's wire, from
-// DESIGN-COMPUTE.md's fences or design_unfenced_test.go's compute entries, and what reading those fences found, is
-// reported with t.Log and a summary rather than failed (S-GOV-8, QD-1677): compute-amendments-fold (QD-1483) is the one
-// reconciliation, and it turns testComputeFencesReportOnly off. DESIGN.md's and RECORD.md's own fences fail throughout.
+// never a mismatch, until its task lands (CARCH-M11-04). What differs of compute's wire, from DESIGN-COMPUTE.md's
+// fences or design_unfenced_test.go's compute entries, and what reading those fences finds, fails too since
+// compute-amendments-fold (QD-1483, QD-1834) turned testComputeFencesReportOnly off; during the draft it was reported
+// with t.Log and a summary (S-GOV-8, QD-1677). DESIGN.md's and RECORD.md's own fences fail throughout.
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
@@ -1245,10 +1271,10 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		},
 		{
 			name: "renumbering the current field despite a planned owner decision 821 rename",
-			want: "SidecarRow.identity_public_key is 115, and its fence writes 16",
+			want: "SidecarRow.identity_key_sha256 is 115, and its fence writes 16",
 			mutate: func(fileProtos testFileProtos) {
 				message := testPlantedMessage(t, fileProtos, "protocol/bridge/auth.proto", "SidecarRow")
-				testPlantedField(t, message, "identity_public_key").Number = proto.Int32(115)
+				testPlantedField(t, message, "identity_key_sha256").Number = proto.Int32(115)
 			},
 		},
 		{
@@ -1278,6 +1304,22 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 						{Name: proto.String("SESSION_PROOF_TEST_UNSPECIFIED"), Number: proto.Int32(0)},
 					},
 				})
+			},
+		},
+		{
+			name: "declaring a folded second-pass field with its line still in testSecondPassFields",
+			want: "TranscriptBody.links is declared and not written",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody")
+				message.Field = append(message.Field, testNewField("links", 5, bytesKind))
+			},
+		},
+		{
+			name: "declaring the pending second-pass message",
+			want: "urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/record.proto"]
+				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("FileLink")})
 			},
 		},
 		{

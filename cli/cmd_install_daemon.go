@@ -8,6 +8,13 @@
 // since a designation left standing lists a dead indexer (CORE-M2-09). --purge then logs every network out, each
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
 // goes and, with --purge, <state>.
+//
+// A store indexer's store designation is no retire (owner decision 816; D-CORE-23; storage-daemon-migrate): it goes
+// only with the store's move (§11.12), so uninstall-daemon asks for the move first, walking `ur storage migrate`'s
+// wizard where a migration of it waits, and refuses until the move completes and the designation is gone. And --purge,
+// which would delete a store this device holds, an island or the network store, first names each such store and its
+// size, offers `ur storage export`, and deletes nothing until the person confirms the loss on /dev/tty; a no, or a
+// network whose storage cannot be read, stops it with everything kept.
 
 package main
 
@@ -16,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/docopt/docopt-go"
 
@@ -95,6 +103,19 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	if purge {
+		status := &urStatusReply{}
+		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+			return fmt.Errorf("uninstall stopped: %w", err)
+		}
+		// a store this device holds goes with its state: named, its export offered and its loss confirmed first
+		lossConfirmed, err := confirmHeldStoresLoss(ctx, cli, status.Networks)
+		if err != nil {
+			return err
+		}
+		if !lossConfirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("sign instance %s out of every network, remove its clients and delete all of its state?", cli.instance))
 		if err != nil {
 			return err
@@ -104,10 +125,6 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return nil
 		}
 		// every network signs out and its client goes first, while the daemon still runs; a failure keeps everything
-		status := &urStatusReply{}
-		if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
-			return fmt.Errorf("uninstall stopped: %w", err)
-		}
 		for _, network := range status.Networks {
 			params := &urNetworkParams{Network: network.NetworkId.String()}
 			if err := cli.callDaemon(ctx, urMethodLogout, params, true, nil); err != nil && !isNothingEnrolled(err) {
@@ -164,11 +181,21 @@ type urIndexerTarget interface {
 	retireIndexers(ctx context.Context) (int, error)
 }
 
+// A target that also says which of its networks this device holds the store of under a store designation, which
+// goes only with the store's move (D-CORE-23).
+type urStoreIndexerTarget interface {
+	// The networks, by id, whose store designation stands for this device on Community or a tier not known yet, and
+	// why a network's cannot be read, if one's cannot.
+	storeDesignations() ([]string, string)
+}
+
 // indexer.designations' reply.
 type urIndexerDesignationsReply struct {
 	Count int `json:"count"`
 	// Why a network's designations cannot be read: none of them may be taken as none.
 	Unknown string `json:"unknown,omitempty"`
+	// The networks whose store this device holds under its store designation, by id.
+	StoreNetworks []string `json:"store_networks,omitempty"`
 }
 
 // indexer.retire's reply.
@@ -186,6 +213,20 @@ func (self *urDaemonNetwork) indexerDesignations() (int, string) {
 		count += len(designations)
 	}
 	return count, ""
+}
+
+func (self *urDaemonNetwork) storeDesignations() ([]string, string) {
+	networks := []string{}
+	for _, network := range self.hosted() {
+		holds, err := network.Sidecar.HoldsStoreDesignation()
+		if err != nil {
+			return networks, fmt.Sprintf("network %s: %s", network.NetworkId, err)
+		}
+		if holds {
+			networks = append(networks, network.NetworkId.String())
+		}
+	}
+	return networks, ""
 }
 
 func (self *urDaemonNetwork) retireIndexers(ctx context.Context) (int, error) {
@@ -211,7 +252,11 @@ func urIndexerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Name: urMethodIndexerDesignations,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				count, unknown := indexers.indexerDesignations()
-				return &urIndexerDesignationsReply{Count: count, Unknown: unknown}, nil
+				reply := &urIndexerDesignationsReply{Count: count, Unknown: unknown}
+				if stores, ok := indexers.(urStoreIndexerTarget); ok && unknown == "" {
+					reply.StoreNetworks, reply.Unknown = stores.storeDesignations()
+				}
+				return reply, nil
 			},
 		},
 		{
@@ -228,15 +273,37 @@ func urIndexerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// Retires the device's indexer designations before its daemon's unit goes (CORE-M2-09), asking the person on
-// /dev/tty when any stand. Stops, saying why, when they cannot be read or a retire does not land.
-func retireDaemonIndexer(ctx context.Context, cli *urCli) error {
+// The designations standing for this device, read whole: an error where they cannot be, none taken as none.
+func readDaemonIndexerDesignations(ctx context.Context, cli *urCli) (*urIndexerDesignationsReply, error) {
 	designations := &urIndexerDesignationsReply{}
 	if err := cli.callDaemon(ctx, urMethodIndexerDesignations, nil, false, designations); err != nil {
-		return fmt.Errorf("uninstall stopped: this device's indexer designations could not be read: %w", err)
+		return nil, fmt.Errorf("uninstall stopped: this device's indexer designations could not be read: %w", err)
 	}
 	if designations.Unknown != "" {
-		return fmt.Errorf("uninstall stopped: this device's indexer designations could not be read, and a designation left standing lists a dead indexer: %s", designations.Unknown)
+		return nil, fmt.Errorf("uninstall stopped: this device's indexer designations could not be read, and a designation left standing lists a dead indexer: %s", designations.Unknown)
+	}
+	return designations, nil
+}
+
+// Retires the device's indexer designations before its daemon's unit goes (CORE-M2-09), asking the person on
+// /dev/tty when any stand. Stops, saying why, when they cannot be read or a retire does not land, and while a store
+// designation stands (D-CORE-23): its store's move first, then the retire.
+func retireDaemonIndexer(ctx context.Context, cli *urCli) error {
+	designations, err := readDaemonIndexerDesignations(ctx, cli)
+	if err != nil {
+		return err
+	}
+	if 0 < len(designations.StoreNetworks) {
+		if err := moveHeldStores(ctx, cli, designations.StoreNetworks); err != nil {
+			return err
+		}
+		if designations, err = readDaemonIndexerDesignations(ctx, cli); err != nil {
+			return err
+		}
+		if 0 < len(designations.StoreNetworks) {
+			return fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move completes (D-CORE-23)",
+				designations.StoreNetworks[0])
+		}
 	}
 	if designations.Count == 0 {
 		return nil
@@ -283,4 +350,70 @@ func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Asks for the move of each store this device holds under its store designation (D-CORE-23): where a migration of the
+// network waits, the person's yes walks ur storage migrate's wizard; where none waits, or on a no, the uninstall stops,
+// since an uninstall is never how a network's data goes.
+func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
+	for _, network := range networks {
+		wizard := &urStorageWizard{cli: cli, network: network}
+		migrations, err := wizard.list(ctx)
+		if err != nil {
+			return fmt.Errorf("uninstall stopped: network %s's migrations could not be read: %w", network, err)
+		}
+		if !slices.ContainsFunc(migrations, func(migration *sidecar.DaemonStorageMigration) bool { return !urStorageMigrationEnded(migration) }) {
+			return fmt.Errorf("uninstall stopped: this device is network %s's store indexer and holds its store, which goes only with the store's move (D-CORE-23): designate its next holder, move it with ur storage migrate, then uninstall", network)
+		}
+		confirmed, err := confirmOnTty(cli, fmt.Sprintf("this device holds network %s's store, which goes only with its move: move it now with ur storage migrate's wizard?", network))
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return fmt.Errorf("uninstall stopped: network %s's store stays on this device until its move completes (ur storage migrate)", network)
+		}
+		if err := wizard.run(ctx); err != nil {
+			return fmt.Errorf("uninstall stopped: %w", err)
+		}
+	}
+	return nil
+}
+
+// The stores this device holds, an island or the network store, which --purge would delete: each named with its size
+// and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all. True where
+// none is held or the person confirmed; false for a no. An error, the purge stopping, where a network's storage cannot
+// be read, since a store is never deleted unseen.
+func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetworkStatus) (bool, error) {
+	held := []string{}
+	total := int64(0)
+	for _, network := range networks {
+		reply := &sidecar.DaemonStorageReply{}
+		err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageStatus, &sidecar.DaemonStorageStatusParams{Network: network.NetworkId.String()}, false, reply)
+		if err != nil {
+			if isNothingEnrolled(err) {
+				continue
+			}
+			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
+		}
+		if reply.Refusal != nil {
+			return false, fmt.Errorf("uninstall stopped: network %s's storage could not be read, and a store this device holds is never deleted unseen: %w",
+				network.NetworkId, urStorageRefusalError(reply.Refusal))
+		}
+		state := reply.Storage
+		if state == nil || !state.HolderThis || (state.Mode != "island" && state.Mode != "network") {
+			continue
+		}
+		what := "its island"
+		if state.Mode == "network" {
+			what = "the network's store"
+		}
+		cli.printf("network %s: this device holds %s, %s, with no other copy; --purge deletes it. To keep it, first run: ur storage export <dir> --network=%s\n",
+			network.NetworkId, what, urStorageSizeText(state.StoreBytes), network.NetworkId)
+		held = append(held, network.NetworkId.String())
+		total += state.StoreBytes
+	}
+	if len(held) == 0 {
+		return true, nil
+	}
+	return confirmOnTty(cli, fmt.Sprintf("Delete the %d store(s) this device holds, %s of the network's data, for good?", len(held), urStorageSizeText(total)))
 }

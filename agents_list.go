@@ -14,6 +14,11 @@
 //	host      the client name the config gives a card's sidecar_id, never the card's own host text (§20.6)
 //	retired   left out unless include_retired asks (§20.5)
 //	cap       other writers' stubs at most SkillSettings.StubByteCount a result, the rest counted with a cursor
+//	island    on a Community island, while no store indexer gathers the islands, the agents repo is that island's
+//	          own, reaching only its device's agents and those of the sidecars it admitted, so the answer says it
+//	          covers that island alone and names it (AgentsIsland; DESIGN-COMPUTE §20.4, D-SKILL-13), as agent_find's
+//	          and agent_broadcast's to the member's agents do; a hosted or network store's answer carries no note, so
+//	          Pro and Team read as before
 //
 // In a Team network agent_list adds the directory's live runs for the member (directory_list, DESIGN §16.11), which
 // the tools' AgentsToolsArgs.DirectoryRuns reads; until it is wired the list holds the member's cards alone.
@@ -98,8 +103,43 @@ type AgentList struct {
 	UntrustedWithheld int `json:"untrusted_withheld"`
 	// The answer holds an untrusted writer's text: the caller's run was tainted first.
 	Untrusted bool `json:"untrusted"`
+	// The island the answer covers alone, nil off an island.
+	Island *AgentsIsland `json:"island,omitempty"`
 	// The answer's time, which ages are counted to.
 	Now time.Time `json:"-"`
+}
+
+// The island an answer covers (see the file header's island row): the store this device's clients use, a Community
+// device's own while no store indexer gathers the islands.
+type AgentsIsland struct {
+	// The island holder's config device name, "" where the config gives none or one outside a card field's grammar.
+	Name string `json:"name,omitempty"`
+}
+
+// The sentence an answer ends with: the island it covers.
+func (self *AgentsIsland) Note() string {
+	island := "this device's island"
+	if self.Name != "" {
+		island = "the island on " + self.Name
+	}
+	return "This covers only the agents of " + island + ": until a store indexer gathers your devices' islands, each " +
+		"island holds its own agents."
+}
+
+// The island this device's clients use now, nil on a hosted or network store and where no store is wired.
+func (self *AgentsClient) island() *AgentsIsland {
+	if self.args.CurrentStore == nil {
+		return nil
+	}
+	store := self.args.CurrentStore()
+	if store.Mode != StorageModeIsland {
+		return nil
+	}
+	island := &AgentsIsland{}
+	if store.Name != "" && checkAgentCardText(store.Name, "island", self.settings) == nil {
+		island.Name = store.Name
+	}
+	return island
 }
 
 // Seconds of d, rounded down, never negative.
@@ -161,7 +201,10 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 		return nil, err
 	}
 	now := self.clock.Now()
-	list := &AgentList{Agents: []*AgentListEntry{}, More: read.More, Cursor: string(read.Cursor), Untrusted: read.Untrusted, Now: now}
+	list := &AgentList{
+		Agents: []*AgentListEntry{}, More: read.More, Cursor: string(read.Cursor), Untrusted: read.Untrusted,
+		Island: self.island(), Now: now,
+	}
 	for _, agent := range read.Agents {
 		if agent.Stub != nil {
 			list.Agents = append(list.Agents, &AgentListEntry{Name: string(agent.Card.Name), Stub: agentListStubOf(agent.Stub)})
@@ -175,9 +218,13 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 
 // The list as a model reads it: a line per agent with its state, activity, task and status age, and its newest summary
 // below, trusted writers' text as it stands and every other writer's as its stub between untrusted-data markers, or,
-// once the run was tainted for it, its text between them, labeled with the agent. fence puts text between the markers.
+// once the run was tainted for it, its text between them, labeled with the agent; last, on an island, the island it
+// covers. fence puts text between the markers.
 func (self *AgentList) ModelText(fence func(sender string, text string) string) string {
 	if len(self.Agents) == 0 {
+		if self.Island != nil {
+			return "No agents are registered in your member's agents repo. " + self.Island.Note()
+		}
 		return "No agents are registered in your member's agents repo."
 	}
 	builder := strings.Builder{}
@@ -202,6 +249,9 @@ func (self *AgentList) ModelText(fence func(sender string, text string) string) 
 	}
 	if 0 < self.UntrustedWithheld {
 		builder.WriteString(fmt.Sprintf("\n%d agents' text is withheld as stubs, since untrusted writers wrote it; untrusted: include returns it and taints your run.\n", self.UntrustedWithheld))
+	}
+	if self.Island != nil {
+		builder.WriteString("\n" + self.Island.Note() + "\n")
 	}
 	return strings.TrimRight(builder.String(), "\n")
 }

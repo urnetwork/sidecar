@@ -40,7 +40,9 @@ func StoreSuites() []*StoreSuite {
 		{Name: "RunTlsEdgeStoreSuite", Fakes: []string{"FakeTlsEdgeStore"}, Store: "model.NewTlsEdgeStore"},
 		{Name: "RunMxEdgeStoreSuite", Fakes: []string{"FakeMxEdgeStore"}, Store: "model.MxEdgeStore"},
 		{Name: "RunSmtpEdgeStoreSuite", Fakes: []string{"FakeSmtpEdgeStore"}, Store: "server's SmtpEdgeStore"},
-		{Name: "RunConfigLogStoreSuite", Fakes: []string{"FakeApi"}, Store: "model's config log sequencer"},
+		{Name: "RunConfigLogStoreSuite", Fakes: []string{"FakeApi"}, Store: "the holder core and model's config log sequencer"},
+		// storage-log-server registers RunConfigLogAdoptSuite here when
+		// server's MinIO lane can run it.
 		{Name: "RunGkmStoreSuite", Fakes: []string{"FakeBlobs", "FakeRedis"}, Store: "server.FileClusters and sidecarhost.Redis, as server/cli/gkm holds them"},
 	}
 }

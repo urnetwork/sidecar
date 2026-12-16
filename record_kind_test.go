@@ -560,6 +560,7 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionSupportSend, name: "SIDECAR_ACTION_KIND_SUPPORT_SEND"},
 		{kind: SidecarActionProgramShare, name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE"},
 		{kind: SidecarActionProgramSchedule, name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE"},
+		{kind: SidecarActionMailUnsubscribe, name: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

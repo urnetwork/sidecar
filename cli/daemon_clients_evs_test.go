@@ -25,7 +25,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -77,9 +76,11 @@ type testUrGitLabels struct {
 	networkId sidecar.Id
 }
 
+// Any other text is ErrNetworkLabelUnknown, as NetworkLabelResolver says: the git mode takes only that as proof that a
+// canonical network id is no other hosted network's alias, and refuses the id on any other lookup error.
 func (self *testUrGitLabels) ResolveNetworkLabel(root string, text string, interactive bool) (sidecar.Id, sidecar.NetworkLabelKind, error) {
 	if text != testUrGitNetworkLabel {
-		return sidecar.Id{}, "", errors.New("no such network label")
+		return sidecar.Id{}, "", sidecar.ErrNetworkLabelUnknown
 	}
 	return self.networkId, "", nil
 }
@@ -290,15 +291,15 @@ func TestDaemonAdmitsADeviceTheGateHolds(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
-	deviceKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5d}, ed25519.SeedSize))
+	deviceKey := bridge.TestSigningKey("evs admitted device")
 	deviceId := sidecar.NewId()
 	pin, err := engines.PostStatement(world.ctx, running, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
 		return &protocol.SidecarAdmit{
 			Header:            header,
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         deviceId.Bytes(),
-			IdentityPublicKey: deviceKey.Public().(ed25519.PublicKey),
-			IdentityAlg:       "ed25519",
+			IdentityPublicKey: deviceKey.PublicKey(),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          network.Owner().MemberId.Bytes(),
 		}
 	})
@@ -875,7 +876,7 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         identity.SidecarId.Bytes(),
 			IdentityPublicKey: identity.IdentityPublicKey,
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          ownerMemberId.Bytes(),
 		}
 	})

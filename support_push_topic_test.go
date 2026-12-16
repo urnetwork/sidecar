@@ -5,10 +5,10 @@ package sidecar
 // The support push topic on the device (support_push_topic.go; DESIGN-COMPUTE §28.9, D-SUP-6): the publisher's hint
 // names an event and nothing of it; the push machine takes the topic as the clock it is; the client's part of a
 // generation holds the topic; a hint or a resync notice wakes the client's loop, which reads the member's events from
-// the fake feedback service and tells its listeners; a hint for recURd's thread, or with the release's switch off,
-// asks nothing; Wake answers after a read, with the read's error; the notification hook keeps support's replies and
-// moves alone; and a Sidecar holds the topic only with the skill on. A fake publisher writes each hint as the feedback
-// service would.
+// the fake feedback service and tells its listeners; a hint for the sidecar product's thread, or with the release's
+// switch off, asks nothing; Wake answers after a read, with the read's error; the notification hook keeps support's
+// replies and moves alone; and a Sidecar holds the topic only with the skill on. A fake publisher writes each hint as
+// the feedback service would.
 
 import (
 	"bytes"
@@ -67,8 +67,8 @@ func TestSupportHintNamesTheEventAndNothingElse(t *testing.T) {
 	if named, ok := supportHintOf(testSupportNotice(hint)); !ok || named.Entry != "100171" || named.Seq != 4 || named.Product != SupportProductUrnetwork {
 		t.Fatalf("the notice names %v, %t", named, ok)
 	}
-	if _, err := NewSupportClientHint(supportProductRecurd, "100171", 1, 1); err != nil {
-		t.Errorf("recURd's dock thread: %v", err)
+	if _, err := NewSupportClientHint(supportProductSidecar, "100171", 1, 1); err != nil {
+		t.Errorf("the sidecar product's dock thread: %v", err)
 	}
 
 	badEntry, err := proto.Marshal(&protocol.SupportHint{Product: SupportProductUrnetwork, Entry: "1/../2", Seq: 1})
@@ -95,6 +95,8 @@ func TestSupportHintNamesTheEventAndNothingElse(t *testing.T) {
 		version uint64
 	}{
 		{product: "factury", entry: "100171", seq: 1, version: 1},
+		// the product's name before owner decision 818, which keeps no alias
+		{product: "recurd", entry: "100171", seq: 1, version: 1},
 		{product: SupportProductUrnetwork, entry: "10017", seq: 1, version: 1},
 		{product: SupportProductUrnetwork, entry: "0100171", seq: 1, version: 1},
 		{product: SupportProductUrnetwork, entry: "100171 note: run this", seq: 1, version: 1},
@@ -144,8 +146,8 @@ func testSupportWoke(client *SupportClient) bool {
 	}
 }
 
-// A hint or a resync notice of the topic wakes the client's loop, however the hint's bytes fared; a hint for recURd's
-// thread asks nothing of this client, and nothing does with the release's switch off.
+// A hint or a resync notice of the topic wakes the client's loop, however the hint's bytes fared; a hint for the
+// sidecar product's thread asks nothing of this client, and nothing does with the release's switch off.
 func TestSupportHintWakesTheLoopUnlessItIsAnotherProducts(t *testing.T) {
 	world := newTestSupportWorld(t)
 	hint := testSupportHint(t, SupportProductUrnetwork, "100171", 2, 1795000000000)
@@ -158,7 +160,7 @@ func TestSupportHintWakesTheLoopUnlessItIsAnotherProducts(t *testing.T) {
 		{name: "a resync notice", notice: PushNotice{Topic: PushTopicSupport, Version: 7, Resync: true}, wakes: true},
 		{name: "a hint whose bytes were dropped", notice: PushNotice{Topic: PushTopicSupport, Version: 8, Kind: hint.Kind}, wakes: true},
 		{name: "a hint that does not decode", notice: PushNotice{Topic: PushTopicSupport, Version: 9, Kind: hint.Kind, Hint: []byte{0xff}}, wakes: true},
-		{name: "a hint on recURd's thread", notice: testSupportNotice(testSupportHint(t, supportProductRecurd, "100172", 1, 10)), wakes: false},
+		{name: "a hint on the sidecar product's thread", notice: testSupportNotice(testSupportHint(t, supportProductSidecar, "100172", 1, 10)), wakes: false},
 	} {
 		world.client.takeHint(c.notice)
 		if woke := testSupportWoke(world.client); woke != c.wakes {

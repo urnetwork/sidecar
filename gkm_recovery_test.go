@@ -257,6 +257,54 @@ func TestACodeOnlyDeviceReadsOnlyItsWrapsBeforeAdmission(t *testing.T) {
 	}
 }
 
+func TestGkmRecoveryCreationFormChecksItsOwnSignerAndPin(t *testing.T) {
+	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	// This device may write now, but it was read-only at generation 1's pin.
+	world.p.row.Capabilities = 0
+	world.grant(true, world.p)
+	view := world.stateFor()
+	body, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: world.repoId.Bytes(), GroupId: world.groupId.Bytes(), Generation: 1, Auth: view.Pin(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileForm := func(signer *gkmWorldDevice) {
+		t.Helper()
+		form, err := signer.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, body, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.store.repoForms[world.repoId][0] = form
+	}
+	fileForm(world.x)
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmReformRefused) || len(world.anchored) != 0 {
+		t.Fatalf("a signer without creation authority selected the recovery group: %v", err)
+	}
+	if proto.Equal(view.Pin(), world.gen1.rotate.GetAuth()) || world.b.id == world.gen1.generation.SignerId {
+		t.Fatal("the creation form and first generation need distinct signers and authorization pins")
+	}
+	fileForm(world.b)
+	reply, err := world.r.api.RecoveryWraps(world.ctx, world.lostMemberId, false)
+	if err != nil || len(reply.GetWraps()) != 1 || reply.GetWraps()[0].GetGeneration() != 2 {
+		t.Fatalf("the fixture needs a valid later generation's wrap: %v %v", reply, err)
+	}
+	ineligible, err := sidecar.SignGenRotate(world.gen1.rotate, world.p.signer.Sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generations := world.store.groupGenerations[world.groupId]
+	first := generations[0]
+	generations[0] = ineligible
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmAuthentication) || len(world.anchored) != 0 {
+		t.Fatalf("a later valid wrap hid the ineligible first-generation signer: %v", err)
+	}
+	generations[0] = first
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); err != nil || len(world.anchored) != 1 {
+		t.Fatalf("the authorized form and independently signed first generation: %v", err)
+	}
+}
+
 // TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves, the clean half (DESIGN-DETAILS 6.6): with every leaf a key
 // holder at the recovered device's state, its self-join carries the newest generation with its GenWrap, as a resync
 // does, with no other leaf online; every other leaf then adopts it.

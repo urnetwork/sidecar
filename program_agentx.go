@@ -58,6 +58,7 @@ type agentxWrittenManifest struct {
 	Entry       string            `json:"entry"`
 	Inputs      []ProgramInput    `json:"inputs"`
 	Files       map[string]string `json:"files"`
+	Work        jsontext.Value    `json:"work,omitzero"`
 }
 
 // Keeps the entered graph order and the declared edges.
@@ -88,6 +89,7 @@ type agentxWrittenMember struct {
 	name           string
 	data           io.ReaderAt
 	size           int64
+	staged         *agentxStagedPayload
 	prepared       *Blob
 	preparedDigest [sha256.Size]byte
 }
@@ -127,6 +129,7 @@ type agentxDefinitionWriter struct {
 	settings  *ProgramSettings
 	skill     *SkillSettings
 	remaining int64
+	stage     *agentxStaging
 }
 
 // Retains one member within the common payload allowance.
@@ -143,11 +146,26 @@ func (self *agentxDefinitionWriter) member(name string, data io.ReaderAt, size i
 
 // Stages one JSON member with exact integer tokens and deterministic member order.
 func (self *agentxDefinitionWriter) jsonMember(name string, value any) (agentxWrittenMember, error) {
+	write := func(dst io.Writer) error {
+		bounded := &agentxWriteLimit{writer: dst, remaining: self.remaining, refusal: "expanded archive bytes"}
+		if err := jsonv2.MarshalWrite(bounded, value, jsonv2.Deterministic(true),
+			jsontext.EscapeForHTML(false), jsontext.EscapeForJS(false)); err != nil {
+			return agentxReadError(err, "archive definition encoding")
+		}
+		return nil
+	}
+	if self.stage != nil {
+		payload, err := self.stage.capture(self.remaining, write)
+		if err != nil {
+			return agentxWrittenMember{}, err
+		}
+		member, err := self.member(name, nil, payload.blob.Size())
+		member.staged = payload
+		return member, err
+	}
 	var payload bytes.Buffer
-	bounded := &agentxWriteLimit{writer: &payload, remaining: self.remaining, refusal: "expanded archive bytes"}
-	if err := jsonv2.MarshalWrite(bounded, value, jsonv2.Deterministic(true),
-		jsontext.EscapeForHTML(false), jsontext.EscapeForJS(false)); err != nil {
-		return agentxWrittenMember{}, agentxReadError(err, "archive definition encoding")
+	if err := write(&payload); err != nil {
+		return agentxWrittenMember{}, err
 	}
 	return self.member(name, bytes.NewReader(payload.Bytes()), int64(payload.Len()))
 }
@@ -242,7 +260,7 @@ func agentxCountQuotedText(remaining *int64, values ...string) error {
 }
 
 // Bounds the whole archive before validation, staging or reading prepared Blob bytes.
-func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers, settings *ProgramSettings) (int64, int, error) {
+func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers, work []byte, settings *ProgramSettings) (int64, int, error) {
 	if program == nil || settings.AgentMaxCount < len(program.Agents) ||
 		settings.EdgeMaxCount < len(program.Edges) || settings.InputMaxCount < len(program.Inputs) {
 		return 0, 0, agentxRefusal("archive program definition")
@@ -271,6 +289,13 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 	}
 	allowance := settings.ExpandedMaxByteCount - endBytes - int64(memberCount)*memberHeaderBytes
 	remaining := allowance
+	if work != nil {
+		size := int64(len(`,"work":`)) + int64(len(work))
+		if remaining < size {
+			return 0, 0, agentxRefusal("expanded archive bytes")
+		}
+		remaining -= size
+	}
 	if err := agentxCountQuotedText(&remaining, string(program.Kind), program.Name, program.Description, program.Source, program.Entry); err != nil {
 		return 0, 0, err
 	}
@@ -339,6 +364,16 @@ func encodeAgentxDefinition(program *Program, created time.Time, settings *Progr
 // Encodes a definition and supplied members, keeping the result private until all checks pass.
 func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepared *agentxPreparedMembers,
 	settings *ProgramSettings) ([]byte, error) {
+	var archive bytes.Buffer
+	if err := encodeAgentxPreparedDefinitionTo(&archive, program, created, prepared, settings, nil); err != nil {
+		return nil, err
+	}
+	return archive.Bytes(), nil
+}
+
+// Encodes through the common tar and gzip writer. The destination is private staging until this succeeds.
+func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, created time.Time, prepared *agentxPreparedMembers,
+	settings *ProgramSettings, stage *agentxStaging) error {
 	if prepared == nil {
 		prepared = &agentxPreparedMembers{}
 	}
@@ -346,19 +381,35 @@ func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepare
 		settings = DefaultProgramSettings()
 	}
 	limits := *settings
-	allowance, memberCount, err := agentxDefinitionAllowance(program, prepared, &limits)
+	// The definition's starting plan (§29.4), never a run's progress: the same canonical bytes the signed body and the
+	// execution manifest carry, so the archive measures and writes exactly what a standing approval covers.
+	var work []byte
+	if program != nil {
+		var err error
+		work, err = programWorkBytes(program, &limits)
+		if err != nil {
+			return agentxRefusal("archive declared work")
+		}
+	}
+	allowance, memberCount, err := agentxDefinitionAllowance(program, prepared, work, &limits)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := program.Validate(&limits); err != nil {
-		return nil, agentxRefusal("archive program definition")
+		return agentxRefusal("archive program definition")
+	}
+	// A declaration needs an exact execution digest. A legacy archive may still carry a wider budget.
+	if work != nil {
+		if _, err := programManifestSha256WithWork(program, work); err != nil {
+			return agentxRefusal("archive execution manifest")
+		}
 	}
 	createdText, err := created.UTC().MarshalText()
 	if created.IsZero() || err != nil {
-		return nil, agentxRefusal("archive creation time")
+		return agentxRefusal("archive creation time")
 	}
 
-	writer := agentxDefinitionWriter{settings: &limits, skill: DefaultSkillSettings(), remaining: allowance}
+	writer := agentxDefinitionWriter{settings: &limits, skill: DefaultSkillSettings(), remaining: allowance, stage: stage}
 	members := make([]agentxWrittenMember, 1, memberCount)
 	agents := slices.Clone(program.Agents)
 	slices.SortFunc(agents, func(a, b ProgramAgent) int {
@@ -372,11 +423,11 @@ func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepare
 			Budget: spec.Budget, Role: agent.Role,
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		instructions, err := writer.member(path+".md", strings.NewReader(spec.Instructions), int64(len(spec.Instructions)))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		members = append(members, specMember, instructions)
 	}
@@ -393,17 +444,17 @@ func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepare
 	}
 	graphMember, err := writer.jsonMember("graph.json", graph)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	members = append(members, graphMember)
 	members, err = writer.appendPrepared(members, program, prepared)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	manifest := agentxWrittenManifest{
 		Format: 1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
-		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1),
+		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,
 	}
 	if program.Parent != nil {
 		parent := program.Parent.String()
@@ -414,36 +465,48 @@ func encodeAgentxPreparedDefinition(program *Program, created time.Time, prepare
 		if member.prepared != nil {
 			measured, err := member.copyPrepared(io.Discard)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			digest := hex.EncodeToString(measured[:])
 			if named, ok := strings.CutPrefix(member.name, "files/"); ok && named != digest {
-				return nil, agentxRefusal("blob name digest")
+				return agentxRefusal("blob name digest")
 			}
 			member.preparedDigest = measured
 			manifest.Files[member.name] = digest
 			continue
 		}
+		if member.staged != nil {
+			manifest.Files[member.name] = hex.EncodeToString(member.staged.digest[:])
+			continue
+		}
 		digest := sha256.New()
 		if _, err := io.Copy(digest, member.reader()); err != nil {
-			return nil, agentxRefusal("archive member digest")
+			return agentxRefusal("archive member digest")
 		}
 		manifest.Files[member.name] = hex.EncodeToString(digest.Sum(nil))
 	}
 	members[0], err = writer.jsonMember("agentx.json", manifest)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return writeAgentxMembers(members, &limits)
+	return writeAgentxMembersTo(output, members, &limits)
 }
 
 // Builds one gzip member and finalizes both framing layers before returning the buffer.
 func writeAgentxMembers(members []agentxWrittenMember, settings *ProgramSettings) ([]byte, error) {
 	var archive bytes.Buffer
-	compressed := &agentxWriteLimit{writer: &archive, remaining: settings.CompressedMaxByteCount, refusal: "compressed archive bytes"}
+	if err := writeAgentxMembersTo(&archive, members, settings); err != nil {
+		return nil, err
+	}
+	return archive.Bytes(), nil
+}
+
+// Writes the members in order as one gzip stream, enforcing both tar and compressed byte limits.
+func writeAgentxMembersTo(output io.Writer, members []agentxWrittenMember, settings *ProgramSettings) error {
+	compressed := &agentxWriteLimit{writer: output, remaining: settings.CompressedMaxByteCount, refusal: "compressed archive bytes"}
 	gz, err := gzip.NewWriterLevel(compressed, 6)
 	if err != nil {
-		return nil, agentxRefusal("archive compression")
+		return agentxRefusal("archive compression")
 	}
 	gz.Header = gzip.Header{OS: 255}
 	expanded := &agentxWriteLimit{writer: gz, remaining: settings.ExpandedMaxByteCount, refusal: "expanded archive bytes"}
@@ -456,25 +519,32 @@ func writeAgentxMembers(members []agentxWrittenMember, settings *ProgramSettings
 			Typeflag: tar.TypeReg, Format: tar.FormatPAX,
 		}
 		if err := writer.WriteHeader(header); err != nil {
-			return nil, agentxReadError(err, "archive member header")
+			return agentxReadError(err, "archive member header")
 		}
-		if member.prepared != nil {
+		switch {
+		case member.prepared != nil:
 			digest, err := member.copyPrepared(writer)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if digest != member.preparedDigest {
-				return nil, agentxRefusal("archive member digest")
+				return agentxRefusal("archive member digest")
 			}
-		} else if _, err := io.Copy(writer, member.reader()); err != nil {
-			return nil, agentxReadError(err, "archive member payload")
+		case member.staged != nil:
+			if err := member.staged.copyTo(writer); err != nil {
+				return err
+			}
+		default:
+			if _, err := io.Copy(writer, member.reader()); err != nil {
+				return agentxReadError(err, "archive member payload")
+			}
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return nil, agentxReadError(err, "archive tar close")
+		return agentxReadError(err, "archive tar close")
 	}
 	if err := gz.Close(); err != nil {
-		return nil, agentxReadError(err, "archive gzip close")
+		return agentxReadError(err, "archive gzip close")
 	}
-	return archive.Bytes(), nil
+	return nil
 }

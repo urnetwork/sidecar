@@ -506,6 +506,12 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		"TestClockTwinHoldsOperatorCoresMethods",
 		"TestQuotaTwinEncodesAsOperatorCoresDoes",
 		"TestAbuseStandingTwinHoldsOperatorCoresValues",
+		// a key by its hash in the invite's fragment and join MAC and in §5.6's two numbers, byte-equal on this leg
+		// too (owner decision 821; QD-1731)
+		"TestMemberInviteFragmentVector",
+		"TestMemberInviteJoinMacVectors",
+		"TestSafetyNumberTakesTheKeyHash",
+		"TestPairingNumberVector",
 	} {
 		if !strings.Contains(string(output), "--- PASS: "+name+" ") {
 			t.Errorf("%s did not pass\n%s", name, output)

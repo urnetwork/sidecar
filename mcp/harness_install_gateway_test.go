@@ -2,13 +2,14 @@
 
 // GW-M12-07: the gateway's settings in Codex's files (DESIGN-COMPUTE §8.8): the profile and the model catalog as
 // golden files, the person's own config untouched without --default, --default's exact edits restored byte for byte by
-// ur uninstall-harness, an edit that widens the settings read as a changed config, the files kept in step with the
+// ur uninstall --gateway, an edit that widens the settings read as a changed config, the files kept in step with the
 // models key, and the harnesses and installs this build refuses.
 
 package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -135,8 +136,118 @@ func TestOwnConfigUntouched(t *testing.T) {
 	}
 }
 
+// The gateway uninstall plans only for the instance the install sealed, the default instance sealed as none, and
+// refuses every other instance's request as another install's seal.
+func TestGatewayUninstallMatchesRenderedInstance(t *testing.T) {
+	defaultInstance := sidecar.DefaultSidecarSettings().Instance
+	const namedInstance = "coding"
+	for _, fixture := range []struct {
+		instance, sealed string
+	}{
+		{instance: defaultInstance, sealed: ""},
+		{instance: namedInstance, sealed: namedInstance},
+	} {
+		home, state := t.TempDir(), t.TempDir()
+		install := testGatewayInstallArgs(home, state, testHarnessGateway())
+		install.Instance = fixture.instance
+		installed := testInstallHarness(t, install)
+		seal, err := readHarnessSeal(installed.Seal.path(state), install.Ingest.HarnessConfigByteCount)
+		if err != nil {
+			t.Errorf("installed for %q: the seal does not read: %v", fixture.instance, err)
+			continue
+		}
+		if seal.Instance != fixture.sealed {
+			t.Errorf("installed for %q: the install sealed instance %q, want %q", fixture.instance, seal.Instance, fixture.sealed)
+			continue
+		}
+		for _, instance := range []string{defaultInstance, namedInstance, "", "other"} {
+			uninstall := &HarnessGatewayUninstallArgs{
+				Harness: codexHookHarness, Instance: instance, Home: home, StateDirectory: state,
+				UrPath: install.UrPath, Ingest: install.Ingest,
+			}
+			plan, err := PlanHarnessGatewayUninstall(uninstall)
+			matches := instance == fixture.instance || (instance == "" && fixture.sealed == "")
+			if matches {
+				if err != nil || plan == nil || plan.Seal == nil || plan.Seal.Instance != fixture.sealed {
+					t.Errorf("installed for %q: the matching instance %q could not plan removal: %v", fixture.instance, instance, err)
+				}
+			} else if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "the gateway seal is for another install") {
+				t.Errorf("installed for %q: request for instance %q did not refuse the foreign seal: %v", fixture.instance, instance, err)
+			}
+		}
+	}
+}
+
+// Checks that malformed gateway settings stop uninstall before cloning the receipt or reading the default backup.
+func TestGatewayUninstallRefusesMalformedSealedGateway(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	gateway := testHarnessGateway()
+	gateway.Default = true
+	install := testGatewayInstallArgs(home, state, gateway)
+	installed := testInstallHarness(t, install)
+	uninstall := &HarnessGatewayUninstallArgs{
+		Harness: install.Harness, Instance: install.Instance, Home: home, StateDirectory: state,
+		UrPath: install.UrPath, Ingest: install.Ingest,
+	}
+	if plan, err := PlanHarnessGatewayUninstall(uninstall); err != nil || plan == nil {
+		t.Fatalf("the valid install could not plan removal: %v", err)
+	}
+	sealPath := installed.Seal.path(state)
+	var sealFields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(testGatewayRead(t, sealPath)), &sealFields); err != nil {
+		t.Fatal(err)
+	}
+	validGateway := sealFields["gateway"]
+	zeroNetwork, err := json.Marshal(sidecar.Id{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := harnessGatewayReplacedPath(state, codexHookHarness)
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	// Any derived read of this path would return a backup error instead of the seal refusal.
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name, field string
+		value       json.RawMessage
+	}{
+		{name: "zero network", field: "network_id", value: zeroNetwork},
+		{name: "missing network", field: "network_id"},
+		{name: "null model", field: "models", value: json.RawMessage(`[null]`)},
+	} {
+		var gatewayFields map[string]json.RawMessage
+		if err := json.Unmarshal(validGateway, &gatewayFields); err != nil {
+			t.Fatal(err)
+		}
+		if fixture.value == nil {
+			delete(gatewayFields, fixture.field)
+		} else {
+			gatewayFields[fixture.field] = fixture.value
+		}
+		encodedGateway, err := json.Marshal(gatewayFields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealFields["gateway"] = encodedGateway
+		encodedSeal, err := json.Marshal(sealFields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sealPath, encodedSeal, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := PlanHarnessGatewayUninstall(uninstall)
+		if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "invalid gateway settings") {
+			t.Errorf("%s: expected invalid gateway refusal before reading the backup, got %v", fixture.name, err)
+		}
+	}
+}
+
 // --default makes the gateway Codex's own provider in config.toml, its model line replaced where it stood and the other
-// keys put at the file's start, the provider tables after the rest; ur uninstall-harness codex then restores the
+// keys put at the file's start, the provider tables after the rest; ur uninstall codex --gateway then restores the
 // config byte for byte as an install without the gateway leaves it, removes the gateway's own files and the values it
 // kept, and seals the install without the gateway, which reads unchanged.
 func TestDefaultThenUninstallRestoresExactly(t *testing.T) {
@@ -168,7 +279,7 @@ func TestDefaultThenUninstallRestoresExactly(t *testing.T) {
 		if testHarnessChanged(t, testHarnessCheck(state), codexHookHarness, "") {
 			t.Errorf("fixture %v: the default reads changed as written", fixture)
 		}
-		plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Home: home, StateDirectory: state,
+		plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Instance: "default", Home: home, StateDirectory: state,
 			UrPath: testHarnessUrPath, Ingest: sidecar.DefaultSidecarSettings().Ingest})
 		if err != nil {
 			t.Fatal(err)
@@ -303,6 +414,51 @@ func TestPlainReinstallKeepsGatewaySealed(t *testing.T) {
 	}
 }
 
+// A plain reinstall carries whole saved gateway settings and leaves an incomplete seal and its files intact.
+func TestPlainReinstallRefusesInvalidSavedGateway(t *testing.T) {
+	home := testHarnessHome(t, codexHookHarness)
+	state := t.TempDir()
+	installed := testInstallHarness(t, testGatewayInstallArgs(home, state, testHarnessGateway()))
+	args := testHarnessArgs(codexHookHarness, home, state)
+	valid, err := PlanHarnessInstall(args)
+	if err != nil || valid == nil || !harnessGatewayEqual(valid.Gateway(), installed.Seal.Gateway) {
+		t.Fatalf("a plain install could not carry the valid saved gateway: %v", err)
+	}
+
+	sealedPath := installed.Seal.path(state)
+	filesBefore := make([]string, len(installed.Files))
+	for i, file := range installed.Files {
+		filesBefore[i] = testGatewayRead(t, file.Path)
+	}
+	for _, fixture := range []struct {
+		name   string
+		change func(*HarnessGateway)
+	}{
+		{name: "missing network", change: func(gateway *HarnessGateway) { gateway.NetworkId = sidecar.Id{} }},
+		{name: "missing model context window", change: func(gateway *HarnessGateway) { gateway.Models[0].ContextWindow = 0 }},
+	} {
+		seal := *installed.Seal
+		seal.Gateway = installed.Seal.Gateway.clone()
+		fixture.change(seal.Gateway)
+		if err := writeHarnessSeal(state, &seal); err != nil {
+			t.Fatalf("%s: storing the fixture seal: %v", fixture.name, err)
+		}
+		sealBefore := testGatewayRead(t, sealedPath)
+		plan, err := PlanHarnessInstall(args)
+		if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "invalid gateway settings") {
+			t.Errorf("%s: wanted an invalid gateway refusal with no plan, got %v", fixture.name, err)
+		}
+		if testGatewayRead(t, sealedPath) != sealBefore {
+			t.Errorf("%s: the saved seal changed", fixture.name)
+		}
+		for i, file := range installed.Files {
+			if testGatewayRead(t, file.Path) != filesBefore[i] {
+				t.Errorf("%s: %s changed", fixture.name, filepath.Base(file.Path))
+			}
+		}
+	}
+}
+
 // A render answering next for every harness, counting its calls.
 type testGatewayRender struct {
 	next  *HarnessGateway
@@ -332,7 +488,8 @@ func testGatewayRefresh(state string, render *testGatewayRender) (bool, error) {
 // renders the profile, the model catalog and, under --default, config.toml's model line again, sealed so the check
 // reads unchanged, the port, network and default kept as the install chose; a render that changes nothing writes
 // nothing; a render naming a model with no entry, or failing, writes nothing; files edited since the install are
-// never written over; and ur uninstall-harness still restores the person's own config as the first --default found it.
+// never written over; and ur uninstall --gateway still restores the person's own config as the first --default found
+// it.
 func TestModelsKeyChangeRendersAgain(t *testing.T) {
 	home := testHarnessHome(t, codexHookHarness)
 	plain := testHarnessHome(t, codexHookHarness)
@@ -394,7 +551,7 @@ func TestModelsKeyChangeRendersAgain(t *testing.T) {
 	}
 	testHarnessEdit(t, profilePath, `web_search = "live"`, `web_search = "disabled"`)
 
-	plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Home: home, StateDirectory: state,
+	plan, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{Harness: codexHookHarness, Instance: "default", Home: home, StateDirectory: state,
 		UrPath: testHarnessUrPath, Ingest: sidecar.DefaultSidecarSettings().Ingest})
 	if err != nil {
 		t.Fatal(err)

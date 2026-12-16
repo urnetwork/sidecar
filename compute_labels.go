@@ -324,14 +324,16 @@ func (self *Sidecar) computeCatalogNames(ctx context.Context) (map[string]bool, 
 // §4.6's fixed provider codes (QD-1247) and their slugs, as the release carries them: identifiers, each fixed for
 // good, the same table computeservice's provider.go keeps for the broker.
 var computeProviderSlugs = map[int16]string{
-	1: "chutes",
-	2: "engy",
-	3: "saygm",
-	4: "hippius",
-	5: "lium",
-	6: "cathedral",
-	7: "reference",
-	8: "parallel",
+	1:  "chutes",
+	2:  "engy",
+	3:  "saygm",
+	4:  "hippius",
+	5:  "lium",
+	6:  "cathedral",
+	7:  "reference",
+	8:  "parallel",
+	9:  "gcp",
+	10: "aws",
 }
 
 // One read of every source, which names one view.
@@ -530,7 +532,8 @@ func (self *ComputeLabeler) Agent(agentId *Id, memberId *Id) *ComputeDisplayName
 	if agentId == nil {
 		return computePlainName(computeNameNoneText)
 	}
-	if card, ok := self.index.agents[*agentId]; ok && card != nil {
+	if card := self.index.agents[*agentId]; card != nil &&
+		(card.MemberId == nil || memberId == nil || *card.MemberId == *memberId) {
 		if !self.agentNameValid(card.Name) {
 			return computeUnknownName()
 		}

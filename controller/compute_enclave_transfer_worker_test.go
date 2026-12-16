@@ -117,16 +117,10 @@ func (self *testTransferBookingStore) query(rows map[operator.Id][]any, query st
 		if row := self.accounts[args[0].(operator.Id)]; row != nil {
 			result.values = append(result.values, row)
 		}
-	case strings.Contains(query, "FROM compute_op") && strings.Contains(query, "AND (outcome->>'amount_nano_usd')::bigint >= 0"):
+	case strings.Contains(query, "FROM compute_op") && strings.Contains(query, "WHERE shard = $1 AND state = $2 AND projection_dropped IS NOT TRUE"):
 		for _, row := range rows {
-			if row[2] == args[0] && row[3] == args[1] && row[4] != args[2] && row[4] != args[3] {
-				outcome, err := model.ParseComputeOpOutcome([]byte(*row[20].(*string)))
-				if err != nil {
-					return nil, err
-				}
-				if outcome.AmountNanoUsd >= 0 {
-					result.values = append(result.values, row)
-				}
+			if row[2] == args[0] && row[3] == args[1] && !testEnclaveRowDropped(row) {
+				result.values = append(result.values, row)
 			}
 		}
 	case strings.Contains(query, "FROM compute_op") && strings.Contains(query, "FOR UPDATE SKIP LOCKED"):

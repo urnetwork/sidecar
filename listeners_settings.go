@@ -121,6 +121,9 @@ type ListenersSettings struct {
 	ViewLeaseWait time.Duration
 	// The longest one read of the network's files may take: 1 min, proposed. Positive.
 	ViewReadTimeout time.Duration
+	// Maximum distinct subnet prefixes across the visible devices of one app list, counted once per device.
+	// Nonpositive disables this column. On overflow the answer omits the whole column and reports that fact.
+	ViewSubnetMaxCount int
 	// The longest one live ask may take at the viewer, the host's client resolved, its Hello run and the call answered:
 	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
 	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
@@ -129,6 +132,16 @@ type ListenersSettings struct {
 	// its expose's wait for the sponsor's approval within it: 11 min, proposed, past `ur bridge expose`'s own 10 min
 	// wait for a decision, so the expose's own answer comes first. Positive.
 	MapTimeout time.Duration
+	// How long a rule PlanRule planned stays for AddRule (listeners_rule_plan.go): 10 min, proposed, time for a person to
+	// read who else the rule opens an entry to and confirm it, past which they plan again over the state then. Positive.
+	RulePlanTimeout time.Duration
+	// The most plans one component holds for AddRule, the one lapsing first dropped for a new one: 16, proposed, a few
+	// screens' worth. Positive.
+	RulePlanMaxCount int
+	// The most devices one plan counts who else a rule opens an entry to over: 4096, proposed. Each plan compiles the
+	// entry's host for every standing device twice, under the head and under the plan; a network with more answers no
+	// plan, never a partial count. Positive.
+	RulePlanDeviceMaxCount int
 	// How long ur daemon's listeners.watch holds a call while List's answer stays as its caller last read it, before it
 	// answers anew (LSTN-M13-14): 25 s, proposed, as agents.watch's (SkillSettings.DaemonWatchWait), under the sdk's
 	// bound of one call. A change a view is told, a file written, a live answer or this device's own list, answers at
@@ -177,13 +190,18 @@ func DefaultListenersSettings() *ListenersSettings {
 		AddressClaimRetryInterval:     1 * time.Minute,
 		HookRetryInterval:             1 * time.Second,
 
-		OfflineAge:      30 * time.Minute,
-		AskMinInterval:  10 * time.Second,
-		ViewLeaseWait:   30 * time.Second,
-		ViewReadTimeout: 1 * time.Minute,
-		AskTimeout:      15 * time.Second,
-		MapTimeout:      11 * time.Minute,
-		DaemonWatchWait: 25 * time.Second,
+		OfflineAge:         30 * time.Minute,
+		AskMinInterval:     10 * time.Second,
+		ViewLeaseWait:      30 * time.Second,
+		ViewReadTimeout:    1 * time.Minute,
+		ViewSubnetMaxCount: 512,
+		AskTimeout:         15 * time.Second,
+		MapTimeout:         11 * time.Minute,
+		DaemonWatchWait:    25 * time.Second,
+
+		RulePlanTimeout:        10 * time.Minute,
+		RulePlanMaxCount:       16,
+		RulePlanDeviceMaxCount: 4096,
 
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
@@ -217,6 +235,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "AskTimeout", value: self.AskTimeout},
 		{name: "MapTimeout", value: self.MapTimeout},
 		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
+		{name: "RulePlanTimeout", value: self.RulePlanTimeout},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {
@@ -238,6 +257,8 @@ func (self *ListenersSettings) validate() error {
 		{name: "LabelMaxCount", value: self.LabelMaxCount},
 		{name: "ModelTokenMaxCharCount", value: self.ModelTokenMaxCharCount},
 		{name: "ModelDescriptionMaxByteCount", value: self.ModelDescriptionMaxByteCount},
+		{name: "RulePlanMaxCount", value: self.RulePlanMaxCount},
+		{name: "RulePlanDeviceMaxCount", value: self.RulePlanDeviceMaxCount},
 	}
 	for _, count := range counts {
 		if count.value <= 0 {

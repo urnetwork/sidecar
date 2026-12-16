@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The harness config files `ur install-harness` edits and the config check reads (§16.7; MCP-M3-16), read for exact
+// The harness config files `ur install` edits and the config check reads (§16.7; MCP-M3-16), read for exact
 // edits: a person's other settings stay byte for byte, so no file is ever parsed and written back. Each value's byte
 // span is found, and an edit replaces or inserts text there, leaving every byte outside it, comments and spacing
 // included, as the person left it.

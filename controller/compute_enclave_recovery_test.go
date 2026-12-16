@@ -373,17 +373,26 @@ func (self *testEnclaveStore) Query(ctx context.Context, sql string, args ...any
 			row[3] = args[2]
 			rows.values = append(rows.values, row)
 		}
-	case strings.Contains(sql, "WHERE state = $1 AND kind <> $2 AND start_time < $3"):
+	case strings.Contains(sql, "WHERE state = $1 AND projection_dropped IS NOT TRUE") && strings.Contains(sql, "ORDER BY start_time, op_key"):
 		if !strings.Contains(sql, "kind <> $4 OR hold_nano_usd > 0 OR start_time < $5") {
 			return nil, fmt.Errorf("void recovery query omitted the retention predicate")
 		}
 		for _, row := range self.rows {
 			start := row[19].(time.Time)
-			if row[3] == args[0] && row[4] != args[1] && start.Before(args[2].(time.Time)) &&
-				(row[4] != args[3] || row[16].(int64) > 0 || start.Before(args[4].(time.Time))) {
+			if row[3] == args[0] && !testEnclaveRowDropped(row) && (row[4] == args[1] || start.Before(args[2].(time.Time)) &&
+				(row[4] != args[3] || row[16].(int64) > 0 || start.Before(args[4].(time.Time)))) {
 				rows.values = append(rows.values, row)
 			}
 		}
+	case strings.Contains(sql, "WHERE network_id = $1 AND op_key = ANY($2::uuid[]) AND state = $3 AND projection_dropped IS NOT TRUE"):
+		for key, row := range self.rows {
+			if row[1] == args[0] && slices.Contains(args[1].([]string), key.String()) && row[3] == args[2] && !testEnclaveRowDropped(row) {
+				rows.values = append(rows.values, row)
+			}
+		}
+		slices.SortFunc(rows.values, func(a, b []any) int {
+			return strings.Compare(a[0].(operator.Id).String(), b[0].(operator.Id).String())
+		})
 	case strings.Contains(sql, "FROM compute_charge"):
 		if self.bookedCharge != nil && args[0] == self.bookedCharge[0] {
 			rows.values = append(rows.values, self.bookedCharge)
@@ -413,6 +422,15 @@ func (self *testEnclaveStore) Exec(ctx context.Context, sql string, args ...any)
 		}
 		outcome := args[3].(string)
 		row[3], row[20] = args[2], &outcome
+	case strings.Contains(sql, "UPDATE compute_op SET projection_dropped = true WHERE op_key = ANY($1::uuid[]) AND state = $2"):
+		var marked int64
+		for key, row := range self.rows {
+			if row[3] == args[1] && !testEnclaveRowDropped(row) && slices.Contains(args[0].([]string), key.String()) {
+				self.rows[key] = append(row[:21:21], true)
+				marked++
+			}
+		}
+		return operator.DbResult{RowsAffected: marked}, nil
 	case strings.Contains(sql, "DELETE FROM compute_op") && args[1] == int16(model.ComputeOpStateApplied):
 		for key, row := range self.rows {
 			if row[3] == args[1] && slices.Contains(args[0].([]string), key.String()) {
@@ -440,6 +458,12 @@ func (self *testEnclaveStore) Exec(ctx context.Context, sql string, args ...any)
 		return operator.DbResult{}, fmt.Errorf("unexpected interval statement %s", sql)
 	}
 	return operator.DbResult{RowsAffected: 1}, nil
+}
+
+// Whether a stand-in row's projection drop was acknowledged. The insert leaves that column unset, so a row has it
+// only once marked.
+func testEnclaveRowDropped(row []any) bool {
+	return len(row) > 21 && row[21] == true
 }
 
 type testEnclaveStoreRows struct {

@@ -156,7 +156,6 @@ func (self *sealedPostureStore) Write(name string, write func(writer io.Writer) 
 			aead:   aead,
 			name:   name,
 			fileId: fileId,
-			buffer: make([]byte, 0, sealedPostureChunkByteCount),
 		}
 		if err := write(sealer); err != nil {
 			return err
@@ -182,6 +181,9 @@ type sealedPostureWriter struct {
 	name   string
 	fileId []byte
 	index  uint64
+	// grown as the plaintext arrives, to a chunk at most, so a small record takes about its own size rather than a
+	// whole chunk: a forwarding compile writes a head's signing keys one record each, 1,667 of 1,984 bytes at 1,000
+	// devices, whose 64 KiB buffers were 107 MB of garbage a compile in the iOS tunnel
 	buffer []byte
 }
 
@@ -194,8 +196,8 @@ func (self *sealedPostureWriter) Write(p []byte) (int, error) {
 				return written, err
 			}
 		}
-		n := copy(self.buffer[len(self.buffer):sealedPostureChunkByteCount], p)
-		self.buffer = self.buffer[:len(self.buffer)+n]
+		n := min(len(p), sealedPostureChunkByteCount-len(self.buffer))
+		self.buffer = append(self.buffer, p[:n]...)
 		p = p[n:]
 		written += n
 	}
