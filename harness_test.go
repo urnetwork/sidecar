@@ -330,7 +330,7 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 	return request, nil
 }
 
-// The recURd skill as a test fixes it: its text, and each registration it took.
+// The sidecar skill as a test fixes it: its text, and each registration it took.
 type harnessTestSkill struct {
 	text string
 

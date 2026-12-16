@@ -106,7 +106,7 @@ func (self *testSessionRouter) made() []*sidecar.InferRequest {
 	return slices.Clone(self.requests)
 }
 
-// The recURd skill as these tests fix it.
+// The sidecar skill as these tests fix it.
 type testSessionSkill struct{}
 
 func (testSessionSkill) Text(profile sidecar.HarnessProfile) (string, error) {
