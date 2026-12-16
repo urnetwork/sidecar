@@ -630,6 +630,10 @@ type recordWriter struct {
 	rideInterval time.Duration
 	// whether a log's session bodies are held back now, at a cap (§24.10); nil holds none
 	holdBodies func(logId Id) bool
+	// Community bytes remaining before the stop threshold, -1 for the ordinary hosted rules.
+	// Consulted outside stateLock, including for a plan read after a restart.
+	historyRoom   func(logId Id) int64
+	historyCommit func(count int64)
 }
 
 // A writer over args, reading nothing until its first Append or pump.

@@ -110,8 +110,12 @@ func init() {
 	})
 }
 
-// A record error as the tools answer it, by constant text.
+// A record error as the tools answer it, by constant text; a log whose store's holder is away answers its offline error
+// naming the holder (D-HARN-17).
 func harnessRecordError(err error) error {
+	if answer, ok := harnessHolderOfflineOf(err); ok {
+		return answer
+	}
 	switch {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		return errHarnessRecordLocked

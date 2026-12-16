@@ -437,9 +437,9 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 		return nil
 	}
 	repo := acl.Repo(repoId)
-	// E3
+	// E3: a paired device (bit 5) is no member device, so it searches nothing remotely
 	searcher, standing := self.standingSidecar(searcherId, nowMs)
-	if repo == nil || !standing || !configRowMemberDevice(searcher) || configRowPaired(searcher) || acl.Suspended(searcherId) {
+	if repo == nil || !standing || !configRowMemberDevice(searcher) || acl.Suspended(searcherId) {
 		return nil
 	}
 	searcherMember, _ := configRowMember(searcher)

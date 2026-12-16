@@ -160,6 +160,10 @@ func TestRecordReaderAssemblyEnrolled(t *testing.T) {
 	tracker.inUse = StorageStoreRef{Mode: StorageModeIsland, HolderId: &world.writerId}
 	tracker.initialized = true
 	logId := world.auth.logId
+	// Before the first bind, the island has no session component to confirm capacity.
+	if room := record.writer.historyBytesLeft(logId); room != 0 {
+		t.Fatalf("enrolled writer before bind has %d bytes of history room, want 0", room)
+	}
 	fault := errors.New("listing interrupted")
 	first := &testRunEntriesStreams{err: fault}
 	record.Bind(first, func() RecordAuthView { return world.auth })

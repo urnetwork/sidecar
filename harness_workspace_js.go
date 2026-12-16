@@ -1,38 +1,21 @@
 //go:build js && !sidecar_http && !ios_extension
 
-// The browser's workspace (DESIGN-COMPUTE §7.5: 64 MiB in memory, with an OPFS spill) comes with the browser Harness,
-// which is Later (§19.5, Q-HARN-3). On js no workspace is made, so the Harness starts no local agent there; the loop and
-// its types build, so the browser Harness can build on them.
+// The browser's workspace (DESIGN-COMPUTE §7.5: memory under the 64 MiB cap, an OPFS spill Later; HARN-M13-04): on the
+// js legs, ur.io's page Worker's among them (sidecar_page), a local agent's workspace is a harnessMemoryWorkspace
+// (harness_workspace_memory.go), under HarnessSettings.WorkspaceBrowserByteCount, and the file tools, read, write, edit,
+// ls, grep and find, work over it as they work over the desktop's directory, by the same path rules.
 
 package sidecar
 
-import (
-	"errors"
-)
+// The workspace on this leg: memory.
+type harnessWorkspace = harnessMemoryWorkspace
 
-// No workspace is made on js.
-var ErrHarnessWorkspaceUnavailable = errors.New("no workspace is built for the browser yet, so no local agent starts here")
-
-// What a workspace is made with, as on the other legs.
-type harnessWorkspaceArgs struct {
-	Parent       string
-	CapByteCount int64
+// A local agent's cap on this leg: the browser's, whatever the Harness was given for a desktop.
+func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
+	return settings.WorkspaceBrowserByteCount
 }
 
-// The browser's workspace, which this build does not make.
-type harnessWorkspace struct{}
-
-// Refuses: the browser's workspace is Later.
+// A fresh workspace in memory, under args' cap; the parent directory is unread, since the browser has none.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
-	return nil, ErrHarnessWorkspaceUnavailable
-}
-
-// Nothing to remove.
-func (self *harnessWorkspace) Remove() error {
-	return nil
-}
-
-// No host path.
-func (self *harnessWorkspace) HostPath() string {
-	return ""
+	return newHarnessMemoryWorkspace(args.CapByteCount), nil
 }

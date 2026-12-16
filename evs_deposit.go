@@ -156,6 +156,9 @@ func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head 
 	return writer.Commit()
 }
 
+// A deposit that asked RequireHolder on a device whose store another device holds: it went nowhere and was not queued.
+var ErrEvsNotHolder = errors.New("evs: this device does not hold the store")
+
 // Deposits one entry, args.Body of args.Size bytes, to this sidecar's deposit ref of the repo: see the file header.
 // The result names the entry's random id, the deposit and message id, and the version it committed at.
 func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDepositResult, error) {
@@ -178,6 +181,12 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	endpoint, err := self.client.http.endpointFor(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if args.RequireHolder {
+		if _, remote := self.client.cacheHolderOf(endpoint); remote {
+			// a receiver relays no deposit to another device, and queues none (D-MAIL-18)
+			return nil, ErrEvsNotHolder
+		}
 	}
 	// A caller with its own checkpoint owns preparation and recovery, including the first request.
 	if args.queued || args.pending != nil || args.prepare != nil {
