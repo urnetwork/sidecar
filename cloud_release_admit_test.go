@@ -1,9 +1,9 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // A cloud enclave's admission (cloud_release.go's VerifyCloudEnclaveEvidence; DESIGN-COMPUTE §11.3, D-ENC-20, FS-145,
-// FI-35; STORAGE-814 T70) from the device's entry to its answer, on the SEV-SNP and TDX test worlds (attest_snp_test.go,
-// attest_tdx_test.go) as AWS's and Google's VMs, the release of cloud_release_test.go, and Google's stand-in endorser of
-// attest_gce_test.go. Off the js leg, as those worlds are.
+// FI-35; STORAGE-814 T70) from the device's entry to its answer, on the SEV-SNP and TDX test worlds
+// (attest_snp_test.go, attest_tdx_test.go) as AWS's and Google's VMs, the release of cloud_release_test.go, and
+// Google's stand-in endorser of attest_gce_test.go. Off the js leg, as those worlds are.
 //
 // The worlds' collateral comes from their test cache, so the admission takes it through testCloudEgressCollateral, a
 // stand-in that answers as NewCloudAttestCollateralClient's client does; TestCloudReleaseCollateralThroughOwnEgress

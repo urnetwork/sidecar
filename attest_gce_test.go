@@ -379,8 +379,8 @@ func TestAttestGceEndorsementRefusesOtherMrtd(t *testing.T) {
 }
 
 // The SEV-SNP world's report as a Google n2d VM's: the endorsement's measurement for the VM's vCPU count stands in for
-// the profile's, and the vTPM's quote replays the profile's PCRs with SHA-256(B) last; a vCPU count the endorsement does
-// not list, a VM offering no vTPM evidence and a profile replaying no PCR each refuse.
+// the profile's, and the vTPM's quote replays the profile's PCRs with SHA-256(B) last; a vCPU count the endorsement
+// does not list, a VM offering no vTPM evidence and a profile replaying no PCR each refuse.
 func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	endorser := newTestGceEndorser(t)
 	vtpm := newTestGceVtpm(t, false)

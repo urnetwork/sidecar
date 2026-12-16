@@ -23,6 +23,7 @@ import (
 // The opaque payload from build/all/ursums' additional artifact fixture.
 const testCloudReleaseManifest = "{\"fixture\":true}\n"
 
+// The SSH-signed sums cover the manifest's exact bytes under its own name, beside other artifacts.
 func TestCloudReleaseManifestSshCoversExactArtifact(t *testing.T) {
 	key := testAttestKey(t, "cloud release")
 	manifest := []byte(testCloudReleaseManifest)
@@ -35,6 +36,7 @@ func TestCloudReleaseManifestSshCoversExactArtifact(t *testing.T) {
 	}
 }
 
+// Sums with no signature, sums the key did not sign, and no pinned key each refuse.
 func TestCloudReleaseManifestSshRefusesUnsignedOrChangedSums(t *testing.T) {
 	key := testAttestKey(t, "cloud release")
 	manifest := []byte(testCloudReleaseManifest)
@@ -47,6 +49,7 @@ func TestCloudReleaseManifestSshRefusesUnsignedOrChangedSums(t *testing.T) {
 	testComputeReleaseWantRefused(t, verifyCloudReleaseManifestSsh(sums, signature, manifest, nil), ErrComputeReleaseKeyAbsent)
 }
 
+// The manifest's digest under another name, other bytes under its name, and an empty manifest each refuse.
 func TestCloudReleaseManifestSshRefusesMissingOrChangedArtifact(t *testing.T) {
 	key := testAttestKey(t, "cloud release")
 	manifest := []byte(testCloudReleaseManifest)
@@ -56,9 +59,9 @@ func TestCloudReleaseManifestSshRefusesMissingOrChangedArtifact(t *testing.T) {
 		sums     []byte
 		manifest []byte
 	}{
-		{"same digest under another name", fmt.Appendf(nil, "%x  ur-release.json\n", manifestHash), manifest},
-		{"same name with different bytes", fmt.Appendf(nil, "%x  ur-cloud-images.json\n", manifestHash), []byte("other bytes")},
-		{"empty artifact", fmt.Appendf(nil, "%x  ur-cloud-images.json\n", sha256.Sum256(nil)), nil},
+		{name: "same digest under another name", sums: fmt.Appendf(nil, "%x  ur-release.json\n", manifestHash), manifest: manifest},
+		{name: "same name with different bytes", sums: fmt.Appendf(nil, "%x  ur-cloud-images.json\n", manifestHash), manifest: []byte("other bytes")},
+		{name: "empty artifact", sums: fmt.Appendf(nil, "%x  ur-cloud-images.json\n", sha256.Sum256(nil)), manifest: nil},
 	} {
 		signature := testAttestSign(t, key, computeReleaseNamespace, test.sums)
 		if err := verifyCloudReleaseManifestSsh(test.sums, signature, test.manifest, []ssh.PublicKey{key.PublicKey()}); !errors.Is(err, errCloudReleaseManifestHash) {
@@ -67,6 +70,8 @@ func TestCloudReleaseManifestSshRefusesMissingOrChangedArtifact(t *testing.T) {
 	}
 }
 
+// Sums outside ursums' form refuse: a row twice, no final newline, one space, an uppercase digest, a path, rows out
+// of order.
 func TestCloudReleaseManifestSshRefusesMalformedInventory(t *testing.T) {
 	key := testAttestKey(t, "cloud release")
 	manifest := []byte(testCloudReleaseManifest)
@@ -76,12 +81,12 @@ func TestCloudReleaseManifestSshRefusesMalformedInventory(t *testing.T) {
 		name string
 		sums string
 	}{
-		{"duplicate manifest", line + line},
-		{"missing line terminator", strings.TrimSuffix(line, "\n")},
-		{"noncanonical spacing", strings.Replace(line, "  ", " ", 1)},
-		{"uppercase digest", fmt.Sprintf("%X  ur-cloud-images.json\n", manifestHash)},
-		{"noncanonical artifact name", line + fmt.Sprintf("%x  ../ur-release.json\n", manifestHash)},
-		{"out of order", fmt.Sprintf("%x  ur-release.json\n", manifestHash) + line},
+		{name: "duplicate manifest", sums: line + line},
+		{name: "missing line terminator", sums: strings.TrimSuffix(line, "\n")},
+		{name: "noncanonical spacing", sums: strings.Replace(line, "  ", " ", 1)},
+		{name: "uppercase digest", sums: fmt.Sprintf("%X  ur-cloud-images.json\n", manifestHash)},
+		{name: "noncanonical artifact name", sums: line + fmt.Sprintf("%x  ../ur-release.json\n", manifestHash)},
+		{name: "out of order", sums: fmt.Sprintf("%x  ur-release.json\n", manifestHash) + line},
 	} {
 		sums := []byte(test.sums)
 		signature := testAttestSign(t, key, computeReleaseNamespace, sums)
@@ -94,8 +99,9 @@ func TestCloudReleaseManifestSshRefusesMalformedInventory(t *testing.T) {
 // The release every admission test starts from.
 const testCloudReleaseVersion = "2026.12.16-1"
 
-// ur-cloud-images.json as cloud-images' manifest tool writes it for release testCloudReleaseVersion, AWS's enclave image
-// listing measurement for m6a.large at 2 vCPUs and another for m6a.xlarge at 4; two-space indented, one final newline.
+// ur-cloud-images.json as cloud-images' manifest tool writes it for release testCloudReleaseVersion, AWS's enclave
+// image listing measurement for m6a.large at 2 vCPUs and another for m6a.xlarge at 4; two-space indented, one final
+// newline.
 func testCloudReleaseManifestText(measurement string) string {
 	digest := func(fill string) string { return strings.Repeat(fill, 64) }
 	return `{
