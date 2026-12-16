@@ -25,7 +25,8 @@ func TestHarnessTurnMeterFormatAndBilling(t *testing.T) {
 		BudgetLeft: &HarnessMeterBudget{Period: "run", NanoUsd: 8_160_000_000},
 		ElapsedMs:  (23 * time.Minute).Milliseconds(),
 	}
-	const prefix = "[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M) out 41K | "
+	// the cached share is reads over all input so far, rounded down: 0.94M of 1.21M is 77.7%
+	const prefix = "[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 77%) out 41K | "
 	for _, test := range []struct {
 		kind InferCatalogKind
 		cost string

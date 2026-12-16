@@ -87,6 +87,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 	if errors.Is(err, errHarnessNothingToCompact) {
 		return nil
 	}
+	if err == nil {
+		self.noteCacheBreak(InferCacheBreakCompaction)
+	}
 	return err
 }
 
@@ -121,7 +124,11 @@ func (self *harnessAgent) compact(ctx context.Context, reason string, instructio
 	if err != nil {
 		return err
 	}
-	return self.compactWithSelection(ctx, reason, instructions, resolution)
+	if err := self.compactWithSelection(ctx, reason, instructions, resolution); err != nil {
+		return err
+	}
+	self.noteCacheBreak(InferCacheBreakCompaction)
+	return nil
 }
 
 // Threshold compaction keeps the selection that supplied its window through admission of the summary.

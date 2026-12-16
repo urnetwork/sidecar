@@ -1031,7 +1031,7 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 		if usage != nil {
 			// Usage survives a missing receipt or attestation; this body is used only for the cost aggregate.
 			cost := &protocol.ModelCallBody{Model: selected.name, InputTokens: usage.InputTokens,
-				OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedTokens}
+				OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens}
 			if selected.entry.Kind != InferCatalogKindLocal {
 				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 			}

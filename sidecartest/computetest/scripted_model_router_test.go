@@ -340,7 +340,7 @@ func TestScriptedModelBehindTheRouter(t *testing.T) {
 	if original == nil || original.Kind != sidecar.InferPartText || original.Text != "the answer is 42" {
 		t.Fatalf("the original tool part changed: %+v", original)
 	}
-	const wantMeterPart = "\n[sidecar] turn 1 | context 20 of 32.8K | in 20 (cached 0) out 5 | local, no charge | 0 s"
+	const wantMeterPart = "\n[sidecar] turn 1 | context 20 of 32.8K | in 20 (cached 0, 0%) out 5 | local, no charge | 0 s"
 	if meter == nil || meter.Kind != sidecar.InferPartText || meter.Text != wantMeterPart {
 		t.Fatalf("the Harness's meter is not a separate tool-result part: %+v", meter)
 	}
