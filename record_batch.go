@@ -281,6 +281,7 @@ func (self *recordWriter) queueLogIds() []Id {
 // Carries journals to evs under the record's run lock, calling tend at each pass before pumping. A wake taken as ctx
 // ends starts no pass, so nothing is tended, drained from the spool or planned past the end.
 func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context)) {
+	var captureDelay time.Duration
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
 		if tend != nil {
@@ -298,6 +299,13 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 			// a writer that ended as the pass ran asks the clock for nothing
 			return
 		}
+		if self.captureBlocksPump() {
+			// An unresolved capture stops load before any log can advance. There may be no queue
+			// yet, or a queue already due whose deadline would wake this loop continuously.
+			captureDelay = self.waitCaptureRetry(ctx, captureDelay)
+			continue
+		}
+		captureDelay = 0
 		stop := func() bool { return false }
 		if wakeAt, ok := self.nextWake(); ok {
 			// for that time itself (QD-1425); signal never blocks, so a time already reached may signal here
@@ -308,6 +316,44 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 		case <-self.wake:
 		}
 		stop()
+	}
+}
+
+// Sample outside the queue lock. No writer lock is held while waiting on the clock.
+func (self *recordWriter) captureBlocksPump() bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	return self.capturePending
+}
+
+// Use the push retry bounds, doubling without overflowing a duration. Ordinary writer calls can
+// still resolve the capture immediately. A wake from the failed attempt itself cannot skip the wait.
+func (self *recordWriter) waitCaptureRetry(ctx context.Context, previous time.Duration) time.Duration {
+	delay, limit := self.settings.PushCoalesce, self.settings.DepositInterval
+	if delay <= 0 {
+		delay = defaultSidecarRecordSettings().PushCoalesce
+	}
+	if limit <= 0 {
+		limit = delay
+	}
+	if previous > 0 {
+		delay = previous + min(previous, limit-previous)
+	}
+	delay = min(delay, limit)
+	due := make(chan struct{})
+	stop := ClockAfterFuncAt(self.clock, self.clock.Now().Add(delay), func() { close(due) })
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-due:
+			return delay
+		case <-self.wake:
+			if !self.captureBlocksPump() {
+				return 0
+			}
+		}
 	}
 }
 
