@@ -125,8 +125,9 @@ func TestRecordClassesMatchSectionEight(t *testing.T) {
 	}
 }
 
-// One value DESIGN-COMPUTE.md adds to a section 6.2 row ahead of a design-records fold, with the section that writes
-// it and the compute planner's amendment entry (.stack/plan/COMPUTE-AMENDMENTS.md) that fold deletes it by.
+// One value a design document or an owner's decision adds to a section 6.2 row ahead of a design-records fold, with
+// where it is written: DESIGN-COMPUTE.md's section and the compute planner's amendment entry
+// (.stack/plan/COMPUTE-AMENDMENTS.md) that fold deletes it by, or the second pass's entry and the decision to fold it.
 type testRecordEnumerationAddition struct {
 	key    string
 	number int
@@ -135,8 +136,9 @@ type testRecordEnumerationAddition struct {
 }
 
 // The values the compute extension adds to section 6.2's rows, which RECORD.md section 21 leaves to the fold while
-// record.proto takes them with their code (QD-1366, compute-plan-record-registry-fold). A line whose value section 6.2
-// comes to give fails until it leaves.
+// record.proto takes them with their code (QD-1366, compute-plan-record-registry-fold), and kind 30, mail_unsubscribe,
+// which QD-1861 keeps until design-records folds it, as protocol's design_unfenced_test.go lists it meanwhile. A line
+// whose value section 6.2 comes to give fails until it leaves.
 var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
 	{key: "CanonicalAction.kind", number: 28, name: "program_share", source: "DESIGN-COMPUTE §29.11"},
 	{key: "CanonicalAction.kind", number: 29, name: "program_schedule", source: "DESIGN-COMPUTE §29.10"},
