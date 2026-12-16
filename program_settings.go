@@ -30,6 +30,9 @@ type ProgramSettings struct {
 	EntryMaxCount int
 	// Bytes per archive path. Zero allows no path.
 	NameMaxByteCount int
+	// Raw payload bytes one archive export or import keeps in memory; the rest spills to the device's sealed scratch
+	// (QD-641). Zero spills every nonempty payload.
+	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
 	// Schedules per member. Zero allows none.
 	ScheduleMaxCount int
 	// Scheduled runs per program per day. Zero allows none.
@@ -65,38 +68,46 @@ type ProgramSettings struct {
 	PromptRecordTimeout time.Duration
 	// Writes of that version within the timeout when the writer's head moved under it. Zero writes none.
 	PromptWriteCount int
+	// Finishes seen on the Harness waiting for the member's local state to admit them. Zero admits none, so no finish
+	// notifies.
+	FinishQueueMaxCount int
+	// Pending finish notices one read hands a device. Zero hands none.
+	FinishPendingMaxCount int
 }
 
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		NameMaxCharCount:        80,
-		DescriptionMaxCharCount: 2000,
-		RoleMaxCharCount:        200,
-		AgentMaxCount:           64,
-		EdgeMaxCount:            512,
-		InputMaxCount:           16,
-		RecentWindow:            30 * 24 * time.Hour,
-		CompressedMaxByteCount:  64 * 1024 * 1024,
-		ExpandedMaxByteCount:    512 * 1024 * 1024,
-		EntryMaxCount:           10_000,
-		NameMaxByteCount:        255,
-		ScheduleMaxCount:        20,
-		ScheduleRunDayMaxCount:  24,
-		EveryMinHours:           1,
-		EveryMaxHours:           24,
-		CatchUpDefault:          6 * time.Hour,
-		CatchUpMin:              0,
-		CatchUpMax:              24 * time.Hour,
-		PauseLimitDefault:       24 * time.Hour,
-		PauseLimitMin:           time.Hour,
-		PauseLimitMax:           72 * time.Hour,
-		ShareIdByteCount:        16,
-		HostHashCharCount:       8,
-		EditorProposalMaxCount:  3,
-		ReviewTtl:               30 * time.Minute,
-		StatusStaleAfter:        15 * time.Minute,
-		PromptRecordTimeout:     10 * time.Second,
-		PromptWriteCount:        3,
+		NameMaxCharCount:          80,
+		DescriptionMaxCharCount:   2000,
+		RoleMaxCharCount:          200,
+		AgentMaxCount:             64,
+		EdgeMaxCount:              512,
+		InputMaxCount:             16,
+		RecentWindow:              30 * 24 * time.Hour,
+		CompressedMaxByteCount:    64 * 1024 * 1024,
+		ExpandedMaxByteCount:      512 * 1024 * 1024,
+		EntryMaxCount:             10_000,
+		NameMaxByteCount:          255,
+		ArchiveMemoryMaxByteCount: 1024 * 1024,
+		ScheduleMaxCount:          20,
+		ScheduleRunDayMaxCount:    24,
+		EveryMinHours:             1,
+		EveryMaxHours:             24,
+		CatchUpDefault:            6 * time.Hour,
+		CatchUpMin:                0,
+		CatchUpMax:                24 * time.Hour,
+		PauseLimitDefault:         24 * time.Hour,
+		PauseLimitMin:             time.Hour,
+		PauseLimitMax:             72 * time.Hour,
+		ShareIdByteCount:          16,
+		HostHashCharCount:         8,
+		EditorProposalMaxCount:    3,
+		ReviewTtl:                 30 * time.Minute,
+		StatusStaleAfter:          15 * time.Minute,
+		PromptRecordTimeout:       10 * time.Second,
+		PromptWriteCount:          3,
+		FinishQueueMaxCount:       256,
+		FinishPendingMaxCount:     64,
 	}
 }

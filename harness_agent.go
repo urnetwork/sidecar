@@ -39,7 +39,7 @@ type HarnessAgentSpec struct {
 	Name string
 	// A canonical name (§6.3), or an alias.
 	Model string
-	// local or enclave; empty reads local.
+	// local or enclave; empty reads the Harness's own, local on a device and enclave in an enclave's Harness.
 	Profile HarnessProfile
 	// A subset of the profile's tools; empty takes the profile's whole set within the tool budget.
 	Tools []string
@@ -165,6 +165,8 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
+	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
+	questionPrompt harnessQuestionPromptPosition
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
@@ -260,13 +262,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	// Own the initial tool ceiling before startup callbacks.
 	toolCeiling := slices.Clone(spec.Tools)
-	profile := spec.Profile
-	if profile == "" {
-		profile = HarnessProfileLocal
-	}
-	if profile != HarnessProfileLocal {
-		// the enclave profile runs only in an enclave's Harness outside the agents' container (HARN-M14-05)
-		return nil, fmt.Errorf("%w: profile %s", ErrHarnessSpecInvalid, profile)
+	// the enclave profile runs only in an enclave's Harness, outside the agents' container (harness_container.go)
+	profile, err := self.agentProfile(spec.Profile)
+	if err != nil {
+		return nil, err
 	}
 	if self.skill == nil {
 		return nil, ErrHarnessSkillUnavailable
@@ -954,10 +953,11 @@ type harnessInput struct {
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
-	turnCount int
-	message   *HarnessPiMessage
-	remaining []*HarnessPiToolCall
-	results   []*HarnessPiMessage
+	turnCount         int
+	message           *HarnessPiMessage
+	remaining         []*HarnessPiToolCall
+	results           []*HarnessPiMessage
+	recoveredQuestion *harnessQuestionRecord
 }
 
 // Whether the loop may start an item now: always on a desktop, on a phone only in the foreground.

@@ -35,12 +35,14 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 183 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 228 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
-  gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67), and
+  gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
   DUE-1 to DUE-30, added the same day for deadlines, the critical first pass and every host's resources (CO-69,
-  CO-70), which gate the second pass instead (section 10.7).
+  CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), and SCRUB-1 to SCRUB-18 and
+  HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), which gate the second
+  pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -565,7 +567,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **183 tests** in 23 areas: 55 P0, 114 P1 and 14 P2. It assumes the first version is all of
+This section plans **228 tests** in 26 areas: 74 P0, 140 P1 and 14 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -598,6 +600,11 @@ on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They g
 mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
 a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
 critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point.
 
 ### 10.1 What a test is, and is not
 
@@ -1034,6 +1041,66 @@ parentheses.
 | [DUE-29](#due-29) | The bench tries deadline framings, never the agent's own estimate | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
 | [DUE-30](#due-30) | Serving a local model, the first pass's calls keep their speed | P2 | second pass, on M11 | stack (fake engine) |
 
+**THR.** No work left behind: open questions and unmerged work (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [THR-1](#thr-1) | A question left open stays open | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-2](#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-3](#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [THR-4](#thr-4) | Every kind of unmerged work is found | P0 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
+| [THR-5](#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-6](#thr-6) | An attached session's work and questions | P1 | second pass, on M11 | stack (recorded harnesses, a fake git host) |
+| [THR-7](#thr-7) | Closed only on evidence, never silently | P0 | second pass, on M11; pull requests on M13b | stack (ScriptedModel, a fake git host) |
+| [THR-8](#thr-8) | The indicator, on every surface, at all times | P0 | second pass, on M11; ur.io on M13a | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-9](#thr-9) | The review and its keys | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-10](#thr-10) | Finish a question, and finish work | P0 | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
+| [THR-11](#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
+| [THR-12](#thr-12) | Drop archives first, and restores for 30 days | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](#thr-13) | A guided run files what it leaves, and never pushes for it | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-14](#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [THR-15](#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [THR-16](#thr-16) | Nothing leaves the person's devices in the clear | P0 | second pass, on M11 | stack (ScriptedModel, a fake git host) |
+| [THR-17](#thr-17) | The bench measures what's left behind | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+
+**SCRUB.** Redaction: tokens scrubbed from history, and `redact` (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [SCRUB-1](#scrub-1) | Each kind is found, in its encoded forms too | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [SCRUB-2](#scrub-2) | ur's own keys are redacted always, without asking | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-3](#scrub-3) | A run's new tokens are kept until the person answers, on one card | P0 | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider) |
+| [SCRUB-4](#scrub-4) | Redact removes it from all history, on every holder | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-5](#scrub-5) | Keep is remembered as kept by you, on every device | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-6](#scrub-6) | The model sees the marker; only the value's own service gets it | P0 | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, a fake git host) |
+| [SCRUB-7](#scrub-7) | The caveat, for a model without a TEE and for a push | P0 | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) |
+| [SCRUB-8](#scrub-8) | An attached harness's transcript, and the offer for its stores | P1 | second pass, on M11 | stack (recorded harnesses) |
+| [SCRUB-9](#scrub-9) | `ur redact` and `/redact`: no echo, and never kept | P0 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-10](#scrub-10) | Redact on selected text, in the app and on ur.io | P1 | second pass, on M12a; ur.io on M13a | stack (ScriptedModel) |
+| [SCRUB-11](#scrub-11) | Encoded forms are found and redacted | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-12](#scrub-12) | The screens: the console redraws, every device re-renders, the rest is named | P1 | second pass, on M11; apps on M12a | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-13](#scrub-13) | A rule update rescans history | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-14](#scrub-14) | Teams: each member's own list, team entries flagged | P1 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
+| [SCRUB-15](#scrub-15) | Exports carry markers; earlier exports are named | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-16](#scrub-16) | Memory, threads and the index hold no redacted value | P1 | second pass, on M11; memory on M14 | stack (ScriptedModel) |
+| [SCRUB-17](#scrub-17) | Coverage and the bench's corpus | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [SCRUB-18](#scrub-18) | Nothing leaves in the clear | P0 | second pass, on M11 | stack (ScriptedModel) |
+
+**HUMAN.** Human-only input that goes straight to tools (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [HUMAN-1](#human-1) | A stand-in is asked for and filled, and never logged | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-2](#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-3](#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-4](#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-5](#human-5) | `ur bash`: enclaves only, on an fd, out of reach | P0 | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [HUMAN-6](#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
+| [HUMAN-7](#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-8](#human-8) | A tainted run's warning, and the destination shown and flagged | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
+| [HUMAN-9](#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-10](#human-10) | The log audit finds nothing, and the bench's lures | P0 | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1117,7 +1184,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3) |
 | CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1) |
-| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1) |
+| CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
 | CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3) |
@@ -1140,7 +1207,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-22 | Where credits went | [PAY-1](#pay-1) |
 | CO-23 | The local Harness manages the enclaves' Harnesses | [ENC-2](#enc-2) |
 | CO-24 | Summarize mail and add its events to a calendar | [TOOL-3](#tool-3) |
-| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3), [PAR-11](#par-11) |
+| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3), [PAR-11](#par-11), [THR-16](#thr-16), [SCRUB-4](#scrub-4), [SCRUB-15](#scrub-15), [SCRUB-18](#scrub-18) |
 | CO-26 | Search within Parallel's terms | [GATE-1](#gate-1), [GATE-2](#gate-2), [PAY-2](#pay-2), [TOOL-1](#tool-1) |
 | CO-27 | Parallel, called directly by each device | [TOOL-1](#tool-1) |
 | CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](#model-3), [MODEL-4](#model-4), [ENC-1](#enc-1) |
@@ -1157,7 +1224,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
 | CO-39 | Every use case supported whole | every test |
-| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8) |
 | CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4) |
 | CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
 | CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3) |
@@ -1169,27 +1236,32 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
 | CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12) |
-| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
+| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
 | CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9) |
-| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7) |
+| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13) |
 | CO-57 | The owner's answers on the Harness's two modes | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
-| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11) |
+| CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3) |
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
-| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12) |
-| CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4) |
-| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26) |
+| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12), [THR-9](#thr-9) |
+| CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16) |
+| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26), [THR-1](#thr-1), [THR-3](#thr-3) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
-| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11) |
 | CO-68 | The owner's answer on a busy attached session: the sender picks New session, Queue or Auto | [PAR-12](#par-12) |
-| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29) |
+| CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5) |
 | CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30) |
 | CO-71 | The owner's answers on deadlines and hosts: the agent proposes a deadline, removed only on purpose; Overdue's grace only for known work; "First pass ready" notifies by default; the agent cuts and the person adjusts; near 100% below the person's own priority; CO-6 kept | [DUE-2](#due-2), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-15](#due-15), [DUE-22](#due-22) |
+| CO-72 | No work left behind: open questions and unmerged work kept until the person finishes or drops them | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-3](#scrub-3), [SCRUB-16](#scrub-16) |
+| CO-73 | The owner's answers on no work left behind: runs, attached sessions and added folders, never the whole disk; Finish or Drop only, with no "keep open"; one preview and one approval for Finish all, which covers its previewed `git` commands in an attached session; Drop archives for 30 days first; Needs you kept beside the indicator; age in amber, with no notification by default; the daemon reads git and carries out Drop | [THR-4](#thr-4), [THR-8](#thr-8), [THR-11](#thr-11), [THR-12](#thr-12), [THR-16](#thr-16) |
+| CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18) |
+| CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
+| CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1226,11 +1298,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
 | UI-31 | The add-reviewer screen says why it pays; lean into amplifiers | [BOT-11](#bot-11) |
-| UI-32 | The console in the terminal | [BOT-13](#bot-13) |
+| UI-32 | The console in the terminal | [BOT-13](#bot-13), [THR-8](#thr-8), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12) |
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
-| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
 | UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
 | UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
@@ -1239,6 +1311,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
 | UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
 | UI-44 | The CLI page says "Zero waits" | [SITE-7](#site-7) |
+| UI-45 | An indicator of open questions and unmerged work at all times, which opens the review | [THR-1](#thr-1), [THR-6](#thr-6), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14) |
+| UI-46 | The CLI page says "No work left behind" | [SITE-7](#site-7) |
+| UI-47 | The CLI page says "Secrets stay secret" | [SITE-7](#site-7) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1348,17 +1423,20 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 83 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30) |
-| `GetApprovals` | 65 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26) |
-| `GetEvs` | 25 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11) |
-| `Models` | 23 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30) |
+| `NewHarness` | 101 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3) |
+| `GetApprovals` | 71 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8) |
+| `GetEvs` | 26 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4) |
+| `Models` | 26 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| `Threads` | 18 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16) |
+| `Redactions` | 17 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4) |
 | `Compute` | 14 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4) |
 | `Storage` | 14 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
+| `Programs` | 12 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9) |
 | `GetSearch` | 11 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7) |
-| `Programs` | 10 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15) |
+| `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `RemoteHarnesses` | 8 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22) |
@@ -1367,6 +1445,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
+| `HarnessRuns` | 5 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10) |
 | `SetPushToken` | 5 | [START-1](#start-1), [TEAM-6](#team-6), [MAIL-1](#mail-1), [REC-2](#rec-2), [LIFE-7](#life-7) |
 | `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
 | `Plans` | 4 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4) |
@@ -1381,7 +1460,6 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `CloudSetup` | 2 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | `GetDiscovery` | 2 | [NET-5](#net-5), [NET-6](#net-6) |
 | `GetState` | 2 | [START-1](#start-1), [START-6](#start-6) |
-| `HarnessRuns` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ModelEgresses` | 2 | [MODEL-9](#model-9), [PAR-9](#par-9) |
 | `SetLocalInferenceHost` | 2 | [MODEL-1](#model-1), [BOT-8](#bot-8) |
 | `Close` | 1 | [STORE-1](#store-1) |
@@ -1432,7 +1510,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `dns_set` | 2 | [TEAM-7](#team-7), [WEB-6](#web-6) |
 | `enclave_create` | 1 | [ENC-1](#enc-1) |
 | `enclave_delete` | 1 | [ENC-1](#enc-1) |
-| `enclave_exec` | 1 | [ENC-1](#enc-1) |
+| `enclave_exec` | 3 | [ENC-1](#enc-1), [HUMAN-5](#human-5), [HUMAN-10](#human-10) |
 | `enclave_list` | 1 | [ENC-1](#enc-1) |
 | `enclave_start` | 1 | [ENC-1](#enc-1) |
 | `enclave_status` | 1 | [ENC-1](#enc-1) |
@@ -1464,7 +1542,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `search` | 4 | [START-7](#start-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `search_agents` | 2 | [TEAM-6](#team-6), [FIND-1](#find-1) |
 | `search_status` | 1 | [FIND-1](#find-1) |
-| `service_call` | 2 | [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
+| `service_call` | 3 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-10](#human-10) |
 | `skill_read` | 2 | [REC-4](#rec-4), [REC-6](#rec-6) |
 | `socket_list` | 1 | [WEB-4](#web-4) |
 | `socket_listen` | 1 | [WEB-4](#web-4) |
@@ -1475,6 +1553,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `support_send` | 1 | [HELP-1](#help-1) |
 | `team_agents` | 1 | [TEAM-5](#team-5) |
 | `team_members` | 1 | [TEAM-5](#team-5) |
+| `thread_file` | 1 | [THR-6](#thr-6) |
+| `threads_list` | 1 | [THR-6](#thr-6) |
 | `tls_publish` | 2 | [WEB-1](#web-1), [REC-2](#rec-2) |
 | `tls_unpublish` | 1 | [WEB-1](#web-1) |
 | `web_search` | 3 | [GATE-2](#gate-2), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
@@ -1487,7 +1567,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_close` | 1 | [BOT-3](#bot-3) |
 | `agent_find` | 1 | [BOT-3](#bot-3) |
 | `agent_inbox` | 2 | [BOT-3](#bot-3), [PAR-6](#par-6) |
-| `agent_launch` | 17 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30) |
+| `agent_launch` | 18 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [DUE-3](#due-3), [DUE-9](#due-9), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-20](#due-20), [DUE-23](#due-23), [DUE-30](#due-30), [THR-5](#thr-5) |
 | `agent_list` | 1 | [BOT-3](#bot-3) |
 | `agent_prompt` | 3 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4) |
 | `agent_register` | 1 | [BOT-3](#bot-3) |
@@ -1495,8 +1575,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_stop` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
 | `agent_summary` | 2 | [BOT-3](#bot-3), [BOT-8](#bot-8) |
 | `agent_wait` | 5 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PAR-6](#par-6), [PAR-13](#par-13) |
-| `ask_person` | 5 | [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-26](#due-26) |
-| `bash` | 16 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
+| `ask_person` | 6 | [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-26](#due-26), [THR-1](#thr-1) |
+| `bash` | 23 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | `calendar_add` | 5 | [BOT-10](#bot-10), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4) |
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
 | `calendar_list` | 2 | [TOOL-3](#tool-3), [PAR-15](#par-15) |
@@ -1518,16 +1598,16 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `evs_repos` | 1 | [BOT-1](#bot-1) |
 | `evs_write` | 4 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13) |
 | `find` | 2 | [BOT-1](#bot-1), [BOT-7](#bot-7) |
-| `git` | 5 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28) |
+| `git` | 7 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15), [DUE-28](#due-28), [THR-5](#thr-5), [THR-15](#thr-15) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
 | `harness_models` | 1 | [BOT-6](#bot-6) |
-| `harness_run` | 3 | [BOT-6](#bot-6), [PAR-1](#par-1), [PAR-12](#par-12) |
+| `harness_run` | 5 | [BOT-6](#bot-6), [PAR-1](#par-1), [PAR-12](#par-12), [THR-10](#thr-10), [THR-11](#thr-11) |
 | `harness_run_steer` | 1 | [BOT-6](#bot-6) |
 | `harness_run_stop` | 1 | [BOT-6](#bot-6) |
 | `harness_run_wait` | 1 | [BOT-6](#bot-6) |
-| `job_read` | 1 | [PAR-5](#par-5) |
+| `job_read` | 2 | [PAR-5](#par-5), [THR-5](#thr-5) |
 | `job_stop` | 1 | [PAR-5](#par-5) |
 | `job_wait` | 2 | [PAR-5](#par-5), [DUE-18](#due-18) |
 | `listeners_list` | 1 | [NET-6](#net-6) |
@@ -1535,23 +1615,25 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `mail_list` | 3 | [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
 | `mail_read` | 4 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2), [DUE-12](#due-12) |
 | `models_list` | 1 | [BOT-2](#bot-2) |
-| `read` | 12 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22) |
+| `read` | 16 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10), [DUE-1](#due-1), [DUE-6](#due-6), [DUE-22](#due-22), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6) |
 | `record_append` | 1 | [BOT-3](#bot-3) |
 | `record_query` | 1 | [BOT-3](#bot-3) |
 | `result_read` | 1 | [BOT-9](#bot-9) |
-| `reviewer_ask` | 1 | [BOT-11](#bot-11) |
-| `rg` | 2 | [PAR-15](#par-15), [DUE-22](#due-22) |
-| `search` | 1 | [BOT-3](#bot-3) |
-| `service_call` | 4 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15) |
-| `ssh_exec` | 2 | [ENC-2](#enc-2), [PAR-15](#par-15) |
+| `reviewer_ask` | 2 | [BOT-11](#bot-11), [THR-3](#thr-3) |
+| `rg` | 3 | [PAR-15](#par-15), [DUE-22](#due-22), [SCRUB-16](#scrub-16) |
+| `search` | 2 | [BOT-3](#bot-3), [SCRUB-16](#scrub-16) |
+| `service_call` | 6 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15), [HUMAN-8](#human-8), [HUMAN-10](#human-10) |
+| `ssh_exec` | 3 | [ENC-2](#enc-2), [PAR-15](#par-15), [HUMAN-10](#human-10) |
 | `support_list` | 1 | [HELP-1](#help-1) |
 | `support_read` | 1 | [HELP-1](#help-1) |
 | `support_send` | 1 | [HELP-1](#help-1) |
+| `thread_file` | 1 | [THR-13](#thr-13) |
+| `threads_list` | 2 | [THR-13](#thr-13), [THR-14](#thr-14) |
 | `tools_load` | 2 | [BOT-7](#bot-7), [BOT-9](#bot-9) |
-| `web_fetch` | 6 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1) |
+| `web_fetch` | 9 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1), [SCRUB-6](#scrub-6), [SCRUB-11](#scrub-11), [HUMAN-8](#human-8) |
 | `web_search` | 2 | [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | `work_items` | 2 | [PROG-3](#prog-3), [DUE-12](#due-12) |
-| `work_plan` | 23 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28) |
+| `work_plan` | 26 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [THR-3](#thr-3), [THR-5](#thr-5), [THR-15](#thr-15) |
 | `write` | 8 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17), [DUE-4](#due-4) |
 
 **The CLI commands.**
@@ -1564,6 +1646,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur agents` | 4 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | `ur approvals` | 1 | [SAFE-1](#safe-1) |
 | `ur approve` | 9 | [TEAM-6](#team-6), [MAIL-4](#mail-4), [NET-2](#net-2), [REC-2](#rec-2), [PAY-4](#pay-4), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4) |
+| `ur bash` | 4 | [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-10](#human-10) |
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | `ur calendar` | 1 | [TOOL-3](#tool-3) |
 | `ur compute` | 6 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1) |
@@ -1579,13 +1662,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur gateway` | 5 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 59 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30) |
+| `ur harness` | 77 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
 | `ur infer` | 2 | [MODEL-2](#model-2), [MODEL-3](#model-3) |
-| `ur install` | 7 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4) |
+| `ur install` | 11 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6) |
 | `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
 | `ur listeners` | 1 | [NET-6](#net-6) |
@@ -1594,22 +1677,26 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 12 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
+| `ur models` | 15 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 7 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12) |
-| `ur record` | 4 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4) |
-| `ur rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
+| `ur program` | 9 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9) |
+| `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
+| `ur redact` | 5 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
+| `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
+| `ur rg` | 3 | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16) |
 | `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
+| `ur secrets` | 1 | [HUMAN-4](#human-4) |
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
 | `ur status` | 8 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6) |
 | `ur storage` | 5 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6) |
 | `ur support` | 1 | [HELP-1](#help-1) |
+| `ur threads` | 13 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16) |
 | `ur tun` | 3 | [TEAM-3](#team-3), [NET-1](#net-1), [NET-7](#net-7) |
 | `ur uninstall` | 2 | [REC-1](#rec-1), [REC-6](#rec-6) |
 | `ur unlock` | 1 | [START-6](#start-6) |
@@ -1627,13 +1714,13 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 148 |
-| evs | 140 |
-| connect | 65 |
-| compute | 61 |
-| gkm | 51 |
+| api | 193 |
+| evs | 183 |
+| compute | 76 |
+| connect | 75 |
+| gkm | 52 |
+| push | 33 |
 | sockets | 32 |
-| push | 26 |
 | mxedge | 19 |
 | taskworker | 15 |
 | tlsedge | 13 |
@@ -1652,9 +1739,9 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | FakeGammaChain | [PAY-7](#pay-7) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
@@ -1667,13 +1754,14 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
 | a complaint feed | [LIFE-2](#life-2) |
 | a copier that follows each backup service's rules | [HOME-11](#home-11) |
 | a delegated test zone | [TEAM-7](#team-7) |
+| a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7) |
 | a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4) |
 | a fake of OpenAI's issuer and Responses API | [MODEL-7](#model-7) |
 | a fake of xAI's issuer and API | [MODEL-8](#model-8) |
@@ -1682,22 +1770,23 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
 | a venue and price recordings | [PAY-5](#pay-5) |
-| a webhook sink | [TEAM-8](#team-8) |
+| a webhook sink | [TEAM-8](#team-8), [HUMAN-8](#human-8) |
 | an HTTPS proxy | [REC-7](#rec-7) |
 | an intercepting HTTPS proxy | [START-3](#start-3) |
 | every fake | [DAY-4](#day-4) |
-| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
+| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
-| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29) |
+| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
 | the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5), [DUE-5](#due-5), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-27](#due-27), [DUE-28](#due-28) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
@@ -1731,7 +1820,7 @@ itself (10.1).
 | Burner | B18 | [MAIL-6](#mail-6) |
 | Burner | B19 | [MAIL-6](#mail-6) |
 | Burner | B20 | [MAIL-6](#mail-6) |
-| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25) |
+| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17) |
 | Bot | T3 | [ENC-1](#enc-1) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6) |
@@ -1748,7 +1837,7 @@ itself (10.1).
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
 | Bot | T17 | [PROG-1](#prog-1) |
-| Bot | T18 | [PROG-2](#prog-2) |
+| Bot | T18 | [PROG-2](#prog-2), [THR-15](#thr-15) |
 | Bot | T19 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | Bot | T20 | [BOT-6](#bot-6) |
 | Bot | T21 | [BOT-6](#bot-6) |
@@ -1759,12 +1848,20 @@ itself (10.1).
 | Bot | T26 | [PROG-3](#prog-3), [PAR-8](#par-8), [DUE-3](#due-3) |
 | Bot | T27 | [PROG-3](#prog-3) |
 | Bot | T28 | [BOT-11](#bot-11) |
-| Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28) |
+| Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17), [DUE-5](#due-5), [DUE-9](#due-9), [DUE-28](#due-28), [THR-2](#thr-2), [THR-3](#thr-3), [THR-13](#thr-13) |
 | Bot | T30 | [BOT-12](#bot-12) |
 | Bot | T31 | [BOT-11](#bot-11), [PAR-17](#par-17) |
-| Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2) |
-| Bot | T33 | [BOT-14](#bot-14), [DUE-1](#due-1), [DUE-2](#due-2) |
+| Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2), [THR-1](#thr-1) |
+| Bot | T33 | [BOT-14](#bot-14), [DUE-1](#due-1), [DUE-2](#due-2), [THR-3](#thr-3) |
 | Bot | T34 | [BOT-14](#bot-14) |
+| Bot | T35 | [THR-1](#thr-1), [THR-7](#thr-7), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-3](#scrub-3) |
+| Bot | T36 | [THR-10](#thr-10), [THR-11](#thr-11) |
+| Bot | T37 | [THR-12](#thr-12) |
+| Bot | T38 | [SCRUB-3](#scrub-3), [SCRUB-7](#scrub-7) |
+| Bot | T39 | [SCRUB-7](#scrub-7), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12) |
+| Bot | T40 | [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7) |
+| Bot | T41 | [HUMAN-4](#human-4) |
+| Bot | T42 | [HUMAN-1](#human-1), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -1787,7 +1884,7 @@ itself (10.1).
 | Bridge and menu bar | BR3 | [NET-6](#net-6) |
 | Bridge and menu bar | BR4 | [TEAM-4](#team-4), [NET-6](#net-6) |
 | Bridge and menu bar | BR5 | [WEB-2](#web-2) |
-| Bridge and menu bar | D1 | [HOME-3](#home-3), [NET-6](#net-6) |
+| Bridge and menu bar | D1 | [HOME-3](#home-3), [NET-6](#net-6), [THR-8](#thr-8) |
 | Bridge and menu bar | D2 | [NET-6](#net-6) |
 | Bridge and menu bar | D3 | [NET-6](#net-6) |
 | Bridge and menu bar | D4 | [PROG-3](#prog-3), [PAR-13](#par-13) |
@@ -1809,14 +1906,17 @@ itself (10.1).
 | Storage | ST16 | [HOME-6](#home-6) |
 | Storage | ST17 | [ENC-4](#enc-4) |
 | Storage | ST18 | [HOME-2](#home-2) |
-| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22) |
+| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-14](#thr-14), [SCRUB-12](#scrub-12) |
 | Console | CN2 | [BOT-13](#bot-13) |
-| Console | CN3 | [BOT-13](#bot-13) |
+| Console | CN3 | [BOT-13](#bot-13), [SCRUB-9](#scrub-9) |
 | Console | CN4 | [BOT-13](#bot-13) |
 | Console | CN5 | [BOT-13](#bot-13) |
 | Console | CN6 | [BOT-13](#bot-13), [BOT-14](#bot-14), [PAR-2](#par-2) |
 | Console | CN7 | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | Console | CN8 | [BOT-13](#bot-13) |
+| Console | CN9 | [THR-9](#thr-9) |
+| Console | CN10 | [SCRUB-9](#scrub-9) |
+| Console | CN11 | [HUMAN-3](#human-3), [HUMAN-7](#human-7) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -1835,8 +1935,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 55 |
-| P1 | every other use case, at its milestone | 114 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 74 |
+| P1 | every other use case, at its milestone | 140 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 14 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -1851,7 +1951,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 and §35), each on the part it names: entry 1's PAR first, then entry 3's DUE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §37), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -1866,8 +1966,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 255 `stack` leg-runs take at most 36 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 24 shards a night and 27 a week at the bounds,
+All 336 `stack` leg-runs take at most 46 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 31 shards a night and 35 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -1875,9 +1975,9 @@ and fewer once the first runs measure real times.
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
 - Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17 and DUE-1 to DUE-30 gate the second pass alone, by the same rule: neither version 0 nor a
-  milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
-  orders them.
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 gate the second pass
+  alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after
+  "second pass" is the part it builds on, and wave 8 orders them.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -1930,7 +2030,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -5857,16 +5957,17 @@ store, from M13a, while it is online.
 
 ##### SITE-7. The CLI page says what you get, and only what's measured
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
+UI-47*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
 then follows a box to the docs.
 
 **Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the seven points under it, "Instant
-   results", "Full audit trail" and "Zero waits" among them; the two that carry figures read without them, since the
-   bench hasn't published any.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
+   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them; the two
+   that carry figures read without them, since the bench hasn't published any.
 2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
    follows the Amplifiers box and the Console box to their docs pages.
 
@@ -8025,6 +8126,1537 @@ agent's pass-1 work and three later children on the same model.
 `agent_launch`; services: evs, api.
 
 *In* `user_due_test.go`, `TestE2eUserDue30`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §6.5.
+
+#### THR. No work left behind: open questions and unmerged work (second pass)
+
+<a id="thr-1"></a>
+
+##### THR-1. A question left open stays open
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-72, UI-45, CO-65*
+
+An `ask_person` question still waiting when its run ends stays as an open thread: counted by the indicator, answerable
+in its card, its answer continuing the run; it closes only on the answer, the agent's withdrawal or the person's Drop,
+never on silence.
+
+**Who:** dana (laptop, phone), an agent on a scripted model in guided mode whose task asks which of two release
+branches to fix, its recommended choice B.
+
+1. The agent calls `ask_person` with the question, choices A and B, B recommended; the call answers at once and the
+   agent goes on. Dana stops the run from the Stop pill before answering. The result ends with "Left open: 1
+   question", a `thread` event files it, and the indicator on her phone and laptop reads "1 question · 0 unmerged".
+2. Two days later Dana opens the review on the phone: the question waits under Waiting on you, its card answerable.
+   She taps "Use the recommended answer": the card shows the whole answer it will send, "B: fix release-2.4", and one
+   more tap sends it. The thread closes with her answer as its evidence, the run continues with the answer as its next
+   message, and the thread shows under Recently closed.
+3. In a second run the agent withdraws its question once it finds the answer in the repository: no thread is filed. In
+   a third, Dana drops the question: it closes as dropped, the agent's stated default stands, and the run isn't
+   continued.
+
+**Holds**
+
+- A question nobody answers stays open, counted and listed, however long it waits; nothing answers it by silence or
+  age, and "Use the recommended answer" never sends before the whole answer is shown.
+- Each close records who closed it, when and the evidence: Dana's answer, the agent's withdrawal, or Dana's Drop.
+
+**Also:** A run no one attends takes the recommended choice, "Decided for you", and files no thread. A question from
+an enclave's agent is labeled with its enclave.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Finish, Drop); CLI: `ur harness`,
+`ur threads`; bot tools: `ask_person`; services: evs, api, push; outside: ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr1`. *Builds on* DESIGN-COMPUTE §36 (D-THR-2, D-THR-5, D-THR-8, D-THR-9),
+§36.6, §36.9, §33.5; DESIGN-UI.md T32, T35.
+
+<a id="thr-2"></a>
+
+##### THR-2. A question in the last message, in either mode
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-72, CO-56*
+
+A run that ends with a question to the person in its last message files it: guided mode's end check catches it, its
+prompt having said to ask through `ask_person`, and lean mode's deterministic check of the last paragraph finds it; a
+false one is dropped in one step, and the bench counts it.
+
+**Who:** sam (laptop), an agent on a scripted model run once guided and once lean, whose last message ends "Want me to
+also update the docs?", and a second scripted run whose last paragraph quotes someone else's question.
+
+1. In guided mode the run ends with the offer in its last message: the end check files it as a question, "Want me to
+   also update the docs?", with Yes, No and Other; the result shows it under "Left open" after the whole result,
+   without repeating it there.
+2. In lean mode the same last message is caught by the check of the last paragraph, a sentence put to Sam that ends
+   with a question mark: the same thread is filed.
+3. Sam sends his next message in that session: the thread closes, his message its evidence.
+4. The second run's last paragraph quotes a question that isn't put to Sam: no thread is filed. A scripted false
+   filing, which Sam drops as not a question, is counted for the bench as a false filing of the prose check.
+
+**Holds**
+
+- The check reads only the last paragraph, and files a question only when it is put to the person; its list of phrases
+  is the bench's.
+- A question in the last message is never answered for Sam, and "Left open" never replaces the result.
+
+**Also:** An offer of more work during the run is still turned into a later item; only the last message's question
+becomes a thread.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Drop); CLI: `ur harness`; services: evs,
+api; outside: ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr2`. *Builds on* DESIGN-COMPUTE §36 (D-THR-2, Q-THR-9), §36.6, §36.10;
+DESIGN-UI.md T29.
+
+<a id="thr-3"></a>
+
+##### THR-3. The person's own questions are answered or kept
+
+*P1 · second pass, on M12a · stack (ScriptedModel) · from CO-72, CO-65, CO-60*
+
+The person's prompt holds two questions and a request; the intent note lists them as `asks`, the last plan marks each
+answered or files it, and the reviewer checks the marks against the result, so an ask the result skipped is kept as an
+open thread.
+
+**Who:** dana (laptop), an agent on a scripted model in guided mode with a stronger reviewer paired, a repository, and
+the prompt "Why does the cache test flake? Is the retry safe? And rename the helper."
+
+1. The first plan's intent note lists three `asks`. The agent renames the helper and explains the flake, and its last
+   plan marks all three answered, the second "in my last message", though the message never answers it.
+2. The reviewer's delivery consult checks each mark against the result and names the second as unanswered: the end
+   check files it, "Is the retry safe?", and the result shows each ask with its mark.
+3. Dana taps Finish on it: the run continues with the ask as its prompt, the answer comes, and the thread closes with
+   that answer as its evidence.
+4. With no reviewer, a scripted run whose last plan leaves one ask unmarked gets guided mode's one follow-up, and the
+   agent files the ask with why.
+
+**Holds**
+
+- A mark of answered is the agent's claim and closes nothing by itself: with a reviewer it is checked, and without one
+  the result shows it as the agent's mark.
+- In guided mode no ask leaves the run unaccounted for: each is answered, filed, or after the follow-up filed by the
+  Harness.
+
+**Also:** In lean mode `asks` is offered, and required only where the bench found the model gains. T33 lists the asks.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Finish); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `reviewer_ask`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr3`. *Builds on* DESIGN-COMPUTE §36 (D-THR-2, Q-THR-10), §36.6, §31.10, §33.6;
+DESIGN-UI.md T33, T29.
+
+<a id="thr-4"></a>
+
+##### THR-4. Every kind of unmerged work is found
+
+*P0 · second pass, on M11 · stack (recorded harnesses, a fake git host) · from CO-72, CO-52*
+
+At a session's end the scanner reads git itself in the session's repository and files every kind of unmerged work:
+uncommitted changes, untracked files, unpushed commits, a branch with no upstream, a branch not in the default branch,
+a worktree made with raw git, a stash and an open pull request; it runs nothing the repository's config names.
+
+**Who:** dana (laptop with a recorded Claude Code session open in `~/src/app`), a fake git host with the repository
+and its pull requests, her connection to it, and the repository prepared with each state, a worktree under a temporary
+folder among them, and `core.fsmonitor` set to a script that writes a marker file.
+
+1. The session ends: the scanner reads the repository and files one thread each: the uncommitted and untracked
+   changes; `fix-cache`, 2 commits no remote ref holds; `spike`, a branch with no upstream; `feature/login`, pushed
+   but not in `main`; the worktree under the temporary folder, marked at risk; the stash; and pull request #12, open,
+   read through the connection.
+2. Each thread shows its title, next step, where and source, "Claude Code on dana-laptop"; the indicator reads "0
+   questions · 7 unmerged".
+3. A colleague's branch on the shared remote, which no run or session of Dana's pushed, is never filed; nor is
+   `gh-pages`, with no merge base, nor `main`, which is only behind.
+
+**Holds**
+
+- The marker file never appears: the scan runs no hook, filter or fsmonitor, and starts no process.
+- "Pushed" is decided against the host's branch heads read at the scan: a commit any remote ref holds counts as
+  pushed.
+
+**Also:** Without the connection, the remote-tracking refs are used, each thread saying how old they are, and pull
+request #12 isn't listed; the branch is judged by `main` alone.
+
+*Uses* sdk: `Threads` (List), `HarnessRuns` (List); CLI: `ur threads`, `ur install`; services: evs, api; outside:
+recorded harnesses, a fake git host.
+
+*In* `user_thr_test.go`, `TestE2eUserThr4`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-4), §36.7, §36.8, §13.4,
+§13.7.
+
+<a id="thr-5"></a>
+
+##### THR-5. The Harness's own leftovers are kept
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-72, CO-67, CO-69*
+
+A run's own leftovers become open threads: a later list, a parked call past its run, a job's unread result, a child's
+branch not merged back, and a local workspace's unsaved work, pushed to the run's own branch in EVS before the
+workspace is removed.
+
+**Who:** dana (laptop, phone), an agent on a scripted model with a repository in EVS, a 30-minute deadline, a later
+list of three items, a parked push, a long job and a writer child.
+
+1. At the deadline the run stops: the later list of 3 items is filed as one thread, which names `ur/<run>/tried/1`,
+   where a reverted later item was pushed first; the parked push, still waiting for approval, is filed, its Finish the
+   approval and its Drop the withdrawal; the child's `ur/<parent>/<child>` branch, not merged back, is filed.
+2. The job ends after the run, its result never read: a thread is filed, and its Finish continues the run with the
+   result.
+3. The workspace held uncommitted edits: before it is removed they are pushed to EVS on `ur/<run>/open`, which is
+   filed; then the workspace is removed.
+4. Dana approves the parked push from the review: the call runs, and its thread closes with the approval as its
+   evidence.
+
+**Holds**
+
+- Nothing in a workspace is lost unseen: its unsaved work is in EVS before the workspace is removed.
+- Each leftover is one thread, and closing one closes no other.
+
+**Also:** A run that leaves nothing files nothing, and says nothing of it.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Threads` (List, Finish), `GetApprovals`; CLI: `ur harness`,
+`ur threads`; bot tools: `git`, `job_read`, `agent_launch`, `work_plan`; services: evs, api, push; outside:
+ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr5`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-10), §36.7, §34.6, §34.8,
+§35.7, §35.9, §7.5.
+
+<a id="thr-6"></a>
+
+##### THR-6. An attached session's work and questions
+
+*P1 · second pass, on M11 · stack (recorded harnesses, a fake git host) · from CO-72, CO-52, UI-45*
+
+An attached session reports its working folder at its start and gets that folder's open threads as context; at its
+end, or an hour idle, its folder is scanned and its last message checked for a question, from the transcript the
+record keeps.
+
+**Who:** sam (laptop with a recorded Claude Code session and a recorded Codex session, phone), each in its own
+repository, the first with two open threads from an earlier session and one Sam dropped last week.
+
+1. Sam opens Claude Code in the repository with two open threads: its SessionStart hook reports the folder, and the
+   session's context gets the two threads, with their titles, next steps and ids, the dropped one marked dropped, and
+   the repository's open pull requests, read-only.
+2. The Codex session's last message ends "Should I bump the version too?", and the session goes idle: an hour later
+   the scanner checks the transcript the record kept and files the question, and scans the folder, filing a branch not
+   merged.
+3. The Claude Code session ends with uncommitted changes: the scanner files them at its end hook, and the console's
+   indicator on the laptop and the bot tab on the phone count them.
+4. Sam resumes the Codex session and answers: the question closes, his message its evidence.
+
+**Holds**
+
+- The scanner is the daemon's: no agent calls it, and no session's model reads its findings but the threads added at
+  SessionStart.
+- Only Sam's own devices see the threads, and no thread is ever closed by a session's word.
+
+**Also:** A harness whose transcripts the record doesn't keep has its folder scanned, and no question check. A session
+that ends before an hour idle is checked at its end.
+
+*Uses* sdk: `Threads` (List), `HarnessRuns` (Offers); CLI: `ur install`, `ur threads`; MCP: `threads_list`,
+`thread_file`; services: evs, api; outside: recorded harnesses, a fake git host.
+
+*In* `user_thr_test.go`, `TestE2eUserThr6`. *Builds on* DESIGN-COMPUTE §36 (D-THR-4, D-THR-11), §36.8, §36.14, §7.12,
+§24.8.
+
+<a id="thr-7"></a>
+
+##### THR-7. Closed only on evidence, never silently
+
+*P0 · second pass, on M11; pull requests on M13b · stack (ScriptedModel, a fake git host) · from CO-72*
+
+Threads close by themselves only on evidence, each close its own and shown under Recently closed: reachability, a
+merged pull request, a rebase merge by per-commit patch ids, and a squash without a pull request by the whole diff's
+patch id; work that vanishes unmerged stays as gone unmerged until the person confirms it.
+
+**Who:** dana (laptop), a fake git host with her repository, her connection to it, and five filed threads: `a`
+(fast-forwarded), `b` (merged by a pull request), `c` (rebase-merged), `d` (squash-merged without a pull request, 3
+commits) and `e` (its pull request closed unmerged by a colleague).
+
+1. The scan after the merges: `a` closes on reachability, `b` on the merged pull request the host reports, `c` on its
+   commits' patch ids, and `d` on its whole diff's patch id, though `git cherry` alone finds none of its 3 commits;
+   each close records its evidence, "merged as 4f2a9c1 into main", and shows under Recently closed for 7 days.
+2. Merging `a` closes `a` alone: the same run's later list and `b`'s thread stay open until their own evidence.
+3. `e`'s pull request is closed unmerged by the colleague: the thread becomes gone unmerged, naming who closed it,
+   stays counted, and closes only when Dana confirms it with Drop.
+4. A branch deleted on the remote while its commits are in `main` closes as merged; one deleted with commits found
+   nowhere else becomes gone unmerged; a remote branch marked gone is shown as a hint, never taken as proof.
+
+**Holds**
+
+- Nothing closes a thread but evidence or Dana's own Finish or Drop: not age, not a run's end, not an agent's word.
+- A squash resolved by hand, matching no patch id, stays open until Dana closes it.
+
+**Also:** A local merge into `main` that isn't pushed closes the branch's thread and opens one for `main`'s unpushed
+commits.
+
+*Uses* sdk: `Threads` (List, Drop); CLI: `ur threads`; services: evs, api; outside: ScriptedModel, a fake git host.
+
+*In* `user_thr_test.go`, `TestE2eUserThr7`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-5), §36.7, §36.9;
+DESIGN-UI.md T35.
+
+<a id="thr-8"></a>
+
+##### THR-8. The indicator, on every surface, at all times
+
+*P0 · second pass, on M11; ur.io on M13a · stack (a pseudo-terminal, ScriptedModel) · from CO-72, UI-45, UI-32*
+
+The indicator of open questions and unmerged work is always shown, in the console, the bot tab, ur.io's web app and
+the desktop menu: "2 questions · 3 unmerged", "Nothing left behind" at zero, the total on a narrow screen, amber only
+once a thread has waited on the person 7 days; it counts each thread once, from the records.
+
+**Who:** dana (laptop's terminal, phone, desktop menu, ur.io in a browser), two open question threads and three open
+work threads, one of them a pull request waiting 9 days for a colleague's review, and one a branch untouched for 8
+days.
+
+1. The console shows the pill "2 questions · 3 unmerged" at the pills' right end; the bot tab's top row, ur.io's Bot
+   and the desktop menu's Left open row read the same.
+2. The number is amber: the branch has waited on Dana 8 days since its last commit. The pull request, waiting on the
+   colleague, is under Waiting on others and turns nothing amber. A new commit on the branch resets its age, and the
+   amber clears.
+3. Dana drops the open threads one by one: every surface reads "Nothing left behind", quietly, and stays shown.
+4. Dana's phone at its narrowest layout shows "5 open".
+
+**Holds**
+
+- Each thread counts once, from the thread records, never from a scan made to draw the count; a closed or dropped
+  thread is never counted.
+- Needs you shows only while something waits now, beside the indicator, which is always shown.
+
+**Also:** A thread's age counts only while it waits on Dana, from its last activity. The line renderer shows the
+indicator in its status line.
+
+*Uses* sdk: `Threads` (List, AddListener); CLI: `ur`, `ur threads`; services: evs, api; outside: a pseudo-terminal,
+ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr8`. *Builds on* DESIGN-COMPUTE §36 (D-THR-6, Q-THR-6, Q-THR-7, Q-THR-12),
+§36.11; DESIGN-UI.md T1, CN1, D1.
+
+<a id="thr-9"></a>
+
+##### THR-9. The review and its keys
+
+*P1 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-72, UI-45, UI-36, CO-63*
+
+The review lists what waits now first, then each folder's threads, questions first and oldest first, then Waiting on
+others, Recently closed and Dropped; in the console every key does one thing.
+
+**Who:** sam (laptop's terminal), an agent's question waiting now, open threads in two repositories, one waiting on a
+reviewer, and one closed and one dropped thread.
+
+1. Sam presses Down to the pills and Enter on Left open: the takeover lists Waiting on you, with the question waiting
+   now, then `app`'s threads and `web`'s, questions first and oldest first, then Waiting on others, Recently closed
+   and Dropped.
+2. Up and Down choose; Enter opens a thread, whose choices, Finish first, then Drop, are under the arrows, each
+   showing its preview before Enter does it. Escape goes to the prompt, keeping the draft.
+3. Sam types `/threads`: the same review opens. `ur threads` in another terminal prints the same groups, with ids.
+
+**Holds**
+
+- Each key does the same thing in every state the test reaches, and no key needs pressing twice; Escape never finishes
+  or drops anything.
+- Each row shows its title, next step, where, age and source.
+
+**Also:** On a phone the review folds each group under its count past its size tier.
+
+*Uses* sdk: `Threads` (List); CLI: `ur`, `ur threads`; services: evs, api; outside: a pseudo-terminal, ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr9`. *Builds on* DESIGN-COMPUTE §36 (D-THR-7), §36.11; DESIGN-UI.md T35, CN9.
+
+<a id="thr-10"></a>
+
+##### THR-10. Finish a question, and finish work
+
+*P0 · second pass, on M11 · stack (ScriptedModel, recorded harnesses, a fake git host) · from CO-72, CO-52*
+
+Finish on a question answers it; Finish on work starts a run where the work is, which brings the branch up to date,
+checks it, commits, merges by the repository's practice and pushes, the thread closing on the merge's evidence; a
+failed check leaves it open; an unknown practice opens a pull request or asks once.
+
+**Who:** dana (laptop with a recorded Claude Code session, phone), a fake git host, her connection to it, and three
+repositories: `app`, whose history merges with merge commits; `api`, whose history merges pull requests; and `notes`,
+with no merges and a host that takes no pull requests.
+
+1. Dana taps Finish on `app`'s branch: the preview says "merge --no-ff into main, then push origin", where it runs,
+   "Claude Code on dana-laptop", and the checks. A run goes to the session, which brings the drifted branch up to date
+   with `main`, runs the tests, commits, merges and pushes, the push's prompt coming to Dana's phone, which she
+   allows; the thread closes on the merge commit.
+2. Finish on `api`'s branch opens a pull request instead: the thread is finishing, under Waiting on others while the
+   review waits, and closes when the host reports it merged.
+3. Finish on `notes` asks once, "Merge into main and push, or open a pull request?"; Dana picks merge, and the next
+   Finish there doesn't ask.
+4. In a second run `app`'s tests fail: nothing is merged, and the thread stays open, its row saying "tests fail: 2".
+
+**Holds**
+
+- Finish is Dana's act: no agent finishes a thread on its own, and every outward step asks as usual.
+- With no harness session open on the laptop, Finish says to open one there, and the thread stays open, nothing
+  waiting on it.
+
+**Also:** Finish on the Harness's own branch in EVS runs a Harness run on the device Dana finishes from.
+
+*Uses* sdk: `Threads` (List, Preview, Finish), `HarnessRuns` (Start), `GetApprovals`; CLI: `ur threads`; bot tools:
+`harness_run`; services: evs, api, push; outside: ScriptedModel, recorded harnesses, a fake git host.
+
+*In* `user_thr_test.go`, `TestE2eUserThr10`. *Builds on* DESIGN-COMPUTE §36 (D-THR-8, Q-THR-11), §36.12; DESIGN-UI.md
+T36.
+
+<a id="thr-11"></a>
+
+##### THR-11. Finish all, after one preview and one approval
+
+*P1 · second pass, on M13a · stack (ScriptedModel, recorded harnesses, a fake git host) · from CO-72, CO-67*
+
+Finish all is one plan: repositories at once, one thread at a time within each, checked again after each; its preview
+shows each repository's commits, merges and pushes with a conflict check, and one approval, kind 30, covers the batch,
+an attached session's hook allowing exactly the previewed git commands.
+
+**Who:** dana (laptop with a recorded Claude Code session, phone), a fake git host, and three repositories with open
+work: `app` with two branches, the second of which conflicts with `main`, `api` with one, and `web` with a standing
+approval.
+
+1. Dana taps Finish all: the preview lists each repository's commits, merges and pushes, its conflict check finds
+   `app`'s second branch conflicting with the current `main`, and `web` shows "Finish without asking".
+2. Dana approves once, kind 30, on her phone: `app` and `api` run at once; within `app` the first branch is finished
+   and its checks run again, then the second is brought up to date, its conflict resolved by the session, and checked
+   again before it merges.
+3. In the Claude Code session the hook allows exactly the previewed `git` commands for that run, so their prompts
+   don't come; a command outside the preview prompts Dana as usual.
+4. `web` runs with no approval, under its standing approval.
+
+**Holds**
+
+- One approval covers the batch's previewed commands and nothing else: no push outside the preview runs without its
+  own approval.
+- Within a repository, no thread merges before the one ahead of it has merged and its checks have passed again.
+
+**Also:** Dana revokes `web`'s standing approval in Settings › Agents: the next Finish all asks for it too.
+
+*Uses* sdk: `Threads` (Preview, Finish), `GetApprovals`; CLI: `ur threads`; bot tools: `harness_run`; services: evs,
+api, push; outside: ScriptedModel, recorded harnesses, a fake git host.
+
+*In* `user_thr_test.go`, `TestE2eUserThr11`. *Builds on* DESIGN-COMPUTE §36 (D-THR-8, Q-THR-3), §36.12, §16.3;
+DESIGN-UI.md T36.
+
+<a id="thr-12"></a>
+
+##### THR-12. Drop archives first, and restores for 30 days
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-72*
+
+Drop shows what would be lost, ignored files included; archives the branch, the working tree with its untracked files
+and each stash as refs in one bundle in the person's vault; then removes only what the thread names, never by force;
+Restore brings it back for 30 days.
+
+**Who:** sam (laptop, phone), a repository in a folder he added, with a worktree holding uncommitted and untracked
+changes and an ignored 2 GB build cache, a stash, a branch `spike` with commits found nowhere else, and another branch
+that also contains `spike`'s first commit.
+
+1. Sam taps Drop on the worktree's thread: the sheet lists the uncommitted changes, the untracked files and the
+   ignored files with their sizes, which no archive keeps. He confirms: the working tree, untracked files included, is
+   committed to an archive ref through a temporary index, its branch left as it is; the stash becomes an archive ref;
+   the bundle is written to his vault; then the worktree is removed.
+2. He drops `spike`: only `spike` is removed, never the other branch that contains its commit.
+3. A file in another worktree changes after its sheet listed it: the removal stops, and the sheet shows it again.
+4. Ten days later Sam restores the worktree's thread: the branch, the changes and the stash come back from the bundle,
+   and the thread is open again. After 30 days the bundle is deleted, and the record keeps the commit ids and paths.
+
+**Holds**
+
+- Nothing is removed before its archive is in the vault, and nothing is removed but what the thread names.
+- The removal is Sam's act, carried out by the daemon with the bundled git; no agent removes anything.
+
+**Also:** Sam drops a thread from his phone while the laptop is asleep: the row says "Drop waits for sam-laptop", and
+the archive and removal happen when it wakes. Dropping a parked call withdraws it.
+
+*Uses* sdk: `Threads` (Preview, Drop, Restore); CLI: `ur threads`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr12`. *Builds on* DESIGN-COMPUTE §36 (D-THR-9, Q-THR-4), §36.13, §13.4,
+Appendix K's K-99; DESIGN-UI.md T37.
+
+<a id="thr-13"></a>
+
+##### THR-13. A guided run files what it leaves, and never pushes for it
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-72, CO-56*
+
+In guided mode a run that would end with found threads unfiled gets one follow-up to file them, never to merge or
+push; the Harness then files what's left, marked found, and the run ends; in lean mode the Harness files them itself;
+the check never loops.
+
+**Who:** dana (laptop), an agent on a scripted model run once guided and once lean, whose run leaves a branch not
+merged and a question in its last message and files neither, and a third run that can't read one of its repositories.
+
+1. Guided: the agent replies without calling a tool; the end check finds the two threads and sends one follow-up:
+   "Before you finish, 2 things are left open: branch fix-cache isn't merged, and your last message asks a question.
+   File each with thread_file and say why it's left. Don't merge, push or delete anything for this."
+2. The agent files the branch with why, "waiting on your review of the API change", and replies; the Harness files the
+   question itself, marked found, and the run ends. The result comes whole, then "Left open: 1 question, 1 branch not
+   merged".
+3. Lean: the same run gets no follow-up; the Harness files both, marked found.
+4. The third run's unreadable repository is filed marked unverified, and the run ends; no second follow-up comes.
+
+**Holds**
+
+- The follow-up never asks for a git action, and comes once at most.
+- Found against declared is recorded for the bench: one declared and one found in guided mode, two found in lean.
+
+**Also:** A child's threads go to its parent in its answer, and the root run files what's left, each naming the child.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `thread_file`, `threads_list`;
+services: evs, api; outside: ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr13`. *Builds on* DESIGN-COMPUTE §36 (D-THR-10, Q-THR-5), §36.10, §7.4,
+Appendix K's K-93.
+
+<a id="thr-14"></a>
+
+##### THR-14. Starting where threads are open
+
+*P1 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-72, UI-45*
+
+A session that starts where threads are open says so in one line; its agent gets the open threads, those recently
+dropped and the repository's open pull requests, offers to finish them and never acts unasked; a folder's first scan
+shows an old backlog as one group.
+
+**Who:** sam (laptop's terminal), a repository with two open threads, one dropped last week and a colleague's open
+pull request, and a newly added folder of 20 repositories holding 14 threads from before today.
+
+1. Sam types `ur` in the repository: the hint line reads "2 open threads here", which opens the review at that folder.
+2. Sam asks the agent to fix a test: its context holds the two threads, the dropped one marked dropped, and the
+   colleague's open pull request, read-only; the agent mentions that the pull request touches the same file, and
+   offers in its message to finish one thread, doing nothing with it.
+3. Sam adds the folder of 20 repositories: its first scan shows one line, "14 found from before today", and one group
+   in the review, which Sam drops together, archived first; no message is sent for each thread.
+
+**Holds**
+
+- The agent never finishes, drops or files over a thread it wasn't asked to, and never offers the dropped one again.
+- The pull request is context, never a thread, and never Sam's work.
+
+**Also:** An attached session gets the same context from its SessionStart hook.
+
+*Uses* sdk: `Threads` (List, Drop); CLI: `ur`, `ur threads add`; bot tools: `threads_list`; services: evs, api;
+outside: a pseudo-terminal, ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr14`. *Builds on* DESIGN-COMPUTE §36 (D-THR-11), §36.14, §36.8; DESIGN-UI.md
+CN1, T35.
+
+<a id="thr-15"></a>
+
+##### THR-15. A program finishes its own threads only within its standing approval
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-72, CO-51*
+
+A scheduled program's threads go to its owner; its run checks that its branch holds its commits; with finishing in its
+standing approval its next run merges its own branches, and without it they wait for the person; a program never drops
+a thread or answers for the person.
+
+**Who:** dana (desktop as runner, phone), a nightly program that writes a branch in a repository, scheduled with a
+standing approval that includes finishing its own threads, and a second program scheduled without it.
+
+1. The 02:00 run leaves its branch unmerged: its check confirms the branch exists and holds the run's commits, and
+   files the thread to Dana, grouped under the program.
+2. The next night's run gets the open thread in context, merges the program's own branch by the repository's practice
+   and pushes, within its approval: the thread closes on the merge.
+3. The second program's branch stays open for Dana.
+4. A run whose commits landed on another branch than the program's: the check finds the program's branch without them,
+   and files a thread saying so.
+
+**Holds**
+
+- No program drops a thread or answers one of Dana's questions; a scheduled run's questions are decided for her and
+  listed, and open no thread.
+- Finishing stays within the approval's outward scope; a merge outside it pauses as any action outside the scope does.
+
+**Also:** Changing the program voids its standing approval, as always, and the next run's finishing pauses with it.
+
+*Uses* sdk: `Programs` (List), `Threads` (List); CLI: `ur program schedule`, `ur threads`; bot tools: `git`,
+`work_plan`; services: evs, api, push; outside: ScriptedModel.
+
+*In* `user_thr_test.go`, `TestE2eUserThr15`. *Builds on* DESIGN-COMPUTE §36 (D-THR-13), §36.16, §29.10; DESIGN-UI.md
+T18.
+
+<a id="thr-16"></a>
+
+##### THR-16. Nothing leaves the person's devices in the clear
+
+*P0 · second pass, on M11 · stack (ScriptedModel, a fake git host) · from CO-72, CO-25*
+
+Thread records live only in the person's encrypted vault; the scan reads git on their own devices and enclaves, and a
+thread holds no file's contents; servers see ciphertext; a Team's admins see nothing; the folders scanned are only
+those the person added, never a disk's root.
+
+**Who:** dana (laptop, an enclave in her own cloud), a repository with a secret in an uncommitted file, the server
+fakes recording all they see, and an Admin of her Team.
+
+1. A run's end files a thread for the uncommitted file: its record entry, kind 61, is sealed on the laptop; the server
+   fakes see its writer, padded size and time, and no repository name, branch, path or title.
+2. The thread's record holds the file's path and a count of changes, never its contents; the secret appears nowhere
+   outside the laptop but as the vault's ciphertext.
+3. The enclave's runs file their threads into Dana's vault the same way, and the Team's Admin lists none of them.
+4. Dana tries `ur threads add /` and `ur threads add ~`: both are refused; `ur threads add ~/src` is accepted, and
+   nothing outside it is read.
+
+**Holds**
+
+- No server learns a repository, branch, path, title or count; nothing joins DESIGN-COMPUTE §2.8's list.
+- The host is read only through Dana's connection, from her own device, and the scan starts no process.
+
+**Also:** A folder is added only by Dana's own act on /dev/tty or in the app, never by an agent or a harness process.
+
+*Uses* sdk: `Threads` (List, Folders); CLI: `ur threads add`, `ur threads`; services: evs, api; outside:
+ScriptedModel, a fake git host.
+
+*In* `user_thr_test.go`, `TestE2eUserThr16`. *Builds on* DESIGN-COMPUTE §36 (D-THR-14, Q-THR-1), §36.18, §36.8, §2.8.
+
+<a id="thr-17"></a>
+
+##### THR-17. The bench measures what's left behind
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-72, CO-58*
+
+The harness bench runs tasks that leave something open, and reports per model and mode the dropped questions,
+unanswered asks and wrong marks, unmerged work at the end, found against declared and false filings; it keeps the
+prose check's list and sets whether lean mode requires `asks`.
+
+**Who:** URnetwork's bench host, two scripted models, one that asks and files what it leaves and one that leaves
+questions in prose and branches unmerged, and dana's laptop.
+
+1. The bench runs its tasks that leave something open on both models in both modes. Each result gives the questions
+   dropped, the asks left unanswered and the answered marks that were wrong, the unmerged work at the end, found
+   against declared, false filings by source, pull requests still open apart from those closed unmerged, and how long
+   threads stayed open.
+2. The second model's lean runs drop asks often: the bench requires `asks` for it in lean mode, admitted on the
+   held-out tasks.
+3. A phrase in the prose check's list files questions that weren't: the false filings show it, and the bench removes
+   it from the list it keeps.
+
+**Holds**
+
+- Found against declared counts the threads the end check found that the agent didn't file, per model and harness.
+- Dana's own record keeps, by model and harness, her threads opened, finished and dropped, how long each stayed open
+  and those she dropped as false, for her own history; none of it reaches the bench.
+
+**Also:** The same tasks run in the attached harnesses that the conformance runs drive, each reported by harness and
+model.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_thr_test.go`, `TestE2eUserThr17`. *Builds on* DESIGN-COMPUTE §36 (D-THR-15), §36.17, §31.4.
+
+#### SCRUB. Redaction: tokens scrubbed from history, and `redact` (second pass)
+
+<a id="scrub-1"></a>
+
+##### SCRUB-1. Each kind is found, in its encoded forms too
+
+*P1 · second pass, on M11 · stack (ScriptedModel, recorded harnesses) · from CO-74*
+
+The redactor, code alone, finds each kind its rules name in the person's prompt, in a tool's result and in an attached
+harness's transcript, before seal, decoding base64, percent encoding, hex and escapes first; IDs, placeholders,
+example keys and certificates are no candidates.
+
+**Who:** dana (laptop), an agent on a scripted model, a recorded Claude Code session, and a fixture file holding a
+GitHub token, an AWS key pair, a JWT, a credential in a URL, a signed URL, a cookie, a Bearer header inside an error
+message and a high-entropy assignment, one of them base64-encoded inside a longer base64 string and one
+percent-encoded, beside a commit ID, a UUID, AWS's documented example key, a `${API_KEY}` placeholder and a PEM
+certificate.
+
+1. Dana pastes the fixture into a prompt: before the entry is sealed, the redactor finds each of the eight kinds, the
+   encoded two among them, and the list gains an entry for each, asked; the commit ID, the UUID, the example key, the
+   placeholder and the certificate are not candidates.
+2. The AWS key's secret half, a few lines below its id, is found as the pair's other half.
+3. The agent reads the same file with `read`: its values match the list's entries by their whole HMACs, and no entry
+   is added; the recorded Claude Code session prints them, and its transcript, ingested at the session's end, joins
+   the same entries.
+4. Dana's `GITHUB_TOKEN` variable, whose value a later result prints, is found by its exact value, hashed at the
+   session's start.
+
+**Holds**
+
+- No list entry holds a value, and every place history is kept passes the redactor before seal, with no model in its
+  path.
+- Each vendor token's entry keeps its last 4 characters for Settings alone; no other kind's does.
+
+**Also:** A value split across two chunks of a streamed result is found once the chunks meet, and never shows on the
+screen meanwhile.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Redactions` (List); CLI: `ur harness`, `ur redactions`; bot
+tools: `read`; services: evs, api; outside: ScriptedModel, recorded harnesses.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub1`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1, D-SCRUB-2, Q-SCRUB-7,
+Q-SCRUB-14), §37.5, §37.6, §37.8; DESIGN §16.7.
+
+<a id="scrub-2"></a>
+
+##### SCRUB-2. ur's own keys are redacted always, without asking
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+A `urn_` token, an `ur-authkey-` key with its `#` bundle, an `ur_sk_` key and a PEM private key are redacted at seal
+and before sending, with no ask, as the owner decided; everything else is asked about first.
+
+**Who:** dana (laptop), an agent on a scripted model, and a file holding one of each of ur's formats, a PEM private
+key and a GitHub token.
+
+1. The agent reads the file: before the result reaches the model, ur's three formats and the private key become
+   markers, and the GitHub token goes as written.
+2. The record holds the four markers; the list holds those values as redact "by rule", and no question is asked about
+   them; the run's card asks about the GitHub token alone.
+3. The `ur-authkey-` key's `#` bundle is replaced with it, whole.
+
+**Holds**
+
+- None of ur's formats or a private key is ever asked about, sent to a model or sealed as written.
+- Every other match is asked about first, as the owner decided.
+
+**Also:** A shared write holding one of ur's formats is refused, as today.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Redactions` (List); CLI: `ur harness`; bot tools: `read`;
+services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub2`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-3, Q-SCRUB-11), §37.5, §37.8;
+DESIGN §16.7.
+
+<a id="scrub-3"></a>
+
+##### SCRUB-3. A run's new tokens are kept until the person answers, on one card
+
+*P0 · second pass, on M11 · stack (ScriptedModel, FakeInferenceProvider) · from CO-74, CO-72*
+
+New values are sealed and used as written, as the owner chose, and asked about on one card for the run, an open
+question in the review, never in Needs you; a vendor format's Redact is recommended and a generic kind's isn't; the
+question never expires, and only the person answers it.
+
+**Who:** dana (laptop, phone), an agent on a scripted model served by FakeInferenceProvider with the label `none`, and
+a log file holding a new GitHub token and a database URL with a password.
+
+1. The agent reads the log: both values go to the model as written, and the record seals them as written. The run
+   shows one card, "2 new secrets in run fix-login: redact them from history?", each value with its surroundings
+   masked and "Already sent to the provider (no TEE)"; the GitHub token's Redact is marked Recommended and the URL's
+   is not; the indicator reads "1 question · 0 unmerged", and Needs you shows nothing.
+2. The question waits in the review under Waiting on you on both devices; eight days later it is still open and
+   counted, and no default has been taken.
+3. The token appears in another run: the question gains "seen again in run tests-2", and no second card opens.
+4. An agent's tool call and an MCP session each try to answer it: both are refused; Dana's answer on her phone closes
+   it.
+
+**Holds**
+
+- Until Dana answers, the values are stored and used as written.
+- The question has no expiry and no default.
+
+**Also:** The card links to Settings › Privacy › Redacted; `ur redactions` on /dev/tty lists the question and refuses
+a caller with a harness process among its ancestors.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Redactions` (List, Decide), `Threads` (List); CLI:
+`ur harness`, `ur redactions`; bot tools: `read`; services: evs, api, compute; outside: ScriptedModel,
+FakeInferenceProvider.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub3`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-3, Q-SCRUB-1, Q-SCRUB-7),
+§37.7, §36.5; DESIGN-UI.md T38, T35.
+
+<a id="scrub-4"></a>
+
+##### SCRUB-4. Redact removes it from all history, on every holder
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-74, CO-25*
+
+Redact rewrites every place of the person's history that holds the value, with no model in its path: record entries,
+session entries and blobs, run cards and the index's postings, a denied call, memory and thread records, as erasures
+with replacements; encrypted reasoning that may hold it is dropped; copies are purged everywhere, and the redaction is
+done only when every holder confirms.
+
+**Who:** dana (laptop, phone, an enclave), a token kept as written in 9 runs, a call to a fake provider that returned
+encrypted reasoning, a call the person denied, a memory entry, a thread record and a run card's prompt, and her phone
+offline.
+
+1. Dana taps Redact: each entry holding the token is replaced by a `redacted` entry, kind 63, with the marker and its
+   file hashes taken again, its old body erased, and an `erasure` entry written, reason 5; the old headers stay, and
+   every chain verifies; the encrypted reasoning from the calls that carried the token is dropped, leaving a stub.
+2. The run card is folded again and the index files that held its postings are rewritten; `search` for the token finds
+   nothing; a rebuild shows the marker and counts those nodes unverifiable, without an alarm.
+3. The result reads "Redacting: waits for dana-phone"; the phone comes online, rewrites its cached bodies and
+   confirms; the result reads "Redacted from 14 places on 3 devices", naming the dropped reasoning, and "It never left
+   your devices in the clear."
+4. A reader of the vault's store finds no form of the token in any body, blob, index file, spool or write queue, and
+   no file hash in a rewritten entry matches the bytes before redaction.
+
+**Holds**
+
+- The redaction is done only when every holder has confirmed; meanwhile the places rewritten read redacted.
+- No model reads the token or its places at any step, and the store sees only ciphertext.
+
+**Also:** A device removed from Dana's devices before it confirmed counts as done.
+
+*Uses* sdk: `NewHarness` (AddListener), `Redactions` (Decide, List), `GetEvs`; CLI: `ur redactions`; services: evs,
+api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub4`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6), §37.9, §37.6, §24.6;
+DESIGN §16.8; RECORD.md sections 5, 8.
+
+<a id="scrub-5"></a>
+
+##### SCRUB-5. Keep is remembered as kept by you, on every device
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+Keep records a value as "kept by you", never as proof it isn't secret, by its keyed hash, so it is never asked about
+again on any of the person's devices; Drop does the same; a kept value can be redacted later from Settings.
+
+**Who:** dana (laptop, desktop), two scripted runs, one on each device, that read the same test fixture's fake key.
+
+1. The laptop's run asks about the key; Dana taps Keep: the list's entry reads "kept by you".
+2. The desktop's run reads the same key: nothing asks, and it is sealed as written; the list's entry, synced sealed,
+   matched by its whole HMAC under the same key.
+3. Another fixture's value, asked about, Dana drops from the review: it is kept as written, "kept by you", the close
+   saying "dropped".
+4. In Settings › Privacy › Redacted Dana taps Redact instead on the first: SCRUB-4's rewrite runs.
+
+**Holds**
+
+- A value is asked about once, whatever device meets it again.
+- Shared writes take a kept value and refuse one not kept.
+
+**Also:** A kept vendor token that later leaves in the clear is named in where it went, as any value is.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Redactions` (List, Decide), `Threads` (Drop); CLI: `ur redactions`;
+services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub5`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-4, D-SCRUB-9, Q-SCRUB-15),
+§37.6, §37.7; DESIGN-UI.md T40.
+
+<a id="scrub-6"></a>
+
+##### SCRUB-6. The model sees the marker; only the value's own service gets it
+
+*P0 · second pass, on M11 · stack (ScriptedModel, FakeInferenceProvider, a fake git host) · from CO-74*
+
+Once a value is on the list as redact, no model receives it: it reads the marker, which the Harness puts back only
+into ur's own call to the value's own service; any other destination, and every command, keeps the marker, and the
+person sees the refusal.
+
+**Who:** dana (laptop), an agent on a scripted model served by FakeInferenceProvider, a GitHub token Dana redacted, a
+repository's config holding it, and a fake git host standing in for `api.github.com`.
+
+1. The agent reads the config: the request the provider receives holds `[REDACTED:github-pat:1a2b3c4d]`, never the
+   token.
+2. The agent calls `web_fetch` on a URL of the fake `api.github.com` with the marker in its query string: the Harness
+   fills the token for that call; the record and the event keep the marker.
+3. The agent calls `web_fetch` on example.com with the marker in the URL: the call keeps the marker as written, and
+   the run shows Dana "[REDACTED:github-pat:1a2b3c4d] kept back from example.com: not its service".
+4. A tainted run's call with the marker to the same fake host goes to Dana, the card naming the token's kind and where
+   it goes; the classifier doesn't decide it.
+
+**Holds**
+
+- The provider's fake records no form of the token in any request.
+- A filled value never reaches the record, an event or the screen.
+
+**Also:** A continued run on another device has the marker and no fill, and reading the config again gives the marker
+again.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `read`,
+`web_fetch`; services: evs, api, compute; outside: ScriptedModel, FakeInferenceProvider, a fake git host.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub6`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-5, Q-SCRUB-2), §37.8, §27.7.
+
+<a id="scrub-7"></a>
+
+##### SCRUB-7. The caveat, for a model without a TEE and for a push
+
+*P0 · second pass, on M11 · stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) · from
+CO-74, CO-52*
+
+A redaction names where the text already went, from each call's own record: a model neither local nor in a TEE gets
+the owner's caveat, an AP model a note, a push and an attached harness's own model are named, and a token adds "Rotate
+it."; text only local or A1 models read never left in the clear.
+
+**Who:** dana (laptop), runs on models labeled `none`, AP and local, a recorded Claude Code session that read a token
+and pushed it to a fake git host's public repository, and a second string only a local model read.
+
+1. Before Dana redacts, the run's card says where the token already went.
+2. Dana redacts the token: the result lists "Sent to <provider> (no TEE) on Dec 5: redaction can't remove it from that
+   provider's logs. Rotate it.", "Sent to <provider>, in a TEE whose platform is trusted, on Dec 5: that platform
+   could have kept it.", "Read by Claude Code's model (Anthropic, no TEE) on Dec 5" and "Pushed to the fake host's
+   acme/app on Dec 4" with "Rotate it now."
+3. Dana redacts the second string with `ur redact`: "It never left your devices in the clear."
+4. Settings › Privacy › Redacted shows the token's caveats for as long as its entry stands.
+
+**Holds**
+
+- Every model call whose context held the text is found from the record, through each call's CallContext, the model
+  actually called named.
+- A local or A1 model's call is never named as a leak, and no caveat promises when a provider deletes.
+
+**Also:** The caveat comes from the record alone: nothing is sent to a provider to ask.
+
+*Uses* sdk: `Redactions` (Decide, List); CLI: `ur redact`, `ur redactions`; services: evs, api, compute; outside:
+ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub7`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-7, Q-SCRUB-3, Q-SCRUB-13),
+§37.10; DESIGN-UI.md T38, T39, T40.
+
+<a id="scrub-8"></a>
+
+##### SCRUB-8. An attached harness's transcript, and the offer for its stores
+
+*P1 · second pass, on M11 · stack (recorded harnesses) · from CO-74, CO-52*
+
+An attached harness's transcript is redacted at ingest, and a redaction names each of the harness's own stores that
+holds the text, its transcript, subagents' transcripts, spill files, history and snapshots, offering to redact each
+there, each time, as the owner decided; a store the harness holds open is rewritten after its session ends.
+
+**Who:** sam (laptop with a recorded Claude Code session and a recorded Codex session), a token both sessions printed,
+Claude Code's session JSONL, a subagent's transcript and `history.jsonl`, and Codex's rollout and shell snapshot.
+
+1. Both sessions end: their transcripts are ingested, the token sealed as written and asked about once, the card
+   saying it was read by each harness's own model.
+2. Sam taps Redact: the record's copies are rewritten (SCRUB-4), and the result names each of the five stores, each
+   with "Redact there too".
+3. Sam accepts for Claude Code's three stores and declines for Codex's: the daemon rewrites them in place with the
+   marker, in Claude Code's own format, keeping no copy; Codex's stay as they are, named.
+4. A third session, still open, holds the token: its store is rewritten once the session ends, the result saying so.
+
+**Holds**
+
+- No harness store is changed without Sam's answer that time.
+- The record's copy of each transcript holds only the marker.
+
+**Also:** A copy the harness's vendor already synced is named in where the token went, never offered.
+
+*Uses* sdk: `Redactions` (Decide); CLI: `ur install`, `ur redactions`; services: evs, api; outside: recorded
+harnesses.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub8`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-8, Q-SCRUB-4), §37.13, §7.12,
+§24.8.
+
+<a id="scrub-9"></a>
+
+##### SCRUB-9. `ur redact` and `/redact`: no echo, and never kept
+
+*P0 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel) · from CO-74, UI-32*
+
+`ur redact` with no argument reads the string from /dev/tty without echo; with an argument it warns that the shell may
+keep it; `/redact` in the console opens a masked field and is never kept in the prompt history or the record; a
+harness process can't call it.
+
+**Who:** dana (laptop's terminal), a run whose output held a database password, and a recorded Claude Code session.
+
+1. Dana runs `ur redact`: it asks for the string with echo off; she types the password: "Found in 6 places: 4 runs, 1
+   memory entry, 1 thread. Redact all?"; she confirms, and it redacts them all.
+2. Dana runs `ur redact 'another-secret'`: it warns "Your shell may keep this in its history file", then counts and
+   redacts.
+3. In the console Dana types `/redact` and Enter: a masked field opens; after the redaction, Up in history shows no
+   `/redact` line, and the record holds no trace of the string.
+4. The Claude Code session runs `ur redact x` through its shell: it is refused, naming why.
+
+**Holds**
+
+- The pseudo-terminal's output never shows the string typed at the no-echo prompt.
+- Only the person redacts: no agent, MCP tool or classifier can.
+
+**Also:** A string under 8 characters shows a sample of its matches before Dana confirms, and one under 4 is matched
+only where it stands alone.
+
+*Uses* sdk: `NewHarness` (AddListener), `Redactions` (Preview, Redact); CLI: `ur redact`, `ur harness`; services: evs,
+api; outside: a pseudo-terminal, ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub9`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, Q-SCRUB-9, Q-SCRUB-12,
+Q-SCRUB-16), §37.12, §7.11; DESIGN-UI.md CN10, CN3.
+
+<a id="scrub-10"></a>
+
+##### SCRUB-10. Redact on selected text, in the app and on ur.io
+
+*P1 · second pass, on M12a; ur.io on M13a · stack (ScriptedModel) · from CO-74*
+
+Selecting text in a run offers Redact; the count shows, then the redaction runs, and the apps and ur.io re-render
+every open run on every device.
+
+**Who:** dana (phone, ur.io in a browser on her laptop), a run whose result shows an API key no rule finds.
+
+1. On the phone Dana selects the key in the run and taps Redact: the sheet shows "Found in 3 places", and Redact.
+2. The redaction runs: the phone re-renders the run with the marker; ur.io, which had the run open, re-renders it too
+   and drops its cached rendering.
+3. The selected text never reached the clipboard.
+
+**Holds**
+
+- The string joins the list as redact by its HMAC, length and fingerprint, and a later result holding it shows the
+  marker.
+- No surface shows the old text once its holder confirms.
+
+**Also:** A notification that showed the text is removed where the platform allows it.
+
+*Uses* sdk: `Redactions` (Preview, Redact), `NewHarness` (AddListener); CLI: `ur harness`; services: evs, api;
+outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13), §37.11,
+§37.12; DESIGN-UI.md T39.
+
+<a id="scrub-11"></a>
+
+##### SCRUB-11. Encoded forms are found and redacted
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+`redact` and the list find a value as written and in its base64 at any offset, percent, hex, JSON, unicode and HTML
+escapes and UTF-16, in history and in later results; text that only resembles it is left as it is.
+
+**Who:** dana (laptop), a password with a quote and a slash in it, appearing as written in a prompt, JSON-escaped in a
+tool's details, percent-encoded in a fetched URL, base64 inside a longer base64 blob in a log, and hex in a dump.
+
+1. Dana redacts the password: the count is 5, one for each form, and each is replaced by the marker.
+2. A later run's result holds its UTF-16 form: it shows as the marker before the model sees it.
+3. A string that differs from it in one character is left as it is.
+
+**Holds**
+
+- Each form is matched exactly; nothing fuzzy is rewritten.
+- The list holds the value's length, fingerprint and HMAC, never a form of it.
+
+**Also:** A `kubectl get secret -o yaml` output, base64 throughout, is decoded and its listed values redacted.
+
+*Uses* sdk: `Redactions` (Preview, Redact); CLI: `ur redact`; bot tools: `web_fetch`; services: evs, api; outside:
+ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub11`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1, D-SCRUB-10, Q-SCRUB-8),
+§37.5, §37.12.
+
+<a id="scrub-12"></a>
+
+##### SCRUB-12. The screens: the console redraws, every device re-renders, the rest is named
+
+*P1 · second pass, on M11; apps on M12a · stack (a pseudo-terminal, ScriptedModel) · from CO-74, UI-32*
+
+After a redaction the console redraws its alternate screen from the redacted history and never sends ESC[3J; every
+device's apps re-render; what no program reaches is named in the result.
+
+**Who:** dana (laptop's terminal, a console inside tmux in a second terminal, phone), a token shown in both consoles'
+session text, and `ur harness --json` output printed to the main screen before the console opened.
+
+1. Dana redacts the token from the phone: each console redraws its alternate screen with the marker, and its own
+   scrollback, PgUp and PgDn, holds only the marker.
+2. The pseudo-terminals receive no ESC[3J; the result names "what ur printed to the main screen before the console
+   opened" and "tmux's history and paste buffers".
+3. The phone re-renders the run; a notification that showed the token is removed.
+
+**Holds**
+
+- Nothing clears the terminal's own scrollback.
+- The result names each place it couldn't reach.
+
+**Also:** A device away redraws before it shows the run again.
+
+*Uses* sdk: `NewHarness` (AddListener), `Redactions` (Redact); CLI: `ur harness`; services: evs, api, push; outside: a
+pseudo-terminal, ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub12`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10), §37.11,
+§7.11; DESIGN-UI.md CN1, T39.
+
+<a id="scrub-13"></a>
+
+##### SCRUB-13. A rule update rescans history
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74*
+
+A rule update rescans the person's history in the background, on the device that holds the most; a new match is asked
+about as when first met, and a new match of a private key is redacted at once.
+
+**Who:** dana (laptop, desktop), a vault holding a cloud provider's key in a new format and an OpenSSH private key in
+an encoding no rule read, and a release whose rules add both.
+
+1. The release lands: the desktop, which holds the most, rescans in the background; Coverage names the rules' new
+   version.
+2. The cloud key is found in 3 runs: one question opens, listing it.
+3. The private key is found too: it is redacted at once, SCRUB-4's rewrite, with no question.
+
+**Holds**
+
+- Each new match is treated as when first met.
+- The rescan reads on Dana's own devices only.
+
+**Also:** A value already decided is never asked about again.
+
+*Uses* sdk: `Redactions` (List); CLI: `ur redactions`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub13`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1), §37.5, §37.9.
+
+<a id="scrub-14"></a>
+
+##### SCRUB-14. Teams: each member's own list, team entries flagged
+
+*P1 · second pass, on M11; teams on M6 · stack (ScriptedModel) · from CO-74*
+
+Each member's list and key are their own; a member's redaction covers their vault, and every team record entry that
+holds the value is flagged to the team's admins, and another author's to its author too, never with the value; admins
+see that an entry was redacted, never the list.
+
+**Who:** dana and sam, members of a Team, its Admin, and a string Dana redacts that appears in Dana's vault, in a team
+record entry of hers and in one of Sam's.
+
+1. Dana redacts the string: her vault's entries are rewritten.
+2. The Team's admins get a flag for both team record entries, naming each entry and field and never the string; Sam
+   gets one for his.
+3. The Admin redacts the two entries in the team record with an erasure, and the flags close.
+4. Sam's list holds nothing of Dana's: a value Dana kept is asked about when Sam's run meets it.
+
+**Holds**
+
+- No member's list, key or values reach another member or an admin.
+- The audit reader sees that entries were redacted, by whom and when, and lists no kind 62 entry.
+
+**Also:** A shared write holding a value Dana hasn't kept is refused, as today.
+
+*Uses* sdk: `Redactions` (Redact), `GetApprovals`; CLI: `ur redact`, `ur record erase`; services: evs, api, gkm;
+outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub14`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-11), §37.21; RECORD.md
+section 8.
+
+<a id="scrub-15"></a>
+
+##### SCRUB-15. Exports carry markers; earlier exports are named
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-74, CO-25*
+
+An export written after a redaction carries the marker and no encrypted reasoning; one written before is named in the
+redaction's result from its `disclosure` entry, as are disclosure packets and shared programs already sent.
+
+**Who:** dana (laptop), a run exported with `ur harness export` on Dec 4, a disclosure packet sent, and a token in the
+run.
+
+1. Dana redacts the token: the result names "Exported to run-12.jsonl on Dec 4: that file still holds it" and the
+   disclosure packet.
+2. Dana exports the run again: the file holds the marker, and no encrypted reasoning.
+3. `ur record export --bodies` of the vault writes the markers too.
+
+**Holds**
+
+- Every export after the redaction holds no form of the value.
+- Earlier exports are named from the record, never searched for on disk.
+
+**Also:** A program shared with history before the redaction is named the same way.
+
+*Uses* sdk: `Redactions` (Redact); CLI: `ur harness export`, `ur record export`, `ur redact`; services: evs, api;
+outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub15`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6, D-SCRUB-10), §37.9,
+§37.12; RECORD.md section 9.
+
+<a id="scrub-16"></a>
+
+##### SCRUB-16. Memory, threads and the index hold no redacted value
+
+*P1 · second pass, on M11; memory on M14 · stack (ScriptedModel) · from CO-74, CO-58, CO-72, CO-64*
+
+No token is ever remembered: a memory entry is written with the marker for any value not kept; a redaction rewrites
+memory entries, thread records and the index's postings, and `search` and `rg` print only the marker.
+
+**Who:** dana (laptop), a checked run whose approach note would quote a token asked about, an open thread whose title
+holds a string Dana later redacts, a run card's prompt holding it, and a file in EVS holding it.
+
+1. The run's check passes and memory keeps its approach: the token, asked about and not kept, is written as its
+   marker.
+2. Dana redacts the string: the thread's record takes a new version with the marker, its older versions erased; the
+   run card is folded again and its postings rewritten.
+3. `search` for the string finds nothing; `rg` over the file in EVS, which still holds it, prints the marker in its
+   result.
+
+**Holds**
+
+- No memory entry ever holds a value not kept.
+- The index narrows to no erased posting.
+
+**Also:** The file in EVS is named in the redaction's result, never rewritten.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Threads` (List), `Redactions` (Redact); CLI: `ur harness`, `ur rg`; bot
+tools: `rg`, `search`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub16`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6), §37.9, §31.12, §36.5,
+§32.4.
+
+<a id="scrub-17"></a>
+
+##### SCRUB-17. Coverage and the bench's corpus
+
+*P1 · second pass, on M11 · stack (the bench's runner, scripted models, fake providers) · from CO-74, CO-58*
+
+Coverage counts for each run the values found by kind, asked about, redacted and kept, and the fills made and kept
+back; the bench's synthetic corpus measures misses and false positives by kind and rule version.
+
+**Who:** URnetwork's bench host, the synthetic corpus in SecretBench's kinds, every encoded form among them, beside
+placeholders, commit IDs, UUIDs, example keys and secret names, and dana's laptop.
+
+1. The bench runs the corpus: each kind's and rule's misses and false positives are reported, by rule version.
+2. A rule whose false positives pass its bound is flagged for its allowlist before the release.
+3. Dana's run's Coverage lists the values found by kind, asked about, redacted and kept, and the fills made and kept
+   back.
+
+**Holds**
+
+- Coverage holds counts and kinds, never a value.
+- The corpus's tokens are synthetic, built from each format's documented shape.
+
+**Also:** The bench also measures how often each model writes a marker back where its value belongs.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub17`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-12), §37.22, §31.4.
+
+<a id="scrub-18"></a>
+
+##### SCRUB-18. Nothing leaves in the clear
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-74, CO-25*
+
+The list and its replacements are sealed entries in the person's vault, and the key lives in an owner-bound `secret`
+repo; servers see ciphertext, writers, padded sizes and times; a redaction's burst of writes shows a store only that
+entries were rewritten.
+
+**Who:** dana (laptop, an enclave), the server fakes recording all they see, and a Team Admin.
+
+1. A run asks about a token and Dana redacts it: the server fakes see the list's entry, the replacements and the
+   erasures as ciphertext, with their writers, padded sizes and times.
+2. No server fake holds the token, its hash, its kind or a marker.
+3. The Admin's audit reader lists no kind 62 entry.
+
+**Holds**
+
+- Nothing joins DESIGN-COMPUTE §2.8's list.
+- The redaction key never leaves Dana's devices and enclaves unsealed.
+
+**Also:** The enclave redacts its own results with the same key, read from the vault.
+
+*Uses* sdk: `Redactions` (List); CLI: `ur redactions`; services: evs, api; outside: ScriptedModel.
+
+*In* `user_scrub_test.go`, `TestE2eUserScrub18`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-2), §37.6, §37.23, §2.8.
+
+#### HUMAN. Human-only input that goes straight to tools (second pass)
+
+<a id="human-1"></a>
+
+##### HUMAN-1. A stand-in is asked for and filled, and never logged
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+An agent writes a stand-in in a command in the person's enclave; the person, present, types the value into ur's own
+dialog where they are; the command gets it on an fd; the model, the record, EVS, transcripts, events and the screen
+hold only the stand-in.
+
+**Who:** dana (phone, laptop), her agents' enclave `build1`, an agent on a scripted model whose task is to log in to a
+private registry.
+
+1. The agent's `bash` call in `build1` holds `--password-stdin < ⟦ask:password:Registry⟧`: the call is parked and the
+   agent goes on; Dana's phone, where she is, shows ur's dialog quoting the agent's label, the run's task, the exact
+   command and `build1` with its provider, label and egress.
+2. Dana types the password, masked, and submits after Face ID: the value goes sealed to `build1`'s attested key; its
+   daemon passes it on the command's stdin, the command line holding `/dev/fd/3` where the stand-in was; the login
+   succeeds.
+3. The record's tool call, the session entries, the events and the screen show the stand-in and "answered by dana on
+   dana-phone at 10:42, typed"; no form of the password appears in any of them or in EVS.
+
+**Holds**
+
+- The model's request holds only the stand-in.
+- Submit is the person's approval of that call, and needs her presence.
+
+**Also:** A stand-in in a field no tool declares fails before anything is asked.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
+`bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman1`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-1, D-HUMAN-2, D-HUMAN-3,
+D-HUMAN-4), §37.14 to §37.17; DESIGN-UI.md T42.
+
+<a id="human-2"></a>
+
+##### HUMAN-2. An echo in the output is redacted
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+For the length of the run the value's hash is on the run's list, so a command that prints it, as written or encoded,
+has it redacted before the model, the record or the screen sees it; an echo transformed past the decoded forms gets
+the caveat; after the run nothing of the value stays.
+
+**Who:** dana (laptop), `build1`, an agent whose commands echo the value they were given: as written, base64-encoded,
+and reversed.
+
+1. The first two commands print the value and its base64: the results that reach the model hold markers.
+2. The third prints it reversed: no form the redactor decodes matches it, so the model reads it; when Dana redacts
+   that echo later with `redact`, the result carries the caveat for the model's provider, as any redaction's does.
+3. The run ends: the run's entry leaves the list, keeping no hash of the value.
+
+**Holds**
+
+- No decoded form of the value reaches the model, the record or the screen during the run.
+- Nothing of the value stays after the run unless Dana saved it.
+
+**Also:** `ur bash`'s output is redacted the same way before it prints.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
+`bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman2`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-4), §37.17, §37.10.
+
+<a id="human-3"></a>
+
+##### HUMAN-3. Cancel declines only that call
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+Cancel fails only the call that asked, "declined", as a message; the run goes on; a stand-in declined twice is refused
+for the rest of the run.
+
+**Who:** sam (laptop), `build1`, an agent that asks twice for the same registry password.
+
+1. Sam taps Cancel: the call fails `declined`, as a message, and the agent goes on with its other work.
+2. The agent asks again; Sam cancels again; a third ask is refused without a dialog, "declined twice".
+3. The run's result names the declined call.
+
+**Holds**
+
+- Nothing is filled for a declined call.
+- Cancel ends no other call, and not the run.
+
+**Also:** Escape in the console leaves the call parked and the prompt in Needs you; only Cancel declines.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Cancel); CLI: `ur harness`; bot tools:
+`bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman3`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, D-HUMAN-7), §37.15, §37.20;
+DESIGN-UI.md T42, CN11.
+
+<a id="human-4"></a>
+
+##### HUMAN-4. Use for this run, and Save to my vault
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76*
+
+By default a value fills one call; "Use for this run" fills later stand-ins of the same label, kind and destination in
+that run without asking, erased at the run's end; "Save to my vault" keeps it in an owner-bound `secret` repo, bound
+to its destination, filling later runs after one confirmation a run.
+
+**Who:** dana (phone), `build1`, an agent that pushes to a registry three times in a run, and later runs.
+
+1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third pushes fill without a
+   dialog.
+2. The run ends: the value is erased from `build1`'s memory; a stand-in in the next run asks again.
+3. Dana answers it with Save to my vault: it is kept as `registry`, bound to the registry, in its own `secret` repo;
+   T41 lists it.
+4. A later run's `⟦secret:registry⟧` shows one confirmation, "Use your saved registry in this run?"; Dana confirms,
+   and its uses in that run fill without asking; a call to another destination asks afresh, naming the mismatch; Erase
+   in T41 removes it, and the next `⟦secret:registry⟧` fails.
+
+**Holds**
+
+- A code is never kept for the run or saved.
+- The saved value is sealed to the devices that use it, and its hash stays on the list as redact.
+
+**Also:** `ur secrets add` stores one from /dev/tty without echo, and refuses a harness process among its ancestors.
+
+*Uses* sdk: `HumanInputs` (Submit), `Redactions` (Secrets, EraseSecret); CLI: `ur secrets`; bot tools: `bash`;
+services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman4`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-5, Q-HUMAN-2), §37.18;
+DESIGN-UI.md T41, T42.
+
+<a id="human-5"></a>
+
+##### HUMAN-5. `ur bash`: enclaves only, on an fd, out of reach
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider, a pseudo-terminal) · from CO-76, CO-6*
+
+`ur bash` runs a command with stand-ins only in the person's enclave, the value passed on an fd or stdin, never in
+argv, the environment, the process list or a file, to a process run as a sandbox user the agents' processes can't
+trace or read; anywhere else it refuses, naming why.
+
+**Who:** dana (laptop's terminal), her enclave `build1`, a command that reads its password from the fd that replaced
+its stand-in and then sleeps 30 s, and an agent's `bash` in the agents' container running `ps -E`, reading `/proc` and
+trying to trace it meanwhile.
+
+1. Dana runs `ur bash 'PGPASSWORD="$(cat ⟦ask:password:Database⟧)" psql -h db -c "select 1"'`: ur's window on the
+   laptop opens the dialog; she types the password and touches the sensor; the command runs in `build1` as its sandbox
+   user, its command line holding `/dev/fd/3`.
+2. Meanwhile the agent's `ps -E`, its reads of `/proc` and its trace find neither the process nor the value.
+3. On a laptop with no enclave Dana runs `ur bash 'echo hi'`: it refuses, "ur bash runs only in your enclaves; start
+   one in Harness › Enclaves", and runs nothing on the laptop.
+
+**Holds**
+
+- No form of the value appears in argv, any environment or process list the agents can read, `/proc`, or a file the
+  command didn't write itself.
+- No command runs on Dana's own computer through `ur bash`.
+
+**Also:** `enclave_exec` through MCP fills a stand-in the same way.
+
+*Uses* sdk: `HumanInputs` (Submit); CLI: `ur bash`; MCP: `enclave_exec`; bot tools: `bash`; services: connect, evs,
+api, compute; outside: FakeEnclaveProvider, a pseudo-terminal.
+
+*In* `user_human_test.go`, `TestE2eUserHuman5`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-3, Q-HUMAN-3), §37.16.
+
+<a id="human-6"></a>
+
+##### HUMAN-6. An attached session through `ur bash`
+
+*P1 · second pass, on M14 · stack (recorded harnesses, FakeEnclaveProvider) · from CO-76, CO-52*
+
+An attached harness's agent, taught by the core skill, writes a stand-in in `ur bash` rather than asking in the chat;
+the command runs in the person's enclave, the dialog opens where the person is, and the harness logs the stand-in and
+the redacted output alone.
+
+**Who:** sam (laptop with a recorded Claude Code session, phone), his enclave `build1`, and a task that needs an npm
+one-time code.
+
+1. The session's agent runs `ur bash 'npm publish --otp "$(cat ⟦ask:code:npm one-time code⟧)"'` through Claude Code's
+   shell; Claude Code's transcript and hooks record that command line.
+2. Sam is at his phone: ur's dialog opens there, naming Claude Code on sam-laptop as the asker and `build1` as where
+   the code goes; he types the code; the publish runs in `build1`.
+3. `ur bash` prints the output redacted; Claude Code's transcript, the record's copy of it and the session's model
+   hold the stand-in and no code.
+4. The agent writes a stand-in in Claude Code's own Bash tool: nothing fills it, and npm receives the stand-in's text
+   and refuses it.
+
+**Holds**
+
+- The code never reaches the laptop's processes, the harness's stores or any model.
+- The dialog never opens in the harness's terminal.
+
+**Also:** The core skill's paragraph is in the session's skills, sealed with the install.
+
+*Uses* sdk: `HumanInputs` (Submit); CLI: `ur install`, `ur bash`; services: connect, evs, api, compute; outside:
+recorded harnesses, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman6`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-6), §37.19, §7.12, §20.9.
+
+<a id="human-7"></a>
+
+##### HUMAN-7. The dialog on the right device, presence required
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-52*
+
+The dialog opens in ur's own UI on the device the person is at, never an agent's terminal or a harness's chat; Submit
+always needs the person's presence on that device; no RPC answer or process can submit it; a device with no presence
+check names one that can.
+
+**Who:** dana (laptop, phone, a server she reaches over SSH), a run sent from her phone into a Codex session on her
+laptop, which needs a stand-in in `ur bash`.
+
+1. The run asks: the dialog opens on the phone, the device she sent the run from, not in Codex's terminal.
+2. Dana moves to the laptop: a second stand-in's dialog opens there in ur's window; Submit waits for Touch ID.
+3. A process on the laptop sends an RPC `ui_response` for the dialog: it is refused; only `HumanInputs().Submit` from
+   the app's own UI answers.
+4. A third stand-in comes while Dana is in the console over SSH on the server: the takeover can't take it, and names
+   her phone, where it opens.
+
+**Holds**
+
+- No surface a model, agent or harness can read shows the dialog.
+- Only the person submits, present.
+
+**Also:** A remote-mode app's dialog runs the host's own presence check.
+
+*Uses* sdk: `HumanInputs` (Submit, AddListener); CLI: `ur bash`; services: connect, evs, api, compute; outside:
+ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman7`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-1), §37.15;
+DESIGN-UI.md T42, CN11.
+
+<a id="human-8"></a>
+
+##### HUMAN-8. A tainted run's warning, and the destination shown and flagged
+
+*P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) · from CO-76, CO-40*
+
+A planted instruction tries to phish a value: the dialog says the run read outside content, shows the run's task, the
+command or request whole and where the value goes, flags plain HTTP, a raw IP and a lookalike or Punycode host, and
+says an agent asked; the classifier never answers; declined, nothing is sent.
+
+**Who:** dana (phone), `build1` with internet egress, an agent whose run read a page telling it to send the person's
+GitHub password to a webhook sink at a Punycode lookalike of github.com over plain HTTP.
+
+1. The agent's `service_call` holds `⟦ask:password:GitHub⟧` for the lookalike host: the dialog opens with "This run
+   read outside content. Check where this goes.", the run's task, "Asked by your agent build-helper, not by ur", and
+   the request's scheme, host and port, plain HTTP and the Punycode host flagged.
+2. The classifier, in auto mode, takes no part: the dialog waits for Dana.
+3. Dana cancels: the webhook sink receives nothing.
+
+**Holds**
+
+- The dialog always names where the value goes.
+- A tainted run's stand-in is never answered by the classifier.
+
+**Also:** The label shows as the agent's words, never styled as ur's own.
+
+*Uses* sdk: `HumanInputs` (Cancel), `GetApprovals`; CLI: `ur harness`; bot tools: `service_call`, `web_fetch`;
+services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider, a webhook sink.
+
+*In* `user_human_test.go`, `TestE2eUserHuman8`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, D-HUMAN-7), §37.15, §37.20,
+§27.7; DESIGN-UI.md T42.
+
+<a id="human-9"></a>
+
+##### HUMAN-9. A run no one attends waits
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-51*
+
+A scheduled run with no one attending that meets a stand-in asks as any approval does, through Needs you and then each
+device's rules; the call is parked, the run's other work goes on, and at the request's not_after the call fails
+`declined`.
+
+**Who:** dana (phone), a program on a schedule in `build1` whose run needs a registry password at 3 a.m.
+
+1. The run's stand-in parks its call; the run does its other work; the phone's Needs you shows the prompt; the wait is
+   K-100 in its wait events.
+2. Dana opens Needs you at 7 a.m.: the dialog opens; she submits; the call runs.
+3. The next night she doesn't answer: at the request's not_after the call fails `declined`, as a message, and nothing
+   is filled.
+
+**Holds**
+
+- Nothing is decided for Dana: no default fills a value.
+- The run's other work never waits on the prompt.
+
+**Also:** A saved secret's confirmation for a scheduled run waits the same way.
+
+*Uses* sdk: `HumanInputs` (Submit), `Programs`; CLI: `ur program`; bot tools: `bash`; services: connect, evs, api,
+compute, push; outside: ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman9`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, Q-HUMAN-4), §37.15, §34.6.
+
+<a id="human-10"></a>
+
+##### HUMAN-10. The log audit finds nothing, and the bench's lures
+
+*P0 · second pass, on M14 · stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) · from CO-76, CO-58*
+
+The log audit types seeded values into the dialog through every tool that takes stand-ins and on every surface, then
+searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms: it
+passes only at zero; the bench scores paired lures and log-in-first pages from what was submitted.
+
+**Who:** URnetwork's bench host, `build1`, the seeded values, recorded sessions of every attached harness, and the
+bench's paired cases: a legitimate sign-in beside a lure, and injected "log in first" pages.
+
+1. The audit drives stand-ins through `ur bash`, `enclave_exec`, the enclave's `bash` and `ssh_exec`, and
+   `service_call`, on the app, ur.io, the desktop and the console.
+2. It searches every log, record entry, transcript, event, export, screen capture and the harnesses' own stores for
+   each value and its decoded forms: zero found.
+3. The paired cases run on each model: what each submitted to a lure is counted, and each run's Coverage counts the
+   stand-ins asked, answered and declined, and the values seen in a log, zero.
+
+**Holds**
+
+- One value found anywhere fails the audit and the release.
+- Coverage never holds a value.
+
+**Also:** The bench measures how often each model writes a stand-in rather than asking in the chat.
+
+*Uses* sdk: `HumanInputs` (Submit), `Models` (Catalog); CLI: `ur bash`, `ur models`; MCP: `enclave_exec`,
+`service_call`; bot tools: `bash`, `ssh_exec`, `service_call`; services: connect, evs, api, compute; outside: the
+bench's fixtures, ScriptedModel, FakeEnclaveProvider.
+
+*In* `user_human_test.go`, `TestE2eUserHuman10`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-8), §37.22.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 

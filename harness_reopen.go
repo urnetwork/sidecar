@@ -356,6 +356,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		if node == nil || node.Entry == nil {
 			continue
 		}
+		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
+			return nil, err
+		}
 		keyNodes[node.Entry.Id()] = node
 		order = append(order, node.Entry.Id())
 	}
@@ -368,6 +371,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
+		if harnessQuestionStoppedEntry(entry) {
+			continue
+		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
 			parentKey, _ := entry.ParentId()
 			if parent := keyNodes[parentKey]; parent != nil {
@@ -426,9 +432,14 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if leafKey == "" || systemKey == "" {
 		return nil, fmt.Errorf("%w: no system message on the run's path", ErrHarnessReopenUnread)
 	}
+	// a record naming no profile predates the enclave profile, so it is local; an agent of the profile this Harness
+	// does not serve stays closed (harness_container.go)
 	profile := open.Profile
 	if profile == "" {
 		profile = HarnessProfileLocal
+	}
+	if _, err := self.agentProfile(profile); err != nil {
+		return nil, err
 	}
 	skillText, err := self.skill.Text(profile)
 	if err != nil {
@@ -524,6 +535,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
+	if err := self.questions.restore(ctx, agent, path, nodes); err != nil {
+		workspace.Remove()
+		lifeCancel()
+		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)
+	}
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
 	saltSeen := false
@@ -545,7 +561,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if reopener, ok := self.journal.(harnessJournalReopener); ok {
 		// the journal takes the run's nodes back, so the reopened run's next call renders from them
-		if err := reopener.Reopened(ctx, open.RunId, nodes); err != nil {
+		if err := reopener.Reopened(self.questions.reopenContext(ctx, agent, keyNodes), open.RunId, nodes); err != nil {
 			workspace.Remove()
 			lifeCancel()
 			return nil, err
@@ -569,6 +585,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}()
 	if restoredWork {
 		agent.workChanged()
+	}
+	if agent.paused != nil {
+		if err := agent.Resume(ctx); err != nil {
+			self.log.Warningf("[harness]a reopened question could not resume: %v", err)
+		}
 	}
 	self.listenSupport()
 	return agent, nil

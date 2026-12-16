@@ -3,7 +3,9 @@
 //
 //	ur support logs [--sent=<client_ref>] [--json]
 //	    the support log's bundle as the next message would carry it, or as a sent message's did, rendered whole (§28.7,
-//	    FB's ur feedback preview), printed only to the terminal
+//	    FB's ur feedback preview), printed only to the terminal. support.logs also takes an item's entry, which the
+//	    apps send (AN-42): the bundle a follow-up on that item would carry, from the network's support client, which
+//	    Send attaches through the same function (the root's support_outbox_acts.go)
 //	ur support export [<id>] [--out=<file>]
 //	    one archive a person sends by any path (FB section 5's export): an item's messages and replies with the bundles
 //	    and files this device keeps for its messages on it, one message's by its client_ref, or with neither the
@@ -67,6 +69,8 @@ type urSupportLogsParams struct {
 	Network string `json:"network,omitempty"`
 	// the client_ref of the sent message whose bundle to show, empty for the next message's
 	Sent string `json:"sent,omitempty"`
+	// the item a follow-up continues, whose bundle to show, empty for a new message's
+	Entry string `json:"entry,omitempty"`
 }
 
 // support.logs' reply: the bundle's manifest and its document, which ur renders.
@@ -194,6 +198,9 @@ func urSupportMethods(daemon *sidecar.Daemon, supportLog *sidecar.SupportLog, se
 					// the support client keeps each sent message's bundle 7 days (§28.7)
 					return urSupportSentBundle(ctx, daemon, call.Hello, params)
 				}
+				if params.Entry != "" {
+					return urSupportFollowUpBundle(ctx, daemon, call.Hello, params)
+				}
 				bundle, err := supportLog.Bundle(&sidecar.SupportLogBundleArgs{Host: urSupportLogHost()})
 				if err != nil {
 					return nil, err
@@ -243,6 +250,28 @@ func urSupportSentBundle(ctx context.Context, daemon *sidecar.Daemon, hello *sid
 		return &urSupportLogsReply{Document: document}, nil
 	}
 	return nil, fmt.Errorf("no bundle sent with message %s is kept on this device", params.Sent)
+}
+
+// The bundle a follow-up on params.Entry would carry, from the selected network's support client, whose view says when
+// the item began (AN-42).
+func urSupportFollowUpBundle(ctx context.Context, daemon *sidecar.Daemon, hello *sidecar.DaemonHello, params *urSupportLogsParams) (*urSupportLogsReply, error) {
+	networkId, err := daemon.ResolveNetwork(hello, params.Network)
+	if err != nil {
+		return nil, err
+	}
+	running, ok := daemon.SidecarForNetwork(networkId)
+	if !ok {
+		return nil, &sidecar.DaemonNetworkError{Reason: "unknown"}
+	}
+	client, err := running.Support()
+	if err != nil {
+		return nil, sidecar.ErrSupportUnavailable
+	}
+	bundle, err := client.FollowUpBundle(ctx, params.Entry)
+	if err != nil {
+		return nil, err
+	}
+	return &urSupportLogsReply{Manifest: bundle.Manifest, Document: bundle.Document}, nil
 }
 
 // An item's or a message's archive, from the hosted network's support client that holds it: the first whose answer is

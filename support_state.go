@@ -92,12 +92,23 @@ type supportOutboxItem struct {
 	State      string `json:"state"`
 	Attempts   int    `json:"attempts,omitempty"`
 	// Unix milliseconds
-	CreatedMillis int64  `json:"created_ms"`
-	NextMillis    int64  `json:"next_ms,omitempty"`
-	Disclosure    uint32 `json:"disclosure"`
+	CreatedMillis int64 `json:"created_ms"`
+	NextMillis    int64 `json:"next_ms,omitempty"`
+	// When its retry window began, where the person's Resend began it again (support_outbox_acts.go); zero for one
+	// begun as it was created.
+	WindowMillis int64  `json:"window_ms,omitempty"`
+	Disclosure   uint32 `json:"disclosure"`
 	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
 	Scope string      `json:"scope,omitempty"`
 	Hold  SupportHold `json:"hold,omitempty"`
+}
+
+// When the message's retry window began: its creation, or the person's last Resend.
+func (self *supportOutboxItem) windowStart() time.Time {
+	if 0 < self.WindowMillis {
+		return time.UnixMilli(self.WindowMillis)
+	}
+	return time.UnixMilli(self.CreatedMillis)
 }
 
 // One message this device sent, for the limits.
