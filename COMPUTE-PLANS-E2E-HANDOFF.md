@@ -1,14 +1,15 @@
 # Handoff to the integration test developer: compute plans
 
-*2026-12-15. For the developer who writes INTEGRATION.md section 10's tests in `server/sidecare2e`. Twenty-nine tests joined: TIER-1 to TIER-29, seven of them with the amendment of 2026-12-16. Two existing tests changed: PAY-1 and PAY-3. The design is entry 23 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118), whose Tests section holds every test's text. The implementation developer's note is [COMPUTE-PLANS-HANDOFF.md](COMPUTE-PLANS-HANDOFF.md).*
+*2026-12-15. For the developer who writes INTEGRATION.md section 10's tests in `server/sidecare2e`. Thirty tests joined: TIER-1 to TIER-30, eight of them with the amendment of 2026-12-16. Two existing tests changed: PAY-1 and PAY-3. The design is entry 23 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md#23-compute-plans-tiers-that-include-pro-5-credits-pay-as-you-go-and-a-month-reserved-co-118), whose Tests section holds every test's text. The implementation developer's note is [COMPUTE-PLANS-HANDOFF.md](COMPUTE-PLANS-HANDOFF.md).*
 
 ## What changed on 2026-12-16 (since 22182d72)
 
 Entry 23 was amended after the merge. Read its tests TIER-18, TIER-20 and TIER-23 to TIER-29.
-- **Storage's retention reserve** (CO-138, CO-139): seven new tests, TIER-23 to TIER-29, all at M12a in wave 5 and gating version 0. They cover the reserve's math, the hourly recompute, delete-then-run-out, release on expiry, refused writes, a Team's reserve and the display. Version 0's gate is now 191 after entry 23, and 211 once entry 25 is in.
+- **Storage's retention reserve** (CO-138, CO-139): seven new tests, TIER-23 to TIER-29, all at M12a in wave 5 and gating version 0. They cover the reserve's math, the hourly recompute, delete-then-run-out, release on expiry, refused writes, a Team's reserve and the display. Version 0's gate is now 192 after entry 23, and 212 once entry 25 is in.
 - **Hosted copies after a downgrade** stay charged and reserved (Q-TIER-36). TIER-25's suspension path covers them.
-- **The price list** (TIER-20) is Chutes' TEE catalog of 2026-12-16, all 16 models, community builds marked, input shown blended with the raw prices a tap away. No line claims cached input is a tenth of input. Billing stays on actual tokens.
-- **The frontier comparison card** (TIER-20): two rows, its multiples computed from the test catalog, the labs' prices and the scores, nothing hardcoded.
+- **The price list** (TIER-20) starts with "Gemma 4", "Local · free", its name and device line from the manifest, its context "32K–128K" read from the manifest's packages, whose note on remote use shows only when the build has remote harnesses (M14). Then come Chutes' TEE catalog of 2026-12-16, all 16 models, community builds marked, each model's context in binary units read live from `context_length`, input shown blended with max output and the raw prices a tap away. No line claims cached input is a tenth of input. Billing stays on actual tokens.
+- **The frontier comparison card** (TIER-20): the local model first, "Gemma 4", "Free", beside each lab's smallest model, with its two footnote lines; then two private rows, each with one "Good for" line of cost centers and no "Not for" line, named from the report's ten and flagged when a score no longer supports it, its multiples computed from the test catalog, the labs' prices and the scores, nothing hardcoded. The footnote labels the multiples per token, names the ~90% cache use the pin gives, and carries the Index caveat for both rows.
+- **Credit expiry** (CO-140): TIER-30, at M12a in wave 5, gating version 0. Credits last a year from the last credit added (a purchase, a pay-as-you-go block or a plan's grant, App Store grants included), a promotion keeps its 30 days, and reserves never expire.
 - **The encryption line** (TIER-18) is now "All plans include end-to-end encryption designed for each feature, so that everything you do stays private to only you."
 - **The stack** (TIER-18): the layers above the selection rise and move back, the rings surround the network's nodes, and the ring's foot fades at the section's foot.
 
@@ -24,11 +25,11 @@ Entry 23 was amended after the merge. Read its tests TIER-18, TIER-20 and TIER-2
 - The owner answered the entry's 24 questions (CO-129). Q-TIER-19, "Before the merge (Recommended)", builds it now.
 - So the TIER tests gate version 0, like entry 10's TEEP, entry 17's UPD and HIMP-12. Their milestones are the current design's:
   - TIER-22 at M9, in wave 4;
-  - TIER-1 to TIER-8, TIER-13 to TIER-17, TIER-19 to TIER-21 and TIER-23 to TIER-29 at M12a, in wave 5;
+  - TIER-1 to TIER-8, TIER-13 to TIER-17, TIER-19 to TIER-21 and TIER-23 to TIER-30 at M12a, in wave 5;
   - TIER-18 at M13a, in wave 5;
   - TIER-9 to TIER-12 at M14, in wave 6.
-- Once all twenty-three entries are folded, section 10 plans 506 tests: 217 P0, 270 P1 and 19 P2. Version 0's gate grows from 162 tests to 191.
-- Eighteen are P0: TIER-1 to TIER-3, TIER-5 to TIER-12, TIER-16, TIER-19, TIER-21, TIER-23 to TIER-25 and TIER-27. Each guards what a person pays for and trusts: the right sheet, the right price, Pro included, credit given once, a month kept, and storage and its transfer charged as said.
+- Once all twenty-three entries are folded, section 10 plans 507 tests: 218 P0, 270 P1 and 19 P2. Version 0's gate grows from 162 tests to 192.
+- Nineteen are P0: TIER-1 to TIER-3, TIER-5 to TIER-12, TIER-16, TIER-19, TIER-21, TIER-23 to TIER-25, TIER-27 and TIER-30. Each guards what a person pays for and trusts: the right sheet, the right price, Pro included, credit given once, a month kept, and storage and its transfer charged as said.
 
 ## The tests
 
@@ -63,6 +64,7 @@ Entry 23 was amended after the merge. Read its tests TIER-18, TIER-20 and TIER-2
 | [TIER-27](DESIGN-SECOND-PASS.md#tier-27) | Unfunded, payload-adding writes are refused with `insufficient_quota` and the upsell; reads, downloads, deletes and the wizard work; pay as you go funds it | FakeStores; a test clock; evs's over-limit list |
 | [TIER-28](DESIGN-SECOND-PASS.md#tier-28) | A Team's reserve is the network's, on its shared balance; a member who may not buy asks the admins | a test clock |
 | [TIER-29](DESIGN-SECOND-PASS.md#tier-29) | T7 and ST3 show the reserve and why; a write that adds more than 1 credit shows its estimate first | the apps' views; `ur compute status` |
+| [TIER-30](DESIGN-SECOND-PASS.md#tier-30) | Credits last a year from the last credit added: a card purchase, a crypto top-up, a pay-as-you-go block and a plan's grant on Stripe or the App Store each restart the year, a promotion doesn't; emails at 30 and 7 days; at the date unreserved lots lapse, and the enclave's month and the storage reserve stay | FakeStores; a fake crypto rail; a test clock |
 
 ## The changed tests
 
@@ -81,7 +83,7 @@ Entry 23 was amended after the merge. Read its tests TIER-18, TIER-20 and TIER-2
 
 ## What the harness needs (section 10.8)
 
-[INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md#4-what-the-harness-needs) lists these for TIER-1 to TIER-29; the new ones are marked as it marks them.
+[INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md#4-what-the-harness-needs) lists these for TIER-1 to TIER-30; the new ones are marked as it marks them.
 - **FakeStores** (`computetest.NewFakeStores`), grown to sell:
   - the three compute products in Pro's subscription group, with upgrades and their proration and the stores' billing retries;
   - Stripe Checkout for a tier and for credits in $5 steps;
@@ -105,4 +107,5 @@ Entry 23 was amended after the merge. Read its tests TIER-18, TIER-20 and TIER-2
 - **No agent buys,** but x402 within its budget; assert refusals elsewhere.
 - **Copy.** Plan contents in compute credits, never dollars; the encryption line word for word; "audited" only in its scoped link.
 - **Retention is paid, never absorbed.** Assert that a network that runs out leaves no `storage` charge absorbed, and that no held byte is billed or shown.
-- **The gate.** TIER-1 to TIER-29 gate version 0 at their milestones (10.7). A failing test is never weakened, skipped or retried into a pass.
+- **Credits expire on the year, never sooner.** Assert that only a credit added moves the date, that reserves never lapse, and that the emails go out at 30 and 7 days.
+- **The gate.** TIER-1 to TIER-30 gate version 0 at their milestones (10.7). A failing test is never weakened, skipped or retried into a pass.
