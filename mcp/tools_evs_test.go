@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -381,6 +383,8 @@ type fakeMcpEvsNetwork struct {
 	// the storage status evs_repos reads, nil for a network that reports none; and the daemon's event callbacks
 	storage   *sidecar.SidecarStorageState
 	callbacks []sidecar.SidecarEventFunction
+	// EvsRepoRemotes' answer, nil for a network that can tell none
+	remotes func(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote
 }
 
 // The storage status set, a copy, nil for none (McpStorageNetwork).
@@ -419,6 +423,16 @@ func (self *fakeMcpEvsNetwork) RepoIds() []sidecar.Id {
 	}
 	slices.SortFunc(repoIds, sidecar.Id.Cmp)
 	return repoIds
+}
+
+func (self *fakeMcpEvsNetwork) EvsRepoRemotes(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote {
+	self.stateLock.Lock()
+	remotes := self.remotes
+	self.stateLock.Unlock()
+	if remotes == nil {
+		return nil
+	}
+	return remotes(kinds)
 }
 
 func (self *fakeMcpEvsNetwork) EvsRepo(repoId sidecar.Id) McpEvsRepo {
@@ -1119,6 +1133,11 @@ func (self *testAgentEvsNetwork) RepoIds() []sidecar.Id {
 	return []sidecar.Id{self.repoId}
 }
 
+// No remote can be told here.
+func (self *testAgentEvsNetwork) EvsRepoRemotes(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote {
+	return nil
+}
+
 func (self *testAgentEvsNetwork) EvsRepo(repoId sidecar.Id) McpEvsRepo {
 	if repoId != self.repoId {
 		return nil
@@ -1417,4 +1436,97 @@ func TestMcpEvsErasedVersionResult(t *testing.T) {
 	if strings.Contains(result.Error.Message, path) || len(result.Result) != 0 {
 		t.Fatalf("erased version exposed its path or result: %+v", result)
 	}
+}
+
+// evs_repos over MCP (§16.5, owner decision 819 (c)): each readable repo but the config repo carries the URL and main's
+// mode its network tells, a repo with no main yet the URL alone and an offline network neither; only the named,
+// readable rows' remotes are asked, so the config repo and a secret repo never carry one even where the network offers
+// it. Each row is the Harness's byte for byte (TestHarnessEvsReposUrlAndMode). The URL is the one git-remote-ur takes.
+func TestEvsReposUrlAndMode(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	fileId := sidecar.NewId()
+	env.tools.repoKinds[fileId] = protocol.RepoKind_REPO_KIND_GENERAL
+	env.evs.repos[fileId] = newFakeMcpEvsRepo()
+	env.tools.allow(McpAccess{Action: protocol.AclAction_ACL_ACTION_READ, Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: fileId}})
+	const label = "named-network"
+	modes := map[sidecar.Id]string{env.general: "git", fileId: "file", env.config: "git", env.secret: "file"}
+	offline := false
+	asked := []map[sidecar.Id]protocol.RepoKind{}
+	env.evs.remotes = func(kinds map[sidecar.Id]protocol.RepoKind) map[sidecar.Id]sidecar.EvsRepoRemote {
+		asked = append(asked, maps.Clone(kinds))
+		if offline {
+			return nil
+		}
+		remotes := map[sidecar.Id]sidecar.EvsRepoRemote{}
+		for _, repoId := range []sidecar.Id{env.general, fileId, env.vault, env.config, env.secret} {
+			remotes[repoId] = sidecar.EvsRepoRemote{Url: (&sidecar.GitRemoteUrl{Network: label, RepoId: repoId}).String(), RefMode: modes[repoId]}
+		}
+		return remotes
+	}
+	row := func(repoId sidecar.Id, kind string, write bool, url string, mode string) string {
+		text := `{"repo_id":"` + repoId.String() + `","kind":"` + kind + `","write":` + strconv.FormatBool(write)
+		if url != "" {
+			text += `,"url":"` + url + `"`
+		}
+		if mode != "" {
+			text += `,"ref_mode":"` + mode + `"`
+		}
+		return text + `}`
+	}
+	check := func() {
+		t.Helper()
+		out := &struct {
+			Repos []json.RawMessage `json:"repos"`
+		}{}
+		testViewData(t, env.callTool(conn, "2025-11-25", "evs_repos", map[string]any{}), out)
+		rows := map[string]bool{}
+		for _, raw := range out.Repos {
+			rows[string(raw)] = true
+		}
+		url := func(repoId sidecar.Id) string {
+			if offline {
+				return ""
+			}
+			return "ur://" + label + "/id:" + repoId.String()
+		}
+		mode := func(repoId sidecar.Id) string {
+			if offline {
+				return ""
+			}
+			return modes[repoId]
+		}
+		want := []string{
+			row(env.general, "general", true, url(env.general), mode(env.general)),
+			row(fileId, "general", false, url(fileId), mode(fileId)),
+			row(env.vault, "vault", true, url(env.vault), ""),
+			row(env.config, "config", true, "", ""),
+		}
+		if len(out.Repos) != len(want) {
+			t.Fatalf("evs_repos: %s", out.Repos)
+		}
+		for _, text := range want {
+			if !rows[text] {
+				t.Fatalf("evs_repos lacks %s: %s", text, out.Repos)
+			}
+		}
+		wantKinds := map[sidecar.Id]protocol.RepoKind{env.general: protocol.RepoKind_REPO_KIND_GENERAL, fileId: protocol.RepoKind_REPO_KIND_GENERAL,
+			env.vault: protocol.RepoKind_REPO_KIND_VAULT}
+		if len(asked) == 0 || !maps.Equal(asked[len(asked)-1], wantKinds) {
+			t.Fatalf("asked for %v", asked)
+		}
+		if offline {
+			return
+		}
+		parsed, err := sidecar.ParseGitRemoteUrl(url(env.general))
+		if err != nil || parsed.Network != label || parsed.RepoId != env.general {
+			t.Fatalf("git-remote-ur's parser: %+v, %v", parsed, err)
+		}
+		if resolved, err := sidecar.EvsGitRemoteRepo(url(env.general)); err != nil || resolved != label+"/id:"+env.general.String() {
+			t.Fatalf("the daemon's Git resolver: %q, %v", resolved, err)
+		}
+	}
+	check()
+	offline = true
+	check()
 }

@@ -174,6 +174,8 @@ type harnessTestNetwork struct {
 	effects    []*harnessTestEvsEffect
 	// a credential the matcher finds, "" for none
 	secret string
+	// EvsRepoRemotes' answer, nil for a network that can tell none
+	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 }
 
 func newHarnessTestNetwork() *harnessTestNetwork {
@@ -225,6 +227,16 @@ func (self *harnessTestNetwork) RepoIds() []Id {
 	}
 	slices.SortFunc(repoIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
 	return repoIds
+}
+
+func (self *harnessTestNetwork) EvsRepoRemotes(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+	self.stateLock.Lock()
+	remotes := self.remotes
+	self.stateLock.Unlock()
+	if remotes == nil {
+		return nil
+	}
+	return remotes(kinds)
 }
 
 func (self *harnessTestNetwork) EvsRepo(repoId Id) harnessEvsRepo {
