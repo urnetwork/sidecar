@@ -798,6 +798,8 @@ barrier mail.outbox.queue.after mail_outbox.go
 barrier mail.outbox.queue.before mail_outbox.go
 barrier mail.outbox.remove.after mail_smtp_mailbox.go
 barrier mail.outbox.remove.before mail_smtp_mailbox.go
+barrier mail.passkey.assert.sign mail_passkey.go
+barrier mail.passkey.create.write mail_passkey.go
 barrier mail.receiver.publish.after mail_receiver.go
 barrier mail.receiver.publish.before mail_receiver.go
 barrier mail.receiver.retire.after mail_receiver.go
@@ -1408,6 +1410,8 @@ secret tls_visitor_fleet_affinity tlsedgeservice/visitor_key.go
 secret tls_visitor_fleet_daily tlsedgeservice/visitor_key.go
 secret tls_visitor_fleet_record tlsedgeservice/visitor_key.go
 secret tls_visitor_record tlsedgeservice/visitor_key.go
+secret vault_passkey_key mail_passkey.go
+secret vault_passkey_key mail_vault.go
 secret vault_password mail_vault.go
 secret vault_totp_secret mail_totp.go
 secret vault_totp_secret mail_vault.go
