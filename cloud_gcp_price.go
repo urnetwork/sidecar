@@ -2,13 +2,19 @@
 
 // One Cloud Billing Catalog v1 services.skus.list page. The caller owns fetching pages,
 // selecting applicable rates and presenting the estimate. This reader does none of those.
+// readCatalog fetches the pages (question storage-plan-cloud-prices, QD-1541: live on GCP, read as a stream), each
+// answer's body streamed through the reader and never held whole; selecting a plan's SKUs is not built yet.
 
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -436,4 +442,67 @@ func (self *cloudGcpPricePage) tier() CloudGcpPriceTier {
 		}
 	}
 	return tier
+}
+
+// Reads Compute Engine's catalog in USD page by page, each page's body streamed through ReadCloudGcpPricePage and each
+// SKU visited, following nextPageToken for at most ListPageMaxCount pages. A token that repeats is refused, so a page
+// never loops back. token is the setup's or the kept credential's: the catalog is public to any of Google's tokens.
+func (self *cloudGcpApi) readCatalog(ctx context.Context, token []byte, visit func(CloudGcpPriceSku) error) error {
+	base, err := self.settings.endpoint(CloudGcpServiceCloudBilling)
+	if err != nil {
+		return err
+	}
+	if self.settings.PriceServiceId == "" || strings.ContainsAny(self.settings.PriceServiceId, "/?#") {
+		return fmt.Errorf("%w: no catalog service", errCloudGcpSettings)
+	}
+	page := func(pageToken string) (string, error) {
+		query := url.Values{}
+		query.Set("currencyCode", "USD")
+		if pageToken != "" {
+			query.Set("pageToken", pageToken)
+		}
+		requestCtx, end := self.requestContext(ctx)
+		defer end()
+		request, err := http.NewRequestWithContext(requestCtx, http.MethodGet,
+			base+"/v1/services/"+url.PathEscape(self.settings.PriceServiceId)+"/skus?"+query.Encode(), nil)
+		if err != nil {
+			return "", fmt.Errorf("%w: the catalog url does not read", errCloudGcpSettings)
+		}
+		request.Header.Set("Accept", "application/json")
+		request.Header.Set("User-Agent", connectUserAgent())
+		if token != nil {
+			request.Header.Set("Authorization", "Bearer "+string(token))
+		}
+		response, err := self.client.Do(request)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", fmt.Errorf("%w: the catalog request did not complete", errCloudGcpUnavailable)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			data, _ := io.ReadAll(io.LimitReader(response.Body, self.settings.ResponseMaxByteCount))
+			defer clear(data)
+			return "", cloudGcpRefusal(response.StatusCode, data)
+		}
+		return ReadCloudGcpPricePage(response.Body, self.settings.Price, visit)
+	}
+	seen := map[string]bool{}
+	pageToken := ""
+	for range self.settings.ListPageMaxCount {
+		next, err := page(pageToken)
+		if err != nil {
+			return err
+		}
+		if next == "" {
+			return nil
+		}
+		if seen[next] {
+			return fmt.Errorf("%w: a catalog page token repeated", errCloudGcpResponse)
+		}
+		seen[next] = true
+		pageToken = next
+	}
+	return fmt.Errorf("%w: past %d catalog pages", errCloudGcpResponse, self.settings.ListPageMaxCount)
 }

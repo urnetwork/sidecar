@@ -102,6 +102,16 @@ func (self *CloudGcpForTest) DeleteSetup(ctx context.Context, token string, stac
 	return self.api.deleteSetup(ctx, []byte(token), stack)
 }
 
+// Each SKU of the catalog's pages, by id, in the order read.
+func (self *CloudGcpForTest) CatalogSkuIds(ctx context.Context, token string) ([]string, error) {
+	ids := []string{}
+	err := self.api.readCatalog(ctx, []byte(token), func(sku CloudGcpPriceSku) error {
+		ids = append(ids, sku.SkuId)
+		return nil
+	})
+	return ids, err
+}
+
 // One REST call with token, to probe what a token may do.
 func (self *CloudGcpForTest) Call(ctx context.Context, token string, method string, service string, path string, body any) error {
 	return self.api.call(ctx, []byte(token), method, service, path, body, nil)

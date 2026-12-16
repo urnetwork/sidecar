@@ -149,6 +149,7 @@ type FakeGcp struct {
 	projectPolicy  []fakeGcpBinding
 	policyEtag     int
 	billing        bool
+	catalogPages   []string
 	iam            *fakeGcpIam
 }
 
@@ -1105,9 +1106,40 @@ func (self *FakeGcp) EnabledServices() []string {
 	return services
 }
 
-// Cloud Billing's billingInfo for the owner.
+// The Billing Catalog's pages of Compute Engine's SKUs, each a services.skus.list answer as written: the first answers
+// no page token, the one at index i the token "page-<i>".
+func (self *FakeGcp) SetCatalogPages(pages []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.catalogPages = slices.Clone(pages)
+}
+
+// Cloud Billing's billingInfo for the owner, and the catalog's pages for any token.
 func (self *FakeGcp) billingWithLock(call *fakeGcpRequest) *http.Response {
 	request := call.request
+	if call.path == "/v1/services/6F81-5844-456A/skus" && call.method == http.MethodGet {
+		if call.principal == nil {
+			return fakeGcpError(request, http.StatusUnauthorized, "UNAUTHENTICATED")
+		}
+		if call.query.Get("currencyCode") != "USD" {
+			return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
+		}
+		index := 0
+		if pageToken := call.query.Get("pageToken"); pageToken != "" {
+			parsed, err := strconv.Atoi(strings.TrimPrefix(pageToken, "page-"))
+			if err != nil || !strings.HasPrefix(pageToken, "page-") {
+				return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
+			}
+			index = parsed
+		}
+		if index < 0 || len(self.catalogPages) <= index {
+			return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
+		}
+		response := fakeGcpAnswer(request, http.StatusOK, nil)
+		response.Body = io.NopCloser(strings.NewReader(self.catalogPages[index]))
+		response.ContentLength = int64(len(self.catalogPages[index]))
+		return response
+	}
 	if call.path == "/v1/projects/"+self.args.Project+"/billingInfo" && call.method == http.MethodGet {
 		if call.principal == nil || call.principal.kind != "owner" {
 			return fakeGcpError(request, http.StatusForbidden, "PERMISSION_DENIED")

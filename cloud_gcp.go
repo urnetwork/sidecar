@@ -160,6 +160,13 @@ type CloudGcpSettings struct {
 	TokenLifetime time.Duration
 	// How long before a kept token's end the next is fetched, so no call carries one that lapses in flight.
 	TokenRenewBefore time.Duration
+	// How far Google's clock may stand ahead of this device's when an impersonation names its token's end: an answer
+	// ending past TokenLifetime plus this is refused, and the token is held at most TokenLifetime by this device's
+	// clock whatever the answer says.
+	TokenClockSkew time.Duration
+	// Whether the VM asks Shielded VM's Secure Boot. Off until the release's images boot under it (checked at M8's
+	// entry, with cloud-images, T72); the vTPM, which the SEV-SNP evidence needs, is on either way.
+	SecureBoot bool
 	// The pause between two reads of a long-running operation; 0 reads again at once.
 	OperationPollInterval time.Duration
 	// The most reads of one long-running operation before it counts as not completed.
@@ -175,6 +182,8 @@ type CloudGcpSettings struct {
 	ProjectListMaxCount int
 	// The most pages one listing reads (projects, the label search).
 	ListPageMaxCount int
+	// The Billing Catalog's service id of Compute Engine, whose SKUs price the VM and its disks.
+	PriceServiceId string
 	// The Billing Catalog reader's budgets.
 	Price *CloudGcpPriceSettings
 }
@@ -224,6 +233,8 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		ProviderRoleConditioned: true,
 		TokenLifetime:           900 * time.Second,
 		TokenRenewBefore:        60 * time.Second,
+		TokenClockSkew:          5 * time.Minute,
+		SecureBoot:              false,
 		OperationPollInterval:   2 * time.Second,
 		OperationPollMaxCount:   300,
 		RequestTimeout:          60 * time.Second,
@@ -231,6 +242,7 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		SerialPageMaxCount:      64,
 		ProjectListMaxCount:     1000,
 		ListPageMaxCount:        64,
+		PriceServiceId:          "6F81-5844-456A",
 		Price:                   DefaultCloudGcpPriceSettings(),
 	}
 }

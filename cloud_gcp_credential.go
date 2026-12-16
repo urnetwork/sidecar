@@ -72,7 +72,7 @@ func newCloudGcpKeptCredential(api *cloudGcpApi, stack *cloudGcpStack, certifica
 	if stack == nil || stack.ProjectNumber == "" {
 		return nil, fmt.Errorf("%w: the stack's project number is missing", errCloudGcpSettings)
 	}
-	if api.settings.TokenLifetime <= 0 || api.settings.TokenRenewBefore < 0 ||
+	if api.settings.TokenLifetime <= 0 || api.settings.TokenRenewBefore < 0 || api.settings.TokenClockSkew < 0 ||
 		api.settings.TokenLifetime <= api.settings.TokenRenewBefore {
 		return nil, fmt.Errorf("%w: the token's lifetime", errCloudGcpSettings)
 	}
@@ -242,9 +242,14 @@ func (self *cloudGcpKeptCredential) impersonate(ctx context.Context, federated [
 	}
 	expiresAt, err := time.Parse(time.RFC3339Nano, read.ExpireTime)
 	now := self.api.clock.Now()
+	latest := now.Add(self.api.settings.TokenLifetime)
 	if err != nil || read.AccessToken == "" || !now.Before(expiresAt) ||
-		now.Add(self.api.settings.TokenLifetime).Before(expiresAt) {
+		latest.Add(self.api.settings.TokenClockSkew).Before(expiresAt) {
 		return nil, time.Time{}, fmt.Errorf("%w: the impersonation's answer does not read", errCloudGcpResponse)
+	}
+	// held at most the lifetime asked, by this device's clock
+	if latest.Before(expiresAt) {
+		expiresAt = latest
 	}
 	token := []byte(read.AccessToken)
 	testHookSecret(cloudGcpAccessTokenSecretKind, token)

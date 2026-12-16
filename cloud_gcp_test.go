@@ -319,3 +319,47 @@ func TestCloudGcpSettingsDefaultsAreFresh(t *testing.T) {
 		t.Errorf("made %q", resources)
 	}
 }
+
+// A catalog page holding one synthetic SKU of id skuId, and nextPageToken where it is not "".
+func testCloudGcpCatalogPage(skuId string, nextPageToken string) string {
+	page := `{"skus":[{"name":"services/6F81-5844-456A/skus/` + skuId + `","skuId":"` + skuId + `",` +
+		`"description":"synthetic core","category":{"resourceFamily":"Compute","resourceGroup":"test","usageType":"OnDemand"},` +
+		`"serviceRegions":["` + testCloudGcpRegion + `"],"pricingInfo":[{"effectiveTime":"2026-12-01T00:00:00Z",` +
+		`"pricingExpression":{"usageUnit":"h","tieredRates":[{"unitPrice":{"currencyCode":"USD","units":"0","nanos":31611000}}]}}]}]`
+	if nextPageToken != "" {
+		page += `,"nextPageToken":"` + nextPageToken + `"`
+	}
+	return page + "}"
+}
+
+func TestCloudGcpCatalogReadsEveryPage(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	world.fake.SetCatalogPages([]string{
+		testCloudGcpCatalogPage("TEST-0001", "page-1"),
+		testCloudGcpCatalogPage("TEST-0002", "page-2"),
+		testCloudGcpCatalogPage("TEST-0003", ""),
+	})
+	owner := world.fake.OwnerToken()
+	ids, err := world.gcp.CatalogSkuIds(t.Context(), owner)
+	if err != nil || !slices.Equal(ids, []string{"TEST-0001", "TEST-0002", "TEST-0003"}) {
+		t.Fatalf("skus %q: %v", ids, err)
+	}
+	// past the settings' pages the read is refused whole
+	world.settings.ListPageMaxCount = 2
+	if _, err := world.gcp.CatalogSkuIds(t.Context(), owner); sidecar.CloudGcpErrorForTest(err) != "response" {
+		t.Errorf("past the pages: %v", err)
+	}
+	world.settings.ListPageMaxCount = 64
+	// a page that points back at an earlier one does not loop
+	world.fake.SetCatalogPages([]string{
+		testCloudGcpCatalogPage("TEST-0001", "page-1"),
+		testCloudGcpCatalogPage("TEST-0002", "page-1"),
+	})
+	if _, err := world.gcp.CatalogSkuIds(t.Context(), owner); sidecar.CloudGcpErrorForTest(err) != "response" {
+		t.Errorf("a repeated token: %v", err)
+	}
+	// with no token the catalog is not read
+	if _, err := world.gcp.CatalogSkuIds(t.Context(), ""); sidecar.CloudGcpErrorForTest(err) != "denied" {
+		t.Errorf("no token: %v", err)
+	}
+}

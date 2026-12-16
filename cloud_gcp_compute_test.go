@@ -111,8 +111,9 @@ func TestCloudGcpConfidentialConfig(t *testing.T) {
 		}
 	}
 	decoded := testCloudGcpDecode(t, body)
-	if testCloudGcpAt(decoded, "shieldedInstanceConfig", "enableVtpm") != true {
-		t.Error("no vTPM")
+	if testCloudGcpAt(decoded, "shieldedInstanceConfig", "enableVtpm") != true ||
+		testCloudGcpAt(decoded, "shieldedInstanceConfig", "enableSecureBoot") != false {
+		t.Error("no vTPM, or Secure Boot before the images take it")
 	}
 	// the data disk outlives the VM, attached on NVMe by its own name
 	if testCloudGcpAt(decoded, "disks", 1, "autoDelete") != false || testCloudGcpAt(decoded, "disks", 1, "interface") != "NVME" ||
