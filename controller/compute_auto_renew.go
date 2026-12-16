@@ -928,9 +928,12 @@ func ComputeMonthlyPaymentFailed(env operator.Env, ctx context.Context, subscrip
 		if err != nil || row == nil {
 			return err
 		}
+		// what the failed invoice asks: the tier's one price a month
 		amount := int64(0)
 		if row.MonthlyCredits != nil {
-			amount = *row.MonthlyCredits * model.ComputeCreditNanoUsd
+			if product, ok := computeTierProductOfCredits(*row.MonthlyCredits); ok {
+				amount = product.PriceNanoUsd
+			}
 		}
 		return computeNoticeInTx(env, ctx, tx, &ComputeNotice{
 			NetworkId: row.NetworkId, Kind: ComputeNoticeMonthlyFailed, Key: "monthly/" + row.NetworkId.String() + "/" + invoiceId, AmountNanoUsd: amount,
