@@ -291,13 +291,22 @@ func (self *cloudGcpApi) findInstance(ctx context.Context, token []byte, project
 	return nil, fmt.Errorf("%w: past %d pages", errCloudGcpResponse, self.settings.ListPageMaxCount)
 }
 
-// The stack's VM, nil without error where it is gone.
+// The stack's VM, nil without error where it is gone. The kept credential's role is bound on the VM itself, and that
+// binding goes with the VM, so Google refuses a read of a deleted VM rather than answering 404: where the data disk,
+// bound apart, still reads with the same token, a refused VM is taken as gone (an enclave's VM deleted alone,
+// D-ENC-19), and otherwise the refusal stands.
 func (self *cloudGcpApi) instance(ctx context.Context, token []byte, stack *cloudGcpStack) (*cloudGcpInstance, error) {
 	instance := &cloudGcpInstance{}
 	path := cloudGcpComputePath(stack.Project, "/zones/"+url.PathEscape(stack.Zone)+"/instances/"+url.PathEscape(stack.Instance))
 	err := self.call(ctx, token, http.MethodGet, CloudGcpServiceCompute, path, nil, instance)
 	if errors.Is(err, errCloudGcpNotFound) {
 		return nil, nil
+	}
+	if errors.Is(err, errCloudGcpDenied) {
+		if _, diskErr := self.diskGiB(ctx, token, stack); diskErr == nil {
+			return nil, nil
+		}
+		return nil, err
 	}
 	if err != nil {
 		return nil, err

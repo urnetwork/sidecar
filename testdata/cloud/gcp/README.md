@@ -38,6 +38,8 @@ test account before the wizard offers Google Cloud, and each answer changes a de
   that short, and a CA whose subject is only its OU, is unchecked.
 - An enclave's B and nonce in the VM's metadata as `ur-bootstrap` and `ur-nonce`, each unpadded base64url (QD-1840),
   beside `ur-invite`: whether metadata values of B's size are taken as they are.
+- What Google answers the kept credential for a VM it deleted: its role is bound on the VM, and the binding goes with
+  it, so the fake answers 403, and the adapter takes a refused VM whose data disk still reads as gone.
 - A re-sign-in that adds back a provider Google soft-deleted (30 days) answers 409, which the adapter takes as made; the
   provider is then not usable until it is undeleted, which the adapter does not do.
 

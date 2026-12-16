@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -842,5 +843,44 @@ func TestCloudGcpAdapterSignInAndPlanRefusals(t *testing.T) {
 	testCloudGcpRefusedWith(t, "an enclave on a family with no confidential type", err, sidecar.CloudCodeNotOffered)
 	if plan := enclaveless.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.MachineType != "n2d-standard-2" {
 		t.Fatalf("the plain indexer's plan: %+v", plan)
+	}
+}
+
+// An enclave kind's create writes B and the nonce beside the invite, each unpadded base64url (QD-1840); DeleteVm, what
+// an enclave whose evidence was refused loses (D-ENC-19), deletes the VM alone, its data disk and the stack's identities
+// kept, so the kept credential still reads the stack as gone.
+func TestCloudGcpAdapterEnclaveMetadataAndVmDelete(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	device.signIn(t, sidecar.Id{})
+	stackId := sidecar.NewId()
+	plan := device.plan(t, sidecar.CloudKindAgentsEnclave, "cpu-2")
+	bootstrap, nonce := []byte("a synthetic bootstrap B\xff"), []byte("a synthetic 32-byte nonce for it")
+	resources, err := device.adapter.CreateStack(ctx, &sidecar.CloudCreateArgs{
+		StackId: stackId, Plan: plan, Invite: testCloudGcpInvite, Identity: device.identity(t, stackId),
+		Bootstrap: bootstrap, Nonce: nonce,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, disk, pool := resources.Names["instance"], resources.Names["disk"], resources.Names["pool"]
+	metadata := world.fake.InstanceMetadata(instance)
+	if len(metadata) != 3 || metadata["ur-invite"] != testCloudGcpInvite ||
+		metadata["ur-bootstrap"] != base64.RawURLEncoding.EncodeToString(bootstrap) ||
+		metadata["ur-nonce"] != base64.RawURLEncoding.EncodeToString(nonce) {
+		t.Fatalf("the enclave's metadata: %q", metadata)
+	}
+	var deleter sidecar.CloudVmDeleter = device.adapter
+	if err := deleter.DeleteVm(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	left := world.fake.Resources()
+	if slices.Contains(left, "instance:"+instance) || !slices.Contains(left, "disk:"+disk) || !slices.Contains(left, "pool:"+pool) {
+		t.Fatalf("after DeleteVm: %q", left)
+	}
+	status, err := device.adapter.Status(ctx, resources)
+	if err != nil || status.State != "gone" {
+		t.Fatalf("the status after DeleteVm: %+v, %v", status, err)
 	}
 }
