@@ -114,19 +114,24 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
 	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "check the fixture address")
-	world.put(world.sidecar.currentIdentity().SidecarId, testApproverDnsSet(t, "198.51.100.9"), "this would need presence")
+	own := world.put(world.sidecar.currentIdentity().SidecarId, testApproverDnsSet(t, "198.51.100.9"), "this would need presence")
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer channel.Close()
 	view, err := channel.Pending(t.Context(), "")
-	if err != nil || len(view.Items) != 1 {
+	if err != nil || len(view.Items) != 2 {
 		t.Fatalf("pending: %+v %v", view, err)
 	}
 	item := view.Items[0]
 	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") {
 		t.Fatalf("wrong approval card: %+v", item)
+	}
+	// the page's own request takes presence, which this page has none of: shown, decided by nothing
+	if ownItem := view.Items[1]; ownItem.Id != own.ApprovalId().String() || ownItem.Channel != "presence" ||
+		ownItem.Presence != PagePresenceUnavailable || len(ownItem.Decisions) != 0 {
+		t.Fatalf("own approval card: %+v", ownItem)
 	}
 	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove}
 	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || world.decisionCount() != 0 {
@@ -144,7 +149,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 		t.Fatalf("the final lookup accepted a different entry: %v", err)
 	}
 	view, err = channel.Pending(t.Context(), "")
-	if err != nil || len(view.Items) != 1 {
+	if err != nil || len(view.Items) != 2 {
 		t.Fatalf("refreshed approval: %+v %v", view, err)
 	}
 	decision.Confirmation = view.Items[0].Confirmation
