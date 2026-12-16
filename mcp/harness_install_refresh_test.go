@@ -3,12 +3,15 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -415,4 +418,407 @@ func testHarnessSkillStatusSeal(t *testing.T, args *HarnessInstallArgs) *Harness
 		t.Fatalf("want one readable install seal, got %d (%d unreadable): %v", len(seals), unreadable, err)
 	}
 	return seals[0]
+}
+
+// The release's set with the Support service switched on (§28.21), its skill installed beside the others.
+func testRefreshSupportOn() *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Skill.Installed = append(settings.Skill.Installed, sidecar.SupportSkillName)
+	settings.Support.ServiceEnabled = true
+	return settings
+}
+
+// Refreshes the user installs under args' state, as the daemon of args' person and ur does, to the set settings select.
+func testRefreshHarnessSkills(t *testing.T, args *HarnessInstallArgs, settings *sidecar.SidecarSettings) []*HarnessSkillRefresh {
+	t.Helper()
+	return RefreshHarnessSkills(context.Background(), &HarnessSkillRefreshArgs{
+		StateDirectory: args.StateDirectory,
+		Home:           args.Home,
+		UrPath:         args.UrPath,
+		Skills:         sidecar.SkillSet(settings),
+		Ingest:         args.Ingest,
+	})
+}
+
+// The one refresh row a single user install gives, which must not be refused.
+func testRefreshedHarness(t *testing.T, refreshes []*HarnessSkillRefresh) *HarnessSkillRefresh {
+	t.Helper()
+	if len(refreshes) != 1 || refreshes[0].Refused != nil {
+		t.Fatalf("want one refreshed install: %+v", refreshes)
+	}
+	return refreshes[0]
+}
+
+// A skill's file in a user install of Codex or Grok Build under home.
+func testRefreshSkillPath(home string, skill string) string {
+	return filepath.Join(home, ".agents", "skills", skill, "SKILL.md")
+}
+
+// The bytes the release renders skill's file as within the set settings select, the installed profile's.
+func testRefreshRendering(t *testing.T, skill string, settings *sidecar.SidecarSettings) []byte {
+	t.Helper()
+	rendering, err := (&harnessSkillFile{skill: skill}).render(&harnessTemplate{skills: sidecar.SkillSet(settings)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rendering
+}
+
+// Fails unless path holds want.
+func testRefreshHolds(t *testing.T, path string, want []byte) {
+	t.Helper()
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("%s holds %q, %v", path, got, err)
+	}
+}
+
+// The record ur install wrote for args' install, which must read.
+func testRefreshRecord(t *testing.T, args *HarnessInstallArgs, seal *HarnessSeal) *harnessSkillRecord {
+	t.Helper()
+	record, _, err := readHarnessSkillRecord(args, seal)
+	if err != nil || record == nil {
+		t.Fatalf("no skill record: %v", err)
+	}
+	return record
+}
+
+// A release whose rendering of a skill changed: the file an older ur wrote, as its record says, is rewritten to this
+// release's rendering and claimed anew; a file already holding its rendering is left as it is; the config check reads
+// unchanged throughout; and a second refresh writes nothing.
+func TestRefreshRewritesOnUpdate(t *testing.T) {
+	args, gitPath, plan := testReleaseInstall(t)
+	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
+	older := []byte("the sidecar skill as an older release rendered it\n")
+	if err := os.WriteFile(corePath, older, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record := testRefreshRecord(t, args, plan.Seal)
+	record.installed(harnessSkillEntry{Name: sidecar.SkillName, WrittenSha256: harnessWrittenSkill(older)})
+	if err := record.publish(plan.skillRecord.path); err != nil {
+		t.Fatal(err)
+	}
+	gitBefore, err := os.Stat(gitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	settings := sidecar.DefaultSidecarSettings()
+	refresh := testRefreshedHarness(t, testRefreshHarnessSkills(t, args, settings))
+	if refresh.Harness != args.Harness || !slices.Equal(refresh.Written, []string{sidecar.SkillName}) || len(refresh.Removed)+len(refresh.Left) != 0 {
+		t.Fatalf("the update's refresh: %+v", refresh)
+	}
+	rendering := testRefreshRendering(t, sidecar.SkillName, settings)
+	testRefreshHolds(t, corePath, rendering)
+	if gitAfter, err := os.Stat(gitPath); err != nil || !os.SameFile(gitBefore, gitAfter) {
+		t.Fatalf("a skill already at its rendering was written again: %v", err)
+	}
+	if entry, _ := testRefreshRecord(t, args, plan.Seal).find(sidecar.SkillName); entry.WrittenSha256 != harnessWrittenSkill(rendering) {
+		t.Fatalf("the rewritten skill is not claimed: %+v", entry)
+	}
+	if testHarnessChanged(t, testHarnessCheck(args.StateDirectory), args.Harness, args.Home) {
+		t.Fatal("the refresh tainted the config")
+	}
+	if again := testRefreshedHarness(t, testRefreshHarnessSkills(t, args, settings)); again.Wrote() || len(again.Left) != 0 {
+		t.Fatalf("a second refresh: %+v", again)
+	}
+}
+
+// A feature switched on and then off: Support's skill is written and the core, which lists the set, rewritten; then
+// Support's leaves and the core is rewritten back. ur status reads each set as installed.
+func TestRefreshFollowsSwitch(t *testing.T) {
+	args, _, _ := testReleaseInstall(t)
+	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
+	supportPath := testRefreshSkillPath(args.Home, sidecar.SupportSkillName)
+
+	on := testRefreshSupportOn()
+	refresh := testRefreshedHarness(t, testRefreshHarnessSkills(t, args, on))
+	if !slices.Equal(refresh.Written, []string{sidecar.SkillName, sidecar.SupportSkillName}) || len(refresh.Removed)+len(refresh.Left) != 0 {
+		t.Fatalf("switched on: %+v", refresh)
+	}
+	testRefreshHolds(t, corePath, testRefreshRendering(t, sidecar.SkillName, on))
+	testRefreshHolds(t, supportPath, testRefreshRendering(t, sidecar.SupportSkillName, on))
+	if status := testHarnessSkillStatus(t, args); !slices.Equal(status.Installed, []string{sidecar.SkillName, sidecar.SkillGitName, sidecar.SupportSkillName}) ||
+		len(status.Changed)+len(status.Different)+len(status.Missing) != 0 {
+		t.Fatalf("status with the switch on: %+v", status)
+	}
+
+	off := sidecar.DefaultSidecarSettings()
+	refresh = testRefreshedHarness(t, testRefreshHarnessSkills(t, args, off))
+	if !slices.Equal(refresh.Written, []string{sidecar.SkillName}) || !slices.Equal(refresh.Removed, []string{sidecar.SupportSkillName}) || len(refresh.Left) != 0 {
+		t.Fatalf("switched off: %+v", refresh)
+	}
+	testRefreshHolds(t, corePath, testRefreshRendering(t, sidecar.SkillName, off))
+	if _, err := os.Stat(supportPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Support's skill stayed: %v", err)
+	}
+	if status := testHarnessSkillStatus(t, args); !slices.Equal(status.Installed, []string{sidecar.SkillName, sidecar.SkillGitName}) ||
+		len(status.Changed)+len(status.Different)+len(status.Missing) != 0 {
+		t.Fatalf("status with the switch off: %+v", status)
+	}
+}
+
+// A person's edit is never written over: the edited core is left, its record entry carried as it was, so it still
+// reads as differing, and a file ur did not write where the set now puts Support's skill is left and not claimed; the
+// config check reads unchanged, since skills taint nothing (QD-1643).
+func TestRefreshLeavesEdited(t *testing.T) {
+	args, _, plan := testReleaseInstall(t)
+	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
+	supportPath := testRefreshSkillPath(args.Home, sidecar.SupportSkillName)
+	edit := []byte("a person's own sidecar skill\n")
+	if err := os.WriteFile(corePath, edit, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	foreign := []byte("a support skill ur did not write\n")
+	if err := os.MkdirAll(filepath.Dir(supportPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(supportPath, foreign, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prior, _ := testRefreshRecord(t, args, plan.Seal).find(sidecar.SkillName)
+
+	for range 2 {
+		refresh := testRefreshedHarness(t, testRefreshHarnessSkills(t, args, testRefreshSupportOn()))
+		if refresh.Wrote() || !slices.Equal(refresh.Left, []string{sidecar.SkillName, sidecar.SupportSkillName}) {
+			t.Fatalf("edited and foreign files: %+v", refresh)
+		}
+		testRefreshHolds(t, corePath, edit)
+		testRefreshHolds(t, supportPath, foreign)
+	}
+	record := testRefreshRecord(t, args, plan.Seal)
+	if entry, _ := record.find(sidecar.SkillName); entry != prior {
+		t.Fatalf("the edited skill's entry changed: %+v, was %+v", entry, prior)
+	}
+	if _, claimed := record.find(sidecar.SupportSkillName); claimed {
+		t.Fatal("a file ur did not write was recorded")
+	}
+	if status := testHarnessSkillStatus(t, args); !slices.Equal(status.Different, []string{sidecar.SkillName}) {
+		t.Fatalf("status of the edited skill: %+v", status)
+	}
+	if testHarnessChanged(t, testHarnessCheck(args.StateDirectory), args.Harness, args.Home) {
+		t.Fatal("an edited skill tainted the config")
+	}
+}
+
+// Codex and Grok Build share ~/.agents/skills: when Git leaves the set, Codex's refresh leaves the file Grok Build's
+// record still names, and Grok Build's, which comes after it, removes it; the core both name is rewritten once, and
+// both records claim its new bytes.
+func TestRefreshKeepsSharedFiles(t *testing.T) {
+	home := testHarnessHome(t, codexHookHarness)
+	grokHome := testHarnessHome(t, grokHookHarness)
+	if err := os.CopyFS(filepath.Join(home, ".cursor"), os.DirFS(filepath.Join(grokHome, ".cursor"))); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	var seals []*HarnessSeal
+	var codexArgs *HarnessInstallArgs
+	for _, harness := range []string{codexHookHarness, grokHookHarness} {
+		args := testHarnessArgs(harness, home, state)
+		args.SetSkills(sidecar.DefaultSidecarSettings())
+		seals = append(seals, testInstallHarness(t, args).Seal)
+		if codexArgs == nil {
+			codexArgs = args
+		}
+	}
+	gitPath := testRefreshSkillPath(home, sidecar.SkillGitName)
+
+	withoutGit := sidecar.DefaultSidecarSettings()
+	withoutGit.Skill.Tiers[sidecar.SkillGitName] = []string{"team"}
+	withoutGit.Skill.NetworkTiers = []string{"free"}
+	refreshes := testRefreshHarnessSkills(t, codexArgs, withoutGit)
+	if len(refreshes) != 2 || refreshes[0].Harness != codexHookHarness || refreshes[1].Harness != grokHookHarness {
+		t.Fatalf("want Codex's and Grok Build's rows: %+v", refreshes)
+	}
+	codex, grok := refreshes[0], refreshes[1]
+	if codex.Refused != nil || !slices.Equal(codex.Written, []string{sidecar.SkillName}) || len(codex.Removed) != 0 || !slices.Equal(codex.Left, []string{sidecar.SkillGitName}) {
+		t.Fatalf("Codex's refresh: %+v", codex)
+	}
+	if grok.Refused != nil || len(grok.Written)+len(grok.Left) != 0 || !slices.Equal(grok.Removed, []string{sidecar.SkillGitName}) {
+		t.Fatalf("Grok Build's refresh: %+v", grok)
+	}
+	if _, err := os.Stat(gitPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the shared Git skill stayed once no install named it: %v", err)
+	}
+	rendering := testRefreshRendering(t, sidecar.SkillName, withoutGit)
+	testRefreshHolds(t, testRefreshSkillPath(home, sidecar.SkillName), rendering)
+	for i, seal := range seals {
+		args := testHarnessArgs(seal.Harness, home, state)
+		record := testRefreshRecord(t, args, seal)
+		if entry, _ := record.find(sidecar.SkillName); entry.WrittenSha256 != harnessWrittenSkill(rendering) || len(record.Skills) != 1 {
+			t.Fatalf("install %d's record: %+v", i, record)
+		}
+	}
+}
+
+// A project's install is committed files: the daemon's refresh gives it no row and writes nothing into the project,
+// whatever the set now holds.
+func TestRefreshNotProject(t *testing.T) {
+	home := testHarnessHome(t, codexHookHarness)
+	project := filepath.Join(home, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := testHarnessArgs(codexHookHarness, home, t.TempDir())
+	args.ProjectDirectory = project
+	args.SetSkills(sidecar.DefaultSidecarSettings())
+	testInstallHarness(t, args)
+	corePath := testRefreshSkillPath(project, sidecar.SkillName)
+	core, err := os.ReadFile(corePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshes := testRefreshHarnessSkills(t, args, testRefreshSupportOn()); len(refreshes) != 0 {
+		t.Fatalf("a project's install was refreshed: %+v", refreshes)
+	}
+	testRefreshHolds(t, corePath, core)
+	if _, err := os.Stat(testRefreshSkillPath(project, sidecar.SupportSkillName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Support's skill was written into the project: %v", err)
+	}
+}
+
+// A refresh stopped between a skill's rename and its record: a consumed stage is settled by the next refresh, which
+// claims the file it finds, so a later switch removes it; a stage never renamed is cancelled and the skill written
+// anew.
+func TestRefreshAfterCrash(t *testing.T) {
+	for _, consumed := range []bool{true, false} {
+		args, _, plan := testReleaseInstall(t)
+		on := testRefreshSupportOn()
+		supportPath := testRefreshSkillPath(args.Home, sidecar.SupportSkillName)
+		rendering := testRefreshRendering(t, sidecar.SupportSkillName, on)
+		record := testRefreshRecord(t, args, plan.Seal)
+		record.Pending = &harnessSkillStage{
+			Entry: harnessSkillEntry{Name: sidecar.SupportSkillName, WrittenSha256: harnessWrittenSkill(rendering)},
+			Base:  ".SKILL.md.ur-install-0123456789abcdef",
+		}
+		stage := filepath.Join(filepath.Dir(supportPath), record.Pending.Base)
+		written := supportPath
+		if !consumed {
+			written = stage
+		}
+		if err := os.MkdirAll(filepath.Dir(supportPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(written, rendering, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.publish(plan.skillRecord.path); err != nil {
+			t.Fatal(err)
+		}
+
+		refresh := testRefreshedHarness(t, testRefreshHarnessSkills(t, args, on))
+		wantWritten := []string{sidecar.SkillName}
+		if !consumed {
+			wantWritten = append(wantWritten, sidecar.SupportSkillName)
+		}
+		if !slices.Equal(refresh.Written, wantWritten) || len(refresh.Removed)+len(refresh.Left) != 0 {
+			t.Fatalf("consumed %t: the settling refresh: %+v", consumed, refresh)
+		}
+		if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("consumed %t: the stage stayed: %v", consumed, err)
+		}
+		testRefreshHolds(t, supportPath, rendering)
+		settled := testRefreshRecord(t, args, plan.Seal)
+		if entry, _ := settled.find(sidecar.SupportSkillName); settled.Pending != nil || entry.WrittenSha256 != harnessWrittenSkill(rendering) {
+			t.Fatalf("consumed %t: the settled record: %+v", consumed, settled)
+		}
+		refresh = testRefreshedHarness(t, testRefreshHarnessSkills(t, args, sidecar.DefaultSidecarSettings()))
+		if !slices.Equal(refresh.Removed, []string{sidecar.SupportSkillName}) {
+			t.Fatalf("consumed %t: switched off after settling: %+v", consumed, refresh)
+		}
+	}
+}
+
+// A link at a skill's path, as at the Git skill's directory: nothing is written for the install, not even the skills
+// whose paths are plain, and its record stays as it was.
+func TestRefreshRefusesLinkedPath(t *testing.T) {
+	args, gitPath, plan := testReleaseInstall(t)
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "SKILL.md"), []byte("elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Dir(gitPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Dir(gitPath)); err != nil {
+		t.Fatal(err)
+	}
+	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
+	core, err := os.ReadFile(corePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordBefore, err := os.ReadFile(plan.skillRecord.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshes := testRefreshHarnessSkills(t, args, testRefreshSupportOn())
+	if len(refreshes) != 1 || refreshes[0].Refused == nil || refreshes[0].Wrote() {
+		t.Fatalf("a linked path: %+v", refreshes)
+	}
+	testRefreshHolds(t, corePath, core)
+	testRefreshHolds(t, plan.skillRecord.path, recordBefore)
+	testRefreshHolds(t, filepath.Join(elsewhere, "SKILL.md"), []byte("elsewhere\n"))
+	if _, err := os.Lstat(testRefreshSkillPath(args.Home, sidecar.SupportSkillName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Support's skill was written beside a link: %v", err)
+	}
+}
+
+// Installs the daemon is not the one to refresh: one another ur wrote, one under another home, and one from before
+// the release's set with no skill record, each a row naming why, with nothing written; while ur install holds the skill
+// lock, the refresh says so and writes nothing, and once it lets go the refresh runs.
+func TestRefreshLeavesInstallsNotItsOwn(t *testing.T) {
+	args, _, plan := testReleaseInstall(t)
+	corePath := testRefreshSkillPath(args.Home, sidecar.SkillName)
+	core, err := os.ReadFile(corePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := testRefreshSupportOn()
+	refuse := func(when string, refreshArgs *HarnessSkillRefreshArgs, reason string) {
+		t.Helper()
+		refreshes := RefreshHarnessSkills(context.Background(), refreshArgs)
+		if len(refreshes) != 1 || refreshes[0].Refused == nil || !strings.Contains(refreshes[0].Refused.Error(), reason) || refreshes[0].Wrote() {
+			t.Fatalf("%s: %+v", when, refreshes)
+		}
+		testRefreshHolds(t, corePath, core)
+	}
+	refreshArgs := func() *HarnessSkillRefreshArgs {
+		return &HarnessSkillRefreshArgs{StateDirectory: args.StateDirectory, Home: args.Home, UrPath: args.UrPath,
+			Skills: sidecar.SkillSet(on), Ingest: args.Ingest}
+	}
+	other := refreshArgs()
+	other.UrPath = filepath.Join(filepath.Dir(args.UrPath), "another", "ur")
+	refuse("another ur", other, "another ur")
+	other = refreshArgs()
+	other.Home = t.TempDir()
+	refuse("another home", other, "another home")
+
+	lock, err := plan.lockSkillInstall()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshes := RefreshHarnessSkills(context.Background(), refreshArgs())
+	if len(refreshes) != 1 || !errors.Is(refreshes[0].Refused, sidecar.ErrStorageHeld) || refreshes[0].Wrote() {
+		t.Fatalf("while ur install writes: %+v", refreshes)
+	}
+	testRefreshHolds(t, corePath, core)
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	recordPath := plan.skillRecord.path
+	record, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(recordPath); err != nil {
+		t.Fatal(err)
+	}
+	refuse("no skill record", refreshArgs(), "no record")
+	if err := os.WriteFile(recordPath, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if refresh := testRefreshedHarness(t, RefreshHarnessSkills(context.Background(), refreshArgs())); !refresh.Wrote() {
+		t.Fatalf("once ur install let go: %+v", refresh)
+	}
 }

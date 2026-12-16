@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -29,6 +30,8 @@ type agentxArchive struct {
 	sourceSha256     [sha256.Size]byte
 	memberSha256     map[string][sha256.Size]byte
 	historyByteCount *int64
+	// The definition's declared starting plan in its canonical bytes, nil when the archive declares none.
+	work []byte
 }
 
 // An archive rule refused the input before handoff.
@@ -443,7 +446,8 @@ func (self *agentxInventory) UnmarshalJSONFrom(decoder *jsontext.Decoder) error 
 	return err
 }
 
-// Accepts only the existing manifest fields. Creation metadata stays in the original manifest.
+// Accepts only the existing manifest fields and the optional declared starting plan. Creation metadata stays in the
+// original manifest.
 type agentxManifest struct {
 	Format      int                      `json:"format"`
 	Id          string                   `json:"id"`
@@ -456,6 +460,62 @@ type agentxManifest struct {
 	Entry       string                   `json:"entry"`
 	Inputs      agentxList[ProgramInput] `json:"inputs"`
 	Files       agentxInventory          `json:"files"`
+	Work        agentxWorkValue          `json:"work"`
+}
+
+// Stages the manifest's optional declared starting plan, read once more from the original manifest bytes.
+type agentxWorkValue struct {
+	member agentxMember
+	limit  int
+	raw    []byte
+}
+
+// Bounds the object before the manifest decoder allocates for all its member names.
+// The second reader visits only the declaration, including when the manifest spilled.
+func (self *agentxWorkValue) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
+	nameEnd := decoder.InputOffset()
+	if nameEnd < 0 || self.member.size <= nameEnd {
+		return agentxRefusal("archive declared work")
+	}
+	var source io.Reader
+	if staged := self.member.staged; staged != nil {
+		reader := staged.blob.Reader()
+		defer reader.Close()
+		source = agentxContextReader{ctx: staged.ctx, reader: io.NewSectionReader(reader, nameEnd, self.member.size-nameEnd)}
+	} else {
+		source = bytes.NewReader(self.member.data[nameEnd:])
+	}
+	reader := bufio.NewReader(source)
+	for _, want := range []byte{':', '{'} {
+		for {
+			b, err := reader.ReadByte()
+			if err != nil {
+				return agentxRefusal("archive declared work")
+			}
+			if b == want {
+				break
+			}
+			if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+				return agentxRefusal("archive declared work")
+			}
+		}
+	}
+	if err := reader.UnreadByte(); err != nil {
+		return agentxRefusal("archive declared work")
+	}
+	probe := jsontext.NewDecoder(&agentxByteLimit{
+		reader: reader, remaining: int64(self.limit), refusal: "archive declared work bytes",
+	})
+	bounded, err := probe.ReadValue()
+	if err != nil {
+		return agentxReadError(err, "archive declared work")
+	}
+	original, err := decoder.ReadValue()
+	if err != nil || !bytes.Equal(original, bounded) {
+		return agentxRefusal("archive declared work")
+	}
+	self.raw = bounded
+	return nil
 }
 
 // The archived graph may also describe how often a declared edge was seen.
@@ -497,11 +557,13 @@ var agentxAgentValues = jsonv2.JoinUnmarshalers(agentxUnsignedNumbers,
 	}),
 )
 
-// Sets the input bound and the inventory of measured members for a strict manifest decode.
+// Sets the input bound, the inventory of measured members and the declaration's byte bound for a strict manifest
+// decode.
 func newAgentxManifest(members map[string]agentxMember, settings *ProgramSettings) agentxManifest {
 	return agentxManifest{
 		Inputs: agentxList[ProgramInput]{limit: settings.InputMaxCount},
 		Files:  agentxInventory{members: members},
+		Work:   agentxWorkValue{member: members["agentx.json"], limit: settings.DeclaredWorkMaxByteCount},
 	}
 }
 
@@ -519,6 +581,12 @@ func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentx
 	archive := &agentxArchive{memberSha256: map[string][sha256.Size]byte{}}
 	if manifest.Format != 1 {
 		return nil, agentxRefusal("archive format")
+	}
+	// The declaration is read under the format's own bounds and kept only in its canonical form, which the execution
+	// manifest below binds; an absent member leaves the definition and its digest as they were.
+	plan, work, err := decodeProgramDeclaredWork(manifest.Work.raw, settings.declaredWorkSettings())
+	if err != nil {
+		return nil, agentxRefusal("archive declared work")
 	}
 	fileCount := 0
 	for name, member := range members {
@@ -564,6 +632,15 @@ func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentx
 	definition, err := agentxProgram(manifest, graph, members, settings)
 	if err != nil {
 		return nil, err
+	}
+	// A declaration needs an exact execution digest, as the writer requires. A legacy archive without one may still
+	// carry a budget that digest cannot represent.
+	if plan != nil {
+		definition.DeclaredWork = plan
+		if _, err := programManifestSha256WithWork(definition, work); err != nil {
+			return nil, agentxRefusal("archive execution manifest")
+		}
+		archive.work = work
 	}
 	archive.definition = definition
 	archive.graph = graph
