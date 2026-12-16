@@ -129,6 +129,7 @@ func TestTelemetryListenerTakesModelCallsWithItsToken(t *testing.T) {
 	gaps := testMissedEventGaps(env, runId)
 	drafts := len(env.writer.kinds())
 	export := testOtlpExport("s1", "claude-test")
+	// claude-code is Claude Code's own service.name, as it sends it
 	prompt := testOtlpRecords("claude-code", map[string]string{"event.name": "user_prompt", "session.id": "s1", "prompt_length": "12"})
 	refusals := []struct {
 		authorization string
@@ -370,6 +371,7 @@ func TestTelemetryTakesModelCallsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	drafts := len(env.writer.kinds())
+	// claude-code is Claude Code's own service.name, as it sends it
 	mixed := testOtlpRecords("claude-code",
 		map[string]string{"event.name": "api_request", "session.id": "s1", "model": "claude-test", "input_tokens": "5"},
 		map[string]string{"event.name": "tool_result", "session.id": "s1", "tool_name": "Bash", "success": "true"},

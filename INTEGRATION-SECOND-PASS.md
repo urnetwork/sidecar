@@ -148,36 +148,36 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [DUE-1](DESIGN-SECOND-PASS.md#due-1) | "Fix the login bug in 20 minutes" | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-2](DESIGN-SECOND-PASS.md#due-2) | With no deadline given, the agent proposes one | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
-| [DUE-3](DESIGN-SECOND-PASS.md#due-3) | First pass first | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-4](DESIGN-SECOND-PASS.md#due-4) | The first pass, delivered early | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-5](DESIGN-SECOND-PASS.md#due-5) | Later work is kept only if the checks still pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-6](DESIGN-SECOND-PASS.md#due-6) | The agent always knows the time, and the phase | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-7](DESIGN-SECOND-PASS.md#due-7) | Steered back from work outside the first pass | P1 | second pass, on M12a | stack (ScriptedModel) |
-| [DUE-8](DESIGN-SECOND-PASS.md#due-8) | The first pass no longer fits: cut, or ask | P1 | second pass, on M12a | stack (ScriptedModel) |
-| [DUE-9](DESIGN-SECOND-PASS.md#due-9) | Finalize, the wrap-up window and the stop | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-10](DESIGN-SECOND-PASS.md#due-10) | Overdue, only for known work that fits | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
-| [DUE-11](DESIGN-SECOND-PASS.md#due-11) | A child's deadline falls inside its parent's | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-12](DESIGN-SECOND-PASS.md#due-12) | A program's runs take its deadlines | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-13](DESIGN-SECOND-PASS.md#due-13) | Short of capacity, the first pass runs first | P2 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-14](DESIGN-SECOND-PASS.md#due-14) | The bench measures deadlines, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [DUE-15](DESIGN-SECOND-PASS.md#due-15) | "I need it done in 1 day" | **P0** | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-16](DESIGN-SECOND-PASS.md#due-16) | Behind schedule, the plan is cut, never the deadline | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-17](DESIGN-SECOND-PASS.md#due-17) | Every host reports its CPU, memory and storage | P1 | second pass, on M11; the person's other devices and providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-18](DESIGN-SECOND-PASS.md#due-18) | More work starts while a host has room | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-19](DESIGN-SECOND-PASS.md#due-19) | Work goes where there's room, near its data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-20](DESIGN-SECOND-PASS.md#due-20) | More hosts, a bigger first pass | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-21](DESIGN-SECOND-PASS.md#due-21) | Idle cores check the first pass first | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-22](DESIGN-SECOND-PASS.md#due-22) | Full speed, and the person still comes first | **P0** | second pass, on M11; the person's other devices on M14 | stack (a pseudo-terminal, fake engine) |
-| [DUE-23](DESIGN-SECOND-PASS.md#due-23) | Work starts only where it fits | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-24](DESIGN-SECOND-PASS.md#due-24) | A few seconds' wait for the host that holds the data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-25](DESIGN-SECOND-PASS.md#due-25) | The skeleton works by the first check | P1 | second pass, on M13a | stack (ScriptedModel) |
-| [DUE-26](DESIGN-SECOND-PASS.md#due-26) | "Shall I go on?" is answered for the person | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [DUE-27](DESIGN-SECOND-PASS.md#due-27) | The first pass is gated on checks the agent can't edit | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-28](DESIGN-SECOND-PASS.md#due-28) | The first green run is the first pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [DUE-29](DESIGN-SECOND-PASS.md#due-29) | The bench tries deadline framings, never the agent's own estimate | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [DUE-30](DESIGN-SECOND-PASS.md#due-30) | Serving a local model, the first pass's calls keep their speed | P2 | second pass, on M11 | stack (fake engine) |
+| [DUE-1](INTEGRATION.md#due-1) | "Fix the login bug in 20 minutes" | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-2](INTEGRATION.md#due-2) | With no deadline given, the agent proposes one | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
+| [DUE-3](INTEGRATION.md#due-3) | First pass first | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-4](INTEGRATION.md#due-4) | The first pass, delivered early | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-5](INTEGRATION.md#due-5) | Later work is kept only if the checks still pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-6](INTEGRATION.md#due-6) | The agent always knows the time, and the phase | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-7](INTEGRATION.md#due-7) | Steered back from work outside the first pass | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [DUE-8](INTEGRATION.md#due-8) | The first pass no longer fits: cut, or ask | P1 | second pass, on M12a | stack (ScriptedModel) |
+| [DUE-9](INTEGRATION.md#due-9) | Finalize, the wrap-up window and the stop | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-10](INTEGRATION.md#due-10) | Overdue, only for known work that fits | P1 | second pass, on M11; scheduled runs on M13a | stack (ScriptedModel) |
+| [DUE-11](INTEGRATION.md#due-11) | A child's deadline falls inside its parent's | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-12](INTEGRATION.md#due-12) | A program's runs take its deadlines | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-13](INTEGRATION.md#due-13) | Short of capacity, the first pass runs first | P2 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-14](INTEGRATION.md#due-14) | The bench measures deadlines, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [DUE-15](INTEGRATION.md#due-15) | "I need it done in 1 day" | **P0** | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-16](INTEGRATION.md#due-16) | Behind schedule, the plan is cut, never the deadline | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-17](INTEGRATION.md#due-17) | Every host reports its CPU, memory and storage | P1 | second pass, on M11; the person's other devices and providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-18](INTEGRATION.md#due-18) | More work starts while a host has room | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-19](INTEGRATION.md#due-19) | Work goes where there's room, near its data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-20](INTEGRATION.md#due-20) | More hosts, a bigger first pass | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-21](INTEGRATION.md#due-21) | Idle cores check the first pass first | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-22](INTEGRATION.md#due-22) | Full speed, and the person still comes first | **P0** | second pass, on M11; the person's other devices on M14 | stack (a pseudo-terminal, fake engine) |
+| [DUE-23](INTEGRATION.md#due-23) | Work starts only where it fits | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-24](INTEGRATION.md#due-24) | A few seconds' wait for the host that holds the data | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-25](INTEGRATION.md#due-25) | The skeleton works by the first check | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [DUE-26](INTEGRATION.md#due-26) | "Shall I go on?" is answered for the person | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [DUE-27](INTEGRATION.md#due-27) | The first pass is gated on checks the agent can't edit | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-28](INTEGRATION.md#due-28) | The first green run is the first pass | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [DUE-29](INTEGRATION.md#due-29) | The bench tries deadline framings, never the agent's own estimate | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [DUE-30](INTEGRATION.md#due-30) | Serving a local model, the first pass's calls keep their speed | P2 | second pass, on M11 | stack (fake engine) |
 
 ### Entry 4: No work left behind (CO-72, UI-45)
 
