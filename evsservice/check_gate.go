@@ -43,6 +43,9 @@ func CheckGate(view *PushView) *EvsCheckRefusal {
 		return nil
 	}
 	push := view.Statement.Push
+	if floor := view.Repo.GetMovedGkmFloor(); floor != 0 && push.GetGeneration() <= floor {
+		return newEvsCheckRefusal(EvsCheckReasonGateClosed, "the moved repo needs a destination rotation")
+	}
 	if view.headExists() {
 		head := view.Head
 		pinBelow := func(detail string) *EvsCheckRefusal {

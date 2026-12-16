@@ -107,9 +107,10 @@ InferDisputeUsage.searches: {number: 4, type: uint64, row: compute-8, sees: "usa
 
 InferDisputeAnswer.recorded: {number: 1, type: bool, row: compute-8, sees: "disputes"}
 
-# DESIGN-COMPUTE.md §6.6's TEE path, step 5 (teep-m12b-broker-relay): POST compute/v1/infer's clear header, the only part
-# of a TEE call the broker reads (QD-1247), under compute-1: the call's clear fields, and the instance and provider nonce
-# its operation row keeps until it is booked; never the sealed envelope beside it.
+# DESIGN-COMPUTE.md §6.6's TEE path, step 5 (teep-m12b-broker-relay): POST compute/v1/infer's clear header, in its
+# Ur-Compute-Infer request header, the only part of a TEE call the broker reads (QD-1247), under compute-1: the call's
+# clear fields, and the instance and provider nonce its operation row keeps until it is booked; never the sealed
+# envelope beside it.
 ComputeInferHeader.catalog_version: {number: 1, type: uint64, row: compute-1, sees: "catalog version"}
 ComputeInferHeader.model: {number: 2, type: string, row: compute-1, sees: "model id"}
 ComputeInferHeader.instance_id: {number: 3, type: string, row: compute-1, sees: "instance id"}
@@ -139,8 +140,7 @@ InferPreparedInstance.e2e_public_key: {number: 2, type: bytes, row: compute-1, p
 InferPreparedInstance.nonces: {number: 3, type: repeated string, row: compute-1, sees: "a TEE call's instance and provider nonce"}
 InferPreparedInstance.load_hint_milli: {number: 4, type: uint32, row: compute-1, pending: "teep-m12b-broker-relay-prepare-invoke-wire: compute-1 adds the provider's load hints prepare relays, kept nowhere", until: M12}
 
-InferInvokeRequest.header: {number: 1, type: ComputeInferHeader, row: compute-1, sees: "per remote call"}
-InferInvokeRequest.envelope: {number: 2, type: bytes, row: compute-1, sees: "request and response sizes (TEE path)"}
+InferInvokeRequest.envelope: {number: 1, type: bytes, row: compute-1, sees: "request and response sizes (TEE path)"}
 
 InferInvokeUsage.request_id: {number: 1, type: bytes, row: compute-1, sees: "request id"}
 InferInvokeUsage.charge_id: {number: 2, type: bytes, row: compute-1, sees: "its operation row until it is booked"}

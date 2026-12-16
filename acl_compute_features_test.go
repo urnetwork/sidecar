@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -352,7 +351,7 @@ func TestAuthFeatureOlderBuildWithholds(t *testing.T) {
 func TestAuthFeatureFirstHeadSettings(t *testing.T) {
 	net := newTestConfigNet(t)
 	sign := func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-		signature := ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body))
+		signature := net.owner.signingKey().Sign(purpose, signedType, body)
 		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: signature, Type: uint32(signedType)}, nil
 	}
 	bare, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
@@ -390,9 +389,10 @@ func TestAuthFeatureFirstHeadSettings(t *testing.T) {
 	}
 }
 
-// A first head keeps the existing defaults and legacy signed settings without defaulting the reviewed feature on.
+// A first head keeps the existing defaults and legacy signed settings without defaulting the reviewed feature on: the
+// feature is registered (QD-1801), but only an Owner's or Admin's reviewed activation turns it on, never a first head.
 func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
-	const implicitTagOwners = AuthFeature(16)
+	const implicitTagOwners = AuthFeatureImplicitTagOwners
 	net := newTestConfigNet(t)
 	bare, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
 	if err != nil {
@@ -403,18 +403,19 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 		signedDefaults++
 		return &bridge.Signed{
 			Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(signedType),
-			Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: net.owner.signingKey().Sign(purpose, signedType, body),
 		}, nil
 	}
 	if same, err := configHeadWithAuthFeatures(bare, sign, implicitTagOwners); err != nil || same != bare ||
 		signedDefaults != 0 || bare.HasFile(ConfigHeadServiceSettingsPath) {
 		t.Fatalf("an explicitly reviewed feature was turned into an automatic default: %v", err)
 	}
-	if implicitTagOwners.String() != "bit4" || ParseAuthFeatureNames("bit4") != implicitTagOwners {
-		t.Fatal("the existing unknown-feature status no longer round trips")
+	if implicitTagOwners.String() != "implicit_tag_owners" || ParseAuthFeatureNames("bit4") != implicitTagOwners ||
+		AuthFeaturesImplemented()&implicitTagOwners == 0 {
+		t.Fatal("the registered feature's name does not round trip")
 	}
-	if _, err := ParseAuthFeature("implicit_tag_owners"); !errors.Is(err, ErrAuthFeatureUnknown) {
-		t.Fatalf("the bootstrap guard registered a public feature: %v", err)
+	if feature, err := ParseAuthFeature("implicit_tag_owners"); err != nil || feature != implicitTagOwners {
+		t.Fatalf("the feature's name: %v", err)
 	}
 
 	opaque := protowire.AppendBytes(protowire.AppendTag(nil, 12, protowire.BytesType), []byte("old opaque field"))
@@ -439,18 +440,21 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 	if err != nil || signedDefaults != 1 {
 		t.Fatalf("adding an existing automatic default: %v", err)
 	}
+	// field 12 is the seal now: its last length-delimited occurrence, empty here, is the known value, and the
+	// occurrence of another wire type stays unknown
+	wrongWire := protowire.AppendVarint(protowire.AppendTag(nil, 12, protowire.VarintType), 9)
 	settings, signed, err := merged.ServiceSettings()
 	if err != nil || signed == nil || !settings.GetMailStrict() ||
 		AuthFeature(settings.GetAuthFeatures()) != AuthFeatureListeners|AuthFeatureComputePolicy ||
-		!bytes.Equal(settings.ProtoReflect().GetUnknown(), opaque) {
-		t.Fatalf("the existing defaults or legacy opaque fields changed: %v", err)
+		len(settings.GetImplicitTagInventorySha256()) != 0 || !bytes.Equal(settings.ProtoReflect().GetUnknown(), wrongWire) {
+		t.Fatalf("the existing defaults or legacy fields changed: %v", err)
 	}
 	genesis, _ := merged.Genesis()
 	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) {
 		t.Fatal("the replacement signer is not the Genesis Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the ordinary default replacement is unsigned: %v", err)
 	}
 
@@ -464,6 +468,16 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 	if head, err := configHeadWithAuthFeatures(explicit, sign, 0); head != nil || !errors.Is(err, ErrConfigRule) {
 		t.Fatalf("a zero automatic mask bypassed the explicit first-head veto: %v", err)
 	}
+	// a seal alone, without the legacy field 12 bytes whose last occurrence would replace it
+	sealedOnly := &protocol.ServiceSettings{MailStrict: true, AuthFeatures: uint32(AuthFeatureListeners),
+		ImplicitTagInventorySha256: bytes.Repeat([]byte{0x5e}, sha256.Size)}
+	sealedOnlyHead, err := bare.WithFile(ConfigHeadServiceSettingsPath, net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, sealedOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head, err := configHeadWithAuthFeatures(sealedOnlyHead, sign, AuthFeatureListeners); head != nil || !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a first head kept a seal: %v", err)
+	}
 	if signedDefaults != 1 || !bytes.Equal(explicit.File(ConfigHeadServiceSettingsPath), sealed) {
 		t.Fatal("refusal stripped the supplied feature or signed a different settings record")
 	}
@@ -475,7 +489,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 	kind := bridge.SignedType_SIGNED_SERVICE_SETTINGS
 	wire := testConfigMarshal(t, &bridge.Signed{
 		Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(kind),
-		Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(bridge.SignedPurposeAuthority, kind, body)),
+		Signature: net.owner.signingKey().Sign(bridge.SignedPurposeAuthority, kind, body),
 	})
 	zero, err := bare.WithFile(ConfigHeadServiceSettingsPath, wire)
 	if err != nil {

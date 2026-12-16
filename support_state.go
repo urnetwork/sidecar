@@ -92,9 +92,23 @@ type supportOutboxItem struct {
 	State      string `json:"state"`
 	Attempts   int    `json:"attempts,omitempty"`
 	// Unix milliseconds
-	CreatedMillis int64  `json:"created_ms"`
-	NextMillis    int64  `json:"next_ms,omitempty"`
-	Disclosure    uint32 `json:"disclosure"`
+	CreatedMillis int64 `json:"created_ms"`
+	NextMillis    int64 `json:"next_ms,omitempty"`
+	// When its retry window began, where the person's Resend began it again (support_outbox_acts.go); zero for one
+	// begun as it was created.
+	WindowMillis int64  `json:"window_ms,omitempty"`
+	Disclosure   uint32 `json:"disclosure"`
+	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
+	Scope string      `json:"scope,omitempty"`
+	Hold  SupportHold `json:"hold,omitempty"`
+}
+
+// When the message's retry window began: its creation, or the person's last Resend.
+func (self *supportOutboxItem) windowStart() time.Time {
+	if 0 < self.WindowMillis {
+		return time.UnixMilli(self.WindowMillis)
+	}
+	return time.UnixMilli(self.CreatedMillis)
 }
 
 // One message this device sent, for the limits.
@@ -407,6 +421,7 @@ func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWrit
 	return owner.write(ctx, supportStateFileName, data)
 }
 
+// Whether the view holds nothing yet, no cursor, item, send or waiting message, so a writer may take it as its own.
 func (self *supportState) canSetOwner() bool {
 	return self.Cursor == "" && len(self.Items) == 0 && len(self.Sends) == 0 && len(self.Waiting) == 0
 }
@@ -456,6 +471,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 	}
 }
 
+// The author this owner writes as: its verified member, else its enrollment's sidecar id, none for a legacy owner.
 func (self supportWriteOwner) author() supportDataAuthor {
 	if self.reading == nil {
 		return supportDataAuthor{}
@@ -477,6 +493,7 @@ func (self supportWriteOwner) accepts(author supportDataAuthor) bool {
 		author == (supportDataAuthor{WriterId: self.reading.store.identity.SidecarId})
 }
 
+// Refuses once the owner's captured reading scope is no longer current; a legacy owner checks only ctx.
 func (self supportWriteOwner) current(ctx context.Context) error {
 	if self.reading == nil {
 		return ctx.Err()
@@ -484,11 +501,21 @@ func (self supportWriteOwner) current(ctx context.Context) error {
 	return self.host.useSupportReadingIfCurrent(ctx, self.reading, nil)
 }
 
+// Writes name durably through the owner's reading scope, refused where it moved, or to a legacy owner's store.
 func (self supportWriteOwner) write(ctx context.Context, name string, data []byte) error {
 	if self.reading != nil {
 		return self.host.writeInSupportReadingScope(ctx, self.reading, name, data, nil)
 	}
 	return supportWriteStoreFile(self.store, name, data)
+}
+
+// write's, the bytes streamed by fill into the file's writer, which is committed only where fill answers nil and
+// dropped otherwise, so a file read from storage reaches the store in pieces (support_send_files.go).
+func (self supportWriteOwner) writeFrom(ctx context.Context, name string, fill func(io.Writer) error) error {
+	if self.reading != nil {
+		return self.host.writeFromInSupportReadingScope(ctx, self.reading, name, fill, nil)
+	}
+	return supportWriteStoreFileFrom(self.store, name, fill)
 }
 
 // An in-flight service operation uses the original store. A legacy view can still receive events, without acquiring
@@ -545,6 +572,15 @@ func (self *SupportClient) markReadIn(ctx context.Context, host *Sidecar, readin
 // Stages and syncs a sealed write, waits out a keychain write in flight, then authorizes its atomic rename under the
 // original member and store locks. A refused rename leaves the temporary file for Close to discard.
 func (self *Sidecar) writeInSupportReadingScope(ctx context.Context, reading *supportReadingScope, name string, data []byte, guard func(func() error) error) error {
+	return self.writeFromInSupportReadingScope(ctx, reading, name, func(writer io.Writer) error {
+		_, err := writer.Write(data)
+		return err
+	}, guard)
+}
+
+// writeInSupportReadingScope's, the bytes streamed by fill into the sealed writer: an error of fill's leaves nothing
+// renamed, its temporary file discarded as a refused rename's is.
+func (self *Sidecar) writeFromInSupportReadingScope(ctx context.Context, reading *supportReadingScope, name string, fill func(io.Writer) error, guard func(func() error) error) error {
 	store := reading.store.store()
 	path, err := store.path(name)
 	if err != nil {
@@ -556,7 +592,7 @@ func (self *Sidecar) writeInSupportReadingScope(ctx context.Context, reading *su
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
+	if err := fill(writer); err != nil {
 		return err
 	}
 	if err := writer.seal.finish(); err != nil {
@@ -623,12 +659,25 @@ func (self *Sidecar) waitForSupportKeychainIdle(ctx context.Context, keychain *k
 
 // Writes name whole and durably.
 func supportWriteStoreFile(store SidecarStore, name string, data []byte) error {
+	return supportWriteStoreFileFrom(store, name, func(writer io.Writer) error {
+		_, err := writer.Write(data)
+		return err
+	})
+}
+
+// supportWriteStoreFile's, the bytes streamed by fill: committed only where fill answers nil, dropped otherwise. A
+// refusal of fill's is answered as it is.
+func supportWriteStoreFileFrom(store SidecarStore, name string, fill func(io.Writer) error) error {
 	writer, err := store.Create(name)
 	if err != nil {
 		return fmt.Errorf("support state: %w", err)
 	}
 	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
+	if err := fill(writer); err != nil {
+		var refusal *SupportRefusalError
+		if errors.As(err, &refusal) {
+			return err
+		}
 		return fmt.Errorf("support state: %w", err)
 	}
 	return writer.Commit()
@@ -642,6 +691,13 @@ func supportOutboxName(clientRef string, suffix string) string {
 // Writes item's attachments and then item, so a message is whole in the outbox before it can post; the waiting list
 // takes it where it is pending. A message of this client_ref already there is kept: a resumed run's repeat posts once.
 func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
+	return self.storeOutboxItemFiles(ctx, owner, item, attachments, nil, bundle)
+}
+
+// storeOutboxItem's, with files read from storage after attachments in the message's order, each sealed into its
+// place by a stream (support_send_files.go), so none is held whole; a file changed since its check refuses the
+// message file_refused before its item is written. The caller closes each file it does not seal.
+func (self *SupportClient) storeOutboxItemFiles(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, files []*supportSendFile, bundle *SupportLogBundle) error {
 	if existing, err := self.readOutboxItem(item.ClientRef, owner.store.Open); err == nil {
 		if !owner.accepts(existing.supportDataAuthor) {
 			return ErrSupportUnavailable
@@ -659,6 +715,18 @@ func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWri
 			continue
 		}
 		if err := owner.write(ctx, supportOutboxName(item.ClientRef, "."+strconv.Itoa(index)), data); err != nil {
+			return err
+		}
+	}
+	for i, file := range files {
+		name := supportOutboxName(item.ClientRef, "."+strconv.Itoa(len(attachments)+i))
+		if err := file.sealWith(func(fill func(io.Writer) error) error {
+			return owner.writeFrom(ctx, name, fill)
+		}); err != nil {
+			// what this message wrote before its item: no item names it, so nothing else would remove it
+			for index := 0; index < len(attachments)+i; index += 1 {
+				owner.store.Remove(supportOutboxName(item.ClientRef, "."+strconv.Itoa(index)))
+			}
 			return err
 		}
 	}
@@ -692,7 +760,12 @@ func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWri
 
 // A pending message into the outbox, and the loop woken to post it.
 func (self *SupportClient) enqueue(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
-	if err := self.storeOutboxItem(ctx, owner, item, attachments, bundle); err != nil {
+	return self.enqueueFiles(ctx, owner, item, attachments, nil, bundle)
+}
+
+// enqueue's, with files read from storage as storeOutboxItemFiles takes them.
+func (self *SupportClient) enqueueFiles(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, files []*supportSendFile, bundle *SupportLogBundle) error {
+	if err := self.storeOutboxItemFiles(ctx, owner, item, attachments, files, bundle); err != nil {
 		return err
 	}
 	self.poke()

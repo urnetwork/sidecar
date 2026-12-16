@@ -190,3 +190,27 @@ func TestSafetyLimitsRunFlagged(t *testing.T) {
 		t.Errorf("flagging a run with no file: %v", err)
 	}
 }
+
+// Today's count, which the approvals settings show, is the device's UTC day's, across a restart and back to 0 at the
+// next UTC day.
+func TestSafetyLimitsTodayCount(t *testing.T) {
+	env := newTestSafetyLimits(t, testSafetyLimitsSettings(100, 100, 100))
+	if count, err := env.limits.TodayCount(); err != nil || count != 0 {
+		t.Fatalf("before any: %d, %v", count, err)
+	}
+	runId := createTestRun(t, env.runs)
+	for range 2 {
+		if _, err := env.limits.Take(context.Background(), runId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.restart(t)
+	if count, err := env.limits.TodayCount(); err != nil || count != 2 {
+		t.Fatalf("after two and a restart: %d, %v", count, err)
+	}
+	now := env.clock.Now().UTC()
+	env.clock.advance(time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC).Sub(now))
+	if count, err := env.limits.TodayCount(); err != nil || count != 0 {
+		t.Fatalf("the next UTC day: %d, %v", count, err)
+	}
+}

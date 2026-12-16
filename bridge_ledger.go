@@ -909,3 +909,20 @@ func (self *BridgeLedger) loadAliasRow(row *protocol.BridgeLedgerAliasRow) error
 	self.aliases = append(self.aliases, alias)
 	return nil
 }
+
+// The ledger's derivation check on a cross-island input (§17.4's Community addresses, claim; D-BRIDGE-29): a paired
+// device's address as its reach answer states it, or a host's as an asker's view names it, is taken only where it lies
+// in the network's derived block and is a derivation of the claimant's verified sidecar_id; any other address is
+// refused (ErrBridgeAddressNotDerived), so no sidecar takes an address another's id derives. Answers the i. Within a
+// store the ledger checks it only where its reader carries a signed Community marker (BridgeLedgerReader's
+// CommunityNetworkId).
+func CheckCommunityBridgeClaim(networkId Id, sidecarId Id, ipv4 uint32) (int, error) {
+	block := CommunityBridgeBlock(networkId)
+	if ipv4&0xffff0000 != block.GetAddress() {
+		return 0, fmt.Errorf("%w: outside the network's derived block", ErrBridgeAddressNotDerived)
+	}
+	if hostBits := ipv4 & 0xffff; bridgeUpperHostBits <= hostBits || !bridgeHostBitsValid(hostBits) {
+		return 0, fmt.Errorf("%w: outside the block's lower /17 hosts", ErrBridgeAddressNotDerived)
+	}
+	return CommunityBridgeDerivationOf(networkId, sidecarId, ipv4)
+}

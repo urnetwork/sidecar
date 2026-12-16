@@ -43,10 +43,14 @@ var gkmMatrixAllowed = map[string][]gkmMatrixClass{
 	"POST /gkm/reader-keys":            {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassParked},
 	"GET /gkm/welcomes":                {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassParked},
 
-	"POST /gkm/groups":                                    {gkmClassAdmin},
-	"GET /gkm/groups/{group_id}":                          {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
-	"GET /gkm/repos/{repo_id}/forms":                      {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
-	"POST /gkm/repos/{repo_id}/forms":                     {gkmClassAdmin},
+	"POST /gkm/groups":                      {gkmClassAdmin},
+	"GET /gkm/groups/{group_id}":            {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
+	"GET /gkm/repos/{repo_id}/forms":        {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
+	"GET /gkm/repos/{repo_id}/forms/latest": {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
+	"POST /gkm/repos/{repo_id}/forms":       {gkmClassAdmin},
+	// arriving alone: the matrix's repo is active, which the row refuses every class (migrate_test.go holds an
+	// arriving repo's admin to it)
+	"POST /gkm/repos/{repo_id}/migrate":                   {},
 	"GET /gkm/groups/{group_id}/epochs":                   {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"POST /gkm/groups/{group_id}/epochs/{n}":              {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"POST /gkm/groups/{group_id}/welcome/{n}":             {gkmClassWrite, gkmClassAdmin},
@@ -217,6 +221,7 @@ func TestGkmScopeMatrixHoldsEveryRouteToItsRow(t *testing.T) {
 var gkmWrapsOnlyRepoRoutes = []string{
 	"POST /gkm/groups",
 	"GET /gkm/repos/{repo_id}/forms",
+	"GET /gkm/repos/{repo_id}/forms/latest",
 	"GET /gkm/groups/{group_id}/gen",
 	"POST /gkm/groups/{group_id}/gen/{g}",
 	"GET /gkm/groups/{group_id}/wraps/{g}",
@@ -240,6 +245,7 @@ func TestGkmGuardAsksTheStrongestRightWithTheWeakerOnesItsRowTakes(t *testing.T)
 	asked := map[string]map[gkmMatrixClass]sidecar.AclEvsRights{
 		"POST /gkm/groups":                                    {gkmClassAdmin: admin},
 		"GET /gkm/repos/{repo_id}/forms":                      reads,
+		"GET /gkm/repos/{repo_id}/forms/latest":               reads,
 		"GET /gkm/groups/{group_id}/gen":                      reads,
 		"POST /gkm/groups/{group_id}/gen/{g}":                 {gkmClassWrite: write, gkmClassAdmin: admin | write},
 		"GET /gkm/groups/{group_id}/wraps/{g}":                reads,

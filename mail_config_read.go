@@ -276,7 +276,8 @@ func (self *MailConfig) decodeRecord(name *mailConfigName, content []byte) *mail
 		default:
 			ok = false
 		}
-		if !ok || (len(burner.GetEffectKey()) != 0 && len(burner.GetEffectKey()) != mailEffectKeyByteCount) {
+		if !ok || (len(burner.GetEffectKey()) != 0 && len(burner.GetEffectKey()) != mailEffectKeyByteCount) ||
+			!mailBurnerRotationValid(name.key, burner) {
 			return nil
 		}
 		return &mailConfigRecord{burner: burner, mailboxRepoId: mailboxRepoId, alias: name.alias}
@@ -328,7 +329,8 @@ func mailConfigChangeAllowed(record *mailConfigRecord, next *mailConfigRecord) b
 	}
 	if record.burner != nil {
 		if next.burner == nil || record.burner.GetCreated() != next.burner.GetCreated() ||
-			!bytes.Equal(record.burner.GetEffectKey(), next.burner.GetEffectKey()) {
+			!bytes.Equal(record.burner.GetEffectKey(), next.burner.GetEffectKey()) ||
+			!mailBurnerRotationChangeAllowed(record.burner, next.burner) {
 			return false
 		}
 		return record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED ||
@@ -781,7 +783,8 @@ func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord)
 		return unknown
 	}
 	if record.burner != nil {
-		if record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_LIVE {
+		if record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_LIVE || mailBurnerEnded(record.burner, self.clock.Now()) {
+			// a rotated label past its end answers as a burned one before any device burns it (§15.9's Rotation)
 			return unknown
 		}
 		return &MailAddressLookup{
@@ -920,15 +923,7 @@ func (self *MailConfig) Burners() ([]*MailBurnerInfo, error) {
 	burners := make([]*MailBurnerInfo, 0, len(names))
 	for index, name := range names {
 		record := records[index]
-		burners = append(burners, &MailBurnerInfo{
-			Label:            name.key,
-			State:            record.burner.GetState(),
-			MailboxRepoId:    record.mailboxRepoId,
-			Replying:         record.burner.GetReplying(),
-			CreatedMillis:    record.burner.GetCreated(),
-			CreatorSidecarId: record.creatorSidecarId,
-			Granted:          self.authority != nil && self.authority.HonorsRecord(record.creatorSidecarId, record.alias, now),
-		})
+		burners = append(burners, self.burnerInfo(name.key, record, now))
 	}
 	return burners, nil
 }

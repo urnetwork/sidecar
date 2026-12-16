@@ -36,13 +36,14 @@ const testWireLockPath = "wire_lock.json"
 const testWireLockRegenerateEnvironment = "SIDECAR_REGENERATE_WIRE_LOCK"
 
 // §6's messages (§6.5, §6.7, §6.8, §6.9's Signed), and AuthPin, which HeadCheck carries, so its bytes
-// freeze with HeadCheck's.
+// freeze with HeadCheck's. SessionProof, a Hello's signed body (§6.4, D-PROTO-28), freezes with Hello.
 var testWireLockMessages = []protoreflect.FullName{
 	"urnetwork.sidecar.Envelope",
 	"urnetwork.sidecar.Chunk",
 	"urnetwork.sidecar.Error",
 	"urnetwork.sidecar.Hello",
 	"urnetwork.sidecar.HelloResult",
+	"urnetwork.sidecar.SessionProof",
 	"urnetwork.sidecar.HeadCheck",
 	"urnetwork.sidecar.HeadCheckResult",
 	"urnetwork.sidecar.UnverifiedPin",

@@ -60,6 +60,8 @@ Leaving those fields out earns nothing: a deposit takes `MAIL_TLS_MEMBER_SIGNED`
 
 A mailbox's deposit ref also takes §16.8's `read` receipts from readers that do not write. Ingest tells those by the depositor's role (§11.12), never by these bytes.
 
+A merge's deposit (§11.12's mail row; question storage-plan-mail-merge-label) carries a message from another store's mailbox or group inbox: its plaintext's message is the source's `m/` file as stored, ingest headers and all, and its `MailDeposit` sets `version`, `merged`, the source's `IndexEntry` with `merged` itself false, and `recipients`, that row's `address` alone, none where it names none. Ingest takes the row only where the push's signer reads and writes the repo at the push's pin, as a device that could write `m/` and `i/` itself: the message then keeps the row's `id`, its `time`'s month and every label, `tls_label`, `tls_basis` and `auth_results` among them, the row written with `merged` set and `m/` as carried. From any other signer the row is dropped, with the merged alarm, and the deposit ingested as any other, under its own id. Evs holds no merge-only ref kind, so the merging device's own deposit ref carries these (question storage-mail-merge-grace-merge-ref).
+
 ## `i/`: the message list
 
 A `MailIndexSegment` is one `entries` record per message and nothing else, so an empty segment is no bytes and a new one is its first record. Encoded, it is the bytes it held before and then one record, so a writer appends: it adds the tag, length and encoded `IndexEntry` to the bytes it read and writes those. It never re-encodes what it read, so a newer writer's fields stay, and §11.7's git delta against the previous version is a copy and that record.
@@ -90,6 +92,7 @@ An entry at these caps takes under 16 KiB, so a segment holds at least 64.
 - **`tls_label`** is 0 on a sent copy, which no reception labeled: a sent message's level is `MailOutcome.tls_level`. A reader shows 0 as no label, never as validated. `MAIL_TLS_MEMBER_SIGNED` is same-network mail, whose sender's signature replaces the label (D-MAIL-8), under the deposit rule above.
 - **`tls_basis`** has `rule` 0 on opportunistic mail and `list_version` on every label decided against the list, so a recheck knows which list it read.
 - **`spam_score`** is parts per thousand, 0 to 1,000, and a reader takes more as 1,000.
+- **`merged`** marks a row a merge carried from another store (§11.12), whose labels are the source's reception's: a list may say so beside the label. Only ingest of a merge's deposit sets it.
 
 ## `f/`: flags and the clock
 
@@ -153,9 +156,13 @@ The owner's consented devices read the current head before applying a change wit
 
 A record's authority is its evs push, whose signer readers check per version (§11.7). `MailAddress.creator` is that signer on the creating push (plan-MAIL-small-readings' reading 15), and a record whose field differs is ignored. A burn or pause is a later version of the same `burner/` path. `effect_key` is empty when no decision made the record.
 
+A category is a chain of `burner/` records (§15.9's Rotation, owner decisions 911 and 912; AN-10). `name` is the local part the category's address keeps, a valid local part or empty: a rotation sets it on both labels, a plain creation leaves it empty, and a later version may only set it where it was empty. Rotating writes two paths in one push, all or none: the new label's record, created only if the path never stood, with `predecessor` naming the old label, `name` the kept local part and the rotation's `effect_key`, whose DRBG drew the label as a new burner's; and the old label's next version, with `successor`, `rotated` and `ends`, which no later version changes or clears. `ends` is `rotated` plus the keep (30 days by default, a setting) or `rotated` itself when the person stops it now, in which case that version is also burned. A label that has a successor receives until `ends` and from then on answers as a burned one, whether or not a device has burned it yet; the owner's first device past `ends` writes the burn, once, as a later version on the version it read. The burn of a rotated label leaves the category's vault entries and its mail as they are. `predecessor` and `successor` are word-number labels other than the record's own, and a record has `successor`, `rotated` and `ends` all set or none, with `ends` no earlier than `rotated`.
+
 ## Vault entries
 
 `entry_id` is 16 random bytes. `password_history` runs oldest first. `totp` follows RFC 6238, and a writer sets all four fields, so a reader never guesses a default. `state` is live, or burned once its burner burns: pausing a burner leaves it live.
+
+`passkey` is the site's one passkey (§15.8; AN-8), a WebAuthn credential of the ES256 algorithm (COSE -7, P-256). Only a person's passkey creation writes it, through the vault's compare-and-swap: a Put of the entry keeps the passkey the newest version holds, whatever the caller sent, and a second creation for the entry replaces the standing passkey only when the person says so. `credential_id` is 16 random bytes. `rp_id` is the relying party's id, a host name whose registrable domain (the public suffix list's eTLD+1) is one the entry's `urls` name. `user_handle` is the relying party's `user.id`, 1 to 64 bytes, and `user_name` its `user.name`. `private_key` is the P-256 scalar, 32 bytes big-endian. It leaves the core in no answer: the registration carries the public key, and an assertion a signature. `created` is milliseconds since the epoch. The entry is sealed as a whole, so the private key shares its slot, and deleting the entry shreds it with every version. The authenticator data the vault writes for this credential has an all-zero AAGUID, a signature counter of 0 (WebAuthn's no-counter value, since every consented device signs with one key), and the backup-eligible and backup-state flags set. The user-verified flag is set only where the app verified the person.
 
 ## Hints
 

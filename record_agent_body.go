@@ -50,9 +50,6 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // AgentSignedBody's field numbers (record.proto), which recordAgentFraming writes around a body by hand.
@@ -68,6 +65,7 @@ const (
 func init() {
 	recordAgentBodySealer = recordAgentBodySeal
 	recordAgentBodyOpener = recordAgentBodyOpen
+	recordAgentBodyStreamOpener = recordAgentBodyOpenStream
 	recordSidecarAgentSigner = func(sidecar *Sidecar) RecordAgentSignFunction {
 		return sidecar.SignProvenance
 	}
@@ -159,7 +157,27 @@ type RecordAgentBody struct {
 // stream entry. ErrRecordOpeningVersion for a version that seals no AgentSignedBody, and ErrRecordBodyInvalid for
 // bytes that are no AgentSignedBody; a signature that does not verify, a version-3 one read as 2 or a version-2 one
 // read as 3 among them, is no error but RecordAgentProvenanceInvalid, which the caller alarms on and never attributes.
+// RecordAgentBodyOpenSource over the bytes whole, so the two read alike.
 func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version uint32, identityPublicKey []byte, settings *SidecarAgentSubkeySettings) (*RecordAgentBody, error) {
+	opened, err := RecordAgentBodyOpenSource(header, BlobOf(committed), version, identityPublicKey, settings, nil)
+	if err != nil {
+		return nil, err
+	}
+	// a view of committed: the body as stored, copied
+	return &RecordAgentBody{
+		Body:       bytes.Clone(committed[opened.bodyOffset : opened.bodyOffset+opened.Body.Size()]),
+		AgentId:    opened.AgentId,
+		Provenance: opened.Provenance,
+	}, nil
+}
+
+// RecordAgentBodyOpen of committed as a source (owner decision 815's follow-up 17; D-RECORD-17): the AgentSignedBody
+// read from its framing alone (recordAgentBodyParse), its body a view hashed a chunk at a time at version 3, so a body
+// of any size is held whole neither to parse nor to check. Version 2's subkey signed the body whole, so a version-2
+// committed body past read's ReadAgentVersion2ByteCount does not read, ErrRecordBodyInvalid: a named exception, since
+// no version-2 entry is deployed. A nil read is the defaults. Errors as RecordAgentBodyOpen's, and a read that fails,
+// as itself.
+func RecordAgentBodyOpenSource(header *StoredRecordHeader, committed BlobSource, version uint32, identityPublicKey []byte, settings *SidecarAgentSubkeySettings, read *SidecarRecordSettings) (*RecordAgentBodySource, error) {
 	if header == nil || header.Header == nil {
 		return nil, fmt.Errorf("%w: no header", ErrRecordBodyInvalid)
 	}
@@ -169,20 +187,27 @@ func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version u
 	if settings == nil {
 		settings = DefaultSidecarAgentSubkeySettings()
 	}
-	signedBody := &protocol.AgentSignedBody{}
-	if err := proto.Unmarshal(committed, signedBody); err != nil {
-		return nil, fmt.Errorf("%w: a version-%d body that is no AgentSignedBody", ErrRecordBodyInvalid, version)
+	if read == nil {
+		read = defaultSidecarRecordSettings()
 	}
-	opened := &RecordAgentBody{
-		Body:       bytes.Clone(signedBody.GetBody()),
-		AgentId:    bytes.Clone(signedBody.GetAgentId()),
+	if version == recordEntryVersionAgent && int64(read.ReadAgentVersion2ByteCount) < committed.Size() {
+		return nil, fmt.Errorf("%w: a version-2 body of %d bytes, past what a reader reads whole", ErrRecordBodyInvalid, committed.Size())
+	}
+	parsed, err := recordAgentBodyParse(committed, read.ReadAgentFieldByteCount)
+	if errors.Is(err, ErrRecordBodyInvalid) {
+		return nil, fmt.Errorf("%w: a version-%d body that is no AgentSignedBody: %v", ErrRecordBodyInvalid, version, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	opened := &RecordAgentBodySource{
+		Body:       parsed.body,
+		AgentId:    parsed.agentId,
 		Provenance: RecordAgentProvenanceInvalid,
-	}
-	if opened.Body == nil {
-		opened.Body = []byte{}
+		bodyOffset: parsed.bodyOffset,
 	}
 	headerAgentId := header.Header.GetAgentId()
-	if len(headerAgentId) != len(Id{}) || !bytes.Equal(headerAgentId, signedBody.GetAgentId()) {
+	if len(headerAgentId) != len(Id{}) || !bytes.Equal(headerAgentId, parsed.agentId) {
 		// the header, which the identity key signed, names another agent or none
 		return opened, nil
 	}
@@ -193,19 +218,29 @@ func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version u
 	var message []byte
 	if version == recordEntryVersionAgent {
 		purpose = AgentProvenancePurposeRecord
-		message = RecordAgentBodyMessage(logId, entryId, signedBody.GetBody())
+		body, err := RecordStreamBytes(parsed.body)
+		if err != nil {
+			return nil, err
+		}
+		message = RecordAgentBodyMessage(logId, entryId, body)
+		clear(body)
+		defer clear(message)
 	} else {
-		bodySha256 := sha256.Sum256(signedBody.GetBody())
-		message = RecordAgentBodyHashMessage(logId, entryId, bodySha256[:])
+		// a chunk at a time: the body is never whole here
+		bodySha256, err := recordSourceSha256(parsed.body)
+		if err != nil {
+			return nil, err
+		}
+		message = RecordAgentBodyHashMessage(logId, entryId, bodySha256)
 	}
 	provenance, err := VerifyAgentProvenance(&AgentProvenanceCheck{
 		SidecarId:         recordIdOf(header.Header.GetWriterSidecarId()),
 		IdentityPublicKey: identityPublicKey,
 		EntryTime:         time.UnixMilli(header.Header.GetTimeMillis()),
 		AgentId:           recordIdOf(headerAgentId),
-		Cert:              signedBody.GetAgentCert(),
-		KeyId:             signedBody.GetKeyId(),
-		Signature:         signedBody.GetSignature(),
+		Cert:              parsed.agentCert,
+		KeyId:             parsed.keyId,
+		Signature:         parsed.signature,
 		Purpose:           purpose,
 		Message:           message,
 		Settings:          settings,
@@ -218,6 +253,65 @@ func RecordAgentBodyOpen(header *StoredRecordHeader, committed []byte, version u
 		opened.Provenance = RecordAgentProvenanceAsserted
 	}
 	return opened, nil
+}
+
+// An AgentSignedBody as its framing gives it: the body a view of the bytes it was read from, at bodyOffset for
+// bodyByteCount, and the small fields copied.
+type recordAgentParsed struct {
+	body          BlobSource
+	bodyOffset    int64
+	bodyByteCount int64
+	agentId       []byte
+	keyId         []byte
+	signature     []byte
+	agentCert     []byte
+}
+
+// An AgentSignedBody read from source by its framing alone (the file header): its body a view, never read here, and
+// each small field within fieldByteCount. ErrRecordBodyInvalid for bytes that are no AgentSignedBody.
+func recordAgentBodyParse(source BlobSource, fieldByteCount int) (*recordAgentParsed, error) {
+	parsed := &recordAgentParsed{}
+	err := recordSourceFields(source, func(number protowire.Number, wireType protowire.Type, offset int64, length int64) error {
+		if wireType != protowire.BytesType {
+			// a known field in another wire type is an unknown one, as proto.Unmarshal keeps it
+			return nil
+		}
+		var small *[]byte
+		switch number {
+		case recordAgentBodyBodyField:
+			parsed.bodyOffset, parsed.bodyByteCount = offset, length
+			return nil
+		case recordAgentBodyAgentIdField:
+			small = &parsed.agentId
+		case recordAgentBodyKeyIdField:
+			small = &parsed.keyId
+		case recordAgentBodySignatureField:
+			small = &parsed.signature
+		case recordAgentBodyAgentCertField:
+			small = &parsed.agentCert
+		default:
+			return nil
+		}
+		if int64(fieldByteCount) < length {
+			return fmt.Errorf("%w: an AgentSignedBody field %d of %d bytes", ErrRecordBodyInvalid, number, length)
+		}
+		value := make([]byte, length)
+		if err := recordReadFull(source, value, offset); err != nil {
+			return err
+		}
+		*small = value
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	parsed.body = BlobSection(source, parsed.bodyOffset, parsed.bodyByteCount)
+	return parsed, nil
+}
+
+// The reader's streamed hook: RecordAgentBodyOpenSource over what it holds.
+func recordAgentBodyOpenStream(args *recordAgentBodyOpenArgs) (*RecordAgentBodySource, error) {
+	return RecordAgentBodyOpenSource(args.header, args.committed, args.version, args.identityPublicKey, args.settings, args.read)
 }
 
 // The reader's hook: RecordAgentBodyOpen over what it holds.

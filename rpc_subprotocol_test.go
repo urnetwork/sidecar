@@ -225,7 +225,13 @@ func newTestSubprotocol(t testing.TB, adjust func(env *SubprotocolEnv)) *testSub
 	if adjust != nil {
 		adjust(env)
 	}
-	subprotocol, err := newSubprotocol(ctx, env, &subprotocolSeams{clientPublicKeyOf: testClientPublicKeyOf, send: fixture.send})
+	subprotocol, err := newSubprotocol(ctx, env, &subprotocolSeams{
+		clientPublicKeyOf: testClientPublicKeyOf,
+		sessionOf:         testFixtureSessionOf,
+		sessionExporter:   testFixtureSessionExporter,
+		sessionReady:      testRpcSessionReady,
+		send:              fixture.send,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +279,23 @@ func (self *testSubprotocol) receive(sourceId connect.Id, envelope *protocol.Env
 	self.subprotocol.receive(connect.SourceId(sourceId), envelope, peer)
 }
 
-// Opens the gate to sourceId under the key keyName names, as PROTO-M1-04's Hello will.
+// Opens the gate to sourceId under the key keyName names, as PROTO-M1-04's Hello will, on the one session every
+// fixture frame rides (testFixtureSessionOf).
 func (self *testSubprotocol) verify(sourceId connect.Id, keyName string) {
-	self.subprotocol.markPeerVerified(sourceId, testClientKey(keyName))
+	self.subprotocol.markPeerVerified(sourceId, testClientKey(keyName), testFixtureSession)
+}
+
+// The one session every frame of the fixture's names, whatever its TransferKey, so a gate verify opened passes them.
+var testFixtureSession = subprotocolSession{slot: ownSessionSlot(), epoch: connect.Id{1}, ok: true}
+
+// The fixture's session reader (subprotocolSeams.sessionOf).
+func testFixtureSessionOf(peer connect.Peer) subprotocolSession {
+	return testFixtureSession
+}
+
+// The fixture's exporter, which no fixture test reaches: a Hello needs a pair (rpc_hello_test.go).
+func testFixtureSessionExporter(clientId connect.Id, epoch connect.Id) ([]byte, connect.Id, error) {
+	return nil, connect.Id{}, connect.ErrSessionExporterUnavailable
 }
 
 // The next envelope sent, failing the test if none comes.

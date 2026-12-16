@@ -1,2 +1,6 @@
 # discovery owns identifiers 11000–11999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  - {code: published, number: 11000, severity: info}
+  - {code: hidden, number: 11001, severity: info}

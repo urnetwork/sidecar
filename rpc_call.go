@@ -117,6 +117,8 @@ type CallOptions struct {
 	// binding: the call runs no Hello and no HeadCheck, as StreamOpenRequest.Edge's open does (§6.4, owner
 	// decision 624). See the file header for what refuses it.
 	Edge bool
+	// HeadCheck's store-specific payload must still be appropriate after a fresh Hello on a retry.
+	checkPeer func(*SubprotocolPeerIdentity) bool
 }
 
 // One request this side waits on, a Hello or a call: the response that echoes its request_id from its
@@ -127,16 +129,18 @@ type rpcPendingKey struct {
 }
 
 // A response as a pending request gets it: the whole envelope, copied out of the worker's buffer, and
-// C15's key on the frame that completed it, which Hello's check reads.
+// C15's key on the frame that completed it and the session that opened that frame, which Hello's check reads.
 type rpcResponse struct {
 	envelope           *protocol.Envelope
 	clientPublicKey    [ed25519.PublicKeySize]byte
 	hasClientPublicKey bool
+	session            subprotocolSession
 }
 
 // One pending request's mailbox, which takes its first response.
 type rpcPending struct {
-	responses chan *rpcResponse
+	responses  chan *rpcResponse
+	resultType protocol.MessageType
 	// a call's: word that this side's gate refused the peer's answer to it (noteAnswerRefused). nil for a Hello's,
 	// whose HelloResult and Error pass the gate closed (helloExchange).
 	answerRefused chan struct{}
@@ -146,7 +150,7 @@ type rpcPending struct {
 // second request under one id to one peer is refused, since its responses could not be told apart.
 func (self *Subprotocol) addPending(clientId connect.Id, requestId uint64, resultType protocol.MessageType) (*rpcPending, func(), error) {
 	key := rpcPendingKey{peerId: clientId, requestId: requestId}
-	pending := &rpcPending{responses: make(chan *rpcResponse, 1)}
+	pending := &rpcPending{responses: make(chan *rpcResponse, 1), resultType: resultType}
 	if resultType != protocol.MessageType_HELLO_RESULT {
 		pending.answerRefused = make(chan struct{}, 1)
 	}
@@ -189,6 +193,7 @@ func (self *Subprotocol) dispatchResponse(ctx context.Context, message *subproto
 		envelope:           proto.Clone(message.envelope).(*protocol.Envelope),
 		clientPublicKey:    message.clientPublicKey,
 		hasClientPublicKey: message.hasClientPublicKey,
+		session:            message.session,
 	}
 	select {
 	case pending.responses <- response:
@@ -393,6 +398,17 @@ func (self *Subprotocol) Call(ctx context.Context, clientId Id, messageType prot
 				return nil, err
 			}
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, RequestId: requestId}
+		}
+		if refusal := self.restrictedCallRefusal(peerId, messageType); refusal != nil {
+			// a restricted session carries this side's calls as it carries the peer's (rpc_restricted.go)
+			refusal.RequestId = requestId
+			return nil, refusal
+		}
+		if options.checkPeer != nil {
+			peer, _ := self.PeerIdentity(clientId)
+			if !options.checkPeer(peer) {
+				return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, RequestId: requestId}
+			}
 		}
 		// the Hello this attempt goes under, which a refusal ends, leaving a newer one standing
 		helloSerial := self.standingHelloSerial(peerId)

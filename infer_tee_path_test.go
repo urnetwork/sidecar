@@ -377,6 +377,8 @@ type testTeeProvider struct {
 	status int
 	// where set, its answer stops after the first token until the request ends, which closes it
 	stall chan struct{}
+	// where set, its TEE route in place of the synthetic envelope's (the Chutes adapter's tests serve Chutes' own)
+	invoke func(world *testTeePathWorld, writer http.ResponseWriter, request *http.Request, envelope []byte)
 
 	stateLock sync.Mutex
 	// each request body an instance opened, as it read it
@@ -461,13 +463,22 @@ type testTeeBroker struct {
 	// where set, prepare and invoke fail with these, after their hooks and before any provider is asked
 	prepareErr error
 	invokeErr  error
+	// the lifetime prepare relays for its nonces, from its answer; zero relays testTeeNoncesLifetime
+	noncesLifetime time.Duration
+	// where set, rewrites prepare's answer before the path reads it (the beacon tests' relay)
+	answer func(request *inferTeePrepareRequest, answer *inferTeePrepareAnswer) (*inferTeePrepareAnswer, error)
 }
 
+// The lifetime the broker fake relays for the provider's nonces by default: past every deadline these tests reach, so
+// none but those that set their own ends on it.
+const testTeeNoncesLifetime = time.Hour
+
 // See inferTeeBroker.
-func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepareRequest) ([]inferTeePreparedInstance, error) {
+func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepareRequest) (*inferTeePrepareAnswer, error) {
 	self.stateLock.Lock()
 	self.prepares = append(self.prepares, request)
 	keep, swapKeys, onPrepare, prepareErr := self.keep, self.swapKeys, self.onPrepare, self.prepareErr
+	noncesLifetime, rewrite := self.noncesLifetime, self.answer
 	self.stateLock.Unlock()
 	if onPrepare != nil {
 		onPrepare()
@@ -509,7 +520,18 @@ func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepare
 	if 0 < keep && keep < len(prepared) {
 		prepared = prepared[:keep]
 	}
-	return prepared, nil
+	if noncesLifetime == 0 {
+		noncesLifetime = testTeeNoncesLifetime
+	}
+	answered := &inferTeePrepareAnswer{
+		NonceAuthority: inferTeeNonceAuthorityDevice,
+		Instances:      prepared,
+		NoncesExpire:   self.world.chutes.tdx.clock.Now().Add(noncesLifetime),
+	}
+	if rewrite != nil {
+		return rewrite(request, answered)
+	}
+	return answered, nil
 }
 
 // See inferTeeBroker.
@@ -581,17 +603,25 @@ type testTeeGate struct {
 	stateLock sync.Mutex
 	err       error
 	asked     int
+	// where set, run after each ask with the count so far, outside the lock: the plan asks first and each send after
+	// (the beacon tests move the clock between the admission and the send)
+	onAsk func(asked int)
 }
 
 // See inferTeeGate.
 func (self *testTeeGate) RemoteWork(ctx context.Context, operation ComputeRemoteOperation) error {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if operation != ComputeRemoteModelCallTee {
+		self.stateLock.Unlock()
 		return errors.New("a TEE call asked for another operation")
 	}
 	self.asked += 1
-	return self.err
+	asked, err, onAsk := self.asked, self.err, self.onAsk
+	self.stateLock.Unlock()
+	if onAsk != nil {
+		onAsk(asked)
+	}
+	return err
 }
 
 // Lapses the ticket with err from now on.
@@ -663,6 +693,14 @@ type testTeePathWorld struct {
 	supportLog *SupportLog
 	// the path is built with no charge check
 	noChargeCheck bool
+	// the path's nonce record; a fresh one over a test network's store where nil
+	nonces *inferTeeNonceStore
+	// where set, writes each instance's entry of the device's own evidence read in place of the shared fixture's (the
+	// beacon tests give each instance a VM key of its own)
+	evidenceEntry func(provider *testTeeProvider, instance *testTeeInstance, nonce []byte) map[string]any
+	// where set, the providers' halves in place of the synthetic one (the Chutes adapter's tests take the registered
+	// halves)
+	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
 
 	stateLock sync.Mutex
 	received  []*testTeeReceived
@@ -959,6 +997,12 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 	dialer := newTestAttestDialer(t, http.HandlerFunc(world.serve))
 	world.dialer = dialer
 	world.brokerServer = dialer.server
+	return testTeePathWithRouter(t, world)
+}
+
+// The same router for the TCP and in-memory endpoints.
+func testTeePathWithRouter(t *testing.T, world *testTeePathWorld) *testTeePathWorld {
+	t.Helper()
 	tdx := world.chutes.tdx
 	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
 		Policy:     func() (*ComputePolicy, error) { return world.gate.PolicyCurrent() },
@@ -988,12 +1032,16 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 	if world.noChargeCheck {
 		charges = nil
 	}
+	if world.nonces == nil {
+		world.nonces = testInferTeeNonceStore(t, world.settings.Tee, testInferTeeNonceSidecarStore(t))
+	}
 	path, err := newInferTeePath(&inferTeePathArgs{
 		Settings:   world.settings,
 		Broker:     world.broker,
 		Gate:       world.pathGate,
 		Salts:      salts,
 		Verifier:   func() (*AttestVerifier, error) { return world.verifier, nil },
+		Nonces:     world.nonces,
 		Charges:    charges,
 		Halves:     world.half,
 		SupportLog: world.supportLog,
@@ -1076,6 +1124,9 @@ func (self *testTeePathWorld) half(provider string, settings *InferSettings) (In
 	if self.provider(provider) == nil {
 		return nil, newInferError(InferErrorModelRefused, "this build reaches no provider %q", provider)
 	}
+	if self.halves != nil {
+		return self.halves(provider, settings)
+	}
 	return &testTeeHalf{provider: provider, envelope: &testTeeEnvelope{id: self.envelopeId}}, nil
 }
 
@@ -1137,7 +1188,13 @@ func (self *testTeePathWorld) serve(writer http.ResponseWriter, request *http.Re
 			serve = func(provider *testTeeProvider) { self.serveInstances(provider, writer) }
 		case transport.Invoke:
 			received.endpoint = "invoke"
-			serve = func(provider *testTeeProvider) { self.serveInvoke(provider, writer, request, body) }
+			serve = func(provider *testTeeProvider) {
+				if provider.invoke != nil {
+					provider.invoke(self, writer, request, body)
+					return
+				}
+				self.serveInvoke(provider, writer, request, body)
+			}
 		case ComputePolicyTeeEndpoint{Host: provider.plainHost, Path: testTeePathPlain}:
 			received.endpoint = "plain"
 			serve = func(provider *testTeeProvider) { self.servePlain(provider, writer) }
@@ -1168,6 +1225,10 @@ func (self *testTeePathWorld) serveEvidence(provider *testTeeProvider, writer ht
 	response.breakSignature = provider.breakEvidence
 	entries := []any{}
 	for _, instance := range provider.instances {
+		if self.evidenceEntry != nil {
+			entries = append(entries, self.evidenceEntry(provider, instance, nonce))
+			continue
+		}
 		response.instanceId = instance.id
 		response.e2eKey = instance.publicKey()
 		response.reportE2eKey = response.e2eKey
@@ -1363,6 +1424,48 @@ func testTeeEventsOf(events []*InferEvent, kind InferEventKind) []*InferEvent {
 		}
 	}
 	return found
+}
+
+// Invoke spends the signed Harness agent's budget when present. The live agent stays on the request
+// for the session and disclosures, and a call without an agent carries no agent to the broker.
+func TestTeePathBillsTheRegisteredAgentWithoutChangingTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		why                 string
+		live, billing, want *Id
+	}{
+		{why: "registered Harness", live: &Id{1}, billing: &Id{2}, want: &Id{2}},
+		{why: "plain call", live: &Id{1}, billing: nil, want: &Id{1}},
+		{why: "empty registration", live: &Id{1}, billing: &Id{}, want: &Id{1}},
+		{why: "no agent", live: nil, billing: nil, want: nil},
+	} {
+		world := testTeePathWithRouter(t, newTestTeePipeEndpoints(t))
+		request := world.request("teeone")
+		if tc.live != nil {
+			live := *tc.live
+			request.AgentId = &live
+		}
+		request.billingAgentId = tc.billing
+		call, stream, err := world.router.inferWithCall(context.Background(), request)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.why, err)
+		}
+		events := testInferDrain(t, stream)
+		world.watch.Wait()
+		if len(events) == 0 || events[len(events)-1].Kind != InferEventEnd {
+			t.Fatalf("%s did not complete: %v", tc.why, testInferKinds(events))
+		}
+		prepares, invokes := world.broker.asked()
+		if len(prepares) != 1 || len(invokes) != 1 {
+			t.Fatalf("%s: got %d prepares and %d invokes", tc.why, len(prepares), len(invokes))
+		}
+		if !reflect.DeepEqual(invokes[0].AgentId, tc.want) {
+			t.Fatalf("%s: broker agent %v, want %v", tc.why, invokes[0].AgentId, tc.want)
+		}
+		if call == nil || call.Request == nil || !reflect.DeepEqual(call.Request.AgentId, tc.live) ||
+			!reflect.DeepEqual(request.AgentId, tc.live) {
+			t.Fatalf("%s: the router did not preserve the live session agent", tc.why)
+		}
+	}
 }
 
 // A TEE model in a signed test policy runs through the router: the device reads its provider's evidence over its own
@@ -1658,6 +1761,10 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	sidecar.ctx = ctx
 	sidecar.clock = attest.clock
 	sidecar.settings.Infer = world.settings
+	// an enrolled test network, whose store holds the path's nonce record
+	instance, _, _ := enrolledInstance(t)
+	networkId := testNetworkId
+	sidecar.instance, sidecar.networkId = instance, &networkId
 	index := slices.IndexFunc(inferRemotePathRegistrations, func(registration *inferRemotePathRegistration) bool {
 		return registration.kind == InferCatalogKindTee
 	})

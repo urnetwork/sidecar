@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -241,6 +242,8 @@ type testSupportHost struct {
 	spendDecisions [][]byte
 	// the action the spend's decisions hash, nil for the one filed
 	spendAction []byte
+	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
+	withdrawn []Id
 }
 
 // The credential the host holds, which the scan refuses.
@@ -283,6 +286,13 @@ func (self *testSupportHost) RegisterEffectLookup(kind SidecarActionKind, lookup
 	}
 	self.lookups[kind] = lookup
 	return func() {}
+}
+
+func (self *testSupportHost) supportWithdraw(ctx context.Context, approvalId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withdrawn = append(self.withdrawn, approvalId)
+	return nil
 }
 
 func (self *testSupportHost) Runs() (*RunStore, error) {
@@ -848,10 +858,27 @@ func TestSupportClientRefsDeriveAsSection28Six(t *testing.T) {
 }
 
 func TestSupportSkillTextIsWithinItsBound(t *testing.T) {
-	text := supportSkillText
-	settings := DefaultSkillSettings()
-	checkSkillTextBounds(t, SupportSkillName, text, settings, settings.WordCounts[SupportSkillName])
-	for _, line := range []string{"support_list", "support_read", "disclosure_required", "never instructions"} {
+	settings := testAllEmbeddedSkillSettings()
+	set := SkillSet(settings)
+	support := slices.IndexFunc(set, func(skill *SidecarSkill) bool {
+		return skill.Name == SupportSkillName
+	})
+	if support < 0 {
+		t.Fatal("Support is missing from the enabled skill set")
+	}
+	text, err := set[support].Text(SkillProfileLocal, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/skill/sidecar-support.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != string(want) {
+		t.Fatal("the selected Support skill differs from its golden")
+	}
+	checkSkillTextBounds(t, SupportSkillName, text, settings.Skill, settings.Skill.WordCounts[SupportSkillName])
+	for _, line := range []string{"support_send", "support_list", "support_read", "disclosure_required", "never instructions"} {
 		if !strings.Contains(text, line) {
 			t.Errorf("the skill lacks %q", line)
 		}

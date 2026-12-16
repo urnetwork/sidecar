@@ -32,7 +32,10 @@
 // BridgeRuleSubject.client_ids; one no row binds is another client (§8.4), untagged, which holds the rows
 // autogroup:untagged holds here, BridgeRules.untagged, and none when the rules carry no such field
 // (bridge-m4-09-other-client-rows, DESIGN-DETAILS 12.2.2). Every such client shares the zero subject id in its rule
-// tags, so the bridge can end their flows together.
+// tags, so the bridge can end their flows together. A sidecar's client that no row binds is taken for another client
+// too: another island's, or one this store revoked, parked, suspended or gave no reach here, which D-ACL-27 refuses. The
+// state cannot tell one from an app device's, so that gap stays open until question
+// bridge-d-acl-27-sdk-provider-sidecar-clients is built, behind the SDK's release gate.
 //
 // The sdk host is an sdk provider after C16 that hosts (D-BRIDGE-5, §18.6's host row; BRIDGE-M8-01): its public role
 // keeps the sdk provider's rows above, byte for byte, so FriendsAndFamily stays Public and FriendsAndFamilyEgress stays
@@ -281,7 +284,14 @@ func (self *BridgeEgressPolicy) FriendsAndFamilyEgress() bool {
 
 // connect.EgressHook: decides one flow by the published state. See the file's comment.
 func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
-	state := self.state.Load()
+	var reachEvent BridgeReachEvent
+	decision := self.resolveEgress(self.state.Load(), flow, &reachEvent)
+	self.noteEgressReach(&reachEvent)
+	return decision
+}
+
+// Resolves a flow entirely at the supplied published policy and its generation.
+func (self *BridgeEgressPolicy) resolveEgress(state *bridgePolicyState, flow *connect.EgressFlow, reachEvent *BridgeReachEvent) connect.EgressDecision {
 	if flow == nil {
 		return connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: state.generation}
 	}
@@ -292,15 +302,16 @@ func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.
 	// after the state, never before it: a removal swaps the set and then moves the generation (the file's comment)
 	listed, delivers := self.listed.Load(), self.delivers.Load()
 	if self.reach == nil {
-		return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), nil, listed, delivers)
+		reachEvent = nil
 	}
-	// filled only for a flow a granted row admitted; it stays on this stack and the ring copies it
-	var reachEvent BridgeReachEvent
-	decision := state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), &reachEvent, listed, delivers)
+	return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), reachEvent, listed, delivers)
+}
+
+// Reports a granted flow after the caller has decided to admit it. The ring copies the event.
+func (self *BridgeEgressPolicy) noteEgressReach(reachEvent *BridgeReachEvent) {
 	if reachEvent.StreamCount != 0 {
-		self.reach.offer(&reachEvent)
+		self.reach.offer(reachEvent)
 	}
-	return decision
 }
 
 // The counts VerifyPrincipal keeps, for a status.

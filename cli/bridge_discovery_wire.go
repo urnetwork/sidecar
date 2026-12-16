@@ -90,6 +90,10 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 	if hostname, err := os.Hostname(); err == nil {
 		hostLabel = sidecar.BridgeDiscoveryHostLabel(hostname)
 	}
+	var supportLog sidecar.SupportLogWriter
+	if wire.args.SidecarSettings != nil {
+		supportLog = wire.args.SidecarSettings.SupportLog
+	}
 	component, err := sidecar.NewBridgeDiscoveryComponent(&sidecar.BridgeDiscoveryArgs{
 		NetworkId: wire.args.NetworkId,
 		SidecarId: identity.SidecarId,
@@ -147,6 +151,7 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 		ProxyStatus: self.proxyStatus,
 		RoutePorts:  self.bridge.DiscoveryRoutePorts,
 		Log:         wire.args.Log,
+		SupportLog:  supportLog,
 		Settings:    settings,
 	})
 	if err != nil {
@@ -206,14 +211,15 @@ func (self *urBridgeDiscovery) onView(view []*sidecar.BridgeDiscoveryViewInstanc
 	instances := make([]*device.BridgeDiscoveryInstance, 0, len(view))
 	for _, instance := range view {
 		instances = append(instances, &device.BridgeDiscoveryInstance{
-			Name:       instance.Name,
-			Service:    instance.Service,
-			Subtypes:   instance.Subtypes,
-			Port:       instance.Port,
-			Txt:        instance.Txt,
-			HostLabel:  instance.HostLabel,
-			ClientName: instance.HostName,
-			Ipv4:       instance.Address,
+			HostSidecarId: connect.Id(instance.HostSidecarId),
+			Name:          instance.Name,
+			Service:       instance.Service,
+			Subtypes:      instance.Subtypes,
+			Port:          instance.Port,
+			Txt:           instance.Txt,
+			HostLabel:     instance.HostLabel,
+			ClientName:    instance.HostName,
+			Ipv4:          instance.Address,
 		})
 	}
 	if droppedCount := self.bridge.SetDiscoveryView(instances); 0 < droppedCount && self.log != nil {

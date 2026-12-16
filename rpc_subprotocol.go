@@ -42,6 +42,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"reflect"
@@ -94,12 +95,21 @@ type SubprotocolEnv struct {
 	// This client generation's marshalled SignedSidecarIdentityBinding, which its Hello and HelloResult
 	// carry (§5.5). Empty, every peer refuses this side's Hello.
 	Binding []byte
+	// Signs a session proof's body with this sidecar's identity key, the key Binding names (§6.4, D-PROTO-28;
+	// rpc_session_proof.go): the double signature over §6.9's signed bytes of body, purpose session-proof, type
+	// SIGNED_SESSION_PROOF. A sidecar's Hello and HelloResult each carry a proof, so with none this side runs no Hello,
+	// refusing it UNAUTHENTICATED, and answers none, refusing it UNAVAILABLE. An edge runs no Hello and needs none.
+	SignSessionProof func(body []byte) ([]byte, error)
 	// Where Hello raises key_changed. Nil drops events.
 	Event SidecarEventFunction
 	// The verified state Hello's admission check reads (rpc_admission.go): from M2 a peer's identity key
 	// must be its SidecarAdmit's, and a sidecar not itself admitted takes no peer. Nil keeps M1's
 	// first-use pins (§2.8 EX6), which only a dispatcher with no state behind it runs on.
 	Admissions SubprotocolAdmissions
+	// D-PROTO-25's predicate (rpc_restricted.go): true on Community, where a peer whose admission does not
+	// stand, or any peer while this side holds no state, holds a restricted session rather than being refused.
+	// Nil or false keeps Pro and Team as they were.
+	RestrictedSessions func() bool
 	// The dispatcher's side of §6.10.1 (stream_edge.go): a sidecar, the zero value, or an edge's engine,
 	// which runs no Hello and no HeadCheck and needs no Store, Binding or NetworkId.
 	Role SubprotocolRole
@@ -123,7 +133,13 @@ type Subprotocol struct {
 	removePeerSessionLost func()
 	// the C15 key a frame carries: connect.Peer.VerifiedClientPublicKey outside internal tests
 	clientPublicKeyOf func(peer connect.Peer) ([ed25519.PublicKeySize]byte, bool)
-	send              subprotocolSendFunction
+	// the session that opened a frame, and its epoch (C25): connectSessionOf outside internal tests
+	sessionOf func(peer connect.Peer) subprotocolSession
+	// a session's exporter under §6.4's label, and the wait for this side's own session before a Hello names it:
+	// connect's outside internal tests (rpc_session_proof.go)
+	sessionExporter subprotocolSessionExporterFunction
+	sessionReady    subprotocolSessionReadyFunction
+	send            subprotocolSendFunction
 
 	// the reply queue, which runSender drains
 	replies    chan subprotocolReply
@@ -162,8 +178,15 @@ type Subprotocol struct {
 	binding   []byte
 	event     SidecarEventFunction
 	pins      identityPinSource
+	// what binding binds, nil for none or one that does not verify, and the identity key's signer, which a Hello's
+	// session proof needs both of (rpc_session_proof.go)
+	ownBinding       *SidecarIdentityBinding
+	signSessionProof func(body []byte) ([]byte, error)
 	// what the admission check reads; nil under M1's first-use pins
 	admissions SubprotocolAdmissions
+	// D-PROTO-25's predicate and the restricted peers' first-use pins (rpc_restricted.go)
+	restrictedSessions func() bool
+	restrictedPins     *firstUseIdentityPins
 	// core's live raise of the secure floor, 0 for none (QD-032)
 	raisedSecureFloor atomic.Uint32
 	// mutating handlers' answers (rpc_idempotency.go)
@@ -216,6 +239,8 @@ type subprotocolMessage struct {
 	// C15's key on the frame that completed the message, which Hello's check compares (PROTO-M1-04)
 	clientPublicKey    [ed25519.PublicKeySize]byte
 	hasClientPublicKey bool
+	// the session that opened that frame, whose exporter a Hello's session proof is checked against (D-PROTO-28)
+	session subprotocolSession
 	// whole: no Chunk and no MORE
 	envelope *protocol.Envelope
 	// when its last envelope passed the inline handler, from which a request's timeout_ms runs
@@ -248,6 +273,8 @@ type subprotocolStats struct {
 	closedDroppedCount atomic.Uint64
 	queuedCount        atomic.Uint64
 	dispatchedCount    atomic.Uint64
+	// frames from a restricted peer that step 5b refused or dropped (rpc_restricted.go)
+	restrictedRefusedCount atomic.Uint64
 	// requests of a type nothing registered, answered UNIMPLEMENTED
 	unimplementedCount atomic.Uint64
 	// complete envelopes nothing takes and nothing answers: responses with no response dispatch, pushes
@@ -319,6 +346,9 @@ func ApplySidecarClientSettings(clientSettings *connect.ClientSettings) {
 	clientSettings.EncryptionSettings.Mode = connect.EncryptionModeRequired
 	clientSettings.EncryptionSettings.ExposeVerifiedPeerClientKey = true
 	clientSettings.EncryptionSettings.GateReceiveOnSignedIdentity = true
+	// sessions on X25519MLKEM768 alone (C24; §6.9, D-PROTO-29): a peer without it gets no session, which Required
+	// reports as UNAVAILABLE (ENCRYPTION)
+	clientSettings.EncryptionSettings.KeyExchangeGroups = []tls.CurveID{tls.X25519MLKEM768}
 	clientSettings.DefaultTransferOpts.ForceStream = false
 	// a Service-mode source reaches this client on id 21842 alone, and nothing else of it, IP included,
 	// gets in (C9; stream_edge.go); connect names no id, so the owner lists its own
@@ -357,6 +387,9 @@ func (self *Subprotocol) replyLane(transferKey connect.TransferKey) connect.Tran
 // how an envelope is sent, and where pins are kept. A nil field takes the real one.
 type subprotocolSeams struct {
 	clientPublicKeyOf func(peer connect.Peer) ([ed25519.PublicKeySize]byte, bool)
+	sessionOf         func(peer connect.Peer) subprotocolSession
+	sessionExporter   subprotocolSessionExporterFunction
+	sessionReady      subprotocolSessionReadyFunction
 	send              subprotocolSendFunction
 	pins              identityPinSource
 	clientId          connect.Id
@@ -416,6 +449,9 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		inbound:               env.Inbound,
 		reassembler:           newReassembler(cancelCtx, env.Settings, env.Budget, clock, log),
 		clientPublicKeyOf:     seams.clientPublicKeyOf,
+		sessionOf:             seams.sessionOf,
+		sessionExporter:       seams.sessionExporter,
+		sessionReady:          seams.sessionReady,
 		send:                  seams.send,
 		replies:               make(chan subprotocolReply, env.Settings.PeerQueueMessageCount),
 		senderDone:            make(chan struct{}),
@@ -429,9 +465,11 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sourceIdRunCounts:     map[connect.Id]int{},
 		networkId:             env.NetworkId,
 		binding:               bytes.Clone(env.Binding),
+		signSessionProof:      env.SignSessionProof,
 		event:                 env.Event,
 		pins:                  seams.pins,
 		admissions:            env.Admissions,
+		restrictedSessions:    env.RestrictedSessions,
 		idempotency:           newIdempotencyCache(env.Settings, env.Budget, clock),
 		role:                  env.Role,
 		streams: subprotocolStreams{
@@ -443,6 +481,9 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		streamPressureOf:     seams.streamPressure,
 		streamKeepaliveArmed: NewMonitorValue(time.Time{}),
 	}
+	if env.Store != nil {
+		self.restrictedPins = newRestrictedIdentityPins(env.Store)
+	}
 	if store := env.Store; self.streams.reserveIds == nil && store != nil {
 		self.streams.reserveIds = func(context.Context) (uint64, error) {
 			return reserveStoredStreamIds(store)
@@ -450,6 +491,21 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 	}
 	if self.clientPublicKeyOf == nil {
 		self.clientPublicKeyOf = connect.Peer.VerifiedClientPublicKey
+	}
+	if self.sessionOf == nil {
+		self.sessionOf = connectSessionOf
+	}
+	if self.sessionExporter == nil {
+		self.sessionExporter = self.connectSessionExporter
+	}
+	if self.sessionReady == nil {
+		self.sessionReady = self.connectSessionReady
+	}
+	if 0 < len(env.Binding) {
+		// a binding that does not verify leaves no proof to show, and every peer refuses it anyway
+		if binding, err := VerifySidecarIdentityBinding(env.Binding); err == nil {
+			self.ownBinding = binding
+		}
 	}
 	if self.send == nil {
 		self.send = self.connectSend
@@ -575,6 +631,7 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 	}
 	var clientPublicKey [ed25519.PublicKeySize]byte
 	hasClientPublicKey := false
+	var session subprotocolSession
 	if sourceId != connect.ControlId {
 		// (4) the provide mode: Network, and a Service-mode source for what an edge sends (stream_edge.go)
 		if !provideModeAdmits(self.role, peer.ProvideMode, envelope.Type, envelope.Flags) {
@@ -583,16 +640,22 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 		}
 		// the stream keepalive's inbound traffic: the peer's client is sending, whatever the gate says
 		self.noteStreamInbound(sourceId)
-		// (5) the identity gate (D-PROTO-13)
+		// (5) the identity gate (D-PROTO-13), with the session that opened the frame (D-PROTO-28)
 		clientPublicKey, hasClientPublicKey = self.clientPublicKeyOf(peer)
+		session = self.sessionOf(peer)
 		switch {
 		case peer.ProvideMode == connectprotocol.ProvideMode_Service || self.role == SubprotocolRoleEdge:
 			// an edge sends no Hello and carries no binding (§6.4): its open is admitted on its ticket by
 			// the listener, and step 4 kept the rest to its streams, keepalive and answers
 		case streamMessageType(envelope.Type) && protocol.MessageType(envelope.Type) != protocol.MessageType_STREAM_OPEN:
 			// a frame of a stream already open is held to the C15 key the stream opened under
-			// (stream_peer.go), so the stream outlives the Hello that opened it
-		case !self.identityAdmits(sourceId, envelope.Type, envelope.Flags, clientPublicKey, hasClientPublicKey):
+			// (stream_peer.go), so the stream outlives the Hello that opened it. A StreamReject at another epoch of
+			// a proven session still ends that proof (rpc_peer.go), so an open the peer's gate refused when the
+			// epoch moved meets it with a fresh Hello (stream_open.go); the other stream frames read no proof
+			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_REJECT {
+				self.endMovedSession(sourceId, session)
+			}
+		case !self.identityAdmits(sourceId, envelope.Type, envelope.Flags, clientPublicKey, hasClientPublicKey, session):
 			self.stats.identityRefusedCount.Add(1)
 			if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN {
 				// no stream before a verified Hello: an open is rejected INVALID (§6.4)
@@ -606,6 +669,24 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 			}
 			refuse(protocol.ErrorCode_ERR_UNAUTHENTICATED)
 			return
+		}
+		// (5b) a restricted session (D-PROTO-25, rpc_restricted.go): only its list crosses; a stream's own frames
+		// passed step 5 above under the key the stream opened with, and edges hold none
+		if peer.ProvideMode != connectprotocol.ProvideMode_Service && self.role != SubprotocolRoleEdge &&
+			(!streamMessageType(envelope.Type) || protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_OPEN) {
+			switch self.restrictedGate(sourceId, envelope.Type, envelope.Flags) {
+			case restrictedRefuse:
+				self.stats.restrictedRefusedCount.Add(1)
+				refuse(protocol.ErrorCode_ERR_PERMISSION_DENIED)
+				return
+			case restrictedRejectStream:
+				self.stats.restrictedRefusedCount.Add(1)
+				self.offerReply(streamRejectReply(sourceId, peer.TransferKey, envelope.StreamId, protocol.StreamRejectCode_SR_INVALID))
+				return
+			case restrictedDrop:
+				self.stats.restrictedRefusedCount.Add(1)
+				return
+			}
 		}
 		// (6) the contract class C13 sealed, read from this frame's Peer (rpc_contract_class.go): on
 		// control, or unset, only §6.4's list and SEARCH at a sidecar serving it; other requests
@@ -646,7 +727,7 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 		}
 	}
 
-	switch self.enqueue(sourceId, peer.TransferKey, clientPublicKey, hasClientPublicKey, envelope) {
+	switch self.enqueue(sourceId, peer.TransferKey, clientPublicKey, hasClientPublicKey, session, envelope) {
 	case subprotocolQueueFull:
 		self.stats.queueFullCount.Add(1)
 		refuse(protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED)
@@ -660,10 +741,11 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 // dispatched borrowing it.
 func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	defer item.release(&self.stats)
-	whole, err := self.reassembler.offer(Id(item.sourceId), item.envelope())
+	whole, err := self.reassembler.offerBounded(Id(item.sourceId), item.envelope(), self.reassemblyBoundOf(item))
 	if err != nil {
-		// a body over a cap answers RESOURCE_EXHAUSTED at its first chunk; anything else that broke a
-		// group is dropped, and the reassembler counted it
+		// a request's body over a cap answers RESOURCE_EXHAUSTED at its first chunk, and a Hello past
+		// HelloMaxBodyByteCount TOO_LARGE (§6.5); anything else that broke a group is dropped, and the
+		// reassembler counted it
 		if code, ok := envelopeErrorCode(err); ok && item.answerable() {
 			self.offerReply(refusalReply(item.sourceId, item.transferKey, item.requestId, item.streamId, code))
 		}
@@ -677,6 +759,7 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 		transferKey:        item.transferKey,
 		clientPublicKey:    item.clientPublicKey,
 		hasClientPublicKey: item.hasClientPublicKey,
+		session:            item.session,
 		envelope:           whole,
 		arrivalTime:        item.arrivalTime,
 	}
@@ -696,6 +779,56 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	testHookBarrier("rpc.dispatch.before", barrierKey)
 	self.dispatch(message)
 	testHookBarrier("rpc.dispatch.after", barrierKey)
+}
+
+// What bounds the body item starts or extends (§6.5). A solicited HeadCheckProof uses the proof's wire limit.
+// A Hello or HelloResult is held to HelloMaxBodyByteCount, and from a peer with no verified Hello to one partial body of each at
+// a time, for HelloPartialTimeout from its first chunk. Each source's groups are its own, so no two peers share one.
+// An unchunked envelope needs no bound.
+func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyBound {
+	if !item.hasChunk || item.sourceId == connect.ControlId {
+		return reassemblyBound{}
+	}
+	response := item.flags&EnvelopeFlagResponse != 0
+	switch protocol.MessageType(item.messageType) {
+	case protocol.MessageType_HELLO:
+		if response {
+			return reassemblyBound{}
+		}
+	case protocol.MessageType_HELLO_RESULT:
+		if !response {
+			return reassemblyBound{}
+		}
+	case protocol.MessageType_HEAD_CHECK_PROOF:
+		if item.chunkIndex != 0 {
+			return reassemblyBound{}
+		}
+		self.stateLock.Lock()
+		expecting := self.expectingHeadCheckProofWithLock(item)
+		self.stateLock.Unlock()
+		if expecting {
+			return reassemblyBound{maxBodyByteCount: self.settings.headCheckMaxProofBodyByteCount(), headCheckProof: true}
+		}
+		return reassemblyBound{}
+	default:
+		return reassemblyBound{}
+	}
+	bound := reassemblyBound{maxBodyByteCount: self.settings.HelloMaxBodyByteCount}
+	if !self.peerVerified(item.sourceId) {
+		bound.holdTimeout = self.settings.HelloPartialTimeout
+		bound.solitary = true
+	}
+	return bound
+}
+
+// Whether this chunk answers a pending proof request to the same peer. The caller holds stateLock.
+func (self *Subprotocol) expectingHeadCheckProofWithLock(item *subprotocolInbound) bool {
+	if !item.hasChunk || protocol.MessageType(item.messageType) != protocol.MessageType_HEAD_CHECK_PROOF ||
+		item.flags&(EnvelopeFlagResponse|EnvelopeFlagError|EnvelopeFlagNoReply) != EnvelopeFlagResponse {
+		return false
+	}
+	pending := self.pendingRequests[rpcPendingKey{peerId: item.sourceId, requestId: item.requestId}]
+	return pending != nil && pending.resultType == protocol.MessageType_HEAD_CHECK_PROOF
 }
 
 // Routes one complete envelope: a response to the response dispatch, a Ping to its Pong, a request to

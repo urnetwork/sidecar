@@ -54,7 +54,7 @@ func (self *testUrFollowWorld) hostAs(network *sidecartest.AdmissionNet, kind te
 		NetworkId:         network.NetworkId().Bytes(),
 		SidecarId:         identity.SidecarId.Bytes(),
 		IdentityPublicKey: identity.IdentityPublicKey,
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		NotAfter:          network.Clock().Now().Add(24 * time.Hour).UnixMilli(),
 	}
 	switch kind {

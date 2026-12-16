@@ -1,5 +1,5 @@
 # programs owns identifiers 31000–31999. Bump version when adding definitions.
-version: 4
+version: 6
 
 codes:
   # standing approvals (program_standing.go): kind 29 filed and waiting for a person
@@ -24,3 +24,12 @@ codes:
   # the version did not land at this prompt; the run goes on naming the program, and the session's next prompt tries
   # again
   - {code: prompt_unrecorded, number: 31101, severity: degraded, fields: [run]}
+  # the program list (program_list.go): the person's star wrote a program's version; Stop aborted count agents of the
+  # program on this device; a list or a page answered with count of its sources unreadable, its parts incomplete
+  - {code: favorite_written, number: 31200, severity: info, fields: [entry]}
+  - {code: stopped, number: 31201, severity: info, fields: [count]}
+  - {code: list_partial, number: 31202, severity: degraded, fields: [count]}
+  # a run of a saved program (program_run.go): started from its manifest, naming the entry agent's run; or refused
+  # before any agent started (an input, a check an agent of the manifest failed, or a run in an enclave)
+  - {code: run_started, number: 31300, severity: info, fields: [run]}
+  - {code: run_refused, number: 31301, severity: info, fields: []}

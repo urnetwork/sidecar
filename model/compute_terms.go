@@ -4,7 +4,7 @@
 // carries the web search clause's acceptance, which the broker admits a search under:
 //
 //	ComputeTermsClauseWebSearch          the clause's name beside BAL-M12-08's compute
-//	ComputeTermsWebSearchClause          the clause as this build publishes it: none yet
+//	ComputeTermsWebSearchClause          the build-owned clause, absent until publication
 //	ComputeTermsOfNetwork                every clause a network accepted, by whom and when
 //	ComputeProjectionSearchClauseSet     search_clause, the version accepted, into {cmp_<network_id>}
 //	ComputeProjectionSearchClauseRead    the flag as admission reads it, with whether the projection may be read
@@ -36,14 +36,6 @@ type ComputeTermsClauseText struct {
 	Clause  string
 	Version int64
 	Text    string
-}
-
-// The web search clause as this build publishes it: none, since its text is counsel's to draft, carrying Parallel's
-// Customer Terms and AUP and forbidding an authorization's use outside URnetwork's tools, before any user's search
-// (§21.11's G-SRCH-parallel). Until a build carries it, no network can accept it, so the broker admits no search and
-// the tool answers search_off naming the fix.
-func ComputeTermsWebSearchClause() *ComputeTermsClauseText {
-	return nil
 }
 
 // Every clause networkId accepted, by clause, each with its version, its accepting user and its time; none for a network
@@ -91,10 +83,12 @@ var (
 		Name: "compute-projection-search-clause",
 		Source: computeHoldPrelude + `
 if not cmp_present() then
+	cmp_invalidate_rebuild()
 	return {'absent'}
 end
 local version = cmp_int(ARGV[1], 'the clause version')
 if cmp_get(1, 'search_clause') < version then
+	cmp_invalidate_rebuild()
 	redis.call('HSET', KEYS[1], 'search_clause', cmp_str(version))
 end
 return {'set'}

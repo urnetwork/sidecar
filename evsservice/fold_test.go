@@ -483,6 +483,47 @@ func TestPageOutFoldsThePageWritesItsLogPageAndMovesTheWindow(t *testing.T) {
 	}
 }
 
+func TestMigrationPageOutFoldsAndWritesTheLogForItsOpenArrival(t *testing.T) {
+	world := newEvsWorld(t)
+	first, later := worldPath("in the first page"), worldPath("later writes")
+	world.push(&worldChange{path: first, version: 1})
+	for version := uint64(1); version < EvsWindowPageOutEntryCount; version++ {
+		world.push(&worldChange{path: later, base: version - 1, version: version})
+	}
+	arrival := &protocol.EvsRepoObject{
+		RepoId: world.repoId.Bytes(), NetworkId: testId("network-a").Bytes(), Format: sidecar.EvsRepoFormat1,
+		Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ARRIVING,
+		MigrationId: testId("page-out arrival").Bytes(),
+	}
+	raw, err := sidecar.MarshalEvsRepoObject(arrival)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := world.cluster.Head(world.ctx, RepoKey(world.repoId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.cluster.PutIfMatch(world.paidCtx, RepoKey(world.repoId), info.Etag, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.folder.repos.Forget(world.repoId)
+	now := world.clock.Now()
+	request := &EvsPageOutRequest{
+		Cluster: world.foldCluster, RepoId: world.repoId, RefId: world.refId,
+		Head: world.head, HeadReadAt: now, Deadline: now.Add(5 * time.Second),
+	}
+	if page, err := world.folder.PageOut(world.ctx, request); err != nil || page.Paged || page.FoldedThrough != 0 {
+		t.Fatalf("an unscoped page-out wrote to the arrival: %v %v", page, err)
+	}
+	request.arrival = arrival
+	if page, err := world.folder.PageOut(world.ctx, request); err != nil || !page.Paged || page.Page != 0 || page.FoldedThrough < 63 {
+		t.Fatalf("the migration could not fold and page its prior history: %v %v", page, err)
+	}
+	if world.entryOf(first).Absent() {
+		t.Fatal("the published page left its first entry unfolded")
+	}
+}
+
 // FS-58: a page-out whose fold meets 412s reads each entry again and still pages. The page's versions each create a
 // path no later version changes, so its fold writes every one of them.
 func TestPageOutWhoseFoldMeets412s(t *testing.T) {
@@ -1085,6 +1126,25 @@ func TestParseLogPageRefusesTamperedPages(t *testing.T) {
 	}
 	if _, err := ParseLogPage(world.repoId, world.refId, 0, pageBytes); err != nil {
 		t.Fatalf("the page as written: %v", err)
+	}
+	settings := DefaultEvsSettings()
+	settings.LogPageMaxByteCount = int64(len(pageBytes) - 1)
+	cache := NewLogPageCache(settings)
+	if _, err := ReadLogPage(world.ctx, cache, world.cluster, world.repoId, world.refId, 0); !errors.Is(err, ErrEvsLogPageInvalid) {
+		t.Fatalf("a page past the configured read limit: %v", err)
+	}
+	settings.LogPageMaxByteCount = int64(len(pageBytes))
+	page, err := ReadLogPage(world.ctx, cache, world.cluster, world.repoId, world.refId, 0)
+	if err != nil || !bytes.Equal(page.Bytes, pageBytes) {
+		t.Fatalf("a page at the configured read limit: %v", err)
+	}
+	var message protocol.EvsLogPage
+	if err := proto.Unmarshal(pageBytes, &message); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildLogPage(world.repoId, world.refId, 0, page.FirstChain, message.GetWindow(), message.GetStatements(),
+		settings.LogPageMaxByteCount-1); !errors.Is(err, ErrEvsLogPageInvalid) {
+		t.Fatalf("a page past the configured write limit: %v", err)
 	}
 	tampered := map[string]func(page *protocol.EvsLogPage){
 		"another page's number": func(page *protocol.EvsLogPage) { page.Page = 1 },

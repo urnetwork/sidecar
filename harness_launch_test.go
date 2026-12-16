@@ -315,8 +315,12 @@ func TestHarnessChildBudgetFromParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := smaller.(*harnessAgent).spec.Budget; got.Id != budget.Id || got.DayNanoUsd != 1_000_000_000 || got.RunNanoUsd != budget.RunNanoUsd {
-		t.Fatalf("a smaller child's budget: %+v", got)
+	// the run's at most what the parent's run has left, the helper's spending in the ledger counted though the parent
+	// itself spent nothing
+	left := world.runBudgets.room(parent.(*harnessAgent).run.Id(), budget.RunNanoUsd)
+	if got := smaller.(*harnessAgent).spec.Budget; got.Id != budget.Id || got.DayNanoUsd != 1_000_000_000 ||
+		budget.RunNanoUsd <= left || got.RunNanoUsd != left {
+		t.Fatalf("a smaller child's budget: %+v, the parent's run having %d left", got, left)
 	}
 }
 

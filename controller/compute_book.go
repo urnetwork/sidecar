@@ -1,20 +1,20 @@
 // compute_settle's booking (DESIGN-COMPUTE §9.4, §9.7, §9.13, §14.5, D-BAL-1, D-BAL-6, D-BAL-13; BAL-M12-04): one run
 // for one shard, every 2 s, in three steps.
 //
-//  1. What a run before left between its booking and its drop, booked rows not yet deleted, is dropped and deleted.
+//  1. Retry booked rows whose projection drop an earlier run did not acknowledge.
 //  2. Up to the settings' 500 settled rows of the shard, in one transaction under each of their networks' fences:
 //     their charges inserted ON CONFLICT DO NOTHING RETURNING, and only the rows returned booked, so a charge
 //     delivered twice meets its (start_time, charge_id) and adds one debit in all; the lots drawn in §9.4's order into
 //     compute_charge_lot; compute_account's settled, version, update_time and first_charge_day; each charge added to
 //     its compute_charge_day and compute_charge_total rows in key order; and every row moved to applied.
 //  3. Per network, under its fence again: one drop script, which drops the booked operations' unsettled charges and
-//     sets settled from the committed account where its version is newer, then the booked rows deleted, but a
-//     search's, a refund's and an adjustment's, which are kept (§9.7).
+//     sets settled from the committed account where its version is newer. Delete the booked rows, or record the
+//     acknowledgement on the rows kept for a search, refund or adjustment (§9.7).
 //
 // The fence is the network's transaction-scoped advisory lock (compute-plan-settle-fence-pooling, QD-1376): taken in
-// the booking's transaction and again around the drop script, with the drop script's version guard, so a rebuild sees
-// a batch before its booking or after its drop, never between. A batch's networks' fences are taken in network order,
-// so two batches never wait on each other in a cycle.
+// the booking's transaction and again around the drop script. A rebuild that sees an already-booked batch includes
+// its charges in the committed account, and the drop script's version guard preserves that account. A batch's networks'
+// fences are taken in network order, so two batches never wait on each other in a cycle.
 //
 // The draws (§9.4): a charge draws unexpired promotions by nearest expiry, then subscription grants, then purchases,
 // oldest first, then adjustment lots, a web search passing over promotions (§9.11); what no lot covers, the overrun,
@@ -31,6 +31,8 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -42,7 +44,7 @@ import (
 
 // What one run of compute_settle did for its shard.
 type ComputeBookResult struct {
-	// Rows a run before left booked and undropped, dropped and deleted now.
+	// Rows an earlier run booked whose drop was acknowledged now.
 	RedroppedCount int
 	// Rows this run moved to applied, and of them the charges it inserted, the rest having met their charge already.
 	AppliedCount int
@@ -75,6 +77,16 @@ func ComputeBook(env operator.Env, ctx context.Context, settings *model.ComputeL
 		return nil, err
 	}
 	result := &ComputeBookResult{}
+	var dropErrors []error
+	// A network's drop that fails leaves its rows applied and undropped for the next run, and the run goes on with the
+	// other networks. A held interval transfer is no failure, but its network's drop is not complete.
+	dropNetwork := func(networkId operator.Id, ops []*model.ComputeOp) (int, bool) {
+		dropped, err := computeBookDrop(env, ctx, settings, networkId, ops, clock.Now())
+		if err != nil && !errors.Is(err, model.ErrComputeIntervalTransferHeld) {
+			dropErrors = append(dropErrors, fmt.Errorf("compute book: drop for %s: %w", networkId, err))
+		}
+		return dropped, err == nil
+	}
 	// 1. what a run before left between its booking and its drop
 	undropped, err := model.ComputeOpListUndropped(env, ctx, shard, settings.SettleBatchRowCount)
 	if err != nil {
@@ -82,35 +94,31 @@ func ComputeBook(env operator.Env, ctx context.Context, settings *model.ComputeL
 	}
 	networkIds, networkIdOps := computeBookByNetwork(undropped)
 	for _, networkId := range networkIds {
-		if err := computeBookDrop(env, ctx, settings, networkId, networkIdOps[networkId], clock.Now()); err != nil {
-			return nil, err
-		}
-		result.RedroppedCount += len(networkIdOps[networkId])
+		dropped, _ := dropNetwork(networkId, networkIdOps[networkId])
+		result.RedroppedCount += dropped
 	}
 	// 2. the batch, its days' partitions made first
 	days, err := model.ComputeBookDays(env, ctx, shard)
 	if err != nil {
-		return nil, err
+		return result, errors.Join(append(dropErrors, err)...)
 	}
 	if err := model.ComputeChargePartitionsEnsure(env, ctx, days); err != nil {
-		return nil, err
+		return result, errors.Join(append(dropErrors, err)...)
 	}
 	applied, bookedCount, err := computeBookBatch(env, ctx, settings, shard, clock.Now())
 	if err != nil {
-		return nil, err
+		return result, errors.Join(append(dropErrors, err)...)
 	}
 	result.AppliedCount = len(applied)
 	result.BookedCount = bookedCount
 	// 3. each network's drop
 	networkIds, networkIdOps = computeBookByNetwork(applied)
 	for _, networkId := range networkIds {
-		if err := computeBookDrop(env, ctx, settings, networkId, networkIdOps[networkId], clock.Now()); err != nil {
-			// the rows stay applied and undropped, and the next run drops them first
-			return result, err
+		if dropped, complete := dropNetwork(networkId, networkIdOps[networkId]); complete && dropped > 0 {
+			result.NetworkCount += 1
 		}
-		result.NetworkCount += 1
 	}
-	return result, nil
+	return result, errors.Join(dropErrors...)
 }
 
 // Step 2's transaction: the rows it moved to applied and how many charges it inserted.
@@ -378,46 +386,145 @@ func computeDrawPlan(lots []*model.ComputeLot, otherLots map[operator.Id]*model.
 	return plan
 }
 
-// Step 3 for one network, under its fence: the drop script with the committed account, then the rows' delete, but the
-// kept ones'. A drop that fails leaves the rows applied, for the next run.
-func computeBookDrop(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, ops []*model.ComputeOp, now time.Time) error {
+// Drops one network's applied operations under its fence. A failed or interrupted drop leaves the rows eligible for
+// retry. The Redis script is idempotent if it ran before the SQL acknowledgement committed. A drop held by an
+// interval transfer reconciles the transfer and tries again; where it stays held, the rows outside the transfer are
+// dropped and ErrComputeIntervalTransferHeld answers, with the count of rows dropped.
+func computeBookDrop(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, ops []*model.ComputeOp, now time.Time) (int, error) {
+	return computeBookDropOps(env, ctx, settings, networkId, ops, now, true)
+}
+
+// computeBookDrop's drop. With reread, the drop takes only the rows among ops that are still applied and undropped
+// under the fence. Without it, the drop takes ops as given: an applied interval's claim, which may stand only as its
+// booked charge, drops again whatever hold a replay took under its key after the memo expired.
+func computeBookDropOps(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, ops []*model.ComputeOp, now time.Time, reread bool) (int, error) {
 	db, err := env.Db()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	dropOps := []*model.ComputeDropOp{}
-	subjectIds := []operator.Id{}
-	deleteKeys := []operator.Id{}
+	opKeys := make([]operator.Id, 0, len(ops))
 	for _, op := range ops {
-		amount := int64(0)
-		if op.Outcome != nil {
-			amount = max(op.Outcome.AmountNanoUsd, 0)
-		}
-		dropOps = append(dropOps, &model.ComputeDropOp{OpKey: op.OpKey, AmountNanoUsd: amount})
-		for _, subjectId := range op.SubjectIds() {
-			if !slices.Contains(subjectIds, subjectId) {
-				subjectIds = append(subjectIds, subjectId)
+		opKeys = append(opKeys, op.OpKey)
+	}
+	// One drop under the fence of the rows still undropped, but those excluded.
+	drop := func(excluded func(operator.Id) bool) (int, *model.ComputeIntervalTransfer, bool, error) {
+		dropped := 0
+		var transfer *model.ComputeIntervalTransfer
+		var held bool
+		err := db.Tx(ctx, func(tx operator.DbTx) error {
+			dropped, transfer, held = 0, nil, false
+			if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
+				return err
 			}
+			pending := slices.Clone(ops)
+			if reread {
+				var err error
+				pending, err = model.ComputeOpUndroppedInTx(env, ctx, tx, networkId, opKeys)
+				if err != nil {
+					return err
+				}
+			}
+			if excluded != nil {
+				pending = slices.DeleteFunc(pending, func(op *model.ComputeOp) bool { return excluded(op.OpKey) })
+			}
+			if len(pending) == 0 {
+				return nil
+			}
+			dropOps := make([]*model.ComputeDropOp, 0, len(pending))
+			var subjectIds, deleteKeys, keepKeys []operator.Id
+			for _, op := range pending {
+				amount := int64(0)
+				if op.Outcome != nil {
+					amount = max(op.Outcome.AmountNanoUsd, 0)
+				}
+				kept := model.ComputeOpKeptOnceBooked(op)
+				dropOp := &model.ComputeDropOp{OpKey: op.OpKey, AmountNanoUsd: amount}
+				// Refunds carry the service's kind and their own booking time. Only an interval's debit or zero outcome
+				// supplies a grid start for its reservation.
+				if op.Kind == model.ComputeChargeKindEnclaveRun && !kept {
+					if op.NetworkId != networkId || op.StartTime.IsZero() || op.Outcome == nil ||
+						op.EnclaveId == nil || *op.EnclaveId != op.SubjectRef ||
+						(op.State != model.ComputeOpStateApplied && op.State != model.ComputeOpStateSettled) {
+						return fmt.Errorf("%w: the booking needs its exact interval operation", model.ErrComputeOpArgs)
+					}
+					dropOp.IntervalStart = op.StartTime
+				}
+				dropOps = append(dropOps, dropOp)
+				for _, subjectId := range op.SubjectIds() {
+					if !slices.Contains(subjectIds, subjectId) {
+						subjectIds = append(subjectIds, subjectId)
+					}
+				}
+				if kept {
+					keepKeys = append(keepKeys, op.OpKey)
+				} else {
+					deleteKeys = append(deleteKeys, op.OpKey)
+				}
+			}
+			account, err := model.ComputeAccountProjectionInTx(env, ctx, tx, networkId, now)
+			if err != nil {
+				return err
+			}
+			testHookBarrier("compute_book.drop.before", networkId.String())
+			_, err = model.ComputeProjectionDrop(env, ctx, settings, &model.ComputeDropRequest{
+				NetworkId: networkId, Account: account, Ops: dropOps, SubjectIds: subjectIds,
+			})
+			if errors.Is(err, model.ErrComputeIntervalTransferHeld) {
+				held = true
+				projection, err := model.ComputeProjectionRead(env, ctx, networkId)
+				if err != nil {
+					return err
+				}
+				if active := projection.IntervalTransfer; active != nil &&
+					slices.ContainsFunc(dropOps, func(op *model.ComputeDropOp) bool { return active.Contains(op.OpKey) }) {
+					transfer = active
+				}
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			testHookBarrier("compute_book.drop.after", networkId.String())
+			if err := model.ComputeOpDeleteAppliedInTx(env, ctx, tx, deleteKeys); err != nil {
+				return err
+			}
+			if err := model.ComputeOpMarkDroppedInTx(env, ctx, tx, keepKeys); err != nil {
+				return err
+			}
+			dropped = len(pending)
+			return nil
+		}, operator.DbIsolationReadCommitted)
+		return dropped, transfer, held, err
+	}
+
+	dropped, transfer, held, err := drop(nil)
+	if err != nil || !held {
+		return dropped, err
+	}
+
+	if transfer != nil {
+		// Reconciliation takes the row lock before reacquiring the network fence.
+		_, err = model.ComputeReconcileIntervalTransfer(env, ctx, settings, networkId, transfer)
+	}
+	if err == nil {
+		var current *model.ComputeIntervalTransfer
+		dropped, current, held, err = drop(nil)
+		if !held {
+			return dropped, err
 		}
-		if !model.ComputeOpKeptOnceBooked(op) {
-			deleteKeys = append(deleteKeys, op.OpKey)
+		if current != nil {
+			transfer = current
 		}
 	}
-	return db.Tx(ctx, func(tx operator.DbTx) error {
-		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
-			return err
-		}
-		account, err := model.ComputeAccountProjectionInTx(env, ctx, tx, networkId, now)
-		if err != nil {
-			return err
-		}
-		testHookBarrier("compute_book.drop.before", networkId.String())
-		if _, err := model.ComputeProjectionDrop(env, ctx, settings, &model.ComputeDropRequest{
-			NetworkId: networkId, Account: account, Ops: dropOps, SubjectIds: subjectIds,
-		}); err != nil {
-			return err
-		}
-		testHookBarrier("compute_book.drop.after", networkId.String())
-		return model.ComputeOpDeleteAppliedInTx(env, ctx, tx, deleteKeys)
-	}, operator.DbIsolationReadCommitted)
+
+	if transfer != nil {
+		// Apply the drops disjoint from the pair while it waits, so the network's other rows are not held behind it.
+		disjointDropped, _, _, dropErr := drop(transfer.Contains)
+		dropped += disjointDropped
+		err = errors.Join(err, dropErr)
+	}
+	if err != nil {
+		return dropped, err
+	}
+	return dropped, model.ErrComputeIntervalTransferHeld
 }

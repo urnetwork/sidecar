@@ -349,7 +349,7 @@ func TestUrMcpEndToEnd(t *testing.T) {
 	cli.stdin = stdinReader
 	finished := make(chan int, 1)
 	go func() {
-		finished <- cli.main(context.Background(), []string{"ur", "mcp", "--harness=claude-code", "--agent=builder"})
+		finished <- cli.main(context.Background(), []string{"ur", "mcp", "--harness=claude", "--agent=builder"})
 	}()
 	send := func(line string) {
 		if _, err := io.WriteString(stdinWriter, line+"\n"); err != nil {

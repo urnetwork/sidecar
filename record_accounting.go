@@ -212,12 +212,22 @@ func (self *RecordAccounting) held(ctx context.Context, auth RecordAuthView, kin
 		return false
 	}
 	event, statement := recordAccountingKey(body)
-	for _, entry := range self.reader.Entries(route.logId) {
-		if entry.Kind() != kind || entry.Body == nil {
-			continue
+	return self.reader.holdsAccountingStatement(route.logId, kind, event, statement)
+}
+
+// Compare only opened inline bodies in one snapshot. After a successful sync,
+// cancellation must not turn an existing statement into a second append.
+func (self *RecordReader) holdsAccountingStatement(logId Id, kind RecordKind, event uint32, statement []byte) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	cursor := self.inlineBodiesWithLock(logId, nil, kind)
+	for {
+		row, err := cursor.next()
+		if err != nil || row == nil {
+			return false
 		}
 		held, ok := kind.NewBody()
-		if !ok || proto.Unmarshal(entry.Body, held) != nil {
+		if !ok || proto.Unmarshal(row.body, held) != nil {
 			continue
 		}
 		heldEvent, heldStatement := recordAccountingKey(held)
@@ -225,7 +235,6 @@ func (self *RecordAccounting) held(ctx context.Context, auth RecordAuthView, kin
 			return true
 		}
 	}
-	return false
 }
 
 // A membership or key body's (event, statement_sha256).

@@ -12,7 +12,10 @@
 //  3. its network_id is this sidecar's network;
 //  4. its client_id is the frame's authenticated source;
 //  5. its client_public_key is C15's key on this frame's Peer, an empty key being a refusal, never a pass;
-//  6. its identity_public_key is the pin for its sidecar_id and its generation is no lower than the
+//  6. the session proof is the binding's identity key's over the session that opened this frame, from that
+//     sidecar and client to this side's (D-PROTO-28, rpc_session_proof.go), else UNAUTHENTICATED, so a binding
+//     relayed onto another session pins nothing;
+//  7. its identity_public_key is the pin for its sidecar_id and its generation is no lower than the
 //     highest seen, else UNAUTHENTICATED, and a key that differs raises key_changed. The pin is M1's
 //     first use (rpc_pins.go) or, from M2, the peer's SidecarAdmit (rpc_admission.go), which must also
 //     stand: neither revoked nor parked, else UNAUTHENTICATED. A side with no verified state, or not
@@ -76,6 +79,9 @@ type SubprotocolPeerIdentity struct {
 	// rpc_admission.go): its SidecarAdmit's row, with the member or tags it names. Neither revoked nor
 	// parked then. Nil under M1's first-use pins, which know of no admission.
 	Admission *AclSidecar
+	// D-PROTO-25's restricted session (rpc_restricted.go): the peer's admission did not stand, or this side
+	// held no state, and restricted sessions are on; its key is pinned on first use and Admission is nil.
+	Restricted bool
 	// The position n of the state Admission was read at. A gate that finds the state past it reads the
 	// admission again before it lets another frame through (rpc_admission.go).
 	AdmissionVersion uint64
@@ -99,6 +105,8 @@ type helloFields struct {
 	maxBodyByteCount uint32
 	initialWindow    uint32
 	binding          []byte
+	// the sender's Signed SessionProof (D-PROTO-28)
+	sessionProof []byte
 }
 
 // A Hello's fields.
@@ -111,6 +119,7 @@ func helloFieldsOf(hello *protocol.Hello) *helloFields {
 		maxBodyByteCount: hello.MaxBodyByteCount,
 		initialWindow:    hello.InitialWindow,
 		binding:          hello.Binding,
+		sessionProof:     hello.SessionProof,
 	}
 }
 
@@ -124,6 +133,7 @@ func helloFieldsOfResult(result *protocol.HelloResult) *helloFields {
 		maxBodyByteCount: result.MaxBodyByteCount,
 		initialWindow:    result.InitialWindow,
 		binding:          result.Binding,
+		sessionProof:     result.SessionProof,
 	}
 }
 
@@ -143,14 +153,16 @@ func (self *Subprotocol) SetRaisedSecureFloor(floor uint32) {
 }
 
 // Runs the file header's checks on a Hello or HelloResult from sourceId whose frame carried
-// clientPublicKey. The answer is the verified peer, or the code to refuse with and why. A pin that names
-// another key raises key_changed. ctx bounds the admission source's one catch-up of the config.
+// clientPublicKey and was opened by session. The answer is the verified peer, or the code to refuse with and
+// why. A pin that names another key raises key_changed. ctx bounds the admission source's one catch-up of the
+// config.
 func (self *Subprotocol) checkHello(
 	ctx context.Context,
 	sourceId connect.Id,
 	fields *helloFields,
 	clientPublicKey [ed25519.PublicKeySize]byte,
 	hasClientPublicKey bool,
+	session subprotocolSession,
 ) (*SubprotocolPeerIdentity, protocol.ErrorCode, error) {
 	// (1) versions and the floor, by this side's own state alone
 	if WireVersionMajor < fields.minVersion || fields.maxVersion < WireVersionMajor || fields.maxVersion < fields.minVersion {
@@ -176,8 +188,18 @@ func (self *Subprotocol) checkHello(
 	if !hasClientPublicKey || !bytes.Equal(binding.ClientPublicKey, clientPublicKey[:]) {
 		return nil, protocol.ErrorCode_ERR_UNAUTHENTICATED, errHelloSessionKey
 	}
-	// (6) the pin and the generation, and from M2 the admission standing
+	// (6) the session proof over this frame's session, before anything is pinned
+	if err := self.checkSessionProof(sourceId, binding, fields.sessionProof, session); err != nil {
+		return nil, protocol.ErrorCode_ERR_UNAUTHENTICATED, err
+	}
+	// (7) the pin and the generation, and from M2 the admission standing
 	admission, err := self.pins.checkPin(ctx, binding.SidecarId, binding.IdentityPublicKey, binding.Generation)
+	restricted := false
+	if err != nil && self.restrictedPins != nil && restrictedRefusal(err) && self.restrictedSessionsOn() {
+		// D-PROTO-25: a restricted session, its key pinned on first use (rpc_restricted.go)
+		_, err = self.restrictedPins.checkPin(ctx, binding.SidecarId, binding.IdentityPublicKey, binding.Generation)
+		restricted = err == nil
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, errHelloPinMismatch):
@@ -205,6 +227,15 @@ func (self *Subprotocol) checkHello(
 	if admission != nil {
 		peer.Admission = admission.admission
 		peer.AdmissionVersion = admission.stateVersion
+	}
+	if restricted {
+		peer.Restricted = true
+		peer.AdmissionVersion = self.restrictedStateVersion()
+	} else if admission != nil && self.restrictedPins != nil && self.restrictedSessionsOn() {
+		// the admission verified: the ordinary pin replaces the first-use one
+		if err := self.restrictedPins.drop(binding.SidecarId); err != nil {
+			return nil, protocol.ErrorCode_ERR_UNAVAILABLE, fmt.Errorf("hello: restricted pin: %w", err)
+		}
 	}
 	return peer, protocol.ErrorCode_ERR_OK, nil
 }

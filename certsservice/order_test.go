@@ -22,6 +22,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/certsservice"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A good order is written queued, with cert-1's fields from the CSR and the attestation, and spends no
@@ -60,7 +61,7 @@ func TestAcceptRefusesTheCsrTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p384Key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	p256Key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func TestAcceptRefusesTheCsrTable(t *testing.T) {
 	}{
 		{"not a CSR", []byte("not a certificate request")},
 		{"an RSA key", testCsr(t, rsaKey, set)},
-		{"a P-384 key", testCsr(t, p384Key, set)},
+		{"a P-256 key", testCsr(t, p256Key, set)},
 		{"an Ed25519 key", testCsr(t, edKey, set)},
 		{"a bad signature", badSignature},
 		{"an extra name", testCsr(t, device.tlsKey, append(slices.Clone(set), "other.root.example"))},
@@ -122,16 +123,13 @@ func TestAcceptRefusesAttestationMismatches(t *testing.T) {
 	csr := testCsr(t, device.tlsKey, device.identifierSet)
 	spkiSha256 := testSpkiSha256(t, &device.tlsKey.PublicKey)
 	setSha256, _ := sidecar.TlsIdentifierSetHash(device.identifierSet)
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	otherSpkiSha256 := testSpkiSha256(t, &otherKey.PublicKey)
 	otherSetSha256, _ := sidecar.TlsIdentifierSetHash([]string{"*.other.root.example", "other.root.example"})
-	_, otherIdentityKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherIdentityKey := bridge.TestSigningKey("another identity key")
 	attestation := func(change func(attestation *protocol.TlsKeyAttestation)) *protocol.TlsKeyAttestation {
 		body := &protocol.TlsKeyAttestation{
 			NetworkId:           device.networkId[:],
@@ -241,7 +239,7 @@ func TestAcceptLinksAReplacedCertificate(t *testing.T) {
 		t.Fatalf("admitted %+v", report)
 	}
 	certs.issue(firstId, "1a2b")
-	device.tlsKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	device.tlsKey, _ = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	renewal := device.order(t)
 	renewal.Args.Replaces = testAriId("1a2b")
 	result, err := certs.service.Accept(certs.ctx, renewal)
@@ -296,7 +294,7 @@ func TestAcceptReadsAReplacedSerialOfEveryShape(t *testing.T) {
 			t.Fatalf("admitted %+v", report)
 		}
 		certs.issue(firstId, shape.serial)
-		device.tlsKey, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		device.tlsKey, _ = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		renewal := device.order(t)
 		renewal.Args.Replaces = testAriIdOfOctets(shape.idOctets)
 		result, err := certs.service.Accept(certs.ctx, renewal)

@@ -1,7 +1,9 @@
 //go:build !sidecar_http && !js
 
-// ConfigWriter keeps a signed prospective feature outside the config ref and BASE until reviewed activation exists.
-// The config ref and publisher are the in-process writer fixtures, using synthetic authority only.
+// ConfigWriter keeps implicit_tag_owners outside the config ref and BASE unless the head's settings seal its own tags
+// file (QD-1801): a flagged record sealing no inventory, or another one, is refused before any head or BASE operation,
+// and one sealing the head's exact inventory publishes a BASE that projects the list. The config ref and publisher are
+// the in-process writer fixtures, using synthetic authority only.
 
 package sidecar_test
 
@@ -20,6 +22,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Records the ordinary ref and BASE operations before forwarding them to the writer's fixtures.
@@ -70,10 +73,21 @@ type testImplicitTagWriterWorld struct {
 	calls  *testImplicitTagWriterCalls
 }
 
-// Starts the normal owner and writer against the in-process ref and sequencer.
+// Starts the normal owner and writer against the in-process ref and sequencer, every base compiled by the writer
+// world's pass-through compile.
 func newTestImplicitTagWriterWorld(t *testing.T) *testImplicitTagWriterWorld {
 	t.Helper()
+	return newTestImplicitTagWriterWorldWith(t, nil)
+}
+
+// As newTestImplicitTagWriterWorld, every base from the network's first compiled by aclCompile, nil for the writer
+// world's pass-through compile, which projects no list.
+func newTestImplicitTagWriterWorldWith(t *testing.T, aclCompile sidecar.ConfigAclCompiler) *testImplicitTagWriterWorld {
+	t.Helper()
 	world := newTestWriterWorld(t)
+	if aclCompile != nil {
+		t.Cleanup(sidecar.RegisterConfigAclCompiler(aclCompile))
+	}
 	world.started()
 	client := world.client()
 	world.caughtUp(client)
@@ -147,14 +161,22 @@ func testImplicitTagWriterMarshal(t *testing.T, message proto.Message) []byte {
 	return raw
 }
 
-// A genuine prospective record over a canonical inventory that this full client has already accepted.
-func (self *testImplicitTagWriterWorld) prospectiveSettings() []byte {
+// The ordinary tag id the canonical inventory names.
+func testImplicitTagWriterReviewedId() sidecar.Id {
+	return testWriterId("ordinary implicit tag fixture")
+}
+
+// A genuine record over a canonical inventory that this full client has already accepted: implicit_tag_owners on,
+// and implicit_tag_inventory_sha256 holding seal's answer for the inventory's independently derived commitment.
+func (self *testImplicitTagWriterWorld) prospectiveSettings(seal func(digest [sha256.Size]byte) []byte) []byte {
 	self.world.t.Helper()
 	t := self.world.t
 	canonicalTags := testImplicitTagWriterMarshal(t, &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
-		{Name: "reviewed", AtomId: testWriterId("ordinary implicit tag fixture").Bytes()},
+		{Name: "reviewed", AtomId: testImplicitTagWriterReviewedId().Bytes()},
 	}})
-	self.saveFile(sidecar.ConfigHeadTagsPath, canonicalTags)
+	if head, _, _ := self.head(); !bytes.Equal(head.File(sidecar.ConfigHeadTagsPath), canonicalTags) {
+		self.saveFile(sidecar.ConfigHeadTagsPath, canonicalTags)
+	}
 	head, version, chain := self.head()
 	state := self.client.State()
 	if state.Base().GetConfigVersion() != version || !bytes.Equal(state.Base().GetConfigHeadSha256(), chain[:]) {
@@ -174,21 +196,21 @@ func (self *testImplicitTagWriterWorld) prospectiveSettings() []byte {
 		t.Fatal("the fixture does not hold a live writer on an implicit-policy network")
 	}
 
-	// Independently derive the sealed assertion from the exact accepted inventory, including the present flag.
+	// Independently derive the seal from the exact accepted inventory, including the present flag.
 	input := append([]byte("urnetwork-sidecar-v1/implicit-tag-inventory\x00"), genesis.GetNetworkId()...)
 	input = append(input, 1)
 	input = binary.BigEndian.AppendUint64(input, uint64(len(rawTags)))
 	digest := sha256.Sum256(append(input, rawTags...))
 	current, _, err := head.ServiceSettings()
 	if err != nil || current == nil || current.GetAuthFeatures() != uint32(state.AuthFeatures()) ||
-		current.GetAuthFeatures() != uint32(sidecar.AuthFeaturesImplemented()) || current.GetAuthFeatures()&16 != 0 {
+		current.GetAuthFeatures() != uint32(sidecar.AuthFeaturesImplemented()&^sidecar.AuthFeatureImplicitTagOwners) ||
+		current.GetAuthFeatures()&16 != 0 {
 		t.Fatalf("the accepted head does not carry its normal supported mask: %v", err)
 	}
 	expected := proto.Clone(current).(*protocol.ServiceSettings)
 	expected.AuthFeatures |= 16
-	body := testImplicitTagWriterMarshal(t, expected)
-	assertion := protowire.AppendBytes(protowire.AppendTag(nil, 12, protowire.BytesType), digest[:])
-	envelope := self.signSettings(append(body, assertion...))
+	expected.ImplicitTagInventorySha256 = seal(digest)
+	envelope := self.signSettings(testImplicitTagWriterMarshal(t, expected))
 	candidate, err := head.WithFile(sidecar.ConfigHeadServiceSettingsPath, envelope)
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +223,7 @@ func (self *testImplicitTagWriterWorld) prospectiveSettings() []byte {
 		t.Fatal("the prospective settings do not carry the authenticated Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("prospective settings signature: %v", err)
 	}
 	if err := sidecar.CheckServiceSettings(settings); err != nil {
@@ -210,14 +232,31 @@ func (self *testImplicitTagWriterWorld) prospectiveSettings() []byte {
 	if settings.GetAuthFeatures() != expected.GetAuthFeatures() ||
 		!bytes.Equal(candidate.File(sidecar.ConfigHeadServiceSettingsPath), envelope) ||
 		!bytes.Equal(candidate.File(sidecar.ConfigHeadTagsPath), rawTags) ||
-		!bytes.Equal(settings.ProtoReflect().GetUnknown(), assertion) {
-		t.Fatal("the prospective record does not carry the exact original envelope and reviewed digest")
+		!bytes.Equal(settings.GetImplicitTagInventorySha256(), expected.GetImplicitTagInventorySha256()) ||
+		len(settings.ProtoReflect().GetUnknown()) != 0 {
+		t.Fatal("the prospective record does not carry the exact original envelope and seal")
 	}
 	return envelope
 }
 
-// Verifies a refusal happened before any head or BASE-producing operation and left both positions exact.
-func (self *testImplicitTagWriterWorld) requireVeto(publish func() (*bridge.AuthPin, error)) {
+// The seal of the inventory reviewed.
+func testImplicitTagWriterSealed(digest [sha256.Size]byte) []byte {
+	return bytes.Clone(digest[:])
+}
+
+// No seal.
+func testImplicitTagWriterUnsealed([sha256.Size]byte) []byte {
+	return nil
+}
+
+// The seal of another inventory.
+func testImplicitTagWriterOtherSeal(digest [sha256.Size]byte) []byte {
+	other := sha256.Sum256(digest[:])
+	return other[:]
+}
+
+// Verifies a refusal, want, happened before any head or BASE-producing operation and left both positions exact.
+func (self *testImplicitTagWriterWorld) requireVeto(want error, publish func() (*bridge.AuthPin, error)) {
 	self.world.t.Helper()
 	world := self.world
 	before, version, chain := self.head()
@@ -233,8 +272,8 @@ func (self *testImplicitTagWriterWorld) requireVeto(publish func() (*bridge.Auth
 	if err != nil {
 		world.t.Fatal(err)
 	}
-	if pin != nil || !errors.Is(refusal, sidecar.ErrAuthFeatureUnsupported) {
-		world.t.Errorf("the ordinary writer did not refuse the disabled feature: %v", refusal)
+	if pin != nil || !errors.Is(refusal, want) {
+		world.t.Errorf("the ordinary writer did not refuse the unsealed feature: %v", refusal)
 	}
 	if after != before || newVersion != version || newChain != chain || self.client.State() != beforeState || !proto.Equal(newTip, oldTip) {
 		world.t.Error("the refused write moved the ref or authorization log")
@@ -244,21 +283,52 @@ func (self *testImplicitTagWriterWorld) requireVeto(publish func() (*bridge.Auth
 	}
 }
 
-// A valid Owner-signed record with a correct inventory digest still cannot prepare or commit an ordinary head.
-func TestConfigWriterRefusesValidBit16BeforePreparingHead(t *testing.T) {
-	fixture := newTestImplicitTagWriterWorld(t)
-	signed := fixture.prospectiveSettings()
-	fixture.requireVeto(func() (*bridge.AuthPin, error) {
+// A valid Owner-signed flagged record sealing no inventory, or another one, cannot prepare or commit an ordinary head;
+// one sealing the head's own inventory publishes a BASE whose rows list the reviewed id, and an edit of the tags file
+// afterwards is refused until the new inventory is sealed (reviewed and activated again). Every base is ACL's own
+// compile, which projects the list.
+func TestConfigWriterPublishesOnlyASealedBit16(t *testing.T) {
+	fixture := newTestImplicitTagWriterWorldWith(t, sidecartest.AclAdmissionCompile)
+	for _, seal := range []func([sha256.Size]byte) []byte{testImplicitTagWriterUnsealed, testImplicitTagWriterOtherSeal} {
+		signed := fixture.prospectiveSettings(seal)
+		fixture.requireVeto(sidecar.ErrImplicitTagInventoryUnsealed, func() (*bridge.AuthPin, error) {
+			return fixture.writer.SaveHead(fixture.world.ctx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+				return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, signed)
+			})
+		})
+	}
+
+	signed := fixture.prospectiveSettings(testImplicitTagWriterSealed)
+	fixture.saveFile(sidecar.ConfigHeadServiceSettingsPath, signed)
+	_, version, chain := fixture.head()
+	state := fixture.world.caughtUp(fixture.world.client())
+	aclRows := &protocol.AclRows{}
+	if err := proto.Unmarshal(state.Rows().GetAcl(), aclRows); err != nil {
+		t.Fatal(err)
+	}
+	listed := aclRows.GetImplicitAdmissionTagIds()
+	if !state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) || state.Base().GetConfigVersion() != version ||
+		!bytes.Equal(state.Base().GetConfigHeadSha256(), chain[:]) || len(listed) != 1 ||
+		!bytes.Equal(listed[0], testImplicitTagWriterReviewedId().Bytes()) {
+		t.Fatalf("the sealed activation did not land as a BASE listing the reviewed id: %x", listed)
+	}
+
+	edited := testImplicitTagWriterMarshal(t, &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: "reviewed", AtomId: testImplicitTagWriterReviewedId().Bytes()},
+		{Name: "unreviewed", AtomId: testWriterId("unreviewed implicit tag fixture").Bytes()},
+	}})
+	fixture.requireVeto(sidecar.ErrImplicitTagInventoryUnsealed, func() (*bridge.AuthPin, error) {
 		return fixture.writer.SaveHead(fixture.world.ctx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
-			return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, signed)
+			return head.WithFile(sidecar.ConfigHeadTagsPath, edited)
 		})
 	})
 }
 
-// The fold writer cannot publish an existing flagged pending head, and an ordinary repair can supersede it.
+// The fold writer cannot publish an existing flagged pending head sealing no inventory, and an ordinary repair can
+// supersede it.
 func TestConfigWriterRefusesPendingBit16AndAllowsRepair(t *testing.T) {
 	fixture := newTestImplicitTagWriterWorld(t)
-	signed := fixture.prospectiveSettings()
+	signed := fixture.prospectiveSettings(testImplicitTagWriterUnsealed)
 	accepted, version, chain := fixture.head()
 	kept := accepted.File(sidecar.ConfigHeadServiceSettingsPath)
 	mask := fixture.client.State().AuthFeatures()
@@ -277,7 +347,7 @@ func TestConfigWriterRefusesPendingBit16AndAllowsRepair(t *testing.T) {
 	if _, current, _ := fixture.head(); current != version+1 || current != push.Version {
 		t.Fatal("the fixture ref did not contain the pending head")
 	}
-	fixture.requireVeto(func() (*bridge.AuthPin, error) {
+	fixture.requireVeto(sidecar.ErrImplicitTagInventoryUnsealed, func() (*bridge.AuthPin, error) {
 		return fixture.writer.PublishBase(fixture.world.ctx, false)
 	})
 	fixture.saveFile(sidecar.ConfigHeadServiceSettingsPath, kept)
@@ -317,7 +387,8 @@ func TestConfigWriterPreservesAbsentAndLegacySettings(t *testing.T) {
 		t.Fatal("an ordinary edit introduced settings or features on the absent-settings head")
 	}
 
-	// A last explicit zero in known field 11 is effective. Field 12 carries its historical mixed opaque bytes.
+	// A last explicit zero in known field 11 is effective. Field 12 carries its historical mixed bytes: its last
+	// length-delimited occurrence, empty, is the known seal (none), and the varint occurrence stays unknown.
 	body := testImplicitTagWriterMarshal(t, &protocol.ServiceSettings{AuthFeatures: 16, MailStrict: true})
 	body = protowire.AppendBytes(protowire.AppendTag(body, 12, protowire.BytesType), []byte("legacy opaque value"))
 	body = protowire.AppendVarint(protowire.AppendTag(body, 12, protowire.VarintType), 9)

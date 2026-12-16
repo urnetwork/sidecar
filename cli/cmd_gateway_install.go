@@ -1,6 +1,6 @@
-// ur install-harness <harness> --gateway [--default] (DESIGN-COMPUTE §8.8, §8.4, §8.6, §2.8, §21.7; R-GW-2, R-CCTX-10,
+// ur install <harness> --gateway [--default] (DESIGN-COMPUTE §8.8, §8.4, §8.6, §2.8, §21.7; R-GW-2, R-CCTX-10,
 // D-GW-6, R-MCP-2; Q-GW-2; GW-M12-07): the gateway's settings in the harness's own files, beside ur's MCP entry, hooks
-// and skill, which the plain install writes as always (cmd_install_harness.go hands off here for the gateway's part).
+// and skill, which the plain install writes as always (cmd_install.go hands off here for the gateway's part).
 //
 //	models       the person sets models once, in the models key (§16.4): each of the harness's tiers takes the
 //	             canonical name models.harness maps it to. Where the key maps none, the install asks on /dev/tty,
@@ -52,7 +52,7 @@ type urGatewayInstall struct {
 // The gateway's inputs for an install of harness by args, and what was done for them: see the file header.
 func urInstallHarnessGateway(ctx context.Context, cli *urCli, args *mcp.HarnessInstallArgs, network string, makeDefault bool) (*mcp.HarnessGateway, *urGatewayInstall, error) {
 	harness := args.Harness
-	if err := mcp.HarnessGatewayRefusal(harness); err != nil {
+	if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
 		return nil, nil, err
 	}
 	if args.ProjectDirectory != "" {
@@ -154,7 +154,9 @@ func (self *urGatewayInstall) doneLines(harness string, gateway *mcp.HarnessGate
 	}
 	switch {
 	case gateway.Default:
-		lines = append(lines, fmt.Sprintf("gateway:    %s now uses the gateway by default; ur uninstall-harness %s restores its own settings", harness, harness))
+		lines = append(lines, fmt.Sprintf("gateway:    %s now uses the gateway by default; ur uninstall %s --gateway restores its own settings", harness, harness))
+	case harness == sidecar.HarnessModelsClaudeCode:
+		lines = append(lines, "gateway:    run ur claude to use the gateway (its settings are in ~/.claude/ur-settings.json); Claude Code's own default is unchanged")
 	case harness == sidecar.HarnessModelsCodex:
 		lines = append(lines, fmt.Sprintf("gateway:    run codex --profile %s to use the gateway; Codex's own default is unchanged", mcp.CodexGatewayProfileName))
 	}
@@ -168,6 +170,12 @@ func (self *urGatewayInstall) doneLines(harness string, gateway *mcp.HarnessGate
 func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, listing *sidecar.InferModelsListing) (map[string]string, []*mcp.HarnessGatewayModel, []string, error) {
 	tiers := map[string]string{}
 	entries := map[string]*sidecar.InferModelsEntry{}
+	// Existing Claude mappings must pass the same entitlement and tool checks
+	// as interactive choices. Refresh also passes through this check.
+	var choices []string
+	if harness == sidecar.HarnessModelsClaudeCode {
+		choices = urGatewayTierChoices(listing, settings)
+	}
 	for _, tier := range mcp.HarnessGatewayTiers(harness) {
 		name := settings.Harness[harness][tier]
 		if name == "" {
@@ -175,7 +183,7 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 				harness, tier, harness, tier)
 		}
 		entry := urGatewayCatalogEntry(listing, name)
-		if entry == nil {
+		if entry == nil || (harness == sidecar.HarnessModelsClaudeCode && !slices.Contains(choices, name)) {
 			return nil, nil, nil, fmt.Errorf("the models key maps %s's %s tier to %s, which this device's catalog does not offer now: ur models set --harness=%s --tier=%s <name> names another",
 				harness, tier, sidecar.HarnessSanitizeLine(name), harness, tier)
 		}

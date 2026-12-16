@@ -402,6 +402,7 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   uint64 version = 3; bytes chain = 4;  // the moved head: v and C_v as the source held them
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
+  AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -3372,11 +3373,22 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
-          generations likewise (§10.9), and judge every later push in the destination's log; `ur evs log` marks the
+          generations likewise (§10.9), and judge every later push in the destination's log; if the witness's
+          destination pin is pruned before activation, the driver verifies the source's stopped head again and files
+          a witness of that same head at a retained destination pin. Only the hidden arrival can replace it. The
+          replacement's signed bytes are staged by SHA-256 and its prior ETag is reserved in repo/ until settled,
+          so activation and retry cannot change an active repo's witness. `ur evs log` marks the
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
-          row; RECORD.md section 4.1); a whole move needs none, its pins lying in the log it carries (D-EVS-82)
+          row; RECORD.md section 4.1). A whole move signs no new EvsMoved (D-EVS-82). It preserves a prior witness
+          byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
+          arrival carrying prior witnesses or a GKM floor reserves its own hidden state when the fresh destination
+          is first placed. Earlier builds refuse that state. It opens intake only after binding the frozen source's
+          floor, count and ordered digest of GroupForms. The copied signed forms and ladders must prove that floor.
+          It accepts the named form slots create-once and verifies the exact inventory at activation.
+          Activation seals one registration revision, then fences and rechecks the registered histories before
+          publishing their original witnesses and opening the repo.
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no

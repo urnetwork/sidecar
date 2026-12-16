@@ -122,7 +122,8 @@ func (self *testActAuthority) apply(entry *SidecarAuthorityEntry) {
 }
 
 // POST /network/config/delta as a test scripts it: each post's body is kept, and the next answer is taken from
-// answers, ok when it runs out.
+// answers, ok when it runs out. A request with no body, which it does not script (a GET of the storage limits, say),
+// answers 404.
 type testDeltaApi struct {
 	stateLock sync.Mutex
 	posts     [][]byte
@@ -132,6 +133,9 @@ type testDeltaApi struct {
 }
 
 func (self *testDeltaApi) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Body == nil {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(bytes.NewReader(nil)), Header: http.Header{}, Request: request}, nil
+	}
 	body, err := io.ReadAll(request.Body)
 	request.Body.Close()
 	if err != nil {
@@ -416,7 +420,7 @@ func TestCheckCoversExactBytes(t *testing.T) {
 		if err := bridge.VerifyPresenceCountersign(signed, purpose, bridge.SignedKeyAlgEcdsaP256, publicKey); err != nil {
 			t.Errorf("statement %d's countersignature: %v", index, err)
 		}
-		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 			t.Errorf("statement %d's identity signature: %v", index, err)
 		}
 		if signed.GetWebauthn().GetActIndex() != uint32(index) || signed.GetWebauthn().GetActSize() != 2 {

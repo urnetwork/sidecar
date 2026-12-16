@@ -1,0 +1,65 @@
+/* The shared program's page: plain on purpose, its look the UI developer's (DESIGN-UI's shared program's page). */
+
+.program-share {
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  margin: 0;
+  color: CanvasText;
+  background: Canvas;
+}
+
+.program-share__main {
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding: 2rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.program-share__description {
+  white-space: pre-wrap;
+}
+
+.program-share__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.program-share__facts dd {
+  margin: 0;
+}
+
+.program-share-graph__drawing svg {
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.program-share-graph__drawing rect {
+  fill: Canvas;
+  stroke: currentColor;
+}
+
+.program-share-graph__drawing line {
+  stroke: currentColor;
+}
+
+.program-share-graph__drawing text {
+  fill: currentColor;
+  font-size: 12px;
+}
+
+.program-share-graph__agent-role,
+.program-share-graph__agent-model {
+  margin-inline-start: 0.5rem;
+  opacity: 0.8;
+}
+
+.program-share-graph__agent--entry .program-share-graph__agent-name {
+  font-weight: 600;
+}
+
+.program-share__actions {
+  display: flex;
+  gap: 1rem;
+  margin-block-start: 2rem;
+}

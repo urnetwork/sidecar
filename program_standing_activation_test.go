@@ -136,7 +136,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		t.Fatal(err)
 	}
 	review, err := standing.Review(ctx, &sidecar.ProgramStandingRequest{
-		ProgramId: program.Id, Trigger: "every weekday at 07:00", Zone: "UTC",
+		ProgramId: program.Id, Trigger: "weekly mon,tue,wed,thu,fri 07:00", Zone: "UTC",
 		RunnerSidecarId: laptop.sidecarId, RunnerName: "Fixture laptop",
 		RunBudgetNanoUsd: 2_000_000_000, MonthBudgetNanoUsd: 40_000_000_000,
 	})
@@ -225,7 +225,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	decision, err := record.Approvals().Decision(ctx, approvalId)
 	if err != nil || decision == nil || !decision.Binds(request) || !proto.Equal(decision.Decision.GetAuthPin(), auth.Pin()) ||
 		!bytes.Equal(decision.Signed.GetSignerId(), phone.sidecarId[:]) ||
-		decision.Verify(bridge.SignedKeyAlgEd25519, auth.IdentityKey(phone.sidecarId)) != nil {
+		decision.Verify(bridge.SignedKeyAlgSigning, auth.IdentityKey(phone.sidecarId)) != nil {
 		t.Fatalf("the signed decision did not bind the displayed request at the current pin: %v", err)
 	}
 	if err := gate.Inbox().Poll(ctx); err != nil {
@@ -434,8 +434,36 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 		t.Fatalf("check the approved version: %+v, %v", next, err)
 	}
 	wider := proto.Clone(body).(*protocol.ProgramScheduleBody)
-	wider.Trigger = "hourly"
+	wider.Trigger = "every 2h"
 	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, wider); err != nil || next == nil || next.Verdict != sidecar.ProgramStandingNotCovered {
 		t.Fatalf("the approved version covered a different trigger: %+v, %v", next, err)
+	}
+	// QD-1790: a version narrowing the tools, scope and budgets, which the person's device writes with no approval,
+	// runs under the narrower scope; one that widens the approval's never starts a run
+	approval, err := sidecar.ParseProgramScheduleAction(request.Action.Bytes, nil)
+	if err != nil || len(body.GetNarrowedScopeJson()) != 0 {
+		t.Fatalf("the approval's effect wrote a narrowing, or its action does not read: %v", err)
+	}
+	everything, err := sidecar.NewProgramStandingNarrowed(nil, nil, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrowed := proto.Clone(body).(*protocol.ProgramScheduleBody)
+	if narrowed.NarrowedScopeJson, err = everything.Body(approval, nil); err != nil {
+		t.Fatal(err)
+	}
+	next, err := standing.Check(ctx, approvalId, request.Action.Bytes, narrowed)
+	if err != nil || next == nil || next.Verdict != sidecar.ProgramStandingProceed || next.Scope == nil ||
+		len(next.Scope.Tools) != 0 || next.Scope.RunBudget.Amount != 0 || next.Scope.MonthBudget.Amount != 0 {
+		t.Fatalf("the narrowed version: %+v, %v", next, err)
+	}
+	if scope, err := standing.Scope(approvalId, request.Action.Bytes, narrowed); err != nil || len(scope.Tools) != 0 {
+		t.Fatalf("the narrowed version's scope: %+v, %v", scope, err)
+	}
+	widened := proto.Clone(body).(*protocol.ProgramScheduleBody)
+	widened.NarrowedScopeJson = []byte(strings.Replace(string(narrowed.NarrowedScopeJson), `"tools":[]`, `"tools":["zz.widened"]`, 1))
+	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, widened); err != nil || next == nil ||
+		next.Verdict != sidecar.ProgramStandingNotCovered || !strings.Contains(next.Reason, "tool zz.widened") {
+		t.Fatalf("a narrowing that widens the tools: %+v, %v", next, err)
 	}
 }

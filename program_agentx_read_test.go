@@ -372,7 +372,8 @@ func TestAgentxRefusesAmbiguousManifest(t *testing.T) {
 	}{
 		{name: "duplicate id", old: `"id":`, replacement: `"\u0069d":"2a000000-0000-0000-0000-000000000000","id":`, rule: "archive manifest"},
 		{name: "unknown format", old: `"format": 1`, replacement: `"format": 2`, rule: "archive format"},
-		{name: "extra field", old: `"format": 1`, replacement: `"format": 1, "work": null`, rule: "archive manifest"},
+		{name: "extra field", old: `"format": 1`, replacement: `"format": 1, "future": null`, rule: "archive manifest"},
+		{name: "null declaration", old: `"format": 1`, replacement: `"format": 1, "work": null`, rule: "archive declared work"},
 		{name: "wrong id", old: "2a000000-0000-0000-0000-000000000000", replacement: "invalid-id", rule: "archive program id"},
 		{name: "missing derived parent", old: `"kind": "prompt"`, replacement: `"kind": "derived"`, rule: "archive program definition"},
 	}

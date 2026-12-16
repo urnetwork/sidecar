@@ -33,6 +33,20 @@ func TestEvsSettingsBoundsAreTheDesignsValues(t *testing.T) {
 			t.Errorf("%s %s, want %s", bound.name, bound.value, bound.want)
 		}
 	}
+	// §11.12's list and store rows: a page of up to 1,000 objects, and a store key of the backends' 1,024 bytes
+	counts := []struct {
+		name  string
+		value int
+		want  int
+	}{
+		{name: "ObjectListMaxCount", value: settings.ObjectListMaxCount, want: 1000},
+		{name: "StoreObjectKeyMaxByteCount", value: settings.StoreObjectKeyMaxByteCount, want: sidecar.DefaultStorageFormatSettings().KeyMaxByteCount},
+	}
+	for _, count := range counts {
+		if count.value != count.want {
+			t.Errorf("%s %d, want %d", count.name, count.value, count.want)
+		}
+	}
 	if err := settings.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +86,14 @@ func TestEvsSettingsRefuseASettingPastItsBound(t *testing.T) {
 		{name: "no fence floor", adjust: func(settings *EvsSettings) { settings.PushMinFenceMargin = 0 }},
 		{name: "no copy ceiling", adjust: func(settings *EvsSettings) { settings.CopyMaxHeadRereadInterval = 0 }},
 		{name: "no settle floor", adjust: func(settings *EvsSettings) { settings.SlotMinSettleAge = 0 }},
+		{name: "an object list page past its ceiling", adjust: func(settings *EvsSettings) {
+			settings.ObjectListPageCount = settings.ObjectListMaxCount + 1
+		}},
+		{name: "a lowered object list ceiling", adjust: func(settings *EvsSettings) {
+			settings.ObjectListMaxCount = settings.ObjectListPageCount - 1
+		}},
+		{name: "no object list ceiling", adjust: func(settings *EvsSettings) { settings.ObjectListMaxCount = 0 }},
+		{name: "no store key bound", adjust: func(settings *EvsSettings) { settings.StoreObjectKeyMaxByteCount = 0 }},
 	}
 	for _, c := range cases {
 		settings := DefaultEvsSettings()

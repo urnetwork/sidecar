@@ -266,7 +266,7 @@ func (self *DnsSignerClient) readKey() (*dnsSignerKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	public, err := dnsP256PublicKeyFromText(text)
+	public, err := dnsP384PublicKeyFromText(text)
 	if err != nil {
 		return nil, err
 	}
