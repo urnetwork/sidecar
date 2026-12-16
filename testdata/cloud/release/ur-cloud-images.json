@@ -1,0 +1,215 @@
+{
+  "format": 1,
+  "version": "2026.12.16-1",
+  "sidecar_commit": "cccccccccccccccccccccccccccccccccccccccc",
+  "images": [
+    {
+      "role": "enclave",
+      "cloud": "aws",
+      "os": "ubuntu-24.04",
+      "sha256": "611bf1442fe366b4365a8dc861e798d00f38db3a89d24fdb39220ddc8fbbc3f6",
+      "aws_amis": [
+        {
+          "region": "eu-west-1",
+          "name": "ur-enclave-2026.12.16-1",
+          "ami": "ami-0123456789abcdef1"
+        },
+        {
+          "region": "us-east-2",
+          "name": "ur-enclave-2026.12.16-1",
+          "ami": "ami-0123456789abcdef0"
+        }
+      ],
+      "snp_measurements": [
+        {
+          "machine_type": "c6a.12xlarge",
+          "vcpus": 48,
+          "vmm_type": "ec2",
+          "measurement": "e49727dae4d9cd102dc54326ab90fb63214878c1757ec66dad38e154a44cff11ea18e52cce882f29dbf58fa420e06160",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "c6a.16xlarge",
+          "vcpus": 64,
+          "vmm_type": "ec2",
+          "measurement": "83cf2a913025acfbe3ec9a615967fef5696cabd05ba582686bc62397dd21180456f5df00aef6e726306aafef1e55bd0e",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "c6a.2xlarge",
+          "vcpus": 8,
+          "vmm_type": "ec2",
+          "measurement": "8b5a89306ca03c6c1a68f6f41ce51438711187e24466946e7c56633b220ddae352259efe4d36ab29caa6e108a7597891",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "c6a.4xlarge",
+          "vcpus": 16,
+          "vmm_type": "ec2",
+          "measurement": "865c413e55c88ff3ed3fe57778a52df7ae88282c706f23f8d2106982455cb015d65a48be39e94a0ec91cece9bb9dbb4c",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "c6a.8xlarge",
+          "vcpus": 32,
+          "vmm_type": "ec2",
+          "measurement": "a9a45c0b19d9c36ba46ea4f7ba05ed6463a99c1ca9e7f63df3ae8b70f79c3effcc26ac336f3082f3c00999ff6ad2a99a",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "c6a.large",
+          "vcpus": 2,
+          "vmm_type": "ec2",
+          "measurement": "0ead8a5b377eaccb6020fced17578ec81771e7b3a3d5aa9922c97aabc4309b9962c9ef79fe8be108501ae876a8e2a3c4",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "c6a.xlarge",
+          "vcpus": 4,
+          "vmm_type": "ec2",
+          "measurement": "fecc03a0c3131281ecde5b323440f8590f7670f0b3a4925a0a01024e26e9c15005ade11ef3eeaa51a4164887811bbb2d",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "m6a.2xlarge",
+          "vcpus": 8,
+          "vmm_type": "ec2",
+          "measurement": "8b5a89306ca03c6c1a68f6f41ce51438711187e24466946e7c56633b220ddae352259efe4d36ab29caa6e108a7597891",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "m6a.4xlarge",
+          "vcpus": 16,
+          "vmm_type": "ec2",
+          "measurement": "865c413e55c88ff3ed3fe57778a52df7ae88282c706f23f8d2106982455cb015d65a48be39e94a0ec91cece9bb9dbb4c",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "m6a.8xlarge",
+          "vcpus": 32,
+          "vmm_type": "ec2",
+          "measurement": "a9a45c0b19d9c36ba46ea4f7ba05ed6463a99c1ca9e7f63df3ae8b70f79c3effcc26ac336f3082f3c00999ff6ad2a99a",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "m6a.large",
+          "vcpus": 2,
+          "vmm_type": "ec2",
+          "measurement": "0ead8a5b377eaccb6020fced17578ec81771e7b3a3d5aa9922c97aabc4309b9962c9ef79fe8be108501ae876a8e2a3c4",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "m6a.xlarge",
+          "vcpus": 4,
+          "vmm_type": "ec2",
+          "measurement": "fecc03a0c3131281ecde5b323440f8590f7670f0b3a4925a0a01024e26e9c15005ade11ef3eeaa51a4164887811bbb2d",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "r6a.2xlarge",
+          "vcpus": 8,
+          "vmm_type": "ec2",
+          "measurement": "8b5a89306ca03c6c1a68f6f41ce51438711187e24466946e7c56633b220ddae352259efe4d36ab29caa6e108a7597891",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "r6a.4xlarge",
+          "vcpus": 16,
+          "vmm_type": "ec2",
+          "measurement": "865c413e55c88ff3ed3fe57778a52df7ae88282c706f23f8d2106982455cb015d65a48be39e94a0ec91cece9bb9dbb4c",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "r6a.large",
+          "vcpus": 2,
+          "vmm_type": "ec2",
+          "measurement": "0ead8a5b377eaccb6020fced17578ec81771e7b3a3d5aa9922c97aabc4309b9962c9ef79fe8be108501ae876a8e2a3c4",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        {
+          "machine_type": "r6a.xlarge",
+          "vcpus": 4,
+          "vmm_type": "ec2",
+          "measurement": "fecc03a0c3131281ecde5b323440f8590f7670f0b3a4925a0a01024e26e9c15005ade11ef3eeaa51a4164887811bbb2d",
+          "firmware_sha256": "8ee5eabfdae74ad3a4b40960ac5dd69cfaabb7c65e9ddf7a81617d2dce73341a",
+          "tool": "sev-snp-measure 0.0.12 sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      ]
+    },
+    {
+      "role": "enclave",
+      "cloud": "gcp",
+      "os": "debian-13",
+      "sha256": "4e98b22411d3e804e5ab354aacca3326204a1cd2b85d3b38cee0ea46f31b1f7e",
+      "gcp": {
+        "project": "ur-images-test",
+        "name": "ur-enclave-2026-12-16-1",
+        "family": "ur-enclave",
+        "guest_os_features": [
+          "GVNIC",
+          "SEV_SNP_CAPABLE",
+          "TDX_CAPABLE",
+          "UEFI_COMPATIBLE",
+          "VIRTIO_SCSI_MULTIQUEUE"
+        ]
+      }
+    },
+    {
+      "role": "indexer",
+      "cloud": "aws",
+      "os": "debian-13",
+      "sha256": "55121564031ee4bfd5fe7644051bfe46a507b5ca03fec3bf3afdd44b91db57ea",
+      "aws_amis": [
+        {
+          "region": "eu-west-1",
+          "name": "ur-indexer-2026.12.16-1",
+          "ami": "ami-0fedcba9876543211"
+        },
+        {
+          "region": "us-east-2",
+          "name": "ur-indexer-2026.12.16-1",
+          "ami": "ami-0fedcba9876543210"
+        }
+      ]
+    },
+    {
+      "role": "indexer",
+      "cloud": "gcp",
+      "os": "debian-13",
+      "sha256": "ca9168f9abcc4cdca740c00a7771ed5b3009d0169623bf720896b2c2a7f41538",
+      "gcp": {
+        "project": "ur-images-test",
+        "name": "ur-indexer-2026-12-16-1",
+        "family": "ur-indexer",
+        "guest_os_features": [
+          "GVNIC",
+          "UEFI_COMPATIBLE",
+          "VIRTIO_SCSI_MULTIQUEUE"
+        ]
+      }
+    }
+  ],
+  "template": {
+    "name": "ur-cloud-aws-2026.12.16-1.json",
+    "sha256": "15fff2147a84f9a4f0a69c08e9f0621dd14a70f4f8653da641399dfbf80fc90a",
+    "bucket": "ur-cloud-templates-test",
+    "region": "us-east-1",
+    "key": "ur/2026.12.16-1/ur-cloud-aws-2026.12.16-1.json",
+    "url": "https://ur-cloud-templates-test.s3.us-east-1.amazonaws.com/ur/2026.12.16-1/ur-cloud-aws-2026.12.16-1.json"
+  }
+}
