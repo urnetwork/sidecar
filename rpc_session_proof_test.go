@@ -570,8 +570,12 @@ func TestSessionProofEndsWithItsEpoch(t *testing.T) {
 // The Peer a frame from from arrives at to with, at epoch whatever the pair holds.
 func testRpcPeerAtEpoch(from *testRpcSide, to *testRpcSide, epoch connect.Id) connect.Peer {
 	peer := from.peerTo(to)
-	key, _, _ := strings.Cut(peer.Principal, "/")
+	key, session, _ := strings.Cut(peer.Principal, "/")
 	peer.Principal = key + "/" + hex.EncodeToString(epoch[:])
+	if _, slot, found := strings.Cut(session, "/"); found {
+		// the slot the side's frames present, after the epoch (testRpcSessionOf)
+		peer.Principal += "/" + slot
+	}
 	return peer
 }
 
@@ -676,7 +680,7 @@ func TestRestrictedPeerShowsTheSessionProof(t *testing.T) {
 // An open after a rekey (§6.4's Hello endings, D-PROTO-28): the peer's gate, which sees the session at its new epoch,
 // rejects the open INVALID and ends its proof, the reject's own epoch ends this side's, and the open meets that once
 // with a fresh Hello over the new epoch, so the listener accepts it; a stream opened before the rekey still carries
-// bytes, held to its C15 key.
+// bytes, held to its session, which that Hello proved at the new epoch (stream_session.go).
 func TestOpenAfterARekeyMeetsTheGateWithAFreshHello(t *testing.T) {
 	pair, opener, listener := newTestStreamSides(t, nil)
 	countSent := func(side *testRpcSide, messageType protocol.MessageType) int {

@@ -341,28 +341,33 @@ func (self *Subprotocol) markPeerVerified(sourceId connect.Id, clientPublicKey [
 // Opens the gate for sourceId on session, as of now and until HelloCacheTimeout: what Hello's check does once a Hello
 // or HelloResult from that peer verifies, with C15's key on that frame, the peer it showed and the session its proof
 // was over. The sessions the same peer proved before under the same key keep their proofs, so a pair's Hellos each way
-// add up rather than replace each other; a peer that showed another key or identity starts over.
+// add up rather than replace each other; a peer that showed another key or identity starts over. A stream with the peer
+// on that session, held for the epoch, takes its held frames.
 func (self *Subprotocol) markPeerVerifiedAs(sourceId connect.Id, clientPublicKey [ed25519.PublicKeySize]byte, peer *SubprotocolPeerIdentity, session subprotocolSession) {
 	now := self.clock.Now()
 	expireTime := now.Add(self.settings.HelloCacheTimeout)
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.helloSerial += 1
-	sessions := map[subprotocolSessionSlot]subprotocolProvenSession{}
-	if identity, ok := self.sourceIdIdentities[sourceId]; ok && now.Before(identity.expireTime) &&
-		identity.clientPublicKey == clientPublicKey && samePeerIdentity(identity.peer, peer) {
-		for slot, proven := range identity.sessions {
-			sessions[slot] = proven
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.helloSerial += 1
+		sessions := map[subprotocolSessionSlot]subprotocolProvenSession{}
+		if identity, ok := self.sourceIdIdentities[sourceId]; ok && now.Before(identity.expireTime) &&
+			identity.clientPublicKey == clientPublicKey && samePeerIdentity(identity.peer, peer) {
+			for slot, proven := range identity.sessions {
+				sessions[slot] = proven
+			}
 		}
-	}
-	sessions[session.slot] = subprotocolProvenSession{epoch: session.epoch, helloSerial: self.helloSerial}
-	self.sourceIdIdentities[sourceId] = subprotocolPeerIdentity{
-		clientPublicKey: clientPublicKey,
-		expireTime:      expireTime,
-		sessionTime:     now,
-		peer:            peer,
-		sessions:        sessions,
-	}
+		sessions[session.slot] = subprotocolProvenSession{epoch: session.epoch, helloSerial: self.helloSerial}
+		self.sourceIdIdentities[sourceId] = subprotocolPeerIdentity{
+			clientPublicKey: clientPublicKey,
+			expireTime:      expireTime,
+			sessionTime:     now,
+			peer:            peer,
+			sessions:        sessions,
+		}
+	}()
+	// the frames its streams held for this epoch go on to them (stream_session.go)
+	self.streamSessionProved(sourceId, clientPublicKey, peer, session)
 }
 
 // Whether two Hellos showed one peer: one sidecar under one identity key and generation, restricted or not. Two that
@@ -469,7 +474,8 @@ func (self *Subprotocol) endMovedSessionWithLock(sourceId connect.Id, session su
 	return identity, ok
 }
 
-// endMovedSessionWithLock for a frame the gate passes on other grounds: a StreamReject, held to its stream's key.
+// endMovedSessionWithLock for a frame the gate passes on other grounds: a frame of an open stream, held to its stream's
+// session instead (stream_session.go).
 func (self *Subprotocol) endMovedSession(sourceId connect.Id, session subprotocolSession) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

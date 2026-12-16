@@ -96,6 +96,13 @@ type SidecarProtocolSettings struct {
 	// How long they go before the peer's streams reset with PEER_TIMEOUT: 45 s, before connect's 60 s
 	// exit.
 	PeerSilenceTimeout time.Duration
+	// How long a sidecar stream holds frames that came at an epoch of its session no Hello has proved yet, before it
+	// resets with IDENTITY: 30 s, twice DefaultCallTimeout, so a fresh Hello that runs its whole time still proves the
+	// epoch in time (QD-1864, D-PROTO-28; stream_session.go).
+	StreamSessionHoldTimeout time.Duration
+	// The most frames other than StreamData with bytes a sidecar stream holds for such a Hello: 64; its held
+	// StreamData is bounded by the credit the stream committed for its window, which an honest peer never passes.
+	StreamSessionHoldControlFrameCount int
 	// How often a round of HeadCheck runs: 1 h per peer; overdue after 1 h without a consistent result
 	// (§6.4).
 	HeadCheckInterval time.Duration
@@ -149,48 +156,50 @@ type SidecarProtocolSettings struct {
 // 815). A fresh value each call, as DefaultSidecarSettings's is.
 func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 	settings := &SidecarProtocolSettings{
-		HelloCacheTimeout:                10 * time.Minute,
-		DefaultCallTimeout:               15 * time.Second,
-		HelloUnknownPeerCount:            1024,
-		HelloResultPeerWaitCount:         1,
-		HelloMaxBodyByteCount:            10240,
-		HelloPartialTimeout:              10 * time.Second,
-		HelloSessionMovedRetryCount:      1,
-		CallSendRetryInterval:            250 * time.Millisecond,
-		PeerQueueMessageCount:            64,
-		ReassemblyMaxBodyByteCount:       256 * 1024,
-		ReassemblyPeerCount:              8,
-		ReassemblyPeerByteCount:          2 * 1024 * 1024,
-		ReassemblyProcessByteCount:       16 * 1024 * 1024,
-		ReassemblyIdleTimeout:            30 * time.Second,
-		IdempotencyTimeout:               10 * time.Minute,
-		IdempotencyPeerByteCount:         256 * 1024,
-		IdempotencyProcessByteCount:      4 * 1024 * 1024,
-		IdempotencyMaxResponseByteCount:  16 * 1024,
-		StreamInitialWindowByteCount:     16 * 1024,
-		StreamMinWindowByteCount:         256 * 1024,
-		StreamPressureMinWindowByteCount: 64 * 1024,
-		StreamMaxWindowByteCount:         1024 * 1024,
-		StreamPeerCreditByteCount:        8 * 1024 * 1024,
-		StreamProcessCreditByteCount:     64 * 1024 * 1024,
-		StreamMaxPeerCreditFraction:      1.0 / 8,
-		PingTimeout:                      15 * time.Second,
-		PeerSilenceTimeout:               45 * time.Second,
-		HeadCheckInterval:                1 * time.Hour,
-		HeadCheckRoundPeerCount:          4,
-		HeadCheckRoundOtherMemberCount:   2,
-		HeadCheckTimeout:                 10 * time.Second,
-		HeadCheckFetchTimeout:            10 * time.Minute,
-		HeadCheckMaxProofByteCount:       1024 * 1024,
-		HeadCheckUnwitnessedInterval:     10 * time.Minute,
-		WakeInterval:                     1 * time.Hour,
-		SyncRefetchInterval:              1 * time.Hour,
-		StreamTargetMaxByteCount:         128,
-		StreamMetadataMaxByteCount:       1024,
-		StreamTicketMaxByteCount:         512,
-		StreamOpenMaxByteCount:           3800,
-		EnablePeerP2p:                    false,
-		Search:                           *DefaultSearchWireSettings(),
+		HelloCacheTimeout:                  10 * time.Minute,
+		DefaultCallTimeout:                 15 * time.Second,
+		HelloUnknownPeerCount:              1024,
+		HelloResultPeerWaitCount:           1,
+		HelloMaxBodyByteCount:              10240,
+		HelloPartialTimeout:                10 * time.Second,
+		HelloSessionMovedRetryCount:        1,
+		CallSendRetryInterval:              250 * time.Millisecond,
+		PeerQueueMessageCount:              64,
+		ReassemblyMaxBodyByteCount:         256 * 1024,
+		ReassemblyPeerCount:                8,
+		ReassemblyPeerByteCount:            2 * 1024 * 1024,
+		ReassemblyProcessByteCount:         16 * 1024 * 1024,
+		ReassemblyIdleTimeout:              30 * time.Second,
+		IdempotencyTimeout:                 10 * time.Minute,
+		IdempotencyPeerByteCount:           256 * 1024,
+		IdempotencyProcessByteCount:        4 * 1024 * 1024,
+		IdempotencyMaxResponseByteCount:    16 * 1024,
+		StreamInitialWindowByteCount:       16 * 1024,
+		StreamMinWindowByteCount:           256 * 1024,
+		StreamPressureMinWindowByteCount:   64 * 1024,
+		StreamMaxWindowByteCount:           1024 * 1024,
+		StreamPeerCreditByteCount:          8 * 1024 * 1024,
+		StreamProcessCreditByteCount:       64 * 1024 * 1024,
+		StreamMaxPeerCreditFraction:        1.0 / 8,
+		PingTimeout:                        15 * time.Second,
+		PeerSilenceTimeout:                 45 * time.Second,
+		StreamSessionHoldTimeout:           30 * time.Second,
+		StreamSessionHoldControlFrameCount: 64,
+		HeadCheckInterval:                  1 * time.Hour,
+		HeadCheckRoundPeerCount:            4,
+		HeadCheckRoundOtherMemberCount:     2,
+		HeadCheckTimeout:                   10 * time.Second,
+		HeadCheckFetchTimeout:              10 * time.Minute,
+		HeadCheckMaxProofByteCount:         1024 * 1024,
+		HeadCheckUnwitnessedInterval:       10 * time.Minute,
+		WakeInterval:                       1 * time.Hour,
+		SyncRefetchInterval:                1 * time.Hour,
+		StreamTargetMaxByteCount:           128,
+		StreamMetadataMaxByteCount:         1024,
+		StreamTicketMaxByteCount:           512,
+		StreamOpenMaxByteCount:             3800,
+		EnablePeerP2p:                      false,
+		Search:                             *DefaultSearchWireSettings(),
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid, sidecarLegWorker:
