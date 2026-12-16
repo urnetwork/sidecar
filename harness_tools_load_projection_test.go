@@ -113,7 +113,7 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 	tip := signed[tail].body
 	projection := &harnessToolLoadProjection{vault: view.LogId, writer: native.recordWorld.writerId, run: runId, agent: agentId,
 		input: Id(tip.GetNodeId()), system: Id(tip.GetNodeId()), chain: [sha256.Size]byte(tip.GetChainSha256()),
-		saltLine: agent.saltLine, instructions: agent.spec.Instructions, budget: agent.spec.Budget.Id}
+		saltLine: agent.saltLine, budget: agent.spec.Budget.Id}
 	fresh, err := host.modelEntry(ctx, agent.currentModel())
 	if err != nil {
 		t.Fatal(err)
