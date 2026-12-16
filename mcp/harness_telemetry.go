@@ -55,25 +55,11 @@ const harnessTelemetryHost = "127.0.0.1"
 // The token's scheme in an Authorization header, which IngestTelemetry checks.
 const harnessTelemetryBearerScheme = "Bearer "
 
-// The harnesses whose exporter settings ur writes: Claude Code's env block, OpenTelemetry being its only source of
-// model calls (QD-822). Codex reports its calls by its PostModelRequest hook, the richer source, so it takes none
-// (QD-835), and Cursor documents no OpenTelemetry exporter setting.
-var harnessTelemetryHarnesses = map[string]bool{
-	claudeHookHarness: true,
-}
-
-// Why ur writes no exporter settings into a harness it installs into, as `ur install-harness` says it.
-var harnessTelemetryNoneReasons = map[string]string{
-	codexHookHarness:   "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
-	grokHookHarness:    "Cursor's compatible setup documents no OpenTelemetry exporter setting, so Grok Build's model calls are not recorded",
-	geminiHookHarness:  "§16.7 names no OpenTelemetry exporter setting of Gemini CLI's, so its model calls are not recorded",
-	agyHookHarness:     "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",
-	copilotHookHarness: "§16.7 names no OpenTelemetry exporter setting of Copilot CLI's, so its model calls are not recorded",
-}
-
-// Whether ur writes exporter settings into harness: Claude Code alone (QD-822, QD-835).
+// Whether ur writes exporter settings into harness, its descriptor's exportsTelemetry: Claude Code's env block alone,
+// OpenTelemetry being its only source of model calls (QD-822). Codex reports its calls by its PostModelRequest hook,
+// the richer source, so it takes none (QD-835), and Cursor documents no OpenTelemetry exporter setting.
 func HarnessExportsTelemetry(harness string) bool {
-	return harnessTelemetryHarnesses[harness]
+	return mcpHarnesses[harness].exportsTelemetry
 }
 
 // Why ur writes no exporter settings into harness, one line for `ur install-harness` to print: "" for a harness it
@@ -82,7 +68,7 @@ func HarnessTelemetryNone(harness string) string {
 	if HarnessExportsTelemetry(harness) {
 		return ""
 	}
-	return harnessTelemetryNoneReasons[harness]
+	return mcpHarnesses[harness].telemetryNone
 }
 
 // The instance's telemetry pair: the listener's loopback port and the bearer token, hex.

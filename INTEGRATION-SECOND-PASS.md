@@ -29,7 +29,7 @@ As of 2026-12-15, the twenty-seven entries add 420 tests, 211 of them P0, 202 P1
 | Entry | What it designs | New tests | P0 | Gate | Existing tests it changes | Rendered by |
 |---|---|---|---|---|---|---|
 | [1](DESIGN-SECOND-PASS.md#1-parallel-by-default-no-bottlenecks-no-blockers-co-67) | Parallel by default (CO-67) | PAR-1 to PAR-17 (17) | 3 | second pass, wave 8 | [BOT-6](INTEGRATION.md#bot-6) and [PROG-3](INTEGRATION.md#prog-3), one step each | `patch14_par.py` |
-| [2](DESIGN-SECOND-PASS.md#2-uriocli-zero-waits-ui-44) | /cli "Zero waits" (UI-44) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 4's patch | — |
+| [2](DESIGN-SECOND-PASS.md#2-uriocli-zero-waits-ui-44) | /cli "Zero waits" (UI-44) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by hand at its fold, so entry 4's patch adds entry 5's alone | — |
 | [3](DESIGN-SECOND-PASS.md#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | Deadlines and hosts (CO-69, CO-70) | DUE-1 to DUE-30 (30) | 7 | second pass, wave 8 | none | `patch15_due.py` |
 | [4](DESIGN-SECOND-PASS.md#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | No work left behind (CO-72, UI-45) | THR-1 to THR-17 (17) | 8 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entries 2 and 5 | `patch16_thr.py` |
 | [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 4's patch | — |
