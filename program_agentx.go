@@ -22,11 +22,9 @@ import (
 
 // Describes the optional members already prepared by the caller.
 type agentxPreparedMembers struct {
-	// A reviewed starting plan, separate from any progress in the session history.
-	declaredWork *AgentWorkPlan
-	schedule     *agentxPreparedSchedule
-	sessions     []agentxPreparedSession
-	files        []agentxPreparedFile
+	schedule *agentxPreparedSchedule
+	sessions []agentxPreparedSession
+	files    []agentxPreparedFile
 }
 
 // Holds the schedule display fields carried on the archive wire.
@@ -383,10 +381,15 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 		settings = DefaultProgramSettings()
 	}
 	limits := *settings
-	// Use the same normalized declaration to measure and write the manifest.
-	work, err := encodeProgramDeclaredWork(prepared.declaredWork, nil)
-	if err != nil {
-		return agentxRefusal("archive declared work")
+	// The definition's starting plan (§29.4), never a run's progress: the same canonical bytes the signed body and the
+	// execution manifest carry, so the archive measures and writes exactly what a standing approval covers.
+	var work []byte
+	if program != nil {
+		var err error
+		work, err = programWorkBytes(program, &limits)
+		if err != nil {
+			return agentxRefusal("archive declared work")
+		}
 	}
 	allowance, memberCount, err := agentxDefinitionAllowance(program, prepared, work, &limits)
 	if err != nil {

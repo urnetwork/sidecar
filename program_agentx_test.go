@@ -302,12 +302,12 @@ func TestAgentxWriterRefusesInvalidDefinition(t *testing.T) {
 	}
 }
 
-// Keeps unsupported declarations and values outside the ordinary archive reader.
+// Keeps invalid declarations and unsupported values outside the ordinary archive reader.
 func TestAgentxReaderRefusesUnsupportedWriterInputs(t *testing.T) {
 	raw, _ := testAgentxTar(t, testAgentxMembers(), func(manifest []byte) []byte {
 		return bytes.Replace(manifest, []byte(`"format": 1`), []byte(`"format": 1, "work": {"steps":[]}`), 1)
 	})
-	requireAgentxRefused(t, "declared Work", testAgentxGzip(t, raw), nil, agentxRefusal("archive manifest"))
+	requireAgentxRefused(t, "declared Work without a goal", testAgentxGzip(t, raw), nil, agentxRefusal("archive declared work"))
 	raw, _ = testAgentxTar(t, append(testAgentxMembers(), testAgentxFile("SIGNATURE", "synthetic")), nil)
 	requireAgentxRefused(t, "signature", testAgentxGzip(t, raw), nil, agentxRefusal("unlisted archive file"))
 	cases := []struct {

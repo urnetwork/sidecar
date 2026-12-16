@@ -14,8 +14,8 @@ import (
 func TestAgentxWorkPreviewSealedStaging(t *testing.T) {
 	backend, store := testAgentxStageStore(t)
 	program := testProgramDefinition()
+	program.DeclaredWork = testAgentxStartingPlan()
 	prepared := testAgentxPreparedFixture(t)
-	prepared.declaredWork = testAgentxStartingPlan()
 	created := testAgentxWrittenTime()
 	data, err := encodeAgentxPreparedDefinition(program, created, prepared, nil)
 	if err != nil {

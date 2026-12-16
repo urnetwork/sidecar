@@ -41,7 +41,7 @@ func TestAgentxWorkWriterBindsTheReviewedPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := testAgentxStartingPlan()
-	prepared.declaredWork = plan
+	program.DeclaredWork = plan
 	data := write()
 	if plan.Steps[0].State != "in_progress" {
 		t.Fatal("the writer changed the caller's plan")
@@ -52,20 +52,19 @@ func TestAgentxWorkWriterBindsTheReviewedPlan(t *testing.T) {
 	}
 	plan.Steps[0].Count.Done -= 1
 	changed := write()
-	prepared.declaredWork = nil
+	program.DeclaredWork = nil
 	if !bytes.Equal(write(), prior) {
 		t.Fatal("removing the declaration changed the legacy archive")
 	}
 
-	// Only an explicit preview can read a declaration until import supports it.
-	requireAgentxRefused(t, "work on ordinary import", data, nil, agentxRefusal("archive manifest"))
+	// Import reads the declaration into the untrusted definition, bound by the same execution digest as the preview.
 	for _, test := range []struct {
 		data []byte
 		done int64
 		hash string
 	}{
-		{data, 1<<53 + 1, "db12ed50f498179c096dcd8058c4735721b064ebcfd62d7f2147c97b447762ff"},
-		{changed, 1 << 53, "cd1ab0b0eab9cad012f0e6f5604501e42120b918f868b74cc12cb4df30234d19"},
+		{data: data, done: 1<<53 + 1, hash: "db12ed50f498179c096dcd8058c4735721b064ebcfd62d7f2147c97b447762ff"},
+		{data: changed, done: 1 << 53, hash: "cd1ab0b0eab9cad012f0e6f5604501e42120b918f868b74cc12cb4df30234d19"},
 	} {
 		preview, err := readAgentxWorkPreview(bytes.NewReader(test.data), nil)
 		if err != nil || preview == nil || preview.executionSha256 == nil ||
@@ -77,6 +76,13 @@ func TestAgentxWorkWriterBindsTheReviewedPlan(t *testing.T) {
 		want.Steps[0].Count.Done = test.done
 		if !reflect.DeepEqual(preview.declaredWork, want) {
 			t.Fatalf("starting plan changed for %d", test.done)
+		}
+		imported, err := readAgentxArchive(bytes.NewReader(test.data), nil)
+		if err != nil || !reflect.DeepEqual(imported.definition.DeclaredWork, want) {
+			t.Fatalf("import lost the starting plan for %d: %v", test.done, err)
+		}
+		if hash, err := ProgramManifestSha256(imported.definition); err != nil || hex.EncodeToString(hash[:]) != test.hash {
+			t.Fatalf("the imported definition's manifest hash differs from the preview's for %d: %v", test.done, err)
 		}
 		archive := preview.archive
 		if archive.sourceSha256 != sha256.Sum256(test.data) || archive.definition.Trusted || archive.definition.Favorite ||
@@ -90,23 +96,31 @@ func TestAgentxWorkWriterBindsTheReviewedPlan(t *testing.T) {
 func TestAgentxWorkWriterRejectsInvalidOrUnboundPlans(t *testing.T) {
 	const canary = "synthetic-private-starting-plan"
 	program := testProgramDefinition()
-	prepared := &agentxPreparedMembers{declaredWork: &AgentWorkPlan{Goal: canary + "\n"}}
+	program.DeclaredWork = &AgentWorkPlan{Goal: canary + "\n"}
 	check := func(rule agentxRefusal) {
 		t.Helper()
-		data, err := encodeAgentxPreparedDefinition(program, testAgentxWrittenTime(), prepared, nil)
+		data, err := encodeAgentxPreparedDefinition(program, testAgentxWrittenTime(), nil, nil)
 		if data != nil || !errors.Is(err, rule) || strings.Contains(err.Error(), canary) {
 			t.Fatalf("expected only %v, got %d bytes, %v", rule, len(data), err)
 		}
 	}
 	check("archive declared work")
-	prepared.declaredWork = testAgentxStartingPlan()
+	// The format's bounds come from the program settings, not the live Work tool's.
+	program.DeclaredWork = testAgentxStartingPlan()
+	settings := DefaultProgramSettings()
+	settings.DeclaredWorkStepMaxCount = 0
+	data, err := encodeAgentxPreparedDefinition(program, testAgentxWrittenTime(), nil, settings)
+	if data != nil || !errors.Is(err, agentxRefusal("archive declared work")) {
+		t.Fatalf("a plan past the configured step bound: %d bytes, %v", len(data), err)
+	}
 	program.Agents[0].Spec.Budget = &HarnessBudget{RunNanoUsd: 1<<53 + 1}
 	check("archive execution manifest")
 }
 
 func TestAgentxWorkStagedPreviewAndExactArchiveLimits(t *testing.T) {
 	program := testProgramDefinition()
-	prepared := &agentxPreparedMembers{declaredWork: &AgentWorkPlan{Goal: "Check <files> & folders", OpenEnded: true}}
+	program.DeclaredWork = &AgentWorkPlan{Goal: "Check <files> & folders", OpenEnded: true}
+	prepared := &agentxPreparedMembers{}
 	data, err := encodeAgentxPreparedDefinition(program, testAgentxWrittenTime(), prepared, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +158,7 @@ func TestAgentxWorkStagedPreviewAndExactArchiveLimits(t *testing.T) {
 		}
 		if writeErr != nil || !bytes.Equal(output.Bytes(), data) || readErr != nil || preview == nil ||
 			preview.declaredWork == nil || !preview.declaredWork.OpenEnded || len(preview.declaredWork.Steps) != 0 ||
-			preview.declaredWork.Goal != prepared.declaredWork.Goal || preview.executionSha256 == nil {
+			preview.declaredWork.Goal != program.DeclaredWork.Goal || preview.executionSha256 == nil {
 			t.Fatalf("open-ended plan at exact limits: %v, %v", writeErr, readErr)
 		}
 	}
@@ -156,12 +170,11 @@ func TestAgentxWorkWriterPreflightsWithHistory(t *testing.T) {
 	if err := closed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	prepared := &agentxPreparedMembers{
-		declaredWork: testAgentxStartingPlan(),
-		sessions:     []agentxPreparedSession{{agent: "alpha", body: closed}},
-	}
-	prepared.declaredWork.Steps[0].Note = strings.Repeat("x", 180)
-	work, err := encodeProgramDeclaredWork(prepared.declaredWork, nil)
+	prepared := &agentxPreparedMembers{sessions: []agentxPreparedSession{{agent: "alpha", body: closed}}}
+	program := testProgramDefinition()
+	program.DeclaredWork = testAgentxStartingPlan()
+	program.DeclaredWork.Steps[0].Note = strings.Repeat("x", 180)
+	work, err := programWorkBytes(program, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +190,7 @@ func TestAgentxWorkWriterPreflightsWithHistory(t *testing.T) {
 	if _, _, err := agentxDefinitionAllowance(testProgramDefinition(), &agentxPreparedMembers{}, work, &withoutHistory); err != nil {
 		t.Fatalf("the declaration alone should fit the preflight: %v", err)
 	}
-	data, err := encodeAgentxPreparedDefinition(testProgramDefinition(), testAgentxWrittenTime(), prepared, settings)
+	data, err := encodeAgentxPreparedDefinition(program, testAgentxWrittenTime(), prepared, settings)
 	if data != nil || !errors.Is(err, agentxRefusal("expanded archive bytes")) {
 		t.Fatalf("the starting plan and session exceed the aggregate allowance: %v", err)
 	}
