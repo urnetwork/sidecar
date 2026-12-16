@@ -22,7 +22,7 @@ var (
 // Answer codes and argument or result fields that the current skills mention.
 var skillAnswerCodes = []string{
 	"approval_pending", "disclosure_required", "no_link", "rate_limited", "read_only_link", "reconcile_required",
-	"scope_required", "search_off",
+	"scope_required", "search_off", "use_tool",
 }
 var skillDataFields = []string{"ref_mode", "reply_to", "repo_id"}
 
@@ -74,7 +74,7 @@ func TestSkillSurface(t *testing.T) {
 	settings.Skill.Installed = append(settings.Skill.Installed,
 		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
 		sidecar.SkillMailName, sidecar.SkillSearchName, sidecar.SkillCalendarName, sidecar.SkillProgramsName,
-		sidecar.SupportSkillName,
+		sidecar.SkillConnectionsName, sidecar.SupportSkillName,
 	)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
@@ -158,5 +158,24 @@ func TestSkillSearchAndCalendarMatchTheMcpCatalog(t *testing.T) {
 		if !sidecar.HarnessToolRegistered(tool) {
 			t.Errorf("the Harness does not register %s", tool)
 		}
+	}
+}
+
+// sidecar-connections tells an MCP session that it has connections_list and service_call but no connection_request,
+// which only a Harness with a person attached runs (DESIGN-COMPUTE §25.9, Q-CONN-12): the daemon's catalog and the
+// Harness's registry must agree with it.
+func TestSkillConnectionsMatchesTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	for _, tool := range []string{sidecar.ServiceToolConnectionsList, sidecar.ServiceToolCall} {
+		if !slices.Contains(names, tool) {
+			t.Errorf("the MCP catalog lacks %s, which the connections skill names for MCP sessions", tool)
+		}
+	}
+	if slices.Contains(names, sidecar.ServiceToolConnectionRequest) {
+		t.Errorf("the MCP catalog has %s, which the connections skill says MCP sessions lack", sidecar.ServiceToolConnectionRequest)
+	}
+	if !sidecar.HarnessToolRegistered(sidecar.ServiceToolConnectionRequest) {
+		t.Errorf("the Harness does not register %s", sidecar.ServiceToolConnectionRequest)
 	}
 }
