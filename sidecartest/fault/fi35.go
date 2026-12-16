@@ -1,6 +1,8 @@
 // FI-35, the observations of one enrolled plain indexer stack. The schedule supplies a complete
-// snapshot at each check. The provider adapters, enclave evidence and the full FI-35 binding are
-// still outstanding. No provider call, credential lookup or wall clock is needed here.
+// snapshot at each check. FI(35) itself is bound over the cloud world (fi35_world.go); this oracle
+// judges a synthetic snapshot of one stack, which a schedule may add as its own Check. The provider
+// adapters and enclave evidence are still outstanding. No provider call, credential lookup or wall
+// clock is needed here.
 
 package fault
 
@@ -91,7 +93,7 @@ type fi35Enrollment struct {
 	At             time.Time
 }
 
-// A local Schedule.Check entry. A missing world must leave FI(35) unbuilt in the catalog.
+// A local Schedule.Check entry, beside FI(35)'s binding over the cloud world (fi35_world.go).
 func fi35Custody(settings fi35Settings, observe func(*Oracle) *fi35Observation) Invariant {
 	return NewInvariant("cloud custody observations", func(ctx context.Context, oracle *Oracle) error {
 		if err := ctx.Err(); err != nil {

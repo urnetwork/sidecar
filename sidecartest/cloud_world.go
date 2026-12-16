@@ -170,6 +170,10 @@ type CloudWorld struct {
 	bindings    []*CloudWorldBinding
 	vms         map[sidecar.Id]*TestSidecar
 	vmCount     int
+	// every credential identifier a sign-in made, which no capture and no VM's metadata may hold
+	secretValues [][]byte
+	// the stacks whose store the person chose to lose, offered an export
+	storeLossAccepted map[sidecar.Id]bool
 }
 
 // A world on net's tier, its device the network owner's, settings nil for DefaultCloudWorldSettings. The caller closes
@@ -189,7 +193,7 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 		t: t, net: net, settings: settings, cloudSettings: cloudSettings, world: world,
 		clouds: map[string]*FakeCloud{}, adapters: map[string]*CloudWorldAdapter{},
 		secrets: &cloudWorldSecrets{values: map[string][]byte{}}, stacks: newCloudWorldStacks(),
-		autoBoot: true, vms: map[sidecar.Id]*TestSidecar{},
+		autoBoot: true, vms: map[sidecar.Id]*TestSidecar{}, storeLossAccepted: map[sidecar.Id]bool{},
 	}
 	self.credentials = sidecar.NewCloudCredentialStore(self.secrets)
 	self.Host = world.AddHost("device", owner.MemberId, owner, 0)
@@ -201,7 +205,7 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 		self.clouds[cloud] = fake
 		self.adapters[cloud] = &CloudWorldAdapter{
 			world: self, cloud: cloud, fake: fake, inner: fake.Adapter(self.credentials),
-			granted: map[string][]sidecar.Id{}, lost: map[string]int{},
+			granted: map[string][]sidecar.Id{}, lost: map[string]int{}, replaced: make(chan struct{}),
 		}
 	}
 	// ur daemon's cloud methods, each call on a wizard of its own
@@ -306,12 +310,14 @@ func (self *CloudWorld) Wizard() (*sidecar.CloudWizard, error) {
 		Sidecar: self.Host.Sidecar.Sidecar(), Adapters: adapters, Stacks: self.stacks, Keyring: keyring,
 		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Clock: clock, Settings: self.cloudSettings,
 		Wait: func(ctx context.Context, delay time.Duration) error {
+			// the timer is set before the baton goes, so a step that moves the clock after this one finds it
+			fired := clock.After(delay)
 			var err error
 			self.net.Barriers().Blocking(func() {
 				select {
 				case <-ctx.Done():
 					err = ctx.Err()
-				case <-clock.After(delay):
+				case <-fired:
 				}
 			})
 			return err
@@ -342,6 +348,9 @@ func (self *CloudWorld) SignIn(cloud string, stackId sidecar.Id) error {
 		text := hex.EncodeToString(value)
 		signIn.identifiers[role] = text
 		self.net.Capture().AddSecret(CloudWorldSecretCredential, []byte(text))
+		self.stateLock.Lock()
+		self.secretValues = append(self.secretValues, []byte(text))
+		self.stateLock.Unlock()
 	}
 	if stackId == (sidecar.Id{}) {
 		adapter.stateLock.Lock()
@@ -359,6 +368,31 @@ func (self *CloudWorld) RevokeInConsole(cloud string) {
 	delete(adapter.granted, self.settings.Accounts[cloud])
 	adapter.stateLock.Unlock()
 	adapter.fake.Revoke(self.settings.Accounts[cloud])
+}
+
+// Every credential identifier a sign-in made so far.
+func (self *CloudWorld) CredentialSecrets() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	secrets := [][]byte{}
+	for _, secret := range self.secretValues {
+		secrets = append(secrets, slices.Clone(secret))
+	}
+	return secrets
+}
+
+// The person, offered an export, chose to lose the store the stack's VM holds: its delete may go on.
+func (self *CloudWorld) AcceptStoreLoss(stackId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.storeLossAccepted[stackId] = true
+}
+
+// Whether the person chose to lose the stack's store.
+func (self *CloudWorld) StoreLossAccepted(stackId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.storeLossAccepted[stackId]
 }
 
 // Whether a VM boots as soon as its cloud made it.
@@ -618,6 +652,8 @@ type CloudWorldAdapter struct {
 	// how many answers of each op are still to be lost
 	lost  map[string]int
 	calls []*CloudWorldCall
+	// closed and replaced at each invite the cloud's metadata takes in place of another
+	replaced chan struct{}
 }
 
 // The answer a LoseAnswer call gives in place of the cloud's.
@@ -834,9 +870,42 @@ func (self *CloudWorldAdapter) ReplaceInvite(ctx context.Context, stack *sidecar
 	if !ok {
 		return errors.New("the fake replaces no invite")
 	}
-	return self.do("replace_invite", stack.StackId, func() error {
+	err := self.do("replace_invite", stack.StackId, func() error {
 		return replacer.ReplaceInvite(ctx, stack, invite)
 	})
+	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
+		self.stateLock.Lock()
+		close(self.replaced)
+		self.replaced = make(chan struct{})
+		self.stateLock.Unlock()
+	}
+	return err
+}
+
+// Waits, giving up the baton, until the stack's metadata holds its count-th invite, as a VM that boots late would find
+// the wizard's replacement there; ctx's end stops the wait.
+func (self *CloudWorldAdapter) AwaitInvite(ctx context.Context, stackId sidecar.Id, count int) error {
+	for {
+		self.stateLock.Lock()
+		replaced := self.replaced
+		self.stateLock.Unlock()
+		for _, stack := range self.fake.Stacks() {
+			if stack.Resources.StackId == stackId && count <= stack.InviteCount {
+				return nil
+			}
+		}
+		var err error
+		self.world.net.Barriers().Blocking(func() {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-replaced:
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
 }
 
 func (self *CloudWorldAdapter) DeleteVm(ctx context.Context, stack *sidecar.CloudStackResources) error {
