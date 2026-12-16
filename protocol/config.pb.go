@@ -1740,7 +1740,7 @@ type ServiceSettings struct {
 	// strict_custom_mx (QD-204)
 	RecordCost     RecordCostMode `protobuf:"varint,8,opt,name=record_cost,json=recordCost,proto3,enum=urnetwork.sidecar.RecordCostMode" json:"record_cost,omitempty"` // on (owner decision 302)
 	RecordRequired bool           `protobuf:"varint,9,opt,name=record_required,json=recordRequired,proto3" json:"record_required,omitempty"`                           // false; read from M6 and never set through MCP: each member's
-	// ur install-harness writes fail-closed hooks (§16.7; owner decision 305)
+	// ur install writes fail-closed hooks (§16.7; owner decision 305)
 	TeamScopes    []*bridge.TeamScopeRow `protobuf:"bytes,10,rep,name=team_scopes,json=teamScopes,proto3" json:"team_scopes,omitempty"`        // Team scopes' first bindings, in label order (QD-1163)
 	AuthFeatures  uint32                 `protobuf:"varint,11,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
 	unknownFields protoimpl.UnknownFields

@@ -4,7 +4,8 @@
 // where a reviewer reads what this repository added to the design's wire, and a field an owner's answer adds to a
 // fenced message before design-records folds it in is in testFenceAdditions, with the question that holds the answer,
 // as one it takes out, its number reserved, is in testFenceReservations, and an enum value it takes out in
-// testFenceValueReservations.
+// testFenceValueReservations. What a folded DESIGN-SECOND-PASS.md entry writes ahead of the second pass's
+// implementation (QD-1838) is in testSecondPassFields and testSecondPassMessages, held to its fence and undeclared.
 //
 // DESIGN-COMPUTE.md's fences (CARCH-M11-04) name no file as DESIGN.md's do, and the plan moved some of their messages
 // (CONTRACTS C-36), so testComputeFencePlacements places each declaration; three extend a declaration DESIGN.md or
@@ -147,6 +148,8 @@ type testFenceMessage struct {
 	reservedNames   []string
 	// An implementation track that has yet to declare this exact DESIGN.md message.
 	pendingTrack string
+	// A folded DESIGN-SECOND-PASS.md entry whose implementation has yet to declare this message (testSecondPassMessages).
+	pendingEntry string
 	// only DESIGN-COMPUTE.md's fences write it, so it is unbuilt until a file declares it
 	compute bool
 	// compute's wire whole (testMarkComputeWire): DESIGN-COMPUTE.md's fences alone write it, or design_unfenced_test.go
@@ -852,6 +855,8 @@ func testWireReport(
 	fences *testFences, files *protoregistry.Files,
 ) (differences []string, computeDifferences []string, unbuilt []string) {
 	fences, differences = testOwner821WireFences(fences)
+	fences, secondPassFindings := testSecondPassWireFences(fences)
+	differences = append(differences, secondPassFindings...)
 	computeDifferences = []string{}
 	unbuilt = []string{}
 	// compute says the finding is about compute's wire
@@ -1045,6 +1050,12 @@ func testWireReport(
 			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
 			if _, err := files.FindDescriptorByName(fullName); err == nil {
 				report(false, "%s is declared while its owner decision 821 entry is pending (%s)", fullName, fence.pendingTrack)
+			}
+		case fence.pendingEntry != "":
+			// A message a folded second-pass entry writes stays absent until its implementation declares it.
+			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
+			if _, err := files.FindDescriptorByName(fullName); err == nil {
+				report(false, "%s is declared while its second-pass %s is pending: drop its line from testSecondPassMessages", fullName, fence.pendingEntry)
 			}
 		case declared[name]:
 		case fence.compute:
@@ -1290,6 +1301,22 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 				message.Field = slices.DeleteFunc(message.Field, func(field *descriptorpb.FieldDescriptorProto) bool {
 					return field.GetName() == "session_proof"
 				})
+			},
+		},
+		{
+			name: "declaring a folded second-pass field with its line still in testSecondPassFields",
+			want: "TranscriptBody.links is declared and not written",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/record.proto", "TranscriptBody")
+				message.Field = append(message.Field, testNewField("links", 5, bytesKind))
+			},
+		},
+		{
+			name: "declaring the pending second-pass message",
+			want: "urnetwork.sidecar.FileLink is declared while its second-pass entry 9 is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/record.proto"]
+				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("FileLink")})
 			},
 		},
 		{

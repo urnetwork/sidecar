@@ -24,6 +24,8 @@
 //	          of the program, so a star cannot drop a change still on its way
 //	stop      aborts the program's agents this device's Harness runs, and no agent of another program; agents
 //	          elsewhere are listed with where they run until the management link (HARN-M14-03) can stop them
+//	status    each program's v1 status object (program_status.go), on a row where the list is asked for it and on a
+//	          program's page, with its shown run's plan and each run's busy state and progress
 //	support   the programs component's codes (DESIGN-COMPUTE §28.7; QD-1644): favorite_written naming the version by
 //	          token, stopped with its count, and list_partial, degraded, with the count of sources that failed (not
 //	          those unbuilt); never a program's name, an agent's or a device's
@@ -148,6 +150,9 @@ type ProgramListAgent struct {
 	State      AgentState
 	StatusTime time.Time
 	RunId      Id
+	// The status's line of what the agent does, and its plan, nil for none (§20.6; UI-27).
+	Activity string
+	Work     *AgentWorkSnapshot
 }
 
 // One of this device's Harness agents, the ones Stop reaches.
@@ -161,6 +166,13 @@ type ProgramLocalAgent struct {
 	Running bool
 	// Ends the agent's turn, as the person's abort does.
 	Abort func()
+	// The agent's run, zero where the Harness names none.
+	RunId Id
+	// The Harness's measure of the agent, with its entry's progress on an entry agent; nil where none was taken.
+	Measured *AgentWorkMember
+	// The run's current plan, and a page of one step's items; nil on an agent that is no run's entry.
+	Plan  func() (*HarnessWorkUpdate, error)
+	Items func(query HarnessWorkItemQuery) (*HarnessWorkItemPage, error)
 }
 
 // One agent's charges in nano-USD: today's, the spend view's last UTC day, and the view's whole window.
@@ -245,6 +257,8 @@ type ProgramListRow struct {
 	// When its newest run started, nil for none seen.
 	LastRun  *time.Time           `json:"last_run,omitempty"`
 	Schedule *ProgramListSchedule `json:"schedule,omitempty"`
+	// Its status object where the list was asked for it and the agents' cards were read (program_status.go).
+	Status *ProgramStatus `json:"status,omitempty"`
 }
 
 // An agent of no program (§29.5's External).
@@ -274,6 +288,8 @@ type ProgramListArgs struct {
 	Part ProgramListPart
 	// Narrows Recent and All to names and descriptions holding it, case-folded; "" for none.
 	Search string
+	// Each row carries its program's status, where the agents' cards were read.
+	Status bool
 }
 
 // One agent of a program's graph: the manifest's agents, then the others its runs launched (QD-1647).
@@ -298,6 +314,11 @@ type ProgramPageRun struct {
 	// Nil where the spend view could not be read.
 	SpendTodayNanoUsd  *int64 `json:"spend_today_nano_usd"`
 	SpendWindowNanoUsd *int64 `json:"spend_window_nano_usd"`
+	// The run's busy state, its waits on the person and its entry agent's progress, unset where the agents' cards
+	// were not read or the run names no run id.
+	Busy     AgentState             `json:"busy,omitempty"`
+	NeedsYou int                    `json:"needs_you,omitempty"`
+	Progress *ProgramStatusProgress `json:"progress,omitempty"`
 }
 
 // A program's page (T14). It carries no agent's instructions.
@@ -316,6 +337,10 @@ type ProgramPage struct {
 	// What its trust allows on this sidecar: run, stop, favorite, export, share, and schedule or trust (§29.9).
 	Actions     []string                 `json:"actions"`
 	Unavailable []ProgramListUnavailable `json:"unavailable"`
+	// Its status object, and the plan of the run it shows, its entry agent's: steps, counts and each item list's
+	// failed and blocked items; nil where the agents' cards were not read, or no plan is readable.
+	Status *ProgramStatus     `json:"status,omitempty"`
+	Work   *AgentWorkSnapshot `json:"work,omitempty"`
 }
 
 // An agent Stop could not reach from this device.
@@ -460,6 +485,12 @@ type programLiveAgent struct {
 	retired bool
 	running bool
 	place   ProgramListPlace
+	// The status's line, push time and plan; this device's Harness's measure and agent, nil for another's.
+	activity   string
+	statusTime time.Time
+	work       *AgentWorkSnapshot
+	measured   *AgentWorkMember
+	local      *ProgramLocalAgent
 }
 
 // Merges cards and this device's agents by agent id, this device's Harness deciding whether its own agents run.
@@ -474,6 +505,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
+			activity: card.Activity, statusTime: card.StatusTime, work: card.Work,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -485,13 +517,17 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			continue
 		}
 		if agent, ok := byId[local.AgentId]; ok && agent.place.Kind == ProgramPlaceThisDevice {
-			// this device's Harness knows its own agents' state, and its own program for each
+			// this device's Harness knows its own agents' state, run and measure, and its own program for each
 			agent.running, agent.program = local.Running && !agent.retired, local.Program
+			agent.local, agent.measured = local, local.Measured
+			if local.RunId != (Id{}) {
+				agent.runId = local.RunId
+			}
 			continue
 		}
 		agents = append(agents, &programLiveAgent{
 			name: local.Name, agentId: local.AgentId, program: local.Program, model: local.Model, running: local.Running,
-			place: self.placeOf(self.sources.SidecarId, "", false),
+			place: self.placeOf(self.sources.SidecarId, "", false), runId: local.RunId, local: local, measured: local.Measured,
 		})
 	}
 	return agents
@@ -621,11 +657,15 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 		return search == "" || strings.Contains(fold.String(program.Name), search) ||
 			strings.Contains(fold.String(program.Description), search)
 	}
+	withStatus := args.Status && read.agentsRead()
 	for _, version := range read.versions {
 		if version == nil || version.Program == nil {
 			continue
 		}
 		row := self.row(read, version, agents)
+		if withStatus {
+			row.Status = self.statusOf(read, version.Program.Id, agents)
+		}
 		if wants(ProgramListPartRunning) && 0 < row.AgentsRunning {
 			view.Running = append(view.Running, row)
 		}
@@ -810,6 +850,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 		}
 	}
 	page.Runs = programRunsOf(read, mine)
+	self.pageStatus(read, page, id, agents)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1019,27 +1060,25 @@ func (self *Sidecar) programListAgents(ctx context.Context) ([]*ProgramListAgent
 		}
 		if status := agent.Status; status != nil && status.Status != nil {
 			row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
+			row.Activity, row.Work = status.Status.Activity, status.Status.Work
 		}
 		agents = append(agents, row)
 	}
 	return agents, nil
 }
 
-// This device's Harness agents, from the component the Sidecar constructed, which this read does not start.
+// This device's Harness agents with their measures (programLocalAgentsOf), from the component the Sidecar
+// constructed, which this read does not start.
 func (self *Sidecar) programLocalAgents() ([]*ProgramLocalAgent, error) {
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
 	if err != nil {
 		return nil, err
 	}
-	agents := []*ProgramLocalAgent{}
-	for _, agent := range component.harness.Agents() {
-		program, _ := harnessAgentProgramOf(agent)
-		agents = append(agents, &ProgramLocalAgent{
-			AgentId: agent.Id(), Name: agent.Name(), Program: program, Model: HarnessAgentModel(agent),
-			Running: agent.Running(), Abort: agent.Abort,
-		})
+	identity := self.Identity()
+	if identity == nil {
+		return nil, ErrProgramVaultUnavailable
 	}
-	return agents, nil
+	return programLocalAgentsOf(component.harness, identity.SidecarId), nil
 }
 
 // Charges by agent from §9.13's spend view by agent: its last day today's, all its days the window's.

@@ -14,14 +14,23 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-27, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
-// harnesses (CO-52), and IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
-// DESIGN-SECOND-PASS.md's entry 6), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// §2.4 lists IC-1 to IC-29, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
+// DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
+// its entry 8), and IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), while D-CTRUST-1 and
+// the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
 // IC-26's and IC-27's rows are §37's, built in the second pass after M16 (§19.1, §37.28) by §19.4's track H, the
 // Harness, since the plan has no tasks for §37; their tests come with them (INTEGRATION.md's SCRUB and HUMAN).
+// IC-28's rows are §38's, built in the second pass after entry 6's (§38.25), on the CLI beside track H (§19.4's
+// effort), the one track §19.4 names for that work, so H owns them; the plan has no tasks for §38, and their tests
+// come with them (INTEGRATION.md's INST).
+// IC-29's rows are §39's, built in the second pass after entry 8's (§39.27) by track H and the apps' engineers (§19.4's
+// effort), so H owns them, the names index and the links in the root package beside the Harness and the record, and
+// `open`'s editors and Share and Export in the cli and the sdk's Files; the plan has no tasks for §39, and their tests
+// come with them (INTEGRATION.md's FILE and OPEN).
 
 package sidecar
 
@@ -102,20 +111,22 @@ const (
 	computeInvariantRepoSdk    = "sdk"
 )
 
-// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, and §37's SCRUB and HUMAN, which
-// IC-26 and IC-27 name; no invariant names the sections between.
+// DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
+// IC-26 and IC-27 name, §38's INST, which IC-28 names, and §39's FILE and OPEN, which IC-29 names; no invariant names
+// the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
-// design by its own track (support_skill_notes.md), and §37's redaction and human-only input are §19.4's track H's, the
-// Harness's, in the second pass (§19.4's effort).
+// design by its own track (support_skill_notes.md), §37's redaction and human-only input are §19.4's track H's, the
+// Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
+// §39's files and `open`, track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1388,6 +1399,62 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HUMAN",
 				point:     "the record, logs, transcripts, events and Coverage keep the stand-in and that the person answered, never the value",
 				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-28",
+		summary: "ur install, ur uninstall, ur setup, ur doctor and the uninstall scripts run no harness's own program; change only what their one preview showed and the person approved, or what --yes approved from a caller with no harness process among its ancestors; and delete no data without the person's yes, a store held only on the device not without owner decision 816's confirmation",
+		areas:   []string{"INST"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "INST",
+				point:     "detection finds a harness by its program's file status, a link's target read from the link, its app and its configuration, from the release's table of places, and runs none of them",
+				pkg:       "mcp",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "INST",
+				point:     "ur install, ur uninstall and ur doctor write nothing before their one preview and the person's approval on /dev/tty, or --yes without a terminal; --yes refused to a caller with a harness process among its ancestors",
+				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "INST",
+				point:     "data kept unless the person says otherwise: --purge signs the device out first, <state> never deleted by path, a store held only on the device deleted only after owner decision 816's confirmation, which no flag skips; ur doctor deletes none",
+				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-29",
+		summary: "a file's name, path or link reaches only a reader of the file: a repo's names partition only as that repo's sealed index files, the daemon's own names index never off its device, links and turn documents only inside the author's vault, and a link resolves only by its reader's own access check; and only the person's own act opens an editor on a file or saves, shares or exports it through open, never an agent's",
+		areas:   []string{"FILE", "OPEN"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "FILE",
+				point:     "a repo's names partition leaves the device only as that repo's sealed index files, and the daemon's own names index of workspaces and folders never leaves its device",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "FILE",
+				point:     "file links and turn documents sit only inside the author's vault, in the entries that hold their text, and a link resolves only by its reader's own access check, a file the reader can't open never named",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "OPEN",
+				point:     "an editor opens on a file, and a save, Share or Export goes through, only at the person's own act in ur's UI or at their keypress in the console, never an agent's call; no agent has an open tool",
+				pkg:       "cli",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
