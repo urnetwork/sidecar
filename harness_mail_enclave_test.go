@@ -88,8 +88,9 @@ func testEnclaveMailCalendarCrossing(ctx context.Context, call *HarnessCall) err
 	return nil
 }
 
-// The registered native tools keep the private mark for both the listing and the message they read. Bash is
-// unavailable on this draft's enclave profile until the Harness supplies its private crossing rule.
+// The registered native tools keep the private mark for both the listing and the message they read. The enclave
+// Harness's bash, its container wired, then refuses that run before anything starts in the container (§7.8): until
+// HARN-M14-06's kind 24 crossing, a run holds the private data or the container, not both.
 func TestEnclaveMailReadRefusesContainerTools(t *testing.T) {
 	mail := newTestHarnessMail(t, nil)
 	mail.deposit(testMailIngestMessage("Calendar note", "Synthetic mailbox message."))
@@ -102,13 +103,12 @@ func TestEnclaveMailReadRefusesContainerTools(t *testing.T) {
 	hosted.compute.Store(newSidecarComputeComponents(hosted, []*sidecarComputeRegistration{registration}))
 	t.Cleanup(hosted.closeComputeComponents)
 
-	harness := &Harness{network: &harnessSidecarNetwork{sidecar: hosted}, settings: DefaultHarnessSettings()}
+	container := newTestHarnessBashContainer()
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: hosted}, settings: DefaultHarnessSettings(), container: container}
 	specs := map[string]*HarnessToolSpec{
 		HarnessToolMailList: harnessToolSpecs[HarnessToolMailList],
 		HarnessToolMailRead: harnessToolSpecs[HarnessToolMailRead],
-	}
-	if spec := harnessToolSpecs["bash"]; spec != nil {
-		specs[spec.Name] = spec
+		harnessToolBash:     harnessToolSpecs[harnessToolBash],
 	}
 	registry := newHarnessToolRegistry(harness, specs)
 	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
@@ -136,9 +136,11 @@ func TestEnclaveMailReadRefusesContainerTools(t *testing.T) {
 	if err != nil || HarnessMarkOf(marks)&HarnessMarkPrivate == 0 {
 		t.Fatalf("reopened marks: %v, %v", marks, err)
 	}
-	if ran, err := callTool("bash", "{}"); ran != nil || (!errors.Is(err, ErrHarnessToolOutsideProfile) &&
-		(err == nil || !strings.HasPrefix(err.Error(), "private_container"))) {
+	if ran, err := callTool(harnessToolBash, `{"command":"ls"}`); ran != nil || !errors.Is(err, errHarnessBashPrivate) {
 		t.Fatalf("private run reached the container tool: %v, %v", ran, err)
+	}
+	if execs, _ := container.started(); len(execs) != 0 || slices.Contains(run.TaintReasons(), harnessContainerTaint) {
+		t.Fatalf("the private run reached the container: %d processes, taints %v", len(execs), run.TaintReasons())
 	}
 }
 
