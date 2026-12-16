@@ -6,7 +6,8 @@
 //	read    the receiver's answer, kept in the sealed cache (mail_remote_cache.go) and read back from it, so a body
 //	        streams through storage; while the receiver is away, the cache's copy, the place then saying offline;
 //	        with neither, the caller's *EvsHolderOfflineError naming the receiver
-//	act     flags, alias_create, alias_delete and send: never cached, never queued. An alias act runs through this
+//	act     flags, alias_create, alias_delete and send (and the apps' acts, beside their calls' own code: STORAGE-814.md
+//	        T63): never cached, never queued. An alias act runs through this
 //	        device's own gate as it does where the mail is local, its effect the remote call carrying the use's
 //	        effect_key, and a restart's reconcile asks the receiver's mailcfg by lookup. A flags act is the person's
 //	        own Confirm call, as it is locally. A send names members alone: an internet recipient answers
@@ -337,21 +338,28 @@ func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([
 
 // Runs an alias act through this device's gate, its effect the remote call (the file header's act row), and
 // registers the remote lookups of its kinds on the gate first, since the gate refuses a kind with none.
-func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect *mailRemoteAliasEffect) error {
+func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect SidecarEffect) error {
+	_, err := self.gatedAct(ctx, canonical, args, effect)
+	return err
+}
+
+// aliasAct's run, answering the done outcome, whose effect reference a burner's creation reads its label from
+// (mail_burner.go).
+func (self *mailRemoteCall) gatedAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect SidecarEffect) (*SidecarOutcome, error) {
 	if err := self.awayError(); err != nil {
-		return err
+		return nil, err
 	}
 	binding, _, err := self.client.bound()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if binding.Gate == nil {
-		return ErrMailConfigNoGate
+		return nil, ErrMailConfigNoGate
 	}
 	self.client.registerRemoteLookups(binding.Gate)
 	stored, err := NewCanonicalAction(canonical)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMailConfigInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrMailConfigInvalid, err)
 	}
 	action := &SidecarAction{
 		Kind:      SidecarActionKind(canonical.GetKind()),
@@ -363,23 +371,23 @@ func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.Ca
 		Effect:    effect,
 	}
 	if err := binding.Gate.Authorize(ctx, action, args.Decision); err != nil {
-		return err
+		return nil, err
 	}
 	outcome := action.Outcome
 	switch {
 	case outcome == nil:
-		return fmt.Errorf("%w: the gate answered no outcome", ErrMailConfigUncertain)
+		return nil, fmt.Errorf("%w: the gate answered no outcome", ErrMailConfigUncertain)
 	case outcome.State == ApprovalOutcomeDone:
-		return nil
+		return outcome, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
-			return outcome.Err
+			return nil, outcome.Err
 		}
-		return ErrSidecarEffectNotDone
+		return nil, ErrSidecarEffectNotDone
 	case outcome.Err != nil:
-		return fmt.Errorf("%w: %w", ErrMailConfigUncertain, outcome.Err)
+		return nil, fmt.Errorf("%w: %w", ErrMailConfigUncertain, outcome.Err)
 	}
-	return ErrMailConfigUncertain
+	return nil, ErrMailConfigUncertain
 }
 
 // An alias's creation through the receiver (MailClient.CreateAlias).
