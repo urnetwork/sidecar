@@ -37,7 +37,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | # | Change | Owner's words | Date | Changes | Status |
 |---|---|---|---|---|---|
 | 1 | [Parallel by default: no bottlenecks, no blockers](#1-parallel-by-default-no-bottlenecks-no-blockers-co-67) | CO-67, CO-68 | 2026-12-06 | DESIGN-COMPUTE.md: a new §34 and Appendix K, and 121 edits across §2, §6, §7, §15, §16, §18 to §25, §29 to §31, §33 and the registers; DESIGN-UI.md: 13 edits; INTEGRATION.md section 10: PAR-1 to PAR-17. It changes five earlier owner positions, each approved by the owner (CO-68) | folded |
-| 2 | [ur.io/cli: "Zero waits"](#2-uriocli-zero-waits-ui-44) | UI-44 | 2026-12-06 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 1, whose scheduler it names | decided |
+| 2 | [ur.io/cli: "Zero waits"](#2-uriocli-zero-waits-ui-44) | UI-44 | 2026-12-06 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 1, whose scheduler it names | folded |
 | 3 | [Deadlines, the critical first pass, and every host's resources](#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | CO-69, CO-70, CO-71 | 2026-12-06 | DESIGN-COMPUTE.md: a new §35, 104 edits across §1, §2, §6, §7, §15, §16, §18 to §20, §24, §29, §31, §33, §34 and the registers, and 10 to Appendix K; DESIGN-UI.md: 16 edits; INTEGRATION.md section 10: DUE-1 to DUE-30. It folds in after entry 1, and changes six earlier owner positions, each approved by the owner (CO-71) | decided |
 | 4 | [No work left behind: open questions and unmerged work](#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | CO-72, UI-45, CO-73 | 2026-12-07 | DESIGN-COMPUTE.md: a new §36, 69 edits across the front matter, §2, §7, §13, §15, §16, §18, §19, §24, §29, §31, §33 to §35 and the registers, and 6 to Appendix K; DESIGN-UI.md: 15 edits; INTEGRATION.md section 10: THR-1 to THR-17, with SITE-7's change for entries 2 and 5; its notes in research_notes/No work left behind/. It folds in after entries 1 and 3, and changes one earlier owner position, approved by the owner (CO-73) | decided |
 | 5 | [ur.io/cli: "No work left behind"](#5-uriocli-no-work-left-behind-ui-46) | UI-46 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 4, whose tracking it names | decided |
@@ -70,55 +70,7 @@ Folded on 2026-12-15 (QD-1838) in commit dec003cab: DESIGN-COMPUTE.md §34 and A
 
 ## 2. ur.io/cli: "Zero waits" (UI-44)
 
-### The owner's words
-
-> "Update ur.io /cli with another feature under "get more from your ai" "zero waits: maximum parallel scheduler keeps deliveries on time"", first sent as "Update ur.io /cli with "zero waits: maximum parallel scheduler keeps deliveries on time"". The page's copy lives in the frozen DESIGN-UI.md, and the scheduler it names lands with CO-67, so the owner was asked where it goes and chose "Second pass, with CO-67 (Recommended)" (2026-12-06).
-
-Decided 2026-12-06. It lands in the second pass, with entry 1 (CO-67), whose scheduler it names.
-
-### Summary
-
-The CLI page's "Get more from your AI" gains a seventh point: "Zero waits: maximum parallel scheduler keeps deliveries on time". It names the Harness's scheduler from entry 1 (DESIGN-COMPUTE §34): independent work runs at once, and a wait holds only the work that depends on it. Like "Zero lock-in", it states what the design does, not a measured figure, so SITE-7's rule that figures wait for the bench doesn't hold it back. It goes live with entry 1, so the page never claims a scheduler the build doesn't have.
-
-### Changes to the current text
-
-1. **DESIGN-UI.md, owner statements.** After the line that starts `> UI-43 (2026-12-04):`, add a blank line and:
-
-```text
-> UI-44 (2026-12-06): "Update ur.io /cli with another feature under "get more from your ai" "zero waits: maximum parallel scheduler keeps deliveries on time"", first sent as "Update ur.io /cli with "zero waits: maximum parallel scheduler keeps deliveries on time""; asked where it goes, the owner chose "Second pass, with CO-67 (Recommended)" (DESIGN-SECOND-PASS.md, entry 2)
-```
-
-2. **DESIGN-UI.md, the CLI page.**
-   - Replace `Under it, the owner's six points (Q-UI-109, UI-38, UI-42):` with `Under it, the owner's seven points (Q-UI-109, UI-38, UI-42, UI-44):`.
-   - Replace `(mmm/outbound/PLAN.md Q-OB-29). Under the points,` with:
-
-```text
-(mmm/outbound/PLAN.md Q-OB-29); and "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44), the Harness's scheduler of COMPUTE §34 (CO-67): independent work runs at once, and a wait holds only the work that depends on it. Under the points,
-```
-
-3. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
-   - In its header, replace `the headline and the owner's six points` with `the headline and the owner's seven points`.
-   - In the points' grid, the one whose first card is `<h3>10x* value from API tokens</h3>`, replace `<div class="fgrid three">` with `<div class="fgrid four">`, so the seven cards sit four, then three. The page has four `fgrid three` grids; change only this one.
-   - After the card whose heading is `<h3>Full audit trail</h3>`, add:
-
-```html
-        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-clock"/></svg></span><div class="lab" style="color:var(--s-mag)">On time</div><h3>Zero waits</h3><p>Maximum parallel scheduler keeps deliveries on time.</p></div>
-```
-
-4. **FOCUS-SITE-HANDOFF.md.** Replace `2. **Six points:**` with `2. **Seven points:**`. After the bullet `   - "Full audit trail: every action is logged in your encrypted storage for review and compliance"`, add:
-
-```text
-   - "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44; DESIGN-COMPUTE §34's scheduler, so it goes live with the second pass)
-```
-
-5. **INTEGRATION.md section 10, SITE-7.** Section 10 is generated, so make these changes in e2e-plan's spec for SITE-7 and re-render.
-   - In step 1, the page shows "the seven points", with "Zero waits" named among them beside "Instant results" and "Full audit trail".
-   - In its sources line, add UI-44 after UI-42.
-   - In section 10.5's map, add a row: UI-44, "The CLI page says "Zero waits"", pointing to SITE-7. check.py's universe then runs to UI-44.
-
-### Tests
-
-There is no new test. SITE-7 covers the point once item 5 is folded in.
+Folded on 2026-12-15 (QD-1838) in commit 272d05a37: UI-44 among DESIGN-UI.md's owner statements and the CLI page's seventh point, "Zero waits", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`) and FOCUS-SITE-HANDOFF.md, and [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-44's row in INTEGRATION.md section 10.5's map; no new test.
 
 ## 3. Deadlines, the critical first pass, and every host's resources (CO-69, CO-70)
 
