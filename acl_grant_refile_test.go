@@ -101,10 +101,10 @@ func TestAclGrantRefileRefusesAStalePredecessorOrExpiry(t *testing.T) {
 		predecessor []byte
 		expiresMs   int64
 	}{
-		"another grant":     {bytes.Repeat([]byte{0x99}, 32), predecessor.expiresMs},
-		"the dial grant":    {world.activate.GetGrantId(), predecessor.expiresMs},
-		"a later expiry":    {predecessorId, predecessor.expiresMs + 1},
-		"an earlier expiry": {predecessorId, predecessor.expiresMs - 1},
+		"another grant":     {predecessor: bytes.Repeat([]byte{0x99}, 32), expiresMs: predecessor.expiresMs},
+		"the dial grant":    {predecessor: world.activate.GetGrantId(), expiresMs: predecessor.expiresMs},
+		"a later expiry":    {predecessor: predecessorId, expiresMs: predecessor.expiresMs + 1},
+		"an earlier expiry": {predecessor: predecessorId, expiresMs: predecessor.expiresMs - 1},
 	} {
 		statement, _ := world.refileStatement(t, c.predecessor, c.expiresMs)
 		if _, err := state.CheckStatement(statement, &aclTestSpendCheck{}); !errors.Is(err, ErrConfigAuthority) && !errors.Is(err, ErrConfigRule) {

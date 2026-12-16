@@ -30,10 +30,10 @@ func TestAclTlsPublishRefileRequiresTheOwnersActiveGrant(t *testing.T) {
 		grantId   []byte
 		nowMs     int64
 	}{
-		{"another device", world.cast.phone, aclGrantFileSocket, grantId, aclTestNow.UnixMilli()},
-		{"another port", world.cast.laptop, "tls/8443/" + aclGrantFileHost, grantId, aclTestNow.UnixMilli()},
-		{"a stale grant", world.cast.laptop, aclGrantFileSocket, make([]byte, sha256.Size), aclTestNow.UnixMilli()},
-		{"the expiry", world.cast.laptop, aclGrantFileSocket, grantId, grant.expiresMs},
+		{label: "another device", subjectId: world.cast.phone, name: aclGrantFileSocket, grantId: grantId, nowMs: aclTestNow.UnixMilli()},
+		{label: "another port", subjectId: world.cast.laptop, name: "tls/8443/" + aclGrantFileHost, grantId: grantId, nowMs: aclTestNow.UnixMilli()},
+		{label: "a stale grant", subjectId: world.cast.laptop, name: aclGrantFileSocket, grantId: make([]byte, sha256.Size), nowMs: aclTestNow.UnixMilli()},
+		{label: "the expiry", subjectId: world.cast.laptop, name: aclGrantFileSocket, grantId: grantId, nowMs: grant.expiresMs},
 	} {
 		if _, err := state.tlsPublishRefilePredecessor(refusal.subjectId, refusal.name, refusal.grantId, refusal.nowMs); !errors.Is(err, ErrConfigAuthority) {
 			t.Errorf("%s was not refused: %v", refusal.label, err)
