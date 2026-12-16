@@ -1,5 +1,9 @@
 //go:build !ios_extension && !sidecar_http && !sidecar_page
 
+// A device's CA for one stack (D-ENC-21; question storage-plan-cloud-kept-key): self-signed over the device's P-256
+// key for the stack (cloud_key.go), OU the stack id, issuing client leaves of at most 390 days that the cloud's
+// trust store (GCP's X.509 workload identity provider, AWS's Roles Anywhere trust anchor) accepts for that stack alone.
+
 package sidecar
 
 import (
@@ -17,14 +21,18 @@ import (
 	"time"
 )
 
+// A certificate or its inputs are refused: not this stack's, out of bounds, or not of the profile issued here.
 var ErrCloudCaRefused = errors.New("cloud stack certificate refused")
 
 // The bounds on a device's cloud stack certificates. A setting can shorten the leaf's lifetime.
 type CloudCaSettings struct {
+	// The most bytes one certificate may hold, CA or leaf.
 	CertificateMaxByteCount int
-	LeafMaxLifetime         time.Duration
+	// A leaf's longest lifetime: 390 days, the cloud's bound (§11.3); a setting may shorten it, never lengthen it.
+	LeafMaxLifetime time.Duration
 }
 
+// The bounds: 4 KiB certificates and 390-day leaves.
 func DefaultCloudCaSettings() *CloudCaSettings {
 	return &CloudCaSettings{
 		CertificateMaxByteCount: 4096,
@@ -89,10 +97,13 @@ func OpenCloudCaIssuer(args *CloudCaIssuerArgs, certificateDer []byte) (*CloudCa
 	return issuer, nil
 }
 
+// ErrCloudCaRefused with reason.
 func cloudCaRefusal(reason string) error {
 	return fmt.Errorf("%w: %s", ErrCloudCaRefused, reason)
 }
 
+// An issuer with no CA yet, and the signer's public key, refusing a missing stack or signer, a key that is not P-256
+// and bounds past the defaults.
 func newCloudCaIssuer(args *CloudCaIssuerArgs) (*CloudCaIssuer, *ecdsa.PublicKey, error) {
 	if args == nil || args.StackId == (Id{}) || args.Signer == nil {
 		return nil, nil, cloudCaRefusal("a stack id and device signer are required")
@@ -120,6 +131,7 @@ func newCloudCaIssuer(args *CloudCaIssuerArgs) (*CloudCaIssuer, *ecdsa.PublicKey
 	return &CloudCaIssuer{signer: args.Signer, settings: settings}, key, nil
 }
 
+// The certificate der holds, within the size bound.
 func (self *CloudCaIssuer) parseCertificate(der []byte) (*x509.Certificate, error) {
 	if len(der) == 0 || self.settings.CertificateMaxByteCount < len(der) {
 		return nil, cloudCaRefusal("certificate size refused")
@@ -131,6 +143,7 @@ func (self *CloudCaIssuer) parseCertificate(der []byte) (*x509.Certificate, erro
 	return certificate, nil
 }
 
+// Takes der as the CA, refusing one that is not this stack's self-signed CA over key in the profile issued here.
 func (self *CloudCaIssuer) loadCa(stackId Id, key *ecdsa.PublicKey, der []byte) error {
 	ca, err := self.parseCertificate(der)
 	if err != nil {
@@ -195,12 +208,14 @@ func (self *CloudCaIssuer) IssueLeaf(subject pkix.Name, notBefore time.Time, not
 	return der, nil
 }
 
+// Whether a leaf's window lies inside the CA's and within the leaf's longest lifetime.
 func (self *CloudCaIssuer) leafWindowValid(notBefore time.Time, notAfter time.Time) bool {
 	return !notBefore.IsZero() && notBefore.Before(notAfter) &&
 		!notBefore.Before(self.certificate.NotBefore) && !self.certificate.NotAfter.Before(notAfter) &&
 		notAfter.Sub(notBefore) <= self.settings.LeafMaxLifetime
 }
 
+// The leaf der holds, refused unless this CA issued it in the client profile.
 func (self *CloudCaIssuer) checkLeaf(der []byte) (*x509.Certificate, error) {
 	leaf, err := self.parseCertificate(der)
 	if err != nil {

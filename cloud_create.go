@@ -12,6 +12,7 @@ import (
 	"errors"
 )
 
+// The console's boot line and the identity the network holds for its sidecar disagree.
 var errCloudBootIdentity = errors.New("cloud boot identity does not match the console and network")
 
 // The device reading the console and its own anchored network. Compare across the lookup so a
@@ -70,7 +71,7 @@ func (self *Sidecar) cloudBootIdentity(ctx context.Context, output []byte, maxBy
 	if err != nil {
 		return nil, err
 	}
-	if record.SidecarId != line.SidecarId || record.IdentityAlg != configIdentityAlgEd25519 || record.Status != "active" {
+	if record.SidecarId != line.SidecarId || record.IdentityAlg != configIdentityAlgDouble || record.Status != "active" {
 		return nil, errCloudBootIdentity
 	}
 	binding, err := VerifySidecarIdentityBinding(record.Binding)
@@ -81,7 +82,8 @@ func (self *Sidecar) cloudBootIdentity(ctx context.Context, output []byte, maxBy
 		binding.ClientId == reader.clientId || !bytes.Equal(binding.IdentityPublicKey, record.IdentityPublicKey) {
 		return nil, errCloudBootIdentity
 	}
-	number, err := SafetyNumber(reader.genesis[:], binding.IdentityPublicKey)
+	// the number over the identity key's hash (QD-1731), as OpenCloudIndexerAdmission and the VM's boot record compute it
+	number, err := SafetyNumber(reader.genesis[:], binding.IdentityKeySha256())
 	if err != nil {
 		return nil, err
 	}

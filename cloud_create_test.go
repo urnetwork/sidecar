@@ -19,7 +19,7 @@ import (
 
 const (
 	cloudTestTarget = "2122232425262728292a2b2c2d2e2f30"
-	cloudTestDigits = "828835387418287420410403986453501906615254998668646985565186"
+	cloudTestDigits = "560252819099077262058815357579924174621401629850066336137133"
 	cloudTestLine   = "ur-cloud-v1 boot sidecar_id=" + cloudTestTarget + " safety=" + cloudTestDigits + "\n"
 )
 
@@ -59,7 +59,7 @@ func newCloudIdentityFixture(t *testing.T) *cloudIdentityFixture {
 			},
 		},
 		reply: sidecarIdentityReply{
-			SidecarId: &target.SidecarId, IdentityAlg: "ed25519", Status: "active",
+			SidecarId: &target.SidecarId, IdentityAlg: configIdentityAlgDouble, Status: "active",
 			IdentityPublicKey: key, Binding: signed, Bindings: [][]byte{bytes.Clone(signed)},
 		},
 	}
