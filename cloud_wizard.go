@@ -10,7 +10,10 @@
 //
 //	invite     one single-use invite, 15 minutes at most, never pre-approved (cloud_invite.go), held in memory alone
 //	create     the VM and its disk labelled with the stack id, the invite in its metadata, this device's identity in
-//	           the stack's trust store (cloud_key.go, cloud_ca.go); the invite erased once the call returns
+//	           the stack's trust store (cloud_key.go, cloud_ca.go); the invite erased once the call returns. Where the
+//	           person makes the stack in their console (AWS's quick-create link, CloudConsoleCreator), the step opens
+//	           that page as a sign-in and answers pending CloudPendingSignIn; the cloud's Return to the app ends the
+//	           sign-in, and the next create finds the stack
 //	boot       the VM's boot line, `ur-cloud-v1 boot sidecar_id=<32 hex> safety=<60 digits>`, read from its serial
 //	           console (D-CORE-26); two different boot lines are refused; an invite that lapses before it is replaced
 //	           once, where the adapter can, and then CLOUD_ENROLL
@@ -247,11 +250,19 @@ type CloudCreateParams struct {
 	Store bool `json:"store,omitempty"`
 }
 
+// What a create waits for while the person makes the stack in their cloud's console (CloudConsoleCreator): the sign-in
+// CloudCreateResult.SignIn names, which the cloud's Return to the app ends through cloud.sign_in_end.
+const CloudPendingSignIn = "sign_in"
+
 // Where a create stands.
 type CloudCreateResult struct {
 	Record *CloudStackRecord `json:"record"`
-	// What the next step waits for: "" when every step is done, "admission" while the person's admission card is open.
+	// What the next step waits for: "" when every step is done, "admission" while the person's admission card is open,
+	// CloudPendingSignIn while the person makes the stack in their cloud's console.
 	Pending string `json:"pending,omitempty"`
+	// The console's sign-in a pending CloudPendingSignIn waits for: the page the app opens in the system browser, which
+	// carries the VM's invite, and the id cloud.sign_in_end takes.
+	SignIn *CloudSignInStart `json:"sign_in,omitempty"`
 }
 
 // The indexer services by name.
@@ -347,7 +358,7 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 			if read, err = self.keepPartial(ctx, read, record); err != nil {
 				return nil, err
 			}
-			return &CloudCreateResult{Record: read.Record, Pending: pending}, nil
+			return &CloudCreateResult{Record: read.Record, Pending: pending, SignIn: run.signIn}, nil
 		}
 		record.Step = next
 		if read, err = self.args.Stacks.Write(ctx, read, record); err != nil {
@@ -399,12 +410,14 @@ func cloudStackRecordsEqual(a *CloudStackRecord, b *CloudStackRecord) bool {
 	return err == nil && bytes.Equal(first, second)
 }
 
-// One create's run: its adapter, and the invite and console output it holds in memory alone.
+// One create's run: its adapter, the invite and console output it holds in memory alone, and the console's sign-in it
+// opened, where its adapter is a CloudConsoleCreator.
 type cloudCreateRun struct {
 	wizard  *CloudWizard
 	adapter CloudAdapter
 	invite  *cloudInvite
 	console []byte
+	signIn  *CloudSignInStart
 }
 
 // Runs step on record, answering what it waits for, or "" once done.
@@ -416,7 +429,7 @@ func (self *cloudCreateRun) step(ctx context.Context, step string, record *Cloud
 		return "", self.mintInvite(ctx, record)
 	case CloudStepCreate:
 		testHookBarrier("cloud.create.create", key)
-		return "", self.createStack(ctx, record)
+		return self.createStack(ctx, record)
 	case CloudStepBoot:
 		testHookBarrier("cloud.create.boot", key)
 		return "", self.awaitBoot(ctx, record)
@@ -483,50 +496,64 @@ func (self *cloudCreateRun) try(ctx context.Context, call func() error) error {
 	return err
 }
 
-// Finds the stack by its label, else creates it with the invite and this device's identity.
-func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackRecord) error {
+// Finds the stack by its label, else creates it with the invite and this device's identity, or, for an adapter whose
+// stack the person makes in their console, opens that console's page and answers CloudPendingSignIn.
+func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackRecord) (string, error) {
 	selfId, err := self.wizard.network.cloudWizardSidecarId()
 	if err != nil {
-		return err
+		return "", err
 	}
 	identity, err := self.wizard.args.Keyring.Identity(record.StackId, selfId, true)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var found *CloudStackResources
 	if err := self.try(ctx, func() error {
 		found, err = self.adapter.FindStack(ctx, record.StackId)
 		return err
 	}); err != nil {
-		return err
+		return "", err
 	}
 	if found == nil {
 		// a resumed run lost its invite with its memory: a replacement is minted, within the count
 		if self.invite == nil || !self.wizard.args.Now().Before(self.invite.expiresAt) {
 			if err := self.mintInvite(ctx, record); err != nil {
-				return err
+				return "", err
 			}
 		}
 		plan := &CloudPlan{
 			Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape, Region: record.Region,
 			MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB,
 		}
-		created, err := self.adapter.CreateStack(ctx, &CloudCreateArgs{StackId: record.StackId, Plan: plan, Invite: self.invite.text, Identity: identity})
+		args := &CloudCreateArgs{StackId: record.StackId, Plan: plan, Invite: self.invite.text, Identity: identity}
+		if creator, ok := self.adapter.(CloudConsoleCreator); ok {
+			start, err := creator.BeginConsoleCreate(ctx, args)
+			// the invite is the console page's now, whatever the answer
+			self.invite.erase()
+			if err != nil {
+				return "", err
+			}
+			if self.signIn, err = self.wizard.openSignIn(start, record.Cloud, record.StackId); err != nil {
+				return "", err
+			}
+			return CloudPendingSignIn, nil
+		}
+		created, err := self.adapter.CreateStack(ctx, args)
 		// the invite is the VM's now, whatever the answer
 		self.invite.erase()
 		if err != nil {
-			return err
+			return "", err
 		}
 		found = created
 	}
 	if found == nil || found.StackId != record.StackId || found.Cloud != record.Cloud {
-		return fmt.Errorf("%w: the adapter answered another stack", ErrCloud)
+		return "", fmt.Errorf("%w: the adapter answered another stack", ErrCloud)
 	}
 	record.Resources = found
 	if !slices.ContainsFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == selfId }) {
 		record.Devices = append(record.Devices, CloudStackDevice{SidecarId: selfId, CertificateSha256: identity.CertificateSha256})
 	}
-	return nil
+	return "", nil
 }
 
 // Reads the serial console until its boot line, replacing a lapsed invite once where the adapter can.
@@ -792,11 +819,20 @@ func (self *CloudWizard) SignInBegin(ctx context.Context, args *CloudSignInBegin
 	if err != nil {
 		return nil, err
 	}
+	return self.openSignIn(start, args.Cloud, args.StackId)
+}
+
+// Holds start, an adapter's sign-in begun on cloud for stackId (the zero Id for a new stack), until SignInEnd or its
+// lapse, with an id and a lapse of its own; refused past SignInMaxCount open at once.
+func (self *CloudWizard) openSignIn(start *CloudSignInStart, cloud string, stackId Id) (*CloudSignInStart, error) {
+	if start == nil || start.Url == "" {
+		return nil, fmt.Errorf("%w: the adapter began no sign-in", ErrCloud)
+	}
 	now := self.args.Now()
 	start.SignInId = NewId()
-	start.Cloud = args.Cloud
+	start.Cloud = cloud
 	start.ExpiresMs = now.Add(self.settings.SignInLifetime).UnixMilli()
-	start.stackId = args.StackId
+	start.stackId = stackId
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for id, open := range self.signIns {

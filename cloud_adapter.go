@@ -120,3 +120,17 @@ type CloudSignInAdapter interface {
 	BeginSignIn(ctx context.Context, args *CloudSignInBeginArgs) (*CloudSignInStart, error)
 	EndSignIn(ctx context.Context, start *CloudSignInStart, answer string) (*CloudCredential, error)
 }
+
+// An adapter whose stack the person makes in their own cloud's console, not the device through the cloud's API: AWS's
+// quick-create link (§11.7's step 3 on AWS; question storage-plan-cloud-restarts, the invite minted at link time).
+// Create's create step, finding no stack, asks it for the console's page with the invite and this device's identity
+// in its parameters, opens that page as a setup sign-in and answers pending CloudPendingSignIn; the person approves
+// the stack there, its Return to the app ends the sign-in (cloud.sign_in_end) and keeps this device's credential, and
+// the next create finds the stack (FindStack) and goes on. The page carries the invite, so it goes only to the person's
+// browser through a control session's reply, never to a log or an agent's context (I-7). The wizard never calls such
+// an adapter's CreateStack.
+type CloudConsoleCreator interface {
+	CloudSignInAdapter
+	// The console's page that creates the stack args name, and the adapter's state for EndSignIn.
+	BeginConsoleCreate(ctx context.Context, args *CloudCreateArgs) (*CloudSignInStart, error)
+}
