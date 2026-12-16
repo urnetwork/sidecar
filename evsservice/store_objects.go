@@ -34,9 +34,6 @@ const (
 	evsStoreObjectKeyPathValue   = "key"
 )
 
-// A stored key's bound, as the backends' (§11.8's key rule).
-const evsStoreObjectKeyMaxByteCount = 1024
-
 // The store routes.
 func (self *EvsEngine) storeObjectRoutes() []*EvsRoute {
 	return []*EvsRoute{
@@ -82,9 +79,10 @@ func (self *EvsEngine) storeReaderAdmits(request *EvsRequest) bool {
 	return false
 }
 
-// A stored key a route may name: non-empty, bounded, no empty, dot or dot-dot segment and no leading slash.
-func evsStoreObjectKeyValid(key string) bool {
-	if key == "" || evsStoreObjectKeyMaxByteCount < len(key) {
+// A stored key a route may name: non-empty, at most maxByteCount (EvsSettings.StoreObjectKeyMaxByteCount, the backends'
+// key rule), no empty, dot or dot-dot segment and no leading slash.
+func evsStoreObjectKeyValid(key string, maxByteCount int) bool {
+	if key == "" || maxByteCount < len(key) {
 		return false
 	}
 	for _, segment := range strings.Split(key, "/") {
@@ -101,7 +99,7 @@ func (self *EvsEngine) serveStoreObjects(request *EvsRequest) {
 		return
 	}
 	after := request.Http.URL.Query().Get("after")
-	if after != "" && !evsStoreObjectKeyValid(after) {
+	if after != "" && !evsStoreObjectKeyValid(after, self.settings.StoreObjectKeyMaxByteCount) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
@@ -120,7 +118,7 @@ func (self *EvsEngine) serveStoreObjects(request *EvsRequest) {
 
 // One page of the store's keys after after, merged across clusters by key.
 func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.BlobCluster, after string) (*protocol.EvsStoreObjectsReply, error) {
-	pageCount := min(self.settings.ObjectListPageCount, evsObjectListMaxCount)
+	pageCount := min(self.settings.ObjectListPageCount, self.settings.ObjectListMaxCount)
 	type listed struct {
 		info    *sidecar.BlobInfo
 		cluster sidecar.BlobCluster
@@ -194,7 +192,7 @@ func (self *EvsEngine) serveStoreObject(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 		return
 	}
-	if !evsStoreObjectKeyValid(key) {
+	if !evsStoreObjectKeyValid(key, self.settings.StoreObjectKeyMaxByteCount) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
