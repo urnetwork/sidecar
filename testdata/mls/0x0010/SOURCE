@@ -6,13 +6,15 @@ epoch_authenticator}, hex throughout.
 lifecycle.json
     One run of mlsinterop's TestTmcLifecycleInBothDirections, mls_* against tmc/mls
     v0.0.0-20260930074835-1c42a372504a with its suite renumbered 0x0010 (mlsinterop/overlay/wire.go.patch),
-    recorded 2026-11-08 from the view of its passive member P, a tmc/mls leaf carrying credential 0xF552
+    recorded 2026-12-07, after identity keys became double keys (owner decision 821), so each credential
+    carries the whole 1,984-byte key and its 3,373-byte double signature, from the view of its passive member P,
+    a tmc/mls leaf carrying credential 0xF552
     that joins mls_*'s first Welcome and commits nothing. Its ratchet_tree comes from mls_*'s GroupInfo,
     since mls_*'s Welcome carries none (§10.6). Its 12 commits are every winning commit of the run after
     P's join: member commits as PrivateMessages from both stacks (an Add with a Welcome each way, path
     commits, a Remove each way) and an external commit with ExternalInit from each. The commits that lost
     their epoch's race are not in it. Every key in it is a fresh test key of that run.
-    sha256 7b365d6b1c65f2b5c312d326616d7574c662d69c897c6eb85539b260820bc95f
+    sha256 3203994b1b6839a35d0d1244aa3a1d805f2e2535b4ca4afbfadad01cefb1d980
 
 Every test.sh replays each file twice: the root's TestMlsInteropTranscripts through mls_*, and
 mlsinterop's TestTmcReplaysTheInteropTranscripts through tmc/mls under the same patch.

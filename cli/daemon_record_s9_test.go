@@ -129,7 +129,7 @@ func testDaemonS9Recording(t *testing.T, restart bool) {
 	// yes to the diff
 	install, tty := newTestInstallHarnessCli(t, t.TempDir(), directory, "y")
 	install.cwd = func() (string, error) { return project, nil }
-	if code := install.main(world.ctx, []string{"ur", "install-harness", sidecartest.FakeHarnessClaudeCode, "--project"}); code != urExitOk {
+	if code := install.main(world.ctx, []string{"ur", "install", sidecartest.FakeHarnessClaudeCode, "--project"}); code != urExitOk {
 		t.Fatalf("the harness project install exited %d: %s", code, tty.written.String())
 	}
 	writerDaemon := startS9RecordingDaemon(t, directory, pair.networkId, writer, clock, processes, true)

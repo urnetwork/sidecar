@@ -1,6 +1,6 @@
 module github.com/urnetwork/sidecar
 
-go 1.27.4
+go 1.27.5
 
 tool google.golang.org/protobuf/cmd/protoc-gen-go
 
@@ -35,9 +35,9 @@ require (
 	github.com/teambition/rrule-go v1.8.2
 	github.com/urnetwork/connect v0.0.0
 	github.com/urnetwork/operator-core v0.0.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12
@@ -123,6 +123,9 @@ replace github.com/mjl-/mox => ./third_party/mox
 replace github.com/google/go-tdx-guest => ./third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ./third_party/go-sev-guest
+
+// A silent logger for the attestation libraries on native and browser builds (QD-1526).
+replace github.com/google/logger => ./third_party/logger
 
 // rrule-go v1.8.2, vendored unchanged so its generator can be bounded at the source: go-ical's RecurrenceSet
 // imports it and calendar_recurrence.go expands recurrences with it (DESIGN-COMPUTE §23.7, QD-1469). Every module

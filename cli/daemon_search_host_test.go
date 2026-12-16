@@ -248,7 +248,7 @@ func TestDaemonSearchFollowsSignedRecordCompanionAndScansItsRun(t *testing.T) {
 	world, running, evs, record, vault, _ := hostedRecordNote(t, true)
 	run := sidecar.NewId()
 	refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook,
-		RunId: &run, NoSession: true, Body: &protocol.ContextBody{Stage: 1, Harness: "claude-code", Title: "Orchard run"}})
+		RunId: &run, NoSession: true, Body: &protocol.ContextBody{Stage: 1, Harness: "claude", Title: "Orchard run"}})
 	if err != nil {
 		t.Fatal(err)
 	}

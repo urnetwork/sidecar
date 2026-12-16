@@ -18,7 +18,7 @@
 //
 // One command, gateway, whose usage is its subcommands', each registered through registerUrGatewaySubcommand from its
 // own file at init, so GW's later tasks add config and run in files of their own. Nothing here prints a token but
-// gateway token's one line, and no grant is made here: ur install-harness <h> --gateway makes one (GW-M12-07).
+// gateway token's one line, and no grant is made here: ur install <h> --gateway makes one (GW-M12-07).
 
 package main
 
@@ -163,7 +163,7 @@ func runUrGatewayGrants(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("%s\n", line)
 	}
 	if len(reply.Grants) == 0 && len(reply.Unread) == 0 {
-		cli.printf("no gateway grants: ur install-harness <harness> --gateway makes one\n")
+		cli.printf("no gateway grants: ur install <harness> --gateway makes one\n")
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func runUrGatewayStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	lines := urGatewayStatusLines(status)
 	if len(lines) == 0 {
-		lines = append(lines, "gateway:    no port: ur install-harness <harness> --gateway chooses one")
+		lines = append(lines, "gateway:    no port: ur install <harness> --gateway chooses one")
 	}
 	for _, line := range append(lines, urGatewayGrantLines(grants)...) {
 		cli.printf("%s\n", line)

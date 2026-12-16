@@ -2,6 +2,7 @@ package certsservice_test
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -15,10 +16,10 @@ import (
 	"github.com/urnetwork/sidecar/certsservice"
 )
 
-// A key PEM of each kind ACME takes, as an account file holds it.
+// A P-384 key PEM in each form an account file may hold it (D-TLS-17).
 func testKeyPems(t *testing.T) map[string]string {
 	t.Helper()
-	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ecKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,14 +27,47 @@ func testKeyPems(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return map[string]string{
+		"pkcs8 ec": testAccountKeyPem(t),
+		"sec1 ec":  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1})),
+	}
+}
+
+// An account key that is not P-384, a P-256, Ed25519 or RSA one, is refused (D-TLS-17).
+func TestCertsAccountSetRefusesAKeyThatIsNotP384(t *testing.T) {
+	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256Der, err := x509.MarshalPKCS8PrivateKey(p256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256Sec1, err := x509.MarshalECPrivateKey(p256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edDer, err := x509.MarshalPKCS8PrivateKey(edKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]string{
-		"pkcs8 ec": testAccountKeyPem(t),
-		"sec1 ec":  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1})),
-		"pkcs1":    string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})),
+	for kind, keyPem := range map[string]string{
+		"pkcs8 p-256": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: p256Der})),
+		"sec1 p-256":  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: p256Sec1})),
+		"ed25519":     string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: edDer})),
+		"pkcs1 rsa":   string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})),
+	} {
+		if _, err := certsservice.NewCertsAccountSet([][]byte{[]byte("ca: letsencrypt\nprivate_key: |\n" + testIndent(keyPem))}); err == nil {
+			t.Errorf("%s: an account key that is not P-384 loaded", kind)
+		}
 	}
 }
 

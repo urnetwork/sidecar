@@ -158,12 +158,30 @@ func (self *Subprotocol) sendReplyWithin(reply subprotocolReply, timeout time.Du
 		envelope.Flags |= EnvelopeFlagError
 		envelope.Body = body
 	}
+	// a HelloResult past 4,016 B rides up to three chunks (§6.5); every other reply is one envelope
+	envelopes := []*protocol.Envelope{envelope}
+	if !reply.streamFrame && MaxEnvelopeBodyByteCount < len(envelope.Body) {
+		var err error
+		if envelopes, err = chunkBody(envelope, envelope.Body); err != nil {
+			self.stats.replyFailedCount.Add(1)
+			self.log.Errorf("[subprotocol]reply type %d chunks = %s\n", reply.messageType, err)
+			return
+		}
+	}
 	var err error
-	if 0 < timeout {
-		err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, timeout, self.replyLane(reply.transferKey), connect.Ctx(self.ctx))
-	} else {
-		// never connect's negative timeout, which waits for good
-		err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, self.replyLane(reply.transferKey))
+	start := self.clock.Now()
+	for _, envelope := range envelopes {
+		if 0 < timeout {
+			// each chunk waits what is left of the reply's one wait
+			remaining := max(timeout-self.clock.Now().Sub(start), 0)
+			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, remaining, self.replyLane(reply.transferKey), connect.Ctx(self.ctx))
+		} else {
+			// never connect's negative timeout, which waits for good
+			err = self.sendEnvelopeAcked(reply.destinationId, envelope, ignoreSubprotocolAck, 0, self.replyLane(reply.transferKey))
+		}
+		if err != nil {
+			break
+		}
 	}
 	if err != nil {
 		self.stats.replyFailedCount.Add(1)

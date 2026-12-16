@@ -8,12 +8,18 @@
 //
 // uninstall-daemon first retires the device's designations: IndexerSet{retire} for each, which the subject itself
 // may sign (§7.9), confirmed by the person on /dev/tty, never through MCP (D-CORE-13). A retire that cannot land stops
-// the uninstall and says why, since a designation left standing lists a dead indexer.
+// the uninstall and says why, since a designation left standing lists a dead indexer. A Community store indexer's
+// store designation is no retire at all: retiring it is the store's move (§11.12), so RetireIndexer refuses while one
+// stands (ErrStorageStoreHeld) and uninstall-daemon refuses until the move completes (D-CORE-23; storage-daemon-migrate).
+//
+// A storage job the person started through the daemon, an export or a migration's run (daemon_storage_migrate.go),
+// keeps the daemon up until it ends, as a component that serves does.
 
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -29,8 +35,13 @@ func (self *Sidecar) Busy() bool {
 	return 0 < len(designations)
 }
 
-// The designations naming this device that stand, from the verified state: none before enrollment or from an authority
-// that answers none, and ErrSidecarActNoAuthority with no verified state installed, which a caller never reads as none.
+// This device holds a Community network's store under its store designation, which goes only with the store's move
+// (`ur storage migrate`; D-CORE-23): RetireIndexer's refusal, before anything is signed. Its text names no id (I-13).
+var ErrStorageStoreHeld = errors.New("storage: this device holds the network's store, which goes only with the store's move (ur storage migrate)")
+
+// The designations naming this device that stand, from the verified state, each with its scope and whether it holds the
+// store: none before enrollment or from an authority that answers none, and ErrSidecarActNoAuthority with no verified
+// state installed, which a caller never reads as none.
 func (self *Sidecar) IndexerDesignations() ([]SidecarIndexerDesignation, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -49,7 +60,8 @@ func (self *Sidecar) IndexerDesignations() ([]SidecarIndexerDesignation, error) 
 
 // Retires every designation naming this device, one IndexerSet{retire} each in one act, as the person confirmed it
 // (D-CORE-13). Answers how many it retired, zero when none stands. ErrSidecarActNoAuthority with no verified state,
-// so a designation it cannot see is never taken as none; ErrSidecarNoIdentity before enrollment; the act's refusal or
+// so a designation it cannot see is never taken as none; ErrSidecarNoIdentity before enrollment; ErrStorageStoreHeld,
+// with nothing signed, while a store designation stands on Community or on a tier not known yet; the act's refusal or
 // ErrSidecarActPending when they cannot land.
 func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 	identity := self.currentIdentity()
@@ -63,6 +75,9 @@ func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 	designations, err := self.IndexerDesignations()
 	if err != nil || len(designations) == 0 {
 		return 0, err
+	}
+	if self.storeDesignationHolds(designations) {
+		return 0, ErrStorageStoreHeld
 	}
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
@@ -82,6 +97,31 @@ func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return len(designations), nil
+}
+
+// Whether a designation naming this device holds a Community network's store (storeDesignationHolds), which
+// uninstall-daemon reads before it retires anything: ErrSidecarActNoAuthority with no verified state, which a caller
+// never reads as none.
+func (self *Sidecar) HoldsStoreDesignation() (bool, error) {
+	designations, err := self.IndexerDesignations()
+	if err != nil {
+		return false, err
+	}
+	return self.storeDesignationHolds(designations), nil
+}
+
+// Whether one of designations holds a store: a store designation on Community, or on a tier not known yet, which is
+// never read as Pro's or Team's. Pro and Team keep the hosted store, so a store bit there holds nothing.
+func (self *Sidecar) storeDesignationHolds(designations []SidecarIndexerDesignation) bool {
+	for _, designation := range designations {
+		if !designation.Store {
+			continue
+		}
+		if limits, known := self.StorageLimits(); !known || limits.Tier == storageTierCommunity {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether the daemon exits now (§5.8): it was spawned by a ur, not run from its unit; IdleExitTimeout is set; no
@@ -107,14 +147,15 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 }
 
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward
-// or a live share the daemon holds (daemon_socket.go), or the host's own rule.
+// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
+// or the host's own rule.
 func (self *Daemon) busy() bool {
 	for _, network := range self.Sidecars() {
 		if network.Sidecar.Busy() {
 			return true
 		}
 	}
-	if self.socketsActive() {
+	if self.socketsActive() || self.storageJobsActive() {
 		return true
 	}
 	return self.settings.Busy != nil && self.settings.Busy()

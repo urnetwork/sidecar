@@ -151,6 +151,9 @@ type SidecarAuthority interface {
 type SidecarIndexerDesignation struct {
 	// network: every member's searches and mirrors; member: its member's own.
 	Scope protocol.IndexerScope
+	// IndexerSet.store: the designation holds a Community network's store (owner decision 816; D-TEAM-35), which goes
+	// only with the store's move (D-CORE-23).
+	Store bool
 }
 
 // An authority that also answers §7.9's IndexerSet designations: TEAM's adapter once ConfigState applies them (FS-82).
@@ -172,13 +175,19 @@ type sidecarAuthorities struct {
 // answer removes it, if it is still the installed one. TEAM-M2-10's ConfigClient installs its adapter once it follows
 // the log; a test installs sidecartest.FakeAuthority.
 func (self *Sidecar) InstallAuthority(authority SidecarAuthority) func() {
+	remove := self.setAuthority(authority)
+	self.authorityInstalled(authority)
+	return remove
+}
+
+// Publishes authority to the admission gates. The caller delivers the change notification after its own locks.
+func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 	func() {
 		self.authorities.stateLock.Lock()
 		defer self.authorities.stateLock.Unlock()
 		self.authorities.authority = authority
 		self.authorities.changes += 1
 	}()
-	self.authorityInstalled(authority)
 	var once sync.Once
 	return func() {
 		once.Do(func() {

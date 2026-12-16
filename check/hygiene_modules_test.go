@@ -36,15 +36,16 @@ var repositoryReplaces = map[string]string{
 
 // The third-party modules this repository carries a fork of, by the fork's directory from the root
 // module's (QD-193): D-MAIL-3's go-smtp and plan-MAIL-mox-subset's mox, the attestation verifiers'
-// trimmed go-tdx-guest and go-sev-guest (DESIGN-COMPUTE §5.3, CONTRACTS C-28), and the calendars'
-// rrule-go, vendored unchanged so its generator can be bounded at the source (DESIGN-COMPUTE §23.7,
-// QD-1469). A module whose graph holds one replaces it with the fork, since Go does not inherit a replace
-// and upstream's go-smtp refuses every session. A module may also name a fork before its graph holds it,
-// as each names mox's.
+// trimmed go-tdx-guest and go-sev-guest (DESIGN-COMPUTE §5.3, CONTRACTS C-28) with their silent logger
+// shim (QD-1526), and the calendars' rrule-go, vendored unchanged so its generator can be bounded at
+// the source (DESIGN-COMPUTE §23.7, QD-1469). A module whose graph holds one replaces it with the
+// fork, since Go does not inherit a replace and upstream's go-smtp refuses every session. A module
+// may also name a fork before its graph holds it, as each names mox's.
 var forkReplaces = map[string]string{
 	"github.com/emersion/go-smtp":    "third_party/go-smtp",
 	"github.com/google/go-sev-guest": "third_party/go-sev-guest",
 	"github.com/google/go-tdx-guest": "third_party/go-tdx-guest",
+	"github.com/google/logger":       "third_party/logger",
 	"github.com/mjl-/mox":            "third_party/mox",
 	"github.com/teambition/rrule-go": "third_party/rrule-go",
 }
@@ -171,7 +172,7 @@ func (self *repository) replaceFindings(t testing.TB) []string {
 	return findings
 }
 
-// §4.7's block: go 1.27.4 on every module, and the root's one tool line, whose requirements would
+// §4.7's block: go 1.27.5 on every module, and the root's one tool line, whose requirements would
 // otherwise enter every consumer's graph.
 func (self *repository) moduleLineFindings(t testing.TB) []string {
 	t.Helper()

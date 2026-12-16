@@ -36,6 +36,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -64,8 +65,17 @@ type generationFormListKey struct {
 // GenRotate that stands for it, verified against view's identity keys, naming another group than groupId where a
 // re-form's ladder carried it. Nil with no error when gkm holds no such generation, or none that resolves.
 func (self *GenerationRecords) Read(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, view sidecar.GkmAuthView) (*protocol.GenRotate, error) {
+	return self.read(ctx, cluster, repoId, groupId, generation, view, nil)
+}
+
+// The optional arrival permits an internal whole replay to read its old carried generation. Those resolutions
+// are never shared with ordinary readers.
+func (self *GenerationRecords) read(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject) (*protocol.GenRotate, error) {
 	key := generationRecordKey{clusterId: cluster.ClusterId(), repoId: repoId, groupId: groupId, generation: generation}
 	if cached, ok := func() (*protocol.GenRotate, bool) {
+		if arrival != nil {
+			return nil, false
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		cached, ok := self.records[key]
@@ -79,20 +89,35 @@ func (self *GenerationRecords) Read(ctx context.Context, cluster sidecar.BlobClu
 	}
 	var resolved *protocol.GenRotate
 	if objectBytes != nil {
-		resolved, err = self.resolveStanding(ctx, cluster, repoId, groupId, generation, objectBytes, view)
+		resolved, err = self.resolveStanding(ctx, cluster, repoId, groupId, generation, objectBytes, view, arrival)
 	} else {
-		resolved, err = self.resolveMoved(ctx, cluster, repoId, groupId, generation, view)
+		resolved, err = self.resolveMoved(ctx, cluster, repoId, groupId, generation, view, arrival)
 	}
 	if err != nil || resolved == nil {
 		return nil, err
 	}
-	self.keep(key, resolved)
+	if arrival == nil {
+		self.keep(key, resolved)
+	}
 	return resolved, nil
 }
 
 // The own and carried rows, for the object gkm holds at gkm/<groupId>/gen/<generation>: the root's
 // GkmParseServedGeneration, the repo's forms read only for a statement of another group.
-func (self *GenerationRecords) resolveStanding(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, objectBytes []byte, view sidecar.GkmAuthView) (*protocol.GenRotate, error) {
+func (self *GenerationRecords) resolveStanding(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, objectBytes []byte, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject) (*protocol.GenRotate, error) {
+	namedGroupId, err := sidecar.GkmGenerationNamedGroup(objectBytes)
+	if err != nil {
+		return nil, err
+	}
+	if namedGroupId != groupId {
+		form, err := self.formMaking(ctx, cluster, repoId, groupId, view)
+		if err != nil {
+			return nil, err
+		}
+		if form != nil && form.Moved != nil {
+			return self.verifyMovedGeneration(ctx, cluster, repoId, generation, form, arrival)
+		}
+	}
 	parsed, err := sidecar.GkmParseServedGeneration(objectBytes, repoId, groupId, generation, func() (*sidecar.GkmGroupFormFacts, error) {
 		return self.formMaking(ctx, cluster, repoId, groupId, view)
 	}, sidecar.GkmIdentityKeys(view))
@@ -103,7 +128,7 @@ func (self *GenerationRecords) resolveStanding(ctx context.Context, cluster side
 }
 
 // The moved row, for a statement whose own group holds no gen/<generation>.
-func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, view sidecar.GkmAuthView) (*protocol.GenRotate, error) {
+func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject) (*protocol.GenRotate, error) {
 	newest, err := self.newestForm(ctx, cluster, repoId, view)
 	if err != nil || newest == nil {
 		return nil, err
@@ -123,6 +148,16 @@ func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar
 		// the ladder holds another group's statement there: the statement's group never held gen/<generation>
 		return nil, nil
 	}
+	if newest.Moved != nil {
+		verified, err := self.verifyMovedGeneration(ctx, cluster, repoId, generation, newest, arrival)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(verified.GetGroupId(), groupId.Bytes()) {
+			return nil, nil
+		}
+		return verified, nil
+	}
 	// the newest group's ladder carried it, under that group's form
 	parsed, err := sidecar.GkmParseServedGeneration(objectBytes, repoId, newest.GroupId, generation, func() (*sidecar.GkmGroupFormFacts, error) {
 		return newest, nil
@@ -131,6 +166,33 @@ func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar
 		return nil, err
 	}
 	return parsed.Rotate, nil
+}
+
+// Verifies exactly the bytes the destination form vouches for before using a source-only signer's generation.
+func (self *GenerationRecords) verifyMovedGeneration(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, generation uint64, form *sidecar.GkmGroupFormFacts, arrival *protocol.EvsRepoObject) (*protocol.GenRotate, error) {
+	repo, _, err := sidecar.ReadEvsRepoObject(ctx, cluster, repoId)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case sidecar.EvsRepoWholeArrival(repo.GetState()):
+		if arrival == nil || !sameOpenArrival(repo, arrival) || repo.GetMovedGkmFloor() != arrival.GetMovedGkmFloor() ||
+			repo.GetMovedGkmFloor() < form.Generation || bytes.Equal(repo.GetMigrationId(), form.Moved.MigrationId.Bytes()) {
+			return nil, sidecar.ErrGkmAuthentication
+		}
+	case sidecar.EvsRepoMergeArrival(repo.GetState()):
+		if !bytes.Equal(repo.GetMigrationId(), form.Moved.MigrationId.Bytes()) ||
+			!bytes.Equal(repo.GetMigrationSourceGenesis(), form.Moved.SourceGenesis[:]) {
+			return nil, sidecar.ErrGkmAuthentication
+		}
+	default:
+		if repo.GetMovedGkmFloor() < form.Generation {
+			return nil, sidecar.ErrGkmAuthentication
+		}
+	}
+	return sidecar.GkmVerifyMovedGeneration(repoId, form, generation, func(version uint64) ([]byte, error) {
+		return self.readGenerationObject(ctx, cluster, form.GroupId, version)
+	})
 }
 
 // Keeps a resolved record for the process's life, evicting one past GenerationCacheCount.

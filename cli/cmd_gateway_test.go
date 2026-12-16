@@ -120,11 +120,11 @@ func TestGatewayTokenPrintsOnlyAfterProof(t *testing.T) {
 	}
 	cli, stdout, _ = newTestUrCli(daemon.socketPath)
 	cli.stdoutIsTerminal = func() bool { return true }
-	if code := cli.main(context.Background(), []string{"ur", "gateway", "token", "--harness=claude-code", "--agent=reviewer"}); code != urExitOk {
+	if code := cli.main(context.Background(), []string{"ur", "gateway", "token", "--harness=claude", "--agent=reviewer"}); code != urExitOk {
 		t.Fatalf("at a terminal: exit %d", code)
 	}
 	asked = tokens.asks()
-	if last := asked[len(asked)-1]; !last.Interactive || last.Agent != "reviewer" || last.Harness != "claude-code" {
+	if last := asked[len(asked)-1]; !last.Interactive || last.Agent != "reviewer" || last.Harness != "claude" {
 		t.Fatalf("at a terminal, asked %+v", last)
 	}
 }

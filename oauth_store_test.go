@@ -61,7 +61,7 @@ func (self *testConnectionRepos) versionlessAdmitted() bool {
 	return self.versionless
 }
 
-func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite) error {
+func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
 	writeErr := func() error {
 		self.world.stateLock.Lock()
 		defer self.world.stateLock.Unlock()
@@ -70,7 +70,7 @@ func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []
 	if writeErr != nil {
 		return writeErr
 	}
-	return self.testDeviceSealDevice.write(ctx, repoId, writes)
+	return self.testDeviceSealDevice.write(ctx, repoId, writes, head)
 }
 
 // Fails every write of the device with err, nil to land them again.
@@ -751,6 +751,60 @@ func TestConnectionStrictWriteBackUnderItsAttempt(t *testing.T) {
 	opened.Clear()
 	if custody, _ := desktop.store.CustodyCredentials(ctx); len(custody) != 0 || opened.RefreshToken() != nil {
 		t.Fatal("a cleared connection's credentials are still held")
+	}
+}
+
+// The connection store binds each rewrite to the exact head from the read
+// used for that decision. A conflict causes a new read and a new decision.
+type testConnectionHeadRepos struct {
+	connectionRepos
+	reads int
+	heads []evsSecretWriteHead
+}
+
+func (self *testConnectionHeadRepos) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	file, err := self.connectionRepos.readFile(ctx, repoId, path, maxByteCount)
+	if err == nil && file != nil && path == connectionFileName {
+		self.reads++
+		file.head = evsSecretWriteHead{version: uint64(self.reads), chain: [32]byte{byte(self.reads)}}
+	}
+	return file, err
+}
+
+func (self *testConnectionHeadRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	if head == nil {
+		return errors.New("a connection rewrite omitted the verified head")
+	}
+	self.heads = append(self.heads, *head)
+	if len(self.heads) == 1 {
+		return errDeviceSealConflict
+	}
+	return self.connectionRepos.write(ctx, repoId, writes, head)
+}
+
+func TestConnectionUpdateUsesHeadFromEachRead(t *testing.T) {
+	_, _, _, desktop := newTestConnectionWorld(t)
+	ctx := t.Context()
+	entry, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a refresh token")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repos := &testConnectionHeadRepos{connectionRepos: desktop.store.repos}
+	desktop.store.repos = repos
+	decisions := 0
+	if _, err := desktop.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
+		decisions++
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []evsSecretWriteHead{
+		{version: 1, chain: [32]byte{1}},
+		{version: 2, chain: [32]byte{2}},
+	}
+	if decisions != 2 || !slices.Equal(repos.heads, want) {
+		t.Fatalf("decisions %d, heads %+v, want 2 decisions at heads %+v", decisions, repos.heads, want)
 	}
 }
 

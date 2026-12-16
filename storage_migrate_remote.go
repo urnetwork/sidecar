@@ -1,0 +1,468 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// The migration's driver and mover apart (STORAGE-814 T48; §11.13.1's driver and bar rows; question
+// storage-plan-migration-driver, QD-1557): the wizard runs on an Owner's consented, not read_only device, the driver,
+// and drives the source holder's daemon, the mover, which does the moving. The mover's Sidecar answers a route on the
+// store it holds, POST /evs/v1/store/migrate (StorageRouteDriver), and the driver sends its acts there
+// (StorageMigrateDriver):
+//
+//	who       a peer the store admits, standing, unpaired and unsuspended under the identity key its stream proved,
+//	          an Owner's device, consented (§8.5) and not read_only, judged in the verified state of the store this
+//	          device holds and uses (storageMigrateDriverStanding); the holder's own sidecar in process drives its
+//	          engine directly and is refused here, as is every other caller, 403 with refusal "refused"
+//	acts      {method} with its fields, each the engine's act as the person confirmed it on the driver's device:
+//	          migrations lists every migration the mover's records hold, so a device whose store another holds shows
+//	          that holder's bar; start {migration_id, destination_id} (nil for the hosted store), resume
+//	          {migration_id}, approve {migration_id} (the inventory's review) and resolve {migration_id, repo_id,
+//	          resolution} or {clash_id, resolution} run as jobs, answered at once with the record as it stands, the run
+//	          going on under the store's lifetime and ending at its close as a kill would, the next call resuming it
+//	          from the record; pause {migration_id} answers its record; move {move} records a store move the driver
+//	          asked of this holder (ProposeStoreMove's)
+//	answers   200 {migrations} or {migration}, or {refusal} naming the engine's refusal: refused, unknown, state,
+//	          running, incomplete, clash_open, clash_choice, not_held, destination, invalid; the driver's client turns
+//	          each back into the engine's error, so a remote act fails as a local one does
+//	moves     the mover moves only the repos it administers and names the rest with a device that can: each repo's
+//	          admin and admin_device_id, from the inventory (storage_migrate_inventory.go)
+//
+// Incomplete: the driver's signed steps performed against the destination by the driver itself (each ref's EvsMoved
+// signed as a repo admin there, LATE deliveries, re-admissions and grant refilings), which the mover's engine makes
+// through its own merge provider today, so a move of repos the mover does not administer stops at their no_admin
+// clash; a config merge's review approval over the route. The daemon's storage.* methods reach the holder through
+// this driver (daemon_storage_migrate.go's held paragraph).
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+)
+
+// The route (the file header).
+const StorageStoreMigrateRoute = "/evs/v1/store/migrate"
+
+// The route's methods.
+const (
+	StorageMigrateDriverMigrations = "migrations"
+	StorageMigrateDriverStart      = "start"
+	StorageMigrateDriverResolve    = "resolve"
+	StorageMigrateDriverPause      = "pause"
+	StorageMigrateDriverResume     = "resume"
+	StorageMigrateDriverApprove    = "approve"
+	StorageMigrateDriverMove       = "move"
+)
+
+// The route's refusals, each one of the engine's errors (storageMigrateDriverRefusals).
+const (
+	StorageMigrateDriverRefused     = "refused"
+	StorageMigrateDriverUnknown     = "unknown"
+	StorageMigrateDriverState       = "state"
+	StorageMigrateDriverRunning     = "running"
+	StorageMigrateDriverIncomplete  = "incomplete"
+	StorageMigrateDriverClashOpen   = "clash_open"
+	StorageMigrateDriverClashChoice = "clash_choice"
+	StorageMigrateDriverNotHeld     = "not_held"
+	StorageMigrateDriverDestination = "destination"
+	StorageMigrateDriverInvalid     = "invalid"
+)
+
+// An answer the route did not give in its own form.
+var ErrStorageMigrateDriverAnswer = errors.New("storage: the migration route's answer is not its own")
+
+// Each refusal and the engine's error it stands for, in the order a refusal is chosen.
+var storageMigrateDriverRefusals = []struct {
+	code string
+	err  error
+}{
+	{code: StorageMigrateDriverRefused, err: ErrStorageRefused},
+	{code: StorageMigrateDriverUnknown, err: ErrStorageMigrationUnknown},
+	{code: StorageMigrateDriverRunning, err: ErrStorageMigrationRunning},
+	{code: StorageMigrateDriverClashOpen, err: ErrStorageClashOpen},
+	{code: StorageMigrateDriverClashChoice, err: ErrStorageClashChoice},
+	{code: StorageMigrateDriverIncomplete, err: ErrStorageMigrationIncomplete},
+	{code: StorageMigrateDriverState, err: ErrStorageMigrationState},
+	{code: StorageMigrateDriverNotHeld, err: ErrStorageMoveNotHeld},
+	{code: StorageMigrateDriverDestination, err: ErrStorageMoveDestination},
+	{code: StorageMigrateDriverInvalid, err: errInvalidSettings},
+}
+
+// One call of the route.
+type StorageMigrateDriverRequest struct {
+	Method      string `json:"method"`
+	MigrationId *Id    `json:"migration_id,omitempty"`
+	// start's destination: a holder's sidecar_id, nil for the hosted store.
+	DestinationId *Id `json:"destination_id,omitempty"`
+	// resolve's repo, for a clash a repo's run raised, or its clash, for a detected one.
+	RepoId     *Id                        `json:"repo_id,omitempty"`
+	ClashId    *Id                        `json:"clash_id,omitempty"`
+	Resolution SidecarMigrationResolution `json:"resolution,omitempty"`
+	Move       *StorageMoveParams         `json:"move,omitempty"`
+}
+
+// The route's answer.
+type StorageMigrateDriverAnswer struct {
+	Migrations []*SidecarMigration `json:"migrations,omitempty"`
+	Migration  *SidecarMigration   `json:"migration,omitempty"`
+	Refusal    string              `json:"refusal,omitempty"`
+}
+
+// The route on one held store: its Sidecar, judged per call, and the jobs it started, which end with the store.
+type storageMigrateDriverRoute struct {
+	// what the route answers to: this Sidecar's judgment of a peer, and its engine
+	admits func(peer *StoragePeer) bool
+	engine func() *StorageMigrationEngine
+	move   func(ctx context.Context, params *StorageMoveParams, driverId Id, driverKey []byte) (*SidecarMigration, error)
+	// the largest request body
+	requestMaxByteCount int64
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	jobs   sync.WaitGroup
+}
+
+// Mounts the route on service, the store this device holds. The answer ends the jobs the route started and waits for
+// them; the storage component calls it before the store closes.
+func (self *Sidecar) mountStoreMigrateDriver(service *StorageService) (func(), error) {
+	if service == nil {
+		return func() {}, nil
+	}
+	route := newStorageMigrateDriverRoute(self)
+	if err := service.Mount(StorageStoreMigrateRoute, StorageRouteDriver, route); err != nil {
+		route.close()
+		return nil, err
+	}
+	return route.close, nil
+}
+
+// The route over this Sidecar.
+func newStorageMigrateDriverRoute(sidecar *Sidecar) *storageMigrateDriverRoute {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &storageMigrateDriverRoute{
+		admits:              sidecar.storageMigrateDriverAdmits,
+		engine:              sidecar.StorageMigrations,
+		move:                sidecar.proposeStoreMove,
+		requestMaxByteCount: storageMigrateDriverSettings(sidecar.storageMigrateSettings()).DriverRequestMaxByteCount,
+		ctx:                 ctx,
+		cancel:              cancel,
+	}
+}
+
+// The route's limits, the defaults' where settings leave one unset.
+func storageMigrateDriverSettings(settings *SidecarStorageMigrateSettings) *SidecarStorageMigrateSettings {
+	defaults := DefaultSidecarStorageSettings().Migrate
+	if settings == nil {
+		return defaults
+	}
+	copied := *settings
+	if copied.DriverRequestMaxByteCount <= 0 {
+		copied.DriverRequestMaxByteCount = defaults.DriverRequestMaxByteCount
+	}
+	if copied.DriverAnswerMaxByteCount <= 0 {
+		copied.DriverAnswerMaxByteCount = defaults.DriverAnswerMaxByteCount
+	}
+	return &copied
+}
+
+// Ends the route's jobs, each stopping as a kill would, and waits for them.
+func (self *storageMigrateDriverRoute) close() {
+	self.cancel()
+	self.jobs.Wait()
+}
+
+// Whether peer drives this device's migrations: a peer the store admitted, not this device in process, an Owner's
+// consented, not read_only device in the verified state of the store this device holds and uses.
+func (self *Sidecar) storageMigrateDriverAdmits(peer *StoragePeer) bool {
+	identity := self.currentIdentity()
+	if identity == nil || peer == nil || peer.InProcess || peer.Class != StoragePeerAdmitted ||
+		peer.NetworkId != identity.NetworkId || peer.SidecarId == identity.SidecarId {
+		return false
+	}
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || inUse.Mode == StorageModeHosted || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil || !storageJoinStateOf(state, inUse) {
+		return false
+	}
+	return storageMigrateDriverStanding(state, peer.SidecarId, peer.IdentityPublicKey, self.clock.Now())
+}
+
+// POST /evs/v1/store/migrate: see the file header.
+func (self *storageMigrateDriverRoute) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	peer, ok := StoragePeerOf(request.Context())
+	if !ok || !self.admits(peer) {
+		writeStorageMigrateDriverAnswer(w, http.StatusForbidden, &StorageMigrateDriverAnswer{Refusal: StorageMigrateDriverRefused})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(request.Body, self.requestMaxByteCount+1))
+	if err != nil || self.requestMaxByteCount < int64(len(body)) {
+		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	call := &StorageMigrateDriverRequest{}
+	if err := json.Unmarshal(body, call); err != nil {
+		http.Error(w, "the body is not a migration call", http.StatusBadRequest)
+		return
+	}
+	engine := self.engine()
+	if engine == nil {
+		http.Error(w, "no migration engine", http.StatusServiceUnavailable)
+		return
+	}
+	answer, err := self.serve(request.Context(), engine, peer, call)
+	if err != nil {
+		refusal := storageMigrateDriverRefusalOf(err)
+		if refusal == "" {
+			http.Error(w, "the migration call failed", http.StatusInternalServerError)
+			return
+		}
+		answer = &StorageMigrateDriverAnswer{Migration: answer.Migration, Refusal: refusal}
+	}
+	writeStorageMigrateDriverAnswer(w, http.StatusOK, answer)
+}
+
+// One call's act, its answer carrying the record where the act has one even when it refuses.
+func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *StorageMigrationEngine, peer *StoragePeer, call *StorageMigrateDriverRequest) (*StorageMigrateDriverAnswer, error) {
+	answer := &StorageMigrateDriverAnswer{}
+	if call.Method == StorageMigrateDriverMigrations {
+		migrations, err := engine.List()
+		answer.Migrations = migrations
+		return answer, err
+	}
+	if call.Method == StorageMigrateDriverMove {
+		migration, err := self.move(ctx, call.Move, peer.SidecarId, peer.IdentityPublicKey)
+		answer.Migration = migration
+		return answer, err
+	}
+	if call.MigrationId == nil {
+		return answer, fmt.Errorf("%w: the call names no migration", errInvalidSettings)
+	}
+	migrationId := *call.MigrationId
+	migration, err := engine.Get(migrationId)
+	if err != nil {
+		return answer, err
+	}
+	answer.Migration = migration
+	switch call.Method {
+	case StorageMigrateDriverPause:
+		migration, err := engine.Pause(migrationId, SidecarActConfirmed)
+		if migration != nil {
+			answer.Migration = migration
+		}
+		return answer, err
+	case StorageMigrateDriverStart:
+		if migration.Whole {
+			// refused at once, as Start would, so the driver hears why rather than a job's silence
+			return answer, errStorageMigrateWholeIncomplete
+		}
+		destinationId := Id{}
+		if call.DestinationId != nil {
+			destinationId = *call.DestinationId
+		}
+		self.job(func(ctx context.Context) {
+			_, _ = engine.Start(ctx, migrationId, destinationId, SidecarActConfirmed)
+		})
+	case StorageMigrateDriverResume:
+		self.job(func(ctx context.Context) {
+			_, _ = engine.Resume(ctx, migrationId, SidecarActConfirmed)
+		})
+	case StorageMigrateDriverApprove:
+		self.job(func(ctx context.Context) {
+			_, _ = engine.ApproveReview(ctx, migrationId, SidecarActConfirmed)
+		})
+	case StorageMigrateDriverResolve:
+		switch {
+		case call.ClashId != nil && call.RepoId == nil:
+			clashId := *call.ClashId
+			if held := migration.clash(clashId); held == nil {
+				return answer, ErrStorageClashChoice
+			}
+			self.job(func(ctx context.Context) {
+				_, _ = engine.ResolveClash(ctx, clashId, string(call.Resolution), SidecarActConfirmed)
+			})
+		case call.RepoId != nil && call.ClashId == nil:
+			repoId := *call.RepoId
+			self.job(func(ctx context.Context) {
+				_, _ = engine.Resolve(ctx, migrationId, repoId, call.Resolution, SidecarActConfirmed)
+			})
+		default:
+			return answer, fmt.Errorf("%w: a resolution names a repo or a clash", errInvalidSettings)
+		}
+	default:
+		return answer, fmt.Errorf("%w: no such method", errInvalidSettings)
+	}
+	return answer, nil
+}
+
+// Runs act as a job under the route's lifetime. Its outcome is the engine's record, which the next call answers.
+func (self *storageMigrateDriverRoute) job(act func(ctx context.Context)) {
+	self.jobs.Add(1)
+	go func() {
+		defer self.jobs.Done()
+		act(self.ctx)
+	}()
+}
+
+// The refusal err stands for, "" for none.
+func storageMigrateDriverRefusalOf(err error) string {
+	for _, refusal := range storageMigrateDriverRefusals {
+		if errors.Is(err, refusal.err) {
+			return refusal.code
+		}
+	}
+	return ""
+}
+
+// Writes answer as the route's JSON under status.
+func writeStorageMigrateDriverAnswer(w http.ResponseWriter, status int, answer *StorageMigrateDriverAnswer) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(answer)
+}
+
+// The driver's client of a mover's route: the wizard's acts on the device whose store another holds, sent to that
+// holder over evs/store. Each act but the list is the person's (ErrStorageRefused otherwise), and each refusal comes
+// back as the engine's error.
+type StorageMigrateDriver struct {
+	endpoint StorageEndpoint
+	settings *SidecarStorageMigrateSettings
+}
+
+// The driver of the store ref names, through this device's handle of it.
+func (self *Sidecar) StorageMigrateDriverFor(ref StorageStoreRef) (*StorageMigrateDriver, error) {
+	handle := self.StoreHandle(ref)
+	if err := handle.Err(); err != nil {
+		return nil, err
+	}
+	return NewStorageMigrateDriver(handle.Evs(), self.storageMigrateSettings())
+}
+
+// A driver over a store's evs endpoint.
+func NewStorageMigrateDriver(endpoint StorageEndpoint, settings *SidecarStorageMigrateSettings) (*StorageMigrateDriver, error) {
+	if endpoint.Transport == nil || endpoint.Url == "" {
+		return nil, fmt.Errorf("%w: a migration driver needs the store's endpoint", ErrStorageStoreUnreachable)
+	}
+	return &StorageMigrateDriver{endpoint: endpoint, settings: storageMigrateDriverSettings(settings)}, nil
+}
+
+// Every migration the mover's records hold.
+func (self *StorageMigrateDriver) Migrations(ctx context.Context) ([]*SidecarMigration, error) {
+	answer, err := self.call(ctx, &StorageMigrateDriverRequest{Method: StorageMigrateDriverMigrations})
+	if err != nil {
+		return nil, err
+	}
+	return answer.Migrations, nil
+}
+
+// Starts migrationId into destinationId (the zero id for the hosted store) on the mover, which runs it as a job: the
+// record as it stands.
+func (self *StorageMigrateDriver) Start(ctx context.Context, migrationId Id, destinationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
+	call := &StorageMigrateDriverRequest{Method: StorageMigrateDriverStart, MigrationId: &migrationId}
+	if destinationId != (Id{}) {
+		call.DestinationId = &destinationId
+	}
+	return self.act(ctx, call, origin)
+}
+
+// Resolves a clash a repo's run raised with retry or skip, the mover running the migration on as a job.
+func (self *StorageMigrateDriver) Resolve(ctx context.Context, migrationId Id, repoId Id, resolution SidecarMigrationResolution, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.act(ctx, &StorageMigrateDriverRequest{
+		Method: StorageMigrateDriverResolve, MigrationId: &migrationId, RepoId: &repoId, Resolution: resolution,
+	}, origin)
+}
+
+// Answers a detected clash with one of its choices, the mover running the migration on as a job.
+func (self *StorageMigrateDriver) ResolveClash(ctx context.Context, migrationId Id, clashId Id, resolution SidecarMigrationResolution, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.act(ctx, &StorageMigrateDriverRequest{
+		Method: StorageMigrateDriverResolve, MigrationId: &migrationId, ClashId: &clashId, Resolution: resolution,
+	}, origin)
+}
+
+// Asks the mover's run to stop at its next barrier.
+func (self *StorageMigrateDriver) Pause(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.act(ctx, &StorageMigrateDriverRequest{Method: StorageMigrateDriverPause, MigrationId: &migrationId}, origin)
+}
+
+// Resumes a paused or killed run on the mover as a job.
+func (self *StorageMigrateDriver) Resume(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.act(ctx, &StorageMigrateDriverRequest{Method: StorageMigrateDriverResume, MigrationId: &migrationId}, origin)
+}
+
+// Approves the inventory's review the mover asked for, the mover running the migration on as a job.
+func (self *StorageMigrateDriver) ApproveReview(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.act(ctx, &StorageMigrateDriverRequest{Method: StorageMigrateDriverApprove, MigrationId: &migrationId}, origin)
+}
+
+// Asks the holder for a store move (ProposeStoreMove's), recorded pending on it.
+func (self *StorageMigrateDriver) ProposeMove(ctx context.Context, params *StorageMoveParams, origin SidecarActOrigin) (*SidecarMigration, error) {
+	return self.act(ctx, &StorageMigrateDriverRequest{Method: StorageMigrateDriverMove, Move: params}, origin)
+}
+
+// One act of the person's: refused here before anything is sent unless the person confirmed it.
+func (self *StorageMigrateDriver) act(ctx context.Context, call *StorageMigrateDriverRequest, origin SidecarActOrigin) (*SidecarMigration, error) {
+	if err := storageMigrateConfirmed(origin); err != nil {
+		return nil, err
+	}
+	answer, err := self.call(ctx, call)
+	if answer != nil {
+		return answer.Migration, err
+	}
+	return nil, err
+}
+
+// One POST of call: the route's answer, its refusal as the engine's error beside it.
+func (self *StorageMigrateDriver) call(ctx context.Context, call *StorageMigrateDriverRequest) (*StorageMigrateDriverAnswer, error) {
+	body, err := json.Marshal(call)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, self.endpoint.Url+StorageStoreMigrateRoute, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := self.endpoint.Transport.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	answerBody, err := io.ReadAll(io.LimitReader(response.Body, self.settings.DriverAnswerMaxByteCount+1))
+	if err != nil {
+		return nil, err
+	}
+	if self.settings.DriverAnswerMaxByteCount < int64(len(answerBody)) {
+		return nil, fmt.Errorf("%w: the answer is too large", ErrStorageMigrateDriverAnswer)
+	}
+	answer := &StorageMigrateDriverAnswer{}
+	switch response.StatusCode {
+	case http.StatusOK:
+		if err := json.Unmarshal(answerBody, answer); err != nil {
+			return nil, ErrStorageMigrateDriverAnswer
+		}
+	case http.StatusForbidden:
+		// the store's own refusal of a peer it refuses every route reads as the route's
+		return nil, ErrStorageRefused
+	default:
+		return nil, fmt.Errorf("%w: the route answered %d", ErrStorageMigrateDriverAnswer, response.StatusCode)
+	}
+	if answer.Refusal == "" {
+		return answer, nil
+	}
+	for _, refusal := range storageMigrateDriverRefusals {
+		if refusal.code == answer.Refusal {
+			return answer, refusal.err
+		}
+	}
+	return answer, fmt.Errorf("%w: refusal %q", ErrStorageMigrateDriverAnswer, answer.Refusal)
+}

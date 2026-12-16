@@ -5,7 +5,7 @@
 // DnsSigningKeys is one SelfCheck parsed and passed, and only that reaches Signer, so a set that failed
 // the check cannot sign an answer.
 //
-// ECDSA P-256 is the only algorithm (§12.6): one key shape keeps the parse small, and a window naming
+// ECDSA P-384 is the only algorithm (§12.6): one key shape keeps the parse small, and a window naming
 // another algorithm is refused rather than half-served.
 
 package dnsservice
@@ -27,11 +27,11 @@ import (
 	"github.com/miekg/dns"
 )
 
-// The one algorithm §12.6 signs with: ECDSA P-256 with SHA-256 (RFC 6605).
-const dnsSigningAlgorithm = dns.ECDSAP256SHA256
+// The one algorithm §12.6 signs with: ECDSA P-384 with SHA-384 (RFC 6605).
+const dnsSigningAlgorithm = dns.ECDSAP384SHA384
 
-// A P-256 scalar and one public coordinate, RFC 6605 §4.
-const dnsP256ByteCount = 32
+// A P-384 scalar and one public coordinate, RFC 6605 §4.
+const dnsP384ByteCount = 48
 
 // RFC 4034 §2.1.2: a DNSKEY's protocol is always 3.
 const dnsKeyProtocol = 3
@@ -47,7 +47,7 @@ var (
 )
 
 // Reads the ZSK from its secret_files entry: BIND's private key format, Private-key-format v1.2 or
-// v1.3, Algorithm 13, and PrivateKey the 32-byte scalar in base64. Other lines, such as BIND's dates,
+// v1.3, Algorithm 14, and PrivateKey the 48-byte scalar in base64. Other lines, such as BIND's dates,
 // are ignored. The scalar is handed to the privacy harness the moment it is decoded (§22.7). This is
 // the ZSK key file format DNS-M5-19 keeps (ceremony.go), and MarshalDnsZsk writes it.
 func LoadZsk(data []byte) (crypto.Signer, error) {
@@ -79,7 +79,7 @@ func LoadZsk(data []byte) (crypto.Signer, error) {
 	}
 	algorithm, _, _ := strings.Cut(fields["algorithm"], " ")
 	if algorithm != fmt.Sprint(dnsSigningAlgorithm) {
-		return nil, refuse("algorithm is not ECDSAP256SHA256")
+		return nil, refuse("algorithm is not ECDSAP384SHA384")
 	}
 	encoded, ok := fields["privatekey"]
 	if !ok {
@@ -90,37 +90,37 @@ func LoadZsk(data []byte) (crypto.Signer, error) {
 		return nil, refuse("PrivateKey is not base64")
 	}
 	testHookSecret("dns_zsk", scalar)
-	if len(scalar) != dnsP256ByteCount {
-		return nil, refuse("PrivateKey is not a P-256 scalar")
+	if len(scalar) != dnsP384ByteCount {
+		return nil, refuse("PrivateKey is not a P-384 scalar")
 	}
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
 	if err != nil {
-		return nil, refuse("PrivateKey is not a P-256 scalar")
+		return nil, refuse("PrivateKey is not a P-384 scalar")
 	}
 	return key, nil
 }
 
-// The DNSKEY rdata of a P-256 public key: X and Y, each 32 bytes (RFC 6605 §4).
-func dnsP256PublicKeyText(public crypto.PublicKey) (string, bool) {
+// The DNSKEY rdata of a P-384 public key: X and Y, each 32 bytes (RFC 6605 §4).
+func dnsP384PublicKeyText(public crypto.PublicKey) (string, bool) {
 	key, ok := public.(*ecdsa.PublicKey)
-	if !ok || key.Curve != elliptic.P256() {
+	if !ok || key.Curve != elliptic.P384() {
 		return "", false
 	}
 	// the uncompressed point, 0x04 then X then Y
 	point, err := key.Bytes()
-	if err != nil || len(point) != 1+2*dnsP256ByteCount {
+	if err != nil || len(point) != 1+2*dnsP384ByteCount {
 		return "", false
 	}
 	return base64.StdEncoding.EncodeToString(point[1:]), true
 }
 
 // A public key's DNSKEY field as an identity to compare: empty for nil, as a signer that has not read
-// its key gives, and for anything not a P-256 key.
+// its key gives, and for anything not a P-384 key.
 func dnsPublicKeyIdentity(public crypto.PublicKey) string {
 	if public == nil {
 		return ""
 	}
-	text, ok := dnsP256PublicKeyText(public)
+	text, ok := dnsP384PublicKeyText(public)
 	if !ok {
 		return ""
 	}
@@ -252,9 +252,9 @@ func newDnsSigningKeys(root string, window *DnsKeyWindow, public crypto.PublicKe
 	if err != nil || len(keyRecords) == 0 {
 		return nil, refuse("the window's DNSKEYs do not parse")
 	}
-	publicText, ok := dnsP256PublicKeyText(public)
+	publicText, ok := dnsP384PublicKeyText(public)
 	if !ok {
-		return nil, refuse("the zsk is not a P-256 key")
+		return nil, refuse("the zsk is not a P-384 key")
 	}
 	zskProbe := &dns.DNSKEY{Flags: dns.ZONE, Protocol: dnsKeyProtocol, Algorithm: dnsSigningAlgorithm, PublicKey: publicText}
 	for _, record := range keyRecords {
@@ -294,25 +294,25 @@ func ParseDnsTrustAnchors(root string, rdatas []string) ([]*dns.DNSKEY, error) {
 		if !dnsUsableZoneKey(key) || key.Flags&dns.SEP == 0 {
 			return nil, fmt.Errorf("%w: an anchor that is no key-signing key", ErrDnsKeyRefused)
 		}
-		if !dnsP256PublicKeyValid(key.PublicKey) {
-			return nil, fmt.Errorf("%w: an anchor whose key is no P-256 point", ErrDnsKeyRefused)
+		if !dnsP384PublicKeyValid(key.PublicKey) {
+			return nil, fmt.Errorf("%w: an anchor whose key is no P-384 point", ErrDnsKeyRefused)
 		}
 		anchors = append(anchors, key)
 	}
 	return anchors, nil
 }
 
-// Whether a DNSKEY's public key is a point on P-256, X and Y in base64 (RFC 6605 §4).
-func dnsP256PublicKeyValid(publicText string) bool {
-	_, err := dnsP256PublicKeyFromText(publicText)
+// Whether a DNSKEY's public key is a point on P-384, X and Y in base64 (RFC 6605 §4).
+func dnsP384PublicKeyValid(publicText string) bool {
+	_, err := dnsP384PublicKeyFromText(publicText)
 	return err == nil
 }
 
-// The P-256 key a DNSKEY's public key field holds, X and Y in base64 (RFC 6605 §4).
-func dnsP256PublicKeyFromText(publicText string) (*ecdsa.PublicKey, error) {
+// The P-384 key a DNSKEY's public key field holds, X and Y in base64 (RFC 6605 §4).
+func dnsP384PublicKeyFromText(publicText string) (*ecdsa.PublicKey, error) {
 	coordinates, err := base64.StdEncoding.DecodeString(publicText)
-	if err != nil || len(coordinates) != 2*dnsP256ByteCount {
-		return nil, fmt.Errorf("%w: not a P-256 point", ErrDnsKeyRefused)
+	if err != nil || len(coordinates) != 2*dnsP384ByteCount {
+		return nil, fmt.Errorf("%w: not a P-384 point", ErrDnsKeyRefused)
 	}
-	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append([]byte{4}, coordinates...))
+	return ecdsa.ParseUncompressedPublicKey(elliptic.P384(), append([]byte{4}, coordinates...))
 }
