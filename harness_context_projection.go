@@ -92,6 +92,8 @@ const (
 	harnessContextEditUnknown harnessContextEditAuthority = iota
 	harnessContextEditOrdinary
 	harnessContextEditApproval
+	// the person's own answer, as ask_person returns it: a human message, never a target
+	harnessContextEditPerson
 )
 
 // A node of the active single-run path, together with provenance held by

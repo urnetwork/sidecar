@@ -8,10 +8,11 @@
 //	shorten    keeps a result's first and last lines
 //	summarize  replaces finished turns with the agent's summary, fenced as the agent's own text
 //
-// The system prompt, the skill, the person's messages, an approval's outcome, a call without its result and the
-// current turn are never targets; one protected or unknown id refuses the whole call. Whether a result records an
-// approval comes from what its call did as the loop observed it (harnessCallResult.authority): only an R or W call that
-// presented nothing to the gate is ordinary, and anything else, a result from before a reopen included, is protected.
+// The system prompt, the skill, the person's messages and answers to ask_person, an approval's outcome, a call without
+// its result and the current turn are never targets; one protected or unknown id refuses the whole call. Whether a
+// result records an approval or the person's answer comes from what its call did as the loop observed it
+// (harnessCallResult.authority): only an R or W call other than ask_person that presented nothing to the gate is
+// ordinary, and anything else, a result from before a reopen included, is protected.
 //
 // A call is checked whole when it runs, against the turn as it will settle, and the edit is taken once the turn's
 // results are journaled: the planner (harness_context_projection.go) plans a new Pi branch from the leaf, whose start
@@ -198,14 +199,17 @@ func harnessContextEditArgsOf(settings *HarnessSettings, raw []byte) (*harnessCo
 	return args, nil
 }
 
-// The evidence call gives of whether its result records an approval: an approval where it presented an action to the
-// gate, ordinary for an R or W call that did not, unknown where its tier never resolved.
+// The evidence call gives of whether its result records an approval or the person's words: an approval where it
+// presented an action to the gate, the person's for ask_person, whose result is the person's answer, ordinary for any
+// other R or W call that did not, unknown where its tier never resolved.
 func harnessContextEditAuthorityOf(call *HarnessCall) harnessContextEditAuthority {
 	switch {
 	case call == nil:
 		return harnessContextEditUnknown
 	case call.gated.Load():
 		return harnessContextEditApproval
+	case call.toolName == HarnessToolAskPerson:
+		return harnessContextEditPerson
 	case call.tier == HarnessToolTierRead || call.tier == HarnessToolTierWrite:
 		return harnessContextEditOrdinary
 	}

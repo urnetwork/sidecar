@@ -392,7 +392,8 @@ func TestHarnessContextEditRefusesProtectedTargets(t *testing.T) {
 }
 
 // The evidence a call leaves: an R or W call that presents nothing to the gate is ordinary; an O call refused at the
-// gate, and a W call whose own Execute authorizes, are approvals' outcomes; a call whose tier never resolved is unknown.
+// gate, and a W call whose own Execute authorizes, are approvals' outcomes; ask_person's answer is the person's, which
+// neither drop nor summarize takes; a call whose tier never resolved is unknown.
 func TestHarnessContextEditAuthorityFromTheCall(t *testing.T) {
 	world := newHarnessApprovalWorld(t, nil)
 	run := func(tool HarnessTool) harnessContextEditAuthority {
@@ -423,6 +424,25 @@ func TestHarnessContextEditAuthorityFromTheCall(t *testing.T) {
 		}}
 	if authority := run(asking); authority != harnessContextEditApproval {
 		t.Fatalf("a write call that authorized is %d", authority)
+	}
+	if authority := run(&harnessTestTool{name: HarnessToolAskPerson}); authority != harnessContextEditPerson {
+		t.Fatalf("an ask_person call is %d", authority)
+	}
+	// the person's answer is never a target, to drop or to summarize, where an ordinary result in its place is
+	for _, args := range []*harnessContextEditArgs{{Op: "drop", Ids: []string{"clear_id"}}, {Op: "summarize", Ids: []string{"clear_id"},
+		Summary: "Reviewed the index."}} {
+		path := harnessContextProjectionFixture(false)
+		if _, err := harnessTestContextProjection(path, args); err != nil {
+			t.Fatalf("%s of an ordinary result: %v", args.Op, err)
+		}
+		for _, node := range path {
+			if node.entry.Id() == "clear_result" {
+				node.authority = harnessContextEditPerson
+			}
+		}
+		if _, err := harnessTestContextProjection(path, args); !errors.Is(err, errHarnessContextEditRefused) {
+			t.Fatalf("%s of the person's answer: %v", args.Op, err)
+		}
 	}
 	unresolved := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolName: "elsewhere"})
 	harnessRunToolCall(t.Context(), unresolved, harnessTestSpec(&harnessTestTool{name: "elsewhere"}, true, HarnessProfileEnclave),
