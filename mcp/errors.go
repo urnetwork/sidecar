@@ -111,13 +111,13 @@ var (
 	// shows it, ids only (I-13)
 	errMcpMailOnReceiver = NewMcpError(McpCodeFailedPrecondition, sidecar.MailOnReceiverCode+": this network's mail is "+
 		"on another of your devices: pair this device with it, or set up a store indexer, in your own terminal or app", false)
-	// A paired device's mail_send naming an internet recipient: remote internet sends are M9's (storage-mail-remote-send)
+	// A paired device's mail_send naming an internet recipient where neither it nor the receiver proves (a phone
+	// pairing with a phone receiver; QD-1683): it fails closed
 	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
-		"your devices, which sends to this network's members alone for now: nothing was sent", false)
-	// A paired device's send that needs this device's gate (a tainted run's, or one asking uses): not built for
-	// remote mail yet, so it fails closed
+		"your devices, and neither can send internet mail: send it from a desktop paired with that device: nothing was sent", false)
+	// A paired device's send asking a template's uses: not built for remote mail, so it fails closed
 	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
-		"and a send that needs an approval cannot go that way yet: nothing was sent", false)
+		"and a send asking an approval for several mails cannot go that way yet: send each alone: nothing was sent", false)
 )
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).

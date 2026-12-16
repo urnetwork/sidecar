@@ -415,7 +415,8 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSend
 		if err != nil {
 			return nil, err
 		}
-		// members alone through the receiver; internet mail waits for storage-mail-remote-send (M9)
+		// through the receiver: an outward send passes this device's gate first, then goes by the route
+		// mailRemoteSendModeFor answers (mail_remote_client.go, mail_remote_prover.go)
 		return remote.sendMail(ctx, args)
 	}
 	if args != nil && 1 < args.Uses && args.Action.RunId == nil {
@@ -440,6 +441,11 @@ func (self *MailClient) SubmitSend(ctx context.Context, args *MailSendArgs) (*Ma
 // The send once planned: at once where it is W, else through the gate (the file header's gate row), whose effect
 // plans it again with replan at the spend.
 func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, content *mailSendContent, action MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
+	if act, ok := mailRemoteActOf(ctx); ok && act.kind == SidecarActionMail {
+		// a paired device's act, which its own gate passed: run under the key it reserved, whatever would make it W
+		// here, so its lookup finds the receipt (mail_remote_server.go)
+		return self.gatedSend(ctx, plan, content, action, replan)
+	}
 	outside := plan.outsideRecipients()
 	tainted := action.RunId != nil && plan.binding.RunTainted != nil && plan.binding.RunTainted(*action.RunId)
 	if len(outside) == 0 && !tainted {
@@ -536,6 +542,10 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			refused = MailSendInternetWaits
 		} else {
 			queue, refused = self.prepareQueue(ctx, plan)
+			if act, ok := mailRemoteActOf(ctx); ok && act.filing != nil && queue != nil {
+				// a paired desktop proves this send: the receiver files or/ and keeps the message for it (QD-1683)
+				queue = act.filing.queueFor(queue)
+			}
 		}
 		if queue == nil {
 			for _, recipient := range outside {
@@ -675,7 +685,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			recipients: addresses,
 			message:    sendable,
 			flags:      flags,
-			notAfter:   mailSendApprovalNotAfter(ctx),
+			notAfter:   mailSendNotAfterOf(ctx),
 		})
 		if err != nil {
 			return nil, err

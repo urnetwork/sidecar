@@ -132,6 +132,10 @@ type MailBinding struct {
 	// how a call reaches the receiver. Nil takes the Sidecar's on the legs that dial evs/store, and elsewhere every
 	// place is local.
 	Remote MailRemoteBinding
+	// What a paired desktop proves its own internet sends with where the receiver is a phone (paired_proves;
+	// mail_remote_prover.go), made once over the receiver's filing. Nil takes the Sidecar's composition on a host with
+	// a prover, and elsewhere this device proves nothing.
+	RemoteSender func(filing MailRemoteFiling) (MailRemoteSender, error)
 }
 
 // What checks the message a send would make, per recipient domain (§14.5's Check): SmtpSender is one.
@@ -1089,6 +1093,13 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 // answers no domain, since none of it goes through §14. ErrMailSendUnavailable on the page Worker's leg, which sends
 // no mail.
 func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the receiver's check, as its send will go (STORAGE-814.md T77)
+		return remote.checkSend(ctx, args)
+	}
 	return self.checkSend(ctx, args)
 }
 
@@ -1098,6 +1109,13 @@ func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*Smt
 // each of its domains (mail_send_result.go). ErrMailSendUnknown where the member's mailbox holds neither, as for mail
 // to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg.
 func (self *MailClient) SendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
+		return remote.sendResult(ctx, sendId)
+	}
 	return self.sendResult(ctx, sendId)
 }
 
@@ -1121,6 +1139,8 @@ func (self *MailClient) closeParts() {
 	if config != nil {
 		config.Close()
 	}
+	// a paired desktop's proved sends end with the client (mail_remote_prover.go)
+	self.closeRemoteProver()
 	remove := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

@@ -87,7 +87,8 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		action.Uses = content.draft.Uses
 	}
 	testHookBarrier("mail.send.gate.before", "")
-	err = gate.Authorize(ctx, action, actionArgs.Decision)
+	// a paired device's act runs under the key its own gate reserved, this device's gate asked nothing (D-MAIL-22)
+	err = mailRemoteActGateOf(gate).Authorize(ctx, action, actionArgs.Decision)
 	testHookBarrier("mail.send.gate.after", "")
 	if err != nil {
 		return nil, err
