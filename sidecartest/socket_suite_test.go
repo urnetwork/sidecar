@@ -313,7 +313,7 @@ func (self *socketSuiteWorld) registration(caller *socketSuiteSidecar, name stri
 	}
 	signed := &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(caller.device.Key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: sidecartest.SigningKeyOf(caller.device.Key).Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	}
 	claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)

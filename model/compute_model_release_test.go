@@ -7,6 +7,8 @@ package model
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -155,6 +157,72 @@ func testComputeModelReleaseSign(t *testing.T, signer ssh.Signer, namespace stri
 		t.Fatal(err)
 	}
 	return signature
+}
+
+// RSA-4096 release sums bind exact artifacts and metadata under the release namespace and pinned key.
+func TestComputeModelReleaseSumsVerifyRsa4096(t *testing.T) {
+	releaseKey, err := rsa.GenerateKey(rand.Reader, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseSigner, err := ssh.NewSignerFromKey(releaseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const artifact = "ur-fixture-linux-amd64.tar.gz"
+	const metadata = "latest.json"
+	artifactSha256 := testComputeModelSha256([]byte("synthetic release artifact\n"))
+	metadataSha256 := testComputeModelSha256([]byte("{\"version\":\"fixture\"}\n"))
+	modifiedSha256 := testComputeModelSha256([]byte("modified synthetic release artifact\n"))
+	metadataLine := metadataSha256 + "  " + metadata + "\n"
+	sums := []byte(artifactSha256 + "  " + artifact + "\n" + metadataLine)
+	const namespace = "ur-release"
+	signature := testComputeModelReleaseSign(t, releaseSigner, namespace, sums)
+	releaseKeys := []ssh.PublicKey{releaseSigner.PublicKey()}
+	settings := DefaultComputeModelMirrorSettings()
+
+	verified, err := VerifyComputeModelReleaseSums(sums, signature, releaseKeys, settings)
+	if err != nil || verified == nil {
+		t.Fatalf("verify the fixture release sums against its RSA-4096 key: %v", err)
+	}
+	for _, file := range []struct{ sha256Text, name string }{{artifactSha256, artifact}, {metadataSha256, metadata}} {
+		if name, ok := verified.Lists(file.sha256Text); !ok || name != file.name {
+			t.Fatalf("the signed digest listed %q, %t, want %q", name, ok, file.name)
+		}
+	}
+	if _, ok := verified.Lists(modifiedSha256); ok {
+		t.Fatal("the verified sums listed the modified fixture artifact")
+	}
+
+	modifiedSums := []byte(modifiedSha256 + "  " + artifact + "\n" + metadataLine)
+	otherSignature := testComputeModelReleaseSign(t, releaseSigner, sidecar.ComputePolicyNamespace, sums)
+	otherReleaseKey, err := rsa.GenerateKey(rand.Reader, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherReleasePublicKey, err := ssh.NewPublicKey(&otherReleaseKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherReleaseKeys := []ssh.PublicKey{otherReleasePublicKey}
+	for _, c := range []struct {
+		name            string
+		sums, signature []byte
+		keys            []ssh.PublicKey
+	}{
+		{"modified sums", modifiedSums, signature, releaseKeys},
+		{"other namespace", sums, otherSignature, releaseKeys},
+		{"different RSA-4096 pin", sums, signature, otherReleaseKeys},
+	} {
+		if verified, err := VerifyComputeModelReleaseSums(c.sums, c.signature, c.keys, settings); verified != nil ||
+			!errors.Is(err, ErrComputeModelReleaseRefused) || !errors.Is(err, sidecar.ErrComputeReleaseSignatureRefused) {
+			t.Errorf("%s did not return a release signature refusal: %v", c.name, err)
+		}
+	}
+	if verified, err := VerifyComputeModelReleaseSums(sums, signature, nil, settings); verified != nil ||
+		!errors.Is(err, ErrComputeModelReleaseRefused) || !errors.Is(err, sidecar.ErrComputeReleaseKeyAbsent) {
+		t.Errorf("missing pins did not return the release key absence refusal: %v", err)
+	}
 }
 
 // Sums the release key signed read each file's hash by name; with no key pinned, by another key, under another

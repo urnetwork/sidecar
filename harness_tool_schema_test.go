@@ -62,6 +62,31 @@ func TestHarnessToolSchemaCompilesPublishedTools(t *testing.T) {
 	}
 }
 
+// Every tool this build registers, in every profile it serves, declares a schema the admission reads, so none is
+// refused whole. A tool whose constructor leaves it out of a test Harness is covered by the list above.
+func TestHarnessToolSchemaCompilesEveryRegisteredTool(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, harnessToolSpecs, nil)
+	registry := world.harness.Tools()
+	checked := map[string]bool{}
+	for _, profile := range []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave} {
+		for _, name := range registry.Names(profile) {
+			if checked[name] {
+				continue
+			}
+			checked[name] = true
+			tool, _, _ := registry.Tool(name, profile)
+			value, ok := readHarnessToolSchemaJSON(tool.Schema())
+			if !ok || compileHarnessToolSchema(value) == nil {
+				t.Errorf("%s declares a schema the admission refuses: %s", name, tool.Schema())
+			}
+		}
+	}
+	if len(checked) == 0 {
+		t.Fatal("the test Harness built no registered tool")
+	}
+	t.Logf("%d of %d registered tools built and checked", len(checked), len(harnessToolSpecs))
+}
+
 // The check preserves raw bytes, omitted options and unconstrained numbers with large exponents.
 func TestHarnessToolSchemaPreservesAllowedArguments(t *testing.T) {
 	const schema = `{"type":"object","properties":{"enabled":{"type":"boolean"},"count":{"type":"integer"}}}`
@@ -276,9 +301,12 @@ func TestHarnessToolSchemaToolHintsUseOfferedNames(t *testing.T) {
 	text := strings.Repeat("é", 1024)
 	for _, limit := range []int{0, 1023, 4096} {
 		bounded := harnessBoundToolRefusal(text, limit)
-		if len(bounded) > 1024 || limit > 0 && len(bounded) > limit || !utf8.ValidString(bounded) {
+		if len(bounded) > harnessToolRefusalLimit(limit) || !utf8.ValidString(bounded) {
 			t.Fatalf("invalid bound %d with %d bytes", limit, len(bounded))
 		}
+	}
+	if harnessToolRefusalLimit(0) != 1024 || harnessToolRefusalLimit(-1) != 1024 {
+		t.Fatalf("the default bound is %d", harnessToolRefusalLimit(0))
 	}
 }
 
@@ -294,52 +322,45 @@ func TestHarnessToolSchemaBoundedHintsKeepCompleteChoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fixture := range []struct {
-		name  string
-		limit int
-	}{
-		{name: "configured", limit: 90},
-		{name: "hard cap", limit: 4096},
-	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			settings := DefaultHarnessSettings()
-			settings.ToolRefusalByteCount = fixture.limit
-			tool := &harnessTestTool{name: "choose_fixture", schema: schema}
-			spec := harnessTestSpec(tool, true, HarnessProfileLocal)
-			world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.Name(): spec}, &HarnessArgs{Settings: settings})
-			agent := world.agent(t, nil)
-			log := harnessCollect(t, agent)
-			const invalid = "synthetic-actor-choice"
-			world.router.script(harnessToolsCall(
-				[3]string{"some", tool.Name(), "{\"choice\":\"" + invalid + "\"}"},
-				[3]string{"none", tool.Name(), "{\"closed\":\"" + invalid + "\"}"}),
-				harnessTextCall("done"))
-			harnessPromptIdle(t, agent, "choose a value")
-			events := log.until(t, HarnessEventAgentSettled)
-			requests := world.router.made()
-			if len(requests) != 2 {
-				t.Fatalf("got %d model requests, want 2", len(requests))
+	// a bound set in the settings, and the default, 1 KiB, which the longest choice passes
+	for _, limit := range []int{90, 0} {
+		settings := DefaultHarnessSettings()
+		settings.ToolRefusalByteCount = limit
+		tool := &harnessTestTool{name: "choose_fixture", schema: schema}
+		spec := harnessTestSpec(tool, true, HarnessProfileLocal)
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.Name(): spec}, &HarnessArgs{Settings: settings})
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		const invalid = "synthetic-actor-choice"
+		world.router.script(harnessToolsCall(
+			[3]string{"some", tool.Name(), "{\"choice\":\"" + invalid + "\"}"},
+			[3]string{"none", tool.Name(), "{\"closed\":\"" + invalid + "\"}"}),
+			harnessTextCall("done"))
+		harnessPromptIdle(t, agent, "choose a value")
+		events := log.until(t, HarnessEventAgentSettled)
+		requests := world.router.made()
+		if len(requests) != 2 {
+			t.Fatalf("bound %d: got %d model requests, want 2", limit, len(requests))
+		}
+		replies := map[string]string{}
+		for _, message := range requests[1].Messages {
+			if message.Role == InferRoleTool {
+				replies[message.ToolCallId] = message.Text()
 			}
-			replies := map[string]string{}
-			for _, message := range requests[1].Messages {
-				if message.Role == InferRoleTool {
-					replies[message.ToolCallId] = message.Text()
-				}
+		}
+		for _, check := range []struct {
+			id   string
+			want string
+		}{
+			{id: "some", want: "Arguments member \"choice\" must be one of \"later\", \"say \\\"yes\\\"\" (1 more)."},
+			{id: "none", want: "2 valid choices are listed."},
+		} {
+			result := harnessToolResultOf(t, events, check.id)
+			if !result.IsError() || result.Text() != check.want || replies[check.id] != check.want ||
+				len(replies[check.id]) > harnessToolRefusalLimit(limit) {
+				t.Errorf("bound %d, %s: tool result %q, model received %q, want %q", limit, check.id, result.Text(), replies[check.id], check.want)
 			}
-			for _, check := range []struct {
-				id   string
-				want string
-			}{
-				{id: "some", want: "Arguments member \"choice\" must be one of \"later\", \"say \\\"yes\\\"\" (1 more)."},
-				{id: "none", want: "2 valid choices are listed."},
-			} {
-				result := harnessToolResultOf(t, events, check.id)
-				if !result.IsError() || result.Text() != check.want || replies[check.id] != check.want ||
-					len(replies[check.id]) > min(fixture.limit, 1024) {
-					t.Errorf("%s: tool result %q, model received %q, want %q", check.id, result.Text(), replies[check.id], check.want)
-				}
-			}
-		})
+		}
 	}
 }
 
@@ -423,6 +444,41 @@ func TestHarnessToolSchemaReopenUsesRecordedDeclaration(t *testing.T) {
 	new := harnessToolResultOf(t, events, "new")
 	if old.IsError() || !new.IsError() || !strings.Contains(new.Text(), `required member "original"`) {
 		t.Fatalf("old declaration result %q, changed declaration result %q", old.Text(), new.Text())
+	}
+}
+
+// A batch reopened from the record (a recovered question's) carries no live request: the agent's current declarations
+// admit what is left of it, so a call that fits runs and one that does not, or names no tool of the set, is refused.
+func TestHarnessToolSchemaReopenedBatchUsesCurrentDeclarations(t *testing.T) {
+	executes := 0
+	tool := &harnessTestTool{name: "fixture", schema: []byte(`{"type":"object","properties":{"target":{"type":"string"}},"required":["target"]}`)}
+	tool.execute = func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		executes++
+		return &HarnessToolResult{Text: "worked", Trust: HarnessToolTrusted}, nil
+	}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{tool.Name(): harnessTestSpec(tool, true, HarnessProfileLocal)}, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	reopened := &HarnessPiMessage{}
+	if err := reopened.UnmarshalJSON([]byte(`{"role":"assistant","content":[],"stopReason":"toolUse"}`)); err != nil || reopened.toolAdmission != nil {
+		t.Fatalf("the reopened message: admission %v, error %v", reopened.toolAdmission, err)
+	}
+	calls := []*HarnessPiToolCall{
+		{Id: "fits", Name: tool.Name(), Arguments: []byte(`{"target":"a"}`)},
+		{Id: "missing", Name: tool.Name(), Arguments: []byte(`{}`)},
+		{Id: "unknown", Name: "synthetic-actor-name", Arguments: []byte(`{}`)},
+	}
+	results, err := agent.runTools(t.Context(), reopened, calls, nil, 1, nil)
+	if err != nil || len(results) != 3 {
+		t.Fatalf("%d results, error %v", len(results), err)
+	}
+	if results[0].IsError() || results[0].Text() != "worked" || executes != 1 {
+		t.Fatalf("the call that fits: %q, %d runs", results[0].Text(), executes)
+	}
+	if !results[1].IsError() || !strings.Contains(results[1].Text(), `required member "target"`) {
+		t.Fatalf("the call missing its target: %q", results[1].Text())
+	}
+	if text := results[2].Text(); !results[2].IsError() || !strings.Contains(text, `"fixture"`) || strings.Contains(text, "synthetic-actor-name") {
+		t.Fatalf("the call to no tool of the set: %q", text)
 	}
 }
 

@@ -1,15 +1,26 @@
-// ur indexer (TEAM-M2-18, TEAM-M10-01; §7.9's IndexerSet, owner decisions 150, 175, 178; D-TEAM-27):
+// ur indexer (TEAM-M2-18, TEAM-M10-01; §7.9's IndexerSet, owner decisions 150, 175, 178, 816; D-TEAM-27, D-TEAM-35):
 //
-//	ur indexer add [--scope=<scope>] [--services=<services>] [--network=<network>]   designate this device, network or member scope, for
-//	                                                            mail, mirror and search (the default all three)
-//	ur indexer rm [--scope=<scope>] [--network=<network>]                             retire this device's designation at a scope
-//	ur indexer ls [--network=<network>]                                               the network's indexers
+//	ur indexer add [--scope=<scope>] [--services=<services>] [--store] [--network=<network>]
+//	                                    designate this device, network or member scope, for mail, mirror and search
+//	                                    (the default all three); with --store, the Community network's store indexer,
+//	                                    at network scope, holding the network store on this host's disk
+//	ur indexer rm [--scope=<scope>] [--network=<network>]   retire this device's designation at a scope
+//	ur indexer ls [--network=<network>]                     the network's indexers, the store indexer marked
 //
 // add and rm sign an IndexerSet only for a command confirmed on /dev/tty, never through MCP (D-CORE-13); add refuses
 // search on an app host, which an indexer never is (owner decision 197), and installs the daemon's unit if absent
 // (CORE-M2-09's installDaemonUnitIfAbsent), so the indexer restarts at login. A network designation needs an Owner's or
 // Admin's device; a member one this device's member's consented device. The services ride sealed to the config's
 // current generation, so the server never sees them.
+//
+// --store (owner decision 816; STORAGE-814 T44) designates this host from its island, Community's alone and an
+// Owner's device's: the island becomes the network store in place, and every other device finds it by the listeners
+// list and joins it after the person compares the safety number. Without --services it keeps the services a standing
+// network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
+// browser, and a store indexer already standing, whose store moves only by `ur storage migrate`, are refused before
+// anything is signed; rm refuses the store indexer's network designation for the same reason. The daemon also serves
+// storage.designate (DaemonStorageDesignateMethods), an app's SetStoreIndexer, which may name another daemon this
+// device's island admits, or the network's indexer enclave.
 
 package main
 
@@ -35,14 +46,23 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "indexer",
 		usage: strings.Join([]string{
-			"  ur indexer add [--scope=<scope>] [--services=<services>] [--network=<network>]",
+			"  ur indexer add [--scope=<scope>] [--services=<services>] [--store] [--network=<network>]",
 			"  ur indexer rm [--scope=<scope>] [--network=<network>]",
 			"  ur indexer ls [--network=<network>]",
 		}, "\n"),
-		summary: "designate this device as the network's or its member's indexer, retire it, or list indexers",
+		summary: "designate this device as the network's or its member's indexer, or its store indexer, retire it, or list indexers",
 		run:     runUrIndexer,
 	})
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urIndexerDesignationMethods)
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urIndexerDesignationMethods, urStorageDesignateMethods)
+}
+
+// The root's storage.designate over target's daemon.
+func urStorageDesignateMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	devices, ok := target.(urDevicesTarget)
+	if !ok || devices.devicesDaemon() == nil {
+		return nil
+	}
+	return sidecar.DaemonStorageDesignateMethods(devices.devicesDaemon())
 }
 
 // indexer.designate's and indexer.retire_scope's params.
@@ -50,6 +70,8 @@ type urIndexerParams struct {
 	Network  string  `json:"network,omitempty"`
 	Scope    int32   `json:"scope"`
 	Services []int32 `json:"services,omitempty"`
+	// indexer.designate: this device holds the network store (IndexerSet.store).
+	Store bool `json:"store,omitempty"`
 }
 
 // One indexer as indexer.list answers it.
@@ -57,6 +79,8 @@ type urIndexerItem struct {
 	SidecarId sidecar.Id `json:"sidecar_id"`
 	Scope     string     `json:"scope"`
 	At        uint64     `json:"at"`
+	// The network's store indexer: the first store designation standing.
+	Store bool `json:"store,omitempty"`
 }
 
 type urIndexersReply struct {
@@ -74,9 +98,15 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				storeId, store := call.Sidecar.StoreIndexer()
 				reply := &urIndexersReply{Items: []*urIndexerItem{}}
 				for _, indexer := range list {
-					reply.Items = append(reply.Items, &urIndexerItem{SidecarId: indexer.SidecarId, Scope: urIndexerScopeName(indexer.Scope), At: indexer.At})
+					reply.Items = append(reply.Items, &urIndexerItem{
+						SidecarId: indexer.SidecarId,
+						Scope:     urIndexerScopeName(indexer.Scope),
+						At:        indexer.At,
+						Store:     store && indexer.SidecarId == storeId && indexer.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
+					})
 				}
 				return reply, nil
 			},
@@ -97,6 +127,14 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 				follower := call.Sidecar.ConfigFollower()
 				if follower == nil {
 					return nil, sidecar.ErrGkmUnavailable
+				}
+				if params.Store {
+					return nil, call.Sidecar.DesignateIndexerSidecar(ctx, &sidecar.IndexerDesignation{
+						Scope:     protocol.IndexerScope(params.Scope),
+						Services:  services,
+						Store:     true,
+						ConfigKey: follower.CurrentConfigKey,
+					}, sidecar.SidecarActConfirmed, nil)
 				}
 				return nil, call.Sidecar.DesignateIndexer(ctx, protocol.IndexerScope(params.Scope), services, false,
 					follower.CurrentConfigKey, sidecar.SidecarActConfirmed, nil)
@@ -174,7 +212,11 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("no indexer\n")
 		}
 		for _, item := range reply.Items {
-			cli.printf("%s  %s  from %d\n", item.SidecarId, item.Scope, item.At)
+			store := ""
+			if item.Store {
+				store = "  store"
+			}
+			cli.printf("%s  %s  from %d%s\n", item.SidecarId, item.Scope, item.At, store)
 		}
 		return nil
 	}
@@ -193,17 +235,33 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return cli.callDaemon(ctx, urMethodIndexerRetireOne, &urIndexerParams{Network: network, Scope: int32(scope)}, true, nil)
 	}
-	services, err := urIndexerServices(options)
-	if err != nil {
-		return err
+	store := urOptionBool(options, "--store")
+	if store && scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+		return fmt.Errorf("--store is a network designation's: the store indexer holds the network's one store")
+	}
+	services := []protocol.IndexerService{}
+	if !store || urOptionString(options, "--services") != "" {
+		if services, err = urIndexerServices(options); err != nil {
+			return err
+		}
 	}
 	names := []string{}
-	params := &urIndexerParams{Network: network, Scope: int32(scope)}
+	params := &urIndexerParams{Network: network, Scope: int32(scope), Store: store}
 	for _, service := range services {
 		params.Services = append(params.Services, int32(service))
 		names = append(names, strings.ToLower(strings.TrimPrefix(service.String(), "INDEXER_SERVICE_")))
 	}
 	question := fmt.Sprintf("designate this device as the %s indexer for %s?", urIndexerScopeName(scope), strings.Join(names, ", "))
+	if store {
+		question = "designate this device as the network's store indexer, holding the network store on this host's disk " +
+			"for every device the store admits"
+		if 0 < len(names) {
+			question += ", and its indexer for " + strings.Join(names, ", ")
+		} else {
+			question += ", keeping the services it indexes now, if any"
+		}
+		question += "?"
+	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -218,6 +276,10 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	// an indexer restarts at login: its unit, installed if absent (CORE-M2-09)
 	if _, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
 		return fmt.Errorf("designated, and the daemon's unit did not install: %w", err)
+	}
+	if store {
+		cli.printf("this device is the network's store indexer: each other device joins its store once its person compares the safety number\n")
+		return nil
 	}
 	cli.printf("this device is the %s indexer\n", urIndexerScopeName(scope))
 	return nil

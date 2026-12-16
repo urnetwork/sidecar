@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// The recURd tools (§20.10, §20.8, M11's exit): their tiers, registered for both profiles with the skill; agent_inbox
+// The sidecar skill's tools (§20.10, §20.8, M11's exit): their tiers, registered for both profiles with the skill; agent_inbox
 // tainting before a message that taints reaches the answer, and taking each message once; agent_send's threads,
 // replies by provenance and kind 24's refusals; and the default Harness answering the three questions from EVS alone,
 // a thread going several turns and a reply answered again, driven by a scripted model.
@@ -43,7 +43,7 @@ func TestAgentToolsTiers(t *testing.T) {
 			t.Errorf("%s's registration: %+v", spec.Name, registered)
 		}
 	}
-	// a Harness whose skill is the recURd skill's lists them; any other leaves them out
+	// a Harness using the sidecar skill lists them
 	env := newTestAgentToolsEnv(t)
 	world := newTestAgentsHarness(t, env.laptop)
 	names := world.harness.tools.Names(HarnessProfileLocal)
@@ -346,7 +346,7 @@ func TestAgentSendTaintedOutwardRefused(t *testing.T) {
 	}
 }
 
-// A Harness on the recURd skill over client, with the agent_* tools and HARN's scripted router.
+// A Harness on the sidecar skill over client, with the agent_* tools and HARN's scripted router.
 type testAgentsHarnessWorld struct {
 	router  *harnessScriptedRouter
 	runs    *RunStore
@@ -361,7 +361,7 @@ func newTestAgentsHarness(t *testing.T, client *AgentsClient) *testAgentsHarness
 	if err != nil {
 		t.Fatal(err)
 	}
-	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return client, nil }, Tools: tools, Harness: "ur-harness test"})
+	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return client, nil }, Tools: tools, Harness: agentsHarnessName("test")})
 	harness, err := NewHarness(&HarnessArgs{
 		Router: router, Journal: newHarnessTestJournal(t), Skill: skill, Runs: runs, Clock: newHarnessTestClock(),
 		Tools: testAgentsHarnessTools(), TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
@@ -438,7 +438,7 @@ func TestThreeQuestionsInTheHarness(t *testing.T) {
 	if bot.Name() != "bot" {
 		t.Fatalf("the bot registered as %s", bot.Name())
 	}
-	if view, err := env.phone.Card(ctx, "bot"); err != nil || view.Card.Harness != "ur-harness test" || view.Card.Model != harnessTestModel {
+	if view, err := env.phone.Card(ctx, "bot"); err != nil || view.Card.Harness != "ur test" || view.Card.Model != harnessTestModel {
 		t.Fatalf("the bot's card: %+v, %v", view, err)
 	}
 

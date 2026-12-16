@@ -7,6 +7,7 @@
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
 //	providers                `*` alone, or remote inference providers' slugs, never model names
+//	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
 //	                         UTC day or month or both, each a positive decimal in USD read exactly into nano-USD, more
@@ -18,7 +19,7 @@
 //	connect                  {enabled, services, generic, custom, egress}: §25's connections, egress as calendar's
 //	support                  {egress, agents, logs}: FB section 5's feedback.egress, on, persons, auto_only or off, and
 //	                         whether agents write to support and attach the support log (§28.6)
-//	approvals                {auto}: the kinds among 23 to 27 the safety classifier may decide (§27.10), by name
+//	approvals                {auto}: one boolean for all automatic approvals, allowed by default (QD-1676)
 //	disclosures              {id: statement}: the network's acknowledgments by disclosure id, each an Owner's or Admin's
 //	                         signed disclosure-ack statement in base64, kept opaque for CTRUST-M12-02 to verify (§2.8)
 //	history                  {member_share}: auto, or a share of the network's storage from 0.05 to 1 (§24.10,
@@ -151,6 +152,16 @@ var aclComputeAssurances = map[string]protocol.ComputeAssurance{
 	"A2":   protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2,
 }
 
+// Which model egress choices the network's compute block allows (§30.8).
+type AclComputeModelEgress string
+
+const (
+	AclComputeModelEgressAny    AclComputeModelEgress = "any"
+	AclComputeModelEgressExits  AclComputeModelEgress = "exits"
+	AclComputeModelEgressAuto   AclComputeModelEgress = "auto"
+	AclComputeModelEgressDevice AclComputeModelEgress = "device"
+)
+
 // An egress a tool's traffic leaves by (§22, §23.7, §25.8).
 type AclComputeEgress string
 
@@ -163,16 +174,7 @@ const (
 	AclComputeEgressDirect AclComputeEgress = "direct"
 )
 
-// The kinds automatic approvals may decide (§27.4, §27.10), by name.
-var aclComputeApprovalKinds = map[string]SidecarActionKind{
-	"fetch_unlisted_url": SidecarActionFetchUnlistedUrl,
-	"tainted_send":       SidecarActionTaintedSend,
-	"calendar_write":     SidecarActionCalendarWrite,
-	"service_write":      SidecarActionServiceWrite,
-	"support_send":       SidecarActionSupportSend,
-}
-
-// The kinds automatic approvals decide by default, all five (§16.5), in order.
+// The only action kinds eligible for channel 4 (§27.4), independent of the network switch.
 var aclComputeApprovalKindsAll = []SidecarActionKind{
 	SidecarActionFetchUnlistedUrl, SidecarActionTaintedSend, SidecarActionCalendarWrite, SidecarActionServiceWrite,
 	SidecarActionSupportSend,
@@ -192,6 +194,8 @@ type AclComputeBlock struct {
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
 	Providers []string
+	// Empty where left out: any.
+	ModelEgress AclComputeModelEgress
 	// 0 where left out: AP.
 	EnclaveAssuranceFloor protocol.ComputeAssurance
 	Budgets               []AclComputeBudget
@@ -256,10 +260,16 @@ type AclComputeSupport struct {
 	Logs   *bool
 }
 
-// approvals (§27.10).
+// The network's one switch for the safety classifier (§27.10, QD-1676).
 type AclComputeApprovals struct {
-	// The kinds the classifier may decide, in the order written; empty sends every such approval to a person.
+	AutoAllowed bool
+	// Deprecated: retained for callers constructing the former type. A list always forces ask.
 	Auto []SidecarActionKind
+}
+
+// A missing block or approvals key keeps the default. A legacy list cannot grant permission.
+func (self *AclComputeBlock) approvalAutoAllowed() bool {
+	return self == nil || self.Approvals == nil || (self.Approvals.Auto == nil && self.Approvals.AutoAllowed)
 }
 
 // One acknowledgment the network holds (§2.8, CO-41).
@@ -319,6 +329,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		case "providers":
 			return func() (err error) {
 				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSlug)
+				return err
+			}
+		case "egress":
+			return func() (err error) {
+				block.ModelEgress, err = aclPolicyRead(self, readAclComputeModelEgress)
 				return err
 			}
 		case "enclave_assurance_floor":
@@ -390,6 +405,17 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		return nil, err
 	}
 	return block, nil
+}
+
+// Accepts the four model egress policy modes.
+func readAclComputeModelEgress(text string) (AclComputeModelEgress, error) {
+	mode := AclComputeModelEgress(text)
+	switch mode {
+	case AclComputeModelEgressAny, AclComputeModelEgressExits, AclComputeModelEgressAuto, AclComputeModelEgressDevice:
+		return mode, nil
+	default:
+		return "", aclPolicyRefusal("an unknown model egress policy")
+	}
 }
 
 // A floor by name: none, AP, A1 or A2, the enclaves' AP or above, since a network only raises theirs (Q-PROV-2).
@@ -743,42 +769,25 @@ func (self *aclPolicyReader) readComputeSupport() (*AclComputeSupport, error) {
 	return support, nil
 }
 
-// approvals: {auto: [kind names]}, which may be empty, each kind once.
+// An explicit approvals object must supply a boolean, including when it selects the default.
 func (self *aclPolicyReader) readComputeApprovals() (*AclComputeApprovals, error) {
-	approvals := &AclComputeApprovals{}
-	hasAuto := false
+	var allowed *bool
 	err := self.readFields(func(key string) func() error {
 		if key != "auto" {
 			return nil
 		}
-		return func() error {
-			hasAuto = true
-			kinds, err := aclPolicyReadList(self, func(text string) (SidecarActionKind, error) {
-				kind, known := aclComputeApprovalKinds[text]
-				if !known {
-					return 0, aclPolicyRefusal("a kind automatic approvals do not decide")
-				}
-				return kind, nil
-			}, true)
-			if err != nil {
-				return err
-			}
-			sorted := slices.Clone(kinds)
-			slices.Sort(sorted)
-			if len(slices.Compact(sorted)) != len(kinds) {
-				return self.refuse(aclPolicyRefusal("a kind given twice"))
-			}
-			approvals.Auto = kinds
-			return nil
+		return func() (err error) {
+			allowed, err = self.readBool()
+			return err
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
-	if !hasAuto {
+	if allowed == nil {
 		return nil, self.refuse(aclPolicyRefusal("approvals with no auto"))
 	}
-	return approvals, nil
+	return &AclComputeApprovals{AutoAllowed: *allowed}, nil
 }
 
 // Whether id is a disclosure id of a family §2.8 names: <family>:<slug>.

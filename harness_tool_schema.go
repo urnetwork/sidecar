@@ -48,6 +48,22 @@ func newHarnessToolAdmission(request *InferRequest, mode HarnessMode) *harnessTo
 	return admission
 }
 
+// The agent's current tools offered as one turn: the declarations a strict set captured, else each live tool's own
+// schema, in the set's order.
+func newHarnessToolSetAdmission(set *harnessToolSet, mode HarnessMode) *harnessToolAdmission {
+	request := &InferRequest{}
+	if set != nil && set.declarations != nil {
+		for _, declaration := range set.declarations {
+			request.Tools = append(request.Tools, &InferTool{Name: declaration.Name, Schema: declaration.Parameters})
+		}
+	} else if set != nil {
+		for index, name := range set.names {
+			request.Tools = append(request.Tools, &InferTool{Name: name, Schema: set.tools[index].Schema()})
+		}
+	}
+	return newHarnessToolAdmission(request, mode)
+}
+
 // The schema keywords used by the native tools. Unsupported keywords and invalid declarations refuse the tool.
 // Properties omitted by a declaration are permitted unless its additionalProperties rule says otherwise.
 type harnessToolSchema struct {
@@ -437,12 +453,12 @@ func harnessToolSchemaLength(length int, minimum, maximum *int, subject, units s
 	return ""
 }
 
-// The wire bound in §31.5 also applies if a settings override is larger.
+// The configured bound, or the default where it is not positive.
 func harnessToolRefusalLimit(configured int) int {
-	if configured > 0 {
-		return min(configured, 1024)
+	if 0 < configured {
+		return configured
 	}
-	return 1024
+	return DefaultHarnessSettings().ToolRefusalByteCount
 }
 
 // Falls back to fixed words instead of cutting into a quoted declaration.

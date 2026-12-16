@@ -22,7 +22,7 @@
 // The plan is data on every leg (TestEnclaveScratchPlan holds its commands); running it is the enclave leg's
 // (enclave_scratch_linux.go: the commands as processes), a test's runner elsewhere. A room on a provider that gives no
 // block device of the enclave's own, Cathedral's as offered, formats none: its disk is the provider's, encrypted under a
-// key made at each start of the machine, as its disclosure says (§2.8, CO-54). An EnclaveScratchVolume formats once.
+// key made at each start of the machine, as its disclosure says (§2.8, QD-1632). An EnclaveScratchVolume formats once.
 
 package sidecar
 

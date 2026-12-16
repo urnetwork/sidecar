@@ -1,10 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
 // The bundled git's one kind of remote (DESIGN-COMPUTE §13.4's remote row, Q-GIT-2; GIT-M13-02): ur://<net>/<repo>,
-// DESIGN §11.11's names, so the local Harness reaches nothing but EVS. <net> is a network's label or alias, which the
-// caller resolves to the network's evs client; <repo> is id:<repo_id>, the id dashed or as 32 hex digits, as the
-// local tier's git-remote-ur takes it, a display name refused until the config repo carries repos' names. Every other
-// remote, http, https, ssh, git, file, scp's host:path and a local path among them, answers "not supported by ur git"
+// DESIGN §11.11's names, so the local Harness reaches nothing but EVS. The caller resolves <net> to the evs client by
+// label, alias, or the canonical id of an unlabeled hosted network. <repo> is id:<repo_id>, dashed or as 32 hex digits,
+// as the local tier's git-remote-ur takes it. Display names require names from the config repo. Every other remote,
+// http, https, ssh, git, file, scp's host:path and a local path among them, answers "not supported by ur git"
 // (the owner's answer to Q-GIT-2, QD-1305: a GitHub remote would be network access by another name; enclaves use the
 // system git for GitHub, through their egress).
 //
@@ -31,7 +31,7 @@ var (
 
 // A remote, ur://<net>/<repo>.
 type GitRemoteUrl struct {
-	// The network's label or alias, as the URL names it, which the caller resolves.
+	// The network selector the caller resolves. A label, alias, or canonical id.
 	Network string
 	// The repo.
 	RepoId Id

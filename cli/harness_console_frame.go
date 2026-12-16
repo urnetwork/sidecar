@@ -26,11 +26,12 @@ type urHarnessConsoleFrame struct {
 	running       bool
 }
 
-// An update already classified by the view or input owner.
+// An update from the view or input owner for this viewport.
 type urHarnessConsoleUpdate struct {
-	frame *urHarnessConsoleFrame
-	event *sidecar.HarnessEvent
-	paste *string
+	frame  *urHarnessConsoleFrame
+	event  *sidecar.HarnessEvent
+	paste  *string
+	intent urHarnessConsoleIntent // The input owner has applied the current gesture.
 }
 
 // Applies a paste as literal draft text with its line breaks.
@@ -47,22 +48,26 @@ func (self *urHarnessConsoleFrame) insertPaste(text string) {
 // The recent printable output for redraws. Its fixed capacity belongs to this viewport.
 // Reads of earlier session pages use the session source.
 type urHarnessConsoleTranscript struct {
-	data []byte
+	data      []byte
+	discarded int64 // Printable bytes dropped before data.
 }
 
 // Accepts output bytes and retains their bounded suffix.
 func (self *urHarnessConsoleTranscript) Write(data []byte) (int, error) {
 	// Take the bounded suffix before converting the input to a string.
-	take := min(len(data), cap(self.data))
-	_, err := self.WriteString(string(data[len(data)-take:]))
+	start := max(0, len(data)-cap(self.data))
+	self.discarded += int64(start)
+	_, err := self.WriteString(string(data[start:]))
 	return len(data), err
 }
 
 // Stores the newest bytes of a printable line directly from the renderer.
 func (self *urHarnessConsoleTranscript) WriteString(text string) (int, error) {
 	take := min(len(text), cap(self.data))
+	self.discarded += int64(len(text) - take)
 	if discard := len(self.data) + take - cap(self.data); 0 < discard {
 		self.data = append(self.data[:0], self.data[discard:]...)
+		self.discarded += int64(discard)
 	}
 	self.data = append(self.data, text[len(text)-take:]...)
 	start := 0
@@ -71,11 +76,12 @@ func (self *urHarnessConsoleTranscript) WriteString(text string) (int, error) {
 	}
 	if start != 0 {
 		self.data = append(self.data[:0], self.data[start:]...)
+		self.discarded += int64(start)
 	}
 	return len(text), nil
 }
 
-// Receives fixture state, printable Harness output and resize notices on the owned surface.
+// Receives fixture state, printable Harness output, page intents and resize notices on the owned surface.
 func runUrHarnessConsoleViewport(
 	ctx context.Context,
 	terminal *urHarnessConsoleTerminal,
@@ -88,15 +94,19 @@ func runUrHarnessConsoleViewport(
 	transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, settings.OutputByteCount)}
 	renderer := sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript})
 	resizes := terminal.resizes
+	var scrollback urHarnessConsoleScrollback
+	var pageDirection int
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if size.columns > 0 && size.rows > 0 {
-			if err := terminal.write(frame.layout(size, string(transcript.data)).screen()); err != nil {
+			layout := frame.layoutViewport(size, string(transcript.data), &scrollback, pageDirection)
+			if err := terminal.write(layout.screen()); err != nil {
 				return err
 			}
 		}
+		pageDirection = 0
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -118,13 +128,40 @@ func runUrHarnessConsoleViewport(
 				frame = *update.frame
 			}
 			if update.event != nil {
+				discarded := transcript.discarded
 				renderer.Render(ctx, update.event)
+				scrollback.discardTextPrefix(transcript.discarded - discarded)
 			}
 			if update.paste != nil {
 				frame.insertPaste(*update.paste)
 			}
+			if intent := update.intent; intent.kind == urHarnessIntentScroll && (intent.direction == -1 || intent.direction == 1) {
+				pageDirection = intent.direction
+			}
 		}
 	}
+}
+
+// Lays out one page from the viewport transcript or follows the ordinary live tail.
+func (self urHarnessConsoleFrame) layoutViewport(
+	size urHarnessConsoleSize,
+	transcript string,
+	scrollback *urHarnessConsoleScrollback,
+	direction int,
+) urHarnessConsoleLayout {
+	if !scrollback.reading && direction >= 0 {
+		return self.layout(size, transcript)
+	}
+	layout := self.layoutRegions(size)
+	if layout.transcriptRows > 0 {
+		document := urHarnessConsoleScrollbackDocument{text: transcript}
+		rows := document.rows(size.columns)
+		if direction != 0 {
+			scrollback.move(rows, layout.transcriptRows, direction)
+		}
+		scrollback.paint(&layout, rows)
+	}
+	return layout
 }
 
 // Row and cursor coordinates for the raw terminal. Cursor coordinates are one-based.

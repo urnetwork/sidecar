@@ -390,7 +390,7 @@ func TestConfigFollowerOfAJoiningDeviceStandsOnceItsFullRereadAgrees(t *testing.
 	if client.UnconfirmedPin() != nil {
 		t.Error("the rows-only log outlived the follower's standing")
 	}
-	if row := client.State().SidecarRow(running.Identity().SidecarId); row == nil || !bytes.Equal(row.GetIdentityPublicKey(), running.Identity().IdentityPublicKey) {
+	if row := client.State().SidecarRow(running.Identity().SidecarId); row == nil || !bytes.Equal(client.State().IdentityKey(running.Identity().SidecarId), running.Identity().IdentityPublicKey) {
 		t.Error("the standing log does not admit the joining Sidecar")
 	}
 }

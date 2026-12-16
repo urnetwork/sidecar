@@ -14,15 +14,25 @@
 //	                events whose complete items arrive in response.output_item.done and whose terminal is
 //	                response.completed with the response's id and integer usage; insufficient_quota ending the turn in
 //	                a form Codex does not retry; store true and previous_response_id refused 400 unsupported_parameter
+//	claude.go       Claude Code's profile: Messages through message_delta and message_stop, ping events during a
+//	                scripted pause, complete content and tool blocks, count_tokens, and the local WebSearch refusal
 //	target.go       GatewayTarget: the root's gateway in process over a T2 Sidecar, the router a test gives behind it
 //	                (computetest.ScriptedModel's under sidecar_testhooks), each session bound to a run of its own and
 //	                each call recorded, so a test asserts what the model saw and where each call was recorded
-//	live.go         LiveHarness: a real harness binary where UR_CONFORMANCE_HARNESS names one, run under a temporary
-//	                HOME holding the gateway's harness settings, for the compute rota's per-release run (§14.10); a
-//	                host with no binary reads open, never passed
+//	live.go         LiveHarness: Codex or Claude Code running under a temporary home with gateway settings, for
+//	                the compute rota's per-release run (§14.10); a host with no configured binary reads open
 //
 // The runner checks the wire contract a harness acts on, never a model's words: event order and shape, ids, usage's
 // integers, error codes. A transcript's version is part of its path, since its bytes are that release's. Open
-// Responses' own suite and OpenCode's and Aider's smoke are live runs (External), and Claude Code's profile and
-// transcripts are CTEST-M13-05's, on the Messages front.
+// Responses' own suite and OpenCode's and Aider's smoke are live runs (External). The CTEST-M13-05 replay uses a
+// test-tagged Messages adapter where the release front is pending, backed by the real gateway pipeline.
+//
+// Snow's optional smoke sends one synthetic, stateless Responses request without credentials. Run it on Snow's
+// LAN or management VPN and select the resident model to avoid loading a different one.
+//
+//	UR_SNOW_RESPONSES_BASE_URL='http://<snow-address>:8000/v1' UR_SNOW_RESPONSES_MODEL=gemma-4-26b-a4b \
+//	  go test ./sidecartest/conformance -run '^TestSnowResponsesSmoke$' -count=1
+//
+// The smoke checks the Responses wire contract and the synthetic answer. Sidecar's paid provider tests cover authorization and signed
+// usage receipts through their separate Chat Completions contract.
 package conformance

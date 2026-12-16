@@ -22,7 +22,6 @@ package mlsinterop
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/hpke"
 	"crypto/rand"
@@ -43,11 +42,9 @@ import (
 // One sidecar's real engine, with a fresh identity key and store, admitting whatever credential its checks pass.
 func ladderEngine(t *testing.T) sidecar.MlsEngine {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	sidecarId := sidecar.NewId()
+	privateKey := bridge.TestSigningKey("ladder identity " + sidecarId.String())
+	publicKey := privateKey.PublicKey()
 	admission := sha256.Sum256(append([]byte("ladder admission "), sidecarId.Bytes()...))
 	engine, err := sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
 		SidecarId:         sidecarId,
@@ -57,7 +54,7 @@ func ladderEngine(t *testing.T) sidecar.MlsEngine {
 			return &bridge.Signed{
 				Body:      bytes.Clone(body),
 				SignerId:  sidecarId.Bytes(),
-				Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: privateKey.Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		},
