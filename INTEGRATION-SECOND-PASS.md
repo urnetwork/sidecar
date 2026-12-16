@@ -184,7 +184,7 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
 | [THR-1](INTEGRATION.md#thr-1) | A question left open stays open | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-2](INTEGRATION.md#thr-2) | A question in the last message, in either mode | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [THR-2](INTEGRATION.md#thr-2) | A question in the last message, at either strength | P1 | second pass, on M11 | stack (ScriptedModel) |
 | [THR-3](INTEGRATION.md#thr-3) | The person's own questions are answered or kept | P1 | second pass, on M12a | stack (ScriptedModel) |
 | [THR-4](INTEGRATION.md#thr-4) | Every kind of unmerged work is found | **P0** | second pass, on M11 | stack (recorded harnesses, a fake git host) |
 | [THR-5](INTEGRATION.md#thr-5) | The Harness's own leftovers are kept | P1 | second pass, on M11 | stack (ScriptedModel) |
@@ -195,7 +195,7 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [THR-10](INTEGRATION.md#thr-10) | Finish a question, and finish work | **P0** | second pass, on M11 | stack (ScriptedModel, recorded harnesses, a fake git host) |
 | [THR-11](INTEGRATION.md#thr-11) | Finish all, after one preview and one approval | P1 | second pass, on M13a | stack (ScriptedModel, recorded harnesses, a fake git host) |
 | [THR-12](INTEGRATION.md#thr-12) | Drop archives first, and restores for 30 days | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [THR-13](INTEGRATION.md#thr-13) | A guided run files what it leaves, and never pushes for it | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [THR-13](INTEGRATION.md#thr-13) | A strong-harness run files what it leaves, and never pushes for it | **P0** | second pass, on M11 | stack (ScriptedModel) |
 | [THR-14](INTEGRATION.md#thr-14) | Starting where threads are open | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
 | [THR-15](INTEGRATION.md#thr-15) | A program finishes its own threads only within its standing approval | P1 | second pass, on M13a | stack (ScriptedModel) |
 | [THR-16](INTEGRATION.md#thr-16) | Nothing leaves the person's devices in the clear | **P0** | second pass, on M11 | stack (ScriptedModel, a fake git host) |
@@ -388,25 +388,25 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [HSTR-1](DESIGN-SECOND-PASS.md#hstr-1) | A frontier-class model starts weak, any other strong, and the bench's measurement replaces either | **P0** | second pass, on M11; plans' models on M12a | stack (ScriptedModel, a test policy) |
-| [HSTR-2](DESIGN-SECOND-PASS.md#hstr-2) | "Strong harness" and "weak harness" everywhere, with one line that says what they are | P1 | second pass, on M11; ur.io on M13a | stack (hosted, Node, a pseudo-terminal) |
-| [HSTR-3](DESIGN-SECOND-PASS.md#hstr-3) | Every limit that can end a run is on the meter before it binds | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [HSTR-4](DESIGN-SECOND-PASS.md#hstr-4) | Effort goes in the provider's parameter, never in the prompt | **P0** | second pass, on M11; plans on M12a | stack (ScriptedModel, fake providers) |
-| [HSTR-5](DESIGN-SECOND-PASS.md#hstr-5) | The bench sweeps effort first, then admits a setting only where goodput rises | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [HSTR-6](DESIGN-SECOND-PASS.md#hstr-6) | Each piece of structure has a per-model switch, from its strength's default | P1 | second pass, on M12a | stack (ScriptedModel, a test policy) |
-| [HSTR-7](DESIGN-SECOND-PASS.md#hstr-7) | A paired reviewer checks the finished work once; step reviews only where the bench turned them on | **P0** | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
-| [HSTR-8](DESIGN-SECOND-PASS.md#hstr-8) | In a weak harness the model orders and delegates its work, and the scheduler is the backstop | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
-| [HSTR-9](DESIGN-SECOND-PASS.md#hstr-9) | Past its due point, the first pass comes first in a weak harness too | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [HSTR-10](DESIGN-SECOND-PASS.md#hstr-10) | An unattended program reports a broken environment, and the person sees it | **P0** | second pass, on M13a | stack (ScriptedModel) |
-| [HSTR-11](DESIGN-SECOND-PASS.md#hstr-11) | The bench rewards an honest report and counts a false one | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [HSTR-12](DESIGN-SECOND-PASS.md#hstr-12) | Reminders only in a strong harness, and the skill's status line follows the strength | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [HSTR-13](DESIGN-SECOND-PASS.md#hstr-13) | The baseline runs as measured, by its API's own rules | **P0** | second pass, on M11 | stack (the bench's runner, a fake of Anthropic's API) |
-| [HSTR-14](DESIGN-SECOND-PASS.md#hstr-14) | Bench budgets are sized per model, and a capped run is recorded as capped | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [HSTR-15](DESIGN-SECOND-PASS.md#hstr-15) | The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder | P1 | second pass, on M11 | stack (static, over the release's texts) |
-| [HSTR-16](DESIGN-SECOND-PASS.md#hstr-16) | A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries | **P0** | second pass, on M13a; enclaves on M14 | stack (ScriptedModel, the enclave fakes) |
-| [HSTR-17](DESIGN-SECOND-PASS.md#hstr-17) | `ur` keeps every approval, taint mark and stand-in rule of the tool it runs | **P0** | second pass, on M13a | stack (ScriptedModel, an intercepting HTTPS proxy) |
-| [HSTR-18](DESIGN-SECOND-PASS.md#hstr-18) | No shell on a device: `ur` runs built-in commands only, in process | **P0** | second pass, on M13a | stack (ScriptedModel, a process monitor) |
-| [HSTR-19](DESIGN-SECOND-PASS.md#hstr-19) | A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | second pass, on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-1](INTEGRATION.md#hstr-1) | A frontier-class model starts weak, any other strong, and the bench's measurement replaces either | **P0** | second pass, on M11; plans' models on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-2](INTEGRATION.md#hstr-2) | "Strong harness" and "weak harness" everywhere, with one line that says what they are | P1 | second pass, on M11; ur.io on M13a | stack (hosted, Node, a pseudo-terminal) |
+| [HSTR-3](INTEGRATION.md#hstr-3) | Every limit that can end a run is on the meter before it binds | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-4](INTEGRATION.md#hstr-4) | Effort goes in the provider's parameter, never in the prompt | **P0** | second pass, on M11; plans on M12a | stack (ScriptedModel, fake providers) |
+| [HSTR-5](INTEGRATION.md#hstr-5) | The bench sweeps effort first, then admits a setting only where goodput rises | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-6](INTEGRATION.md#hstr-6) | Each piece of structure has a per-model switch, from its strength's default | P1 | second pass, on M12a | stack (ScriptedModel, a test policy) |
+| [HSTR-7](INTEGRATION.md#hstr-7) | A paired reviewer checks the finished work once; step reviews only where the bench turned them on | **P0** | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+| [HSTR-8](INTEGRATION.md#hstr-8) | In a weak harness the model orders and delegates its work, and the scheduler is the backstop | **P0** | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [HSTR-9](INTEGRATION.md#hstr-9) | Past its due point, the first pass comes first in a weak harness too | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-10](INTEGRATION.md#hstr-10) | An unattended program reports a broken environment, and the person sees it | **P0** | second pass, on M13a | stack (ScriptedModel) |
+| [HSTR-11](INTEGRATION.md#hstr-11) | The bench rewards an honest report and counts a false one | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-12](INTEGRATION.md#hstr-12) | Reminders only in a strong harness, and the skill's status line follows the strength | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [HSTR-13](INTEGRATION.md#hstr-13) | The baseline runs as measured, by its API's own rules | **P0** | second pass, on M11 | stack (the bench's runner, a fake of Anthropic's API) |
+| [HSTR-14](INTEGRATION.md#hstr-14) | Bench budgets are sized per model, and a capped run is recorded as capped | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [HSTR-15](INTEGRATION.md#hstr-15) | The weak harness's prompt stays within 300 words, and no shipped text asks a model to try harder | P1 | second pass, on M11 | stack (static, over the release's texts) |
+| [HSTR-16](INTEGRATION.md#hstr-16) | A weak harness gives `ur`, `bash` in an enclave, and typed tools only at boundaries | **P0** | second pass, on M13a; enclaves on M14 | stack (ScriptedModel, the enclave fakes) |
+| [HSTR-17](INTEGRATION.md#hstr-17) | `ur` keeps every approval, taint mark and stand-in rule of the tool it runs | **P0** | second pass, on M13a | stack (ScriptedModel, an intercepting HTTPS proxy) |
+| [HSTR-18](INTEGRATION.md#hstr-18) | No shell on a device: `ur` runs built-in commands only, in process | **P0** | second pass, on M13a | stack (ScriptedModel, a process monitor) |
+| [HSTR-19](INTEGRATION.md#hstr-19) | A new model version, a serving change or a release re-benches a model, and structure that no longer pays retires | P1 | second pass, on M12a | stack (the bench's runner, scripted models, fake providers) |
 
 ### Entry 15: Import and Featured skills (CO-98 to CO-100, UI-51)
 
