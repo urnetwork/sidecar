@@ -90,6 +90,16 @@ type ProgramSettings struct {
 	PageRequestIdMaxByteCount int
 	// Schedule reviews ur.io's page holds for their filing at once. Zero holds none, so the page schedules nothing.
 	PageScheduleReviewMaxCount int
+	// Status subscriptions ur.io's page holds at once (program_subscribe). Zero holds none, so the page follows no
+	// program's status live.
+	PageSubscriptionMaxCount int
+	// The least time between a page subscription's reads, so it posts each program's status at most twice a second
+	// (DESIGN-UI.md "Program progress and activity", UI-27), as the sdk's Subscribe does. Zero refuses every
+	// subscription.
+	PageStatusMinInterval time.Duration
+	// How often a page subscription reads the statuses again for what no change feed reaches, other devices' status
+	// files, as the sdk's Subscribe does over a local list. Zero refuses every subscription.
+	PageStatusCheckInterval time.Duration
 	// Age after which live status is stale. Zero makes it stale immediately.
 	StatusStaleAfter time.Duration
 	// How long a new session's prompt program's first version may take to write at its first prompt, before the run
@@ -156,6 +166,9 @@ func DefaultProgramSettings() *ProgramSettings {
 		PageRequestMaxByteCount:    8 * 1024 * 1024,
 		PageRequestIdMaxByteCount:  64,
 		PageScheduleReviewMaxCount: 8,
+		PageSubscriptionMaxCount:   8,
+		PageStatusMinInterval:      500 * time.Millisecond,
+		PageStatusCheckInterval:    5 * time.Second,
 		StatusStaleAfter:           15 * time.Minute,
 		PromptRecordTimeout:        10 * time.Second,
 		PromptWriteCount:           3,
