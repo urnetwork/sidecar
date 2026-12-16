@@ -366,7 +366,8 @@ func TestStorageMigrateClashDetectsEachMeetingInTheWizardsOrder(t *testing.T) {
 	}{
 		{repo: config, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{merge, skip}},
 		{repo: mailcfg, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{merge, skip}},
-		{repo: mailbox, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{skip}},
+		// the mail merge's union (mail_merge.go)
+		{repo: mailbox, reason: SidecarMigrationClashSingleton, choices: []SidecarMigrationResolution{merge, skip}},
 		{repo: photos, reason: SidecarMigrationClashName, choices: []SidecarMigrationResolution{keepBoth, merge, skip}, keptName: "photos (Pixel)"},
 		{repo: notes, reason: SidecarMigrationClashName, choices: []SidecarMigrationResolution{keepBoth, merge, skip}, keptName: "notes (Pixel)"},
 		{repo: ledger, reason: SidecarMigrationClashName, choices: []SidecarMigrationResolution{keepBoth, skip}, keptName: "ledger (Pixel)"},

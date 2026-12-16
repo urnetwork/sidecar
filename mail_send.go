@@ -33,6 +33,9 @@
 //	          outcomes following in or/. A probation, suspended or unverified network queues nothing: its internet
 //	          recipients answer internet_refused (§21.7, D-SMTP-14). On the sidecar_http leg, which sends no mail, they
 //	          answer internet_waits
+//	grace     while a downgrade's grace holds the hosted mail repos read-only (mail_grace.go; D-SMTP-24, D-MAIL-21), the
+//	          internet recipients answer internet_waits before any gate, nothing kept or queued for them, and no sent
+//	          copy is kept; the members' deposits go as ever
 //
 // A send is idempotent only under its gate's effect key: a member-only send keeps none, so sending again after a
 // failure deposits again to the repos that took it, and a caller sends only the recipients that failed. A draft's
@@ -435,6 +438,10 @@ func (self *MailClient) SubmitSend(ctx context.Context, args *MailSendArgs) (*Ma
 // plans it again with replan at the spend.
 func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, content *mailSendContent, action MailConfigActionArgs, replan func(context.Context) (*mailSendPlan, error)) (*MailSendResult, error) {
 	outside := plan.outsideRecipients()
+	if 0 < len(outside) && self.mailWaits() {
+		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
+		return self.sendWaiting(ctx, plan, content, action, replan)
+	}
 	tainted := action.RunId != nil && plan.binding.RunTainted != nil && plan.binding.RunTainted(*action.RunId)
 	if len(outside) == 0 && !tainted {
 		return self.deliverSend(ctx, plan, content, nil, "")
@@ -525,8 +532,8 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	var queue mailSendQueue
 	if 0 < len(outside) {
 		var refused MailSendOutcome
-		if len(effectKey) != mailEffectKeyByteCount {
-			// no use to queue under: never reached by a send the gate passed
+		if len(effectKey) != mailEffectKeyByteCount || self.mailWaits() {
+			// no use to queue under, never reached by a send the gate passed, or an outbox a grace holds read-only
 			refused = MailSendInternetWaits
 		} else {
 			queue, refused = self.prepareQueue(ctx, plan)
@@ -615,7 +622,8 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	// copy: before any deposit or queue, so one that cannot be kept sends nothing
 	resuming := checkpoint != nil
 	mailboxId, mailboxErr := self.mailboxId()
-	if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) {
+	if mailboxErr != nil || !authority.Writes(self.sidecarId, mailboxId) || self.mailWaits() {
+		// no mailbox this device writes, or one a downgrade's grace holds read-only, whose sent copies wait with it
 		mailboxId = Id{}
 	}
 	if checkpointName != "" {

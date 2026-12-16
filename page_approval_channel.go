@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Bounds on each wait the key origin's Worker makes for the page's approvals.
@@ -23,11 +24,13 @@ type PageApprovalSettings struct {
 	WatchTimeout time.Duration
 	// The number of recent decisions retained while their record entries become readable.
 	DecidedCount int
+	// The browser presence ceremonies of the page's own requests (page_member_presence.go).
+	Presence PagePresenceSettings
 }
 
-// A 25 s wait, the API's long-poll hold, and the last 1,024 decisions remembered.
+// A 25 s wait, the API's long-poll hold, the last 1,024 decisions remembered, and DefaultPagePresenceSettings.
 func DefaultPageApprovalSettings() *PageApprovalSettings {
-	return &PageApprovalSettings{WatchTimeout: 25 * time.Second, DecidedCount: 1024}
+	return &PageApprovalSettings{WatchTimeout: 25 * time.Second, DecidedCount: 1024, Presence: *DefaultPagePresenceSettings()}
 }
 
 // A card is the information presented to the person before a decision. It has
@@ -47,6 +50,9 @@ type PageApprovalItem struct {
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
 	entry        *pageApprovalEntryRef
+	// A request on the presence channel, this sidecar's own: whether this browser can decide it (PagePresenceReady),
+	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
+	Presence string `json:"presence,omitempty"`
 }
 
 // A snapshot of pending cards, with the revision that the next watch waits on.
@@ -85,6 +91,9 @@ type PageApprovalChannel struct {
 	closeOnce    sync.Once
 	leaseLock    sync.Mutex
 	leases       map[Id]*EvsSubscription
+	// the browser presence EnablePresence set, nil for none, and its one running session, both under stateLock
+	presence pagePresenceHost
+	session  *pagePresenceSession
 }
 
 // Opens the page's approval channel once the replica's admission makes the page a full member device.
@@ -106,7 +115,7 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 	if settings == nil {
 		settings = DefaultPageApprovalSettings()
 	}
-	if settings.WatchTimeout <= 0 || settings.DecidedCount <= 0 {
+	if settings.WatchTimeout <= 0 || settings.DecidedCount <= 0 || !settings.Presence.valid() {
 		return nil, errInvalidSettings
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -192,18 +201,30 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 	if err != nil && !errors.Is(err, ErrRecordNotReader) {
 		return nil, nil, err
 	}
+	_, presenceState := self.presenceState()
 	for _, item := range requests {
-		// The browser host has no installed presence signer. A device decision
-		// only covers another sidecar's request for this member.
-		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 ||
-			item.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE {
+		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 {
 			continue
 		}
-		items = append(items, PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
+		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
 			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
-			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}})
+			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+		switch item.Channel {
+		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
+			// another sidecar's request for this member, signed by this device's identity
+		case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+			// this sidecar's own request takes a live presence key of this device held in this browser (§16.6's host
+			// table, CO-48), never device: until one is held the card shows why and decides nothing
+			view.Presence = presenceState
+			if presenceState != PagePresenceReady {
+				view.Decisions = []string{}
+			}
+		default:
+			continue
+		}
+		items = append(items, view)
 	}
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
@@ -364,18 +385,40 @@ func (self *PageApprovalChannel) poll(ctx context.Context, changed <-chan struct
 }
 
 // Decides a card shown by the page. The signer rereads standing and the exact
-// card before using the same native decision paths as a local app.
-func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprovalDecision) (err error) {
+// card before using the same native decision paths as a local app. A card that
+// takes this device's presence is refused here: DecideWithPresence decides it.
+func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprovalDecision) error {
+	_, err := self.decide(ctx, decision, false)
+	return err
+}
+
+// Decides a card as Decide does, and a card that takes this device's presence through a session
+// (page_member_presence.go): this sidecar's own request, on the presence channel, and while a live key of this
+// device is held here an admission or alarm, whose act the key may cover. The step names the session's first
+// ceremony; nil where the card was decided at once.
+func (self *PageApprovalChannel) DecideWithPresence(ctx context.Context, decision PageApprovalDecision) (*PagePresenceStep, error) {
+	return self.decide(ctx, decision, true)
+}
+
+// Decide's and DecideWithPresence's checks, deciding at once or, withPresence, through a session where the card
+// takes this device's presence.
+func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprovalDecision, withPresence bool) (step *PagePresenceStep, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(self.ctx, cancel)
 	defer stop()
-	defer func() { self.sidecar.logPageApprovalDecision(err, ctx.Err() != nil || self.ctx.Err() != nil) }()
+	// a session logs its own end
+	session := false
+	defer func() {
+		if !session {
+			self.sidecar.logPageApprovalDecision(err, ctx.Err() != nil || self.ctx.Err() != nil)
+		}
+	}()
 	if err := self.ready(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	if decision.ApprovalId == (Id{}) || decision.Confirmation == "" {
-		return ErrSidecarApprovalDecision
+		return nil, ErrSidecarApprovalDecision
 	}
 	if !func() bool {
 		self.stateLock.Lock()
@@ -386,57 +429,129 @@ func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprov
 		self.deciding[decision.ApprovalId] = true
 		return true
 	}() {
-		return ErrSidecarApprovalUnknown
+		return nil, ErrSidecarApprovalUnknown
 	}
-	defer func() {
+	// the card stays deciding until a session it started ends
+	release := func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		delete(self.deciding, decision.ApprovalId)
+	}
+	defer func() {
+		if !session {
+			release()
+		}
 	}()
 	view, approver, err := self.pending(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, item := range view.Items {
 		if item.Id != decision.ApprovalId.String() {
 			continue
 		}
 		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) {
-			return ErrSidecarApprovalDecision
+			return nil, ErrSidecarApprovalDecision
 		}
 		if item.Calendar != nil && decision.Decision == SidecarDecisionApprove {
 			if len(decision.Selected) == 0 {
-				return ErrApprovalSelected
+				return nil, ErrApprovalSelected
 			}
 			for _, index := range decision.Selected {
 				if !slices.ContainsFunc(item.Calendar.Events, func(event *CalendarActionCard) bool { return event.Index == index }) {
-					return ErrApprovalSelected
+					return nil, ErrApprovalSelected
 				}
 			}
 		} else if decision.Selected != nil {
-			return ErrApprovalSelected
+			return nil, ErrApprovalSelected
 		}
+		var run func(ctx context.Context, check SidecarPresenceCheck) error
+		var recheck func(ctx context.Context) error
+		presence := false
 		if item.Kind == SidecarApprovalRequest {
-			err = approver.Decide(ctx, decision.ApprovalId,
-				&SidecarRequestDecision{Decision: decision.Decision, Selected: decision.Selected, pageEntry: item.entry}, SidecarActConfirmed, nil)
+			request := &SidecarRequestDecision{Decision: decision.Decision, Selected: decision.Selected, pageEntry: item.entry}
+			run = func(ctx context.Context, check SidecarPresenceCheck) error {
+				return approver.Decide(ctx, decision.ApprovalId, request, SidecarActConfirmed, check)
+			}
+			// after the prompt: the same entry still waits for this device's decision
+			recheck = func(ctx context.Context) error {
+				waiting, err := approver.find(ctx, decision.ApprovalId)
+				if err != nil {
+					return err
+				}
+				if waiting.LogId != item.entry.LogId || waiting.EntryId != item.entry.EntryId {
+					return ErrSidecarApprovalUnknown
+				}
+				return nil
+			}
+			presence = item.Presence != ""
 		} else {
 			if decision.Decision == SidecarDecisionApprove && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
-				return ErrBrowserAdmissionConfirmation
+				return nil, ErrBrowserAdmissionConfirmation
 			}
-			err = self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, nil)
-		}
-		if err == nil || errors.Is(err, ErrSidecarActPending) {
-			self.stateLock.Lock()
-			self.decided = append(self.decided, decision.ApprovalId)
-			if len(self.decided) > self.settings.DecidedCount {
-				self.decided = slices.Delete(self.decided, 0, 1)
+			run = func(ctx context.Context, check SidecarPresenceCheck) error {
+				return self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, check)
 			}
-			self.stateLock.Unlock()
-			self.notify()
+			recheck = func(ctx context.Context) error { return nil }
+			_, state := self.presenceState()
+			presence = state == PagePresenceReady
 		}
-		return err
+		decided := func(err error) {
+			if err == nil || errors.Is(err, ErrSidecarActPending) {
+				self.stateLock.Lock()
+				self.decided = append(self.decided, decision.ApprovalId)
+				if len(self.decided) > self.settings.DecidedCount {
+					self.decided = slices.Delete(self.decided, 0, 1)
+				}
+				self.stateLock.Unlock()
+				self.notify()
+			}
+		}
+		if !withPresence || !presence {
+			err = run(ctx, nil)
+			decided(err)
+			return nil, err
+		}
+		// from here the session's finish, which runs exactly once, releases the card and logs the decision
+		session = true
+		return self.presenceRun(ctx, run, recheck, func(err error) {
+			decided(err)
+			release()
+			self.sidecar.logPageApprovalDecision(err, self.ctx.Err() != nil)
+		})
 	}
-	return ErrSidecarApprovalUnknown
+	return nil, ErrSidecarApprovalUnknown
+}
+
+// Runs run as a presence session over the held key's check, rechecking the page's standing and recheck after each
+// prompt and before anything is signed; finish sees how it ended, exactly once.
+func (self *PageApprovalChannel) presenceRun(
+	ctx context.Context,
+	run func(ctx context.Context, check SidecarPresenceCheck) error,
+	recheck func(ctx context.Context) error,
+	finish func(err error),
+) (*PagePresenceStep, error) {
+	host, state := self.presenceState()
+	if state != PagePresenceReady {
+		finish(ErrSidecarApprovalNotEligible)
+		return nil, ErrSidecarApprovalNotEligible
+	}
+	return self.beginPresence(ctx, func(ctx context.Context, session *pagePresenceSession) error {
+		check := host.check(session)
+		return run(ctx, func(message []byte) (*bridge.WebAuthnEvidence, error) {
+			evidence, err := check(message)
+			if err != nil {
+				return nil, err
+			}
+			if err := self.ready(ctx); err != nil {
+				return nil, err
+			}
+			if err := recheck(ctx); err != nil {
+				return nil, err
+			}
+			return evidence, nil
+		})
+	}, finish)
 }
 
 // The browser admission the verified device would sign on confirmation, with the number the person must compare.
@@ -483,6 +598,31 @@ func (self *PageApprovalChannel) PreviewBrowserAdmission(ctx context.Context, ta
 // Admits the browser only after the person compared its displayed number and
 // confirmed the same mode on this open page.
 func (self *PageApprovalChannel) ConfirmBrowserAdmission(ctx context.Context, target Id, full bool, safetyNumber string, confirmation string) error {
+	_, err := self.confirmBrowserAdmission(ctx, target, full, safetyNumber, confirmation, false)
+	return err
+}
+
+// Admits the browser as ConfirmBrowserAdmission does, through a presence session while a live key of this device
+// is held here, whose act the key may cover; nil where it was signed at once.
+func (self *PageApprovalChannel) ConfirmBrowserAdmissionWithPresence(
+	ctx context.Context,
+	target Id,
+	full bool,
+	safetyNumber string,
+	confirmation string,
+) (*PagePresenceStep, error) {
+	return self.confirmBrowserAdmission(ctx, target, full, safetyNumber, confirmation, true)
+}
+
+// ConfirmBrowserAdmission's checks, signing at once or, withPresence and a key held, through a session.
+func (self *PageApprovalChannel) confirmBrowserAdmission(
+	ctx context.Context,
+	target Id,
+	full bool,
+	safetyNumber string,
+	confirmation string,
+	withPresence bool,
+) (*PagePresenceStep, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(self.ctx, cancel)
@@ -495,7 +635,26 @@ func (self *PageApprovalChannel) ConfirmBrowserAdmission(ctx context.Context, ta
 		if full {
 			self.sidecar.logMemberPageAdmission(err, ctx.Err() != nil || self.ctx.Err() != nil)
 		}
-		return err
+		return nil, err
 	}
-	return self.sidecar.ConfirmBrowserAdmission(ctx, target, *preview, nil)
+	if _, state := self.presenceState(); !withPresence || state != PagePresenceReady {
+		return nil, self.sidecar.ConfirmBrowserAdmission(ctx, target, *preview, nil)
+	}
+	return self.presenceRun(ctx, func(ctx context.Context, check SidecarPresenceCheck) error {
+		return self.sidecar.ConfirmBrowserAdmission(ctx, target, *preview, check)
+	}, func(ctx context.Context) error {
+		// after the prompt: the person's number and mode still name the admission about to be signed
+		again, _, err := self.browserAdmission(ctx, target, full)
+		if err != nil {
+			return err
+		}
+		if again.SafetyNumber != safetyNumber || again.Confirmation != confirmation {
+			return ErrBrowserAdmissionConfirmation
+		}
+		return nil
+	}, func(err error) {
+		if err == nil || errors.Is(err, ErrSidecarActPending) {
+			self.notify()
+		}
+	})
 }

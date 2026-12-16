@@ -52,24 +52,42 @@ type programShareDeclaredStepsView struct {
 // The graph handler must admit the viewer and supply the current verified share record.
 // Bind the preview to the exact compressed bytes that record names before writing any HTML.
 func renderProgramShareDeclaredSteps(writer io.Writer, share *protocol.ProgramShareBody, input io.Reader, settings *ProgramSettings) error {
+	preview, err := readProgramShareFrozenPreview(share, input, settings)
+	if err != nil {
+		return err
+	}
+	return renderProgramShareDeclaredStepsOf(writer, preview, settings)
+}
+
+// Reads input as the frozen archive share names, refusing it unless its size and SHA-256 are exactly the record's and
+// the record is not revoked: the one read behind the declared steps and the share page's graph (program_share_graph.go).
+func readProgramShareFrozenPreview(share *protocol.ProgramShareBody, input io.Reader, settings *ProgramSettings) (*agentxWorkPreview, error) {
 	const mismatch = agentxRefusal("frozen share archive")
 	if settings == nil {
 		settings = DefaultProgramSettings()
 	}
 	if share == nil || share.RevokedMillis != 0 || input == nil || len(share.AgentxSha256) != sha256.Size ||
 		share.AgentxSize == 0 || settings.CompressedMaxByteCount <= 0 || share.AgentxSize > uint64(settings.CompressedMaxByteCount) {
-		return mismatch
+		return nil, mismatch
 	}
 	digest := [sha256.Size]byte(share.AgentxSha256)
 	archive := &agentxByteLimit{reader: input, remaining: int64(share.AgentxSize), refusal: mismatch}
 	preview, err := readAgentxWorkPreview(archive, settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if archive.remaining != 0 || preview.archive.sourceSha256 != digest {
-		return mismatch
+		return nil, mismatch
 	}
-	if preview.declaredWork == nil {
+	return preview, nil
+}
+
+// Writes a bound preview's declared steps (readProgramShareFrozenPreview), nothing for an archive that declares none.
+func renderProgramShareDeclaredStepsOf(writer io.Writer, preview *agentxWorkPreview, settings *ProgramSettings) error {
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	if preview == nil || preview.declaredWork == nil {
 		return nil
 	}
 	work := preview.declaredWork
