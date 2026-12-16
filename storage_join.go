@@ -1133,6 +1133,12 @@ func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *Storage
 	if _, err := self.refreshCurrentStore(); err != nil {
 		return false
 	}
+	// the island this device leaves keeps its content outside the store it joins: its merge is recorded while the
+	// island's verified log still lists its repos, and a record that fails holds the join (storage_migrate_designate.go)
+	if err := self.proposeIslandMerge(ctx, candidate.HolderId, candidate.GenesisSha256); err != nil {
+		self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
+		return false
+	}
 	follower := self.ConfigFollower()
 	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower)
 }

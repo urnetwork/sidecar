@@ -72,6 +72,15 @@ type HarnessSettings struct {
 	// The most bytes one name in a tools_load call takes: 128. A call with a longer name is refused whole.
 	// Non-positive refuses every call.
 	ToolsLoadNameByteCount int
+	// The most ids one context_edit call names (HARNESS-MODES's runtime contracts): 64. A call naming more is refused
+	// whole, editing nothing. Non-positive refuses every call that names one.
+	ContextEditIdCount int
+	// The most bytes one id in a context_edit call takes: 128. A call with a longer id is refused whole.
+	ContextEditIdByteCount int
+	// The most bytes of a context_edit summary: 8 KiB, half the session record's item
+	// (RecordBodySettings.SessionItemByteCount), so the summary's entry journals within it beside its fence.
+	// Non-positive refuses every summary.
+	ContextEditSummaryByteCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
@@ -231,9 +240,14 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 		},
-		SystemToolByteCount:     8 * 1024,
-		ToolsLoadNameCount:      64,
-		ToolsLoadNameByteCount:  128,
+		SystemToolByteCount:    8 * 1024,
+		ToolsLoadNameCount:     64,
+		ToolsLoadNameByteCount: 128,
+
+		ContextEditIdCount:          64,
+		ContextEditIdByteCount:      128,
+		ContextEditSummaryByteCount: 8 * 1024,
+
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		ToolRefusalByteCount:    1024,

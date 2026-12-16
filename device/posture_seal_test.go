@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"runtime"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -192,6 +193,32 @@ func TestSealedPostureStorePassesAbsentListAndRemove(t *testing.T) {
 	}
 	if got, err := readSealedRecord(store, "posture"); err != nil || string(got) != "manifest" {
 		t.Errorf("after a failed write: %q, %v", got, err)
+	}
+}
+
+// A small record is sealed in about its own size, not a whole chunk's buffer: a forwarding compile writes a head's
+// signing keys one 1,984-byte record each, 1,667 of them at 1,000 devices, and 64 KiB a record was 107 MB of garbage a
+// compile in the iOS tunnel. The bound is a quarter of a chunk a record, all the write allocates, the inner store's
+// copy and the record key included, far from both figures so the collector cannot move the verdict.
+func TestASmallRecordIsSealedWithoutAWholeChunk(t *testing.T) {
+	store, _ := newTestSealedStore(t, testSealedRootKey(0x36))
+	content := testSealedContent(bridge.SigningPublicKeySize)
+	const writeCount = 64
+	allocated := func() uint64 {
+		stats := runtime.MemStats{}
+		runtime.ReadMemStats(&stats)
+		return stats.TotalAlloc
+	}
+	before := allocated()
+	for range writeCount {
+		writeSealedRecord(t, store, "keys-1", content, len(content))
+	}
+	perWrite := (allocated() - before) / writeCount
+	if sealedPostureChunkByteCount/4 < perWrite {
+		t.Fatalf("a record of %d bytes allocated %d bytes to seal", len(content), perWrite)
+	}
+	if got, err := readSealedRecord(store, "keys-1"); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("the record read back %d bytes: %v", len(got), err)
 	}
 }
 

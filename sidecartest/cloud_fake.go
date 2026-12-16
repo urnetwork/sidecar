@@ -1,0 +1,349 @@
+// A fake of a cloud's APIs for the wizard and its adapters (§22.4, owner decision 817, STORAGE-814 T65): its stacks in
+// memory on the Net's clock, an IAM that grants a credential one account's stack alone, and every call kept with the
+// credential it carried for FS-144's scope and privacy checks. Its VMs write their boot line to the serial console when
+// the test says they booted. It names no real project, account or endpoint.
+
+package sidecartest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The VM states the fake reports.
+const (
+	FakeCloudRunning = "running"
+	FakeCloudStopped = "stopped"
+	FakeCloudGone    = "gone"
+)
+
+// One call the fake answered or refused: the operation, the stack it named, and the credential it carried (its account
+// and a digest of its identifiers, never the identifiers themselves).
+type CloudCall struct {
+	Op                string
+	StackId           sidecar.Id
+	Account           string
+	CredentialSha256  string
+	Refused           string
+	CredentialPresent bool
+}
+
+// What one credential may do: the stacks of one account.
+type FakeCloudGrant struct {
+	Account  string
+	StackIds []sidecar.Id
+}
+
+// One stack the fake holds.
+type fakeCloudStack struct {
+	resources   *sidecar.CloudStackResources
+	plan        sidecar.CloudPlan
+	invite      string
+	console     []byte
+	state       string
+	identities  []*sidecar.CloudDeviceIdentity
+	inviteCount int
+}
+
+// A cloud in memory (the file's comment). Its zero value is not usable: Net.AddCloud or NewFakeCloud makes one.
+type FakeCloud struct {
+	cloud string
+	clock *FakeClock
+
+	stateLock sync.Mutex
+	grants    map[string]*FakeCloudGrant
+	stacks    map[sidecar.Id]*fakeCloudStack
+	calls     []*CloudCall
+}
+
+// A cloud named cloud ("gcp" or "aws") on the Net's clock.
+func (self *Net) AddCloud(cloud string) *FakeCloud {
+	return NewFakeCloud(cloud, self.clock)
+}
+
+// A cloud named cloud on clock, for a test with no Net.
+func NewFakeCloud(cloud string, clock *FakeClock) *FakeCloud {
+	return &FakeCloud{cloud: cloud, clock: clock, grants: map[string]*FakeCloudGrant{}, stacks: map[sidecar.Id]*fakeCloudStack{}}
+}
+
+// Grants a credential of account the stacks named, in place of what it held.
+func (self *FakeCloud) Grant(grant *FakeCloudGrant) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.grants[grant.Account] = &FakeCloudGrant{Account: grant.Account, StackIds: slices.Clone(grant.StackIds)}
+}
+
+// Takes every grant of account away, as an owner removing the device's access would.
+func (self *FakeCloud) Revoke(account string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.grants, account)
+}
+
+// Every call so far, oldest first.
+func (self *FakeCloud) Calls() []*CloudCall {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	calls := make([]*CloudCall, 0, len(self.calls))
+	for _, call := range self.calls {
+		copied := *call
+		calls = append(calls, &copied)
+	}
+	return calls
+}
+
+// The stack's VM writes its boot line for sidecarId and safety to its serial console.
+func (self *FakeCloud) Boot(stackId sidecar.Id, sidecarId sidecar.Id, safety string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stack, ok := self.stacks[stackId]
+	if !ok {
+		return fmt.Errorf("fake cloud %s holds no stack %s", self.cloud, stackId)
+	}
+	stack.console = fmt.Appendf(stack.console, "[    1.000000] ur-sidecar starting\r\nur-cloud-v1 boot sidecar_id=%x safety=%s\n", sidecarId[:], safety)
+	return nil
+}
+
+// The invite the stack's metadata holds now, for the boot fake to read.
+func (self *FakeCloud) Invite(stackId sidecar.Id) (string, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stack, ok := self.stacks[stackId]
+	if !ok {
+		return "", false
+	}
+	return stack.invite, true
+}
+
+// The adapter the wizard calls, reading each stack's credential from credentials, as a real adapter reads the
+// credential kept on the device.
+func (self *FakeCloud) Adapter(credentials *sidecar.CloudCredentialStore) sidecar.CloudAdapter {
+	return &fakeCloudAdapter{cloud: self, credentials: credentials}
+}
+
+// The call's record, and its refusal where the credential's grant does not name the stack (the IAM): no credential is
+// CLOUD_SIGN_IN, one outside its grant CLOUD_ACCESS_REMOVED. The caller holds stateLock.
+func (self *FakeCloud) authorize(op string, stackId sidecar.Id, credential *sidecar.CloudCredential) error {
+	call := &CloudCall{Op: op, StackId: stackId, CredentialPresent: credential != nil}
+	self.calls = append(self.calls, call)
+	if credential == nil {
+		call.Refused = sidecar.CloudCodeSignIn
+		return &sidecar.CloudError{Code: sidecar.CloudCodeSignIn, Reason: "no credential for the stack on this device"}
+	}
+	call.Account = credential.Account
+	call.CredentialSha256 = fakeCloudCredentialDigest(credential)
+	grant, ok := self.grants[credential.Account]
+	if !ok || credential.Cloud != self.cloud || credential.StackId != stackId || !slices.Contains(grant.StackIds, stackId) {
+		call.Refused = sidecar.CloudCodeAccessRemoved
+		return &sidecar.CloudError{Code: sidecar.CloudCodeAccessRemoved, Reason: "the cloud refused the device's credential"}
+	}
+	return nil
+}
+
+// A digest of the credential's identifiers, so a check can tell credentials apart without holding one.
+func fakeCloudCredentialDigest(credential *sidecar.CloudCredential) string {
+	digest := sha256.New()
+	fmt.Fprintf(digest, "%s\x00%s\x00%s\x00", credential.Cloud, credential.StackId, credential.Account)
+	keys := []string{}
+	for key := range credential.Identifiers {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		fmt.Fprintf(digest, "%s=%s\x00", key, credential.Identifiers[key])
+	}
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// The wizard's view of a FakeCloud.
+type fakeCloudAdapter struct {
+	cloud       *FakeCloud
+	credentials *sidecar.CloudCredentialStore
+}
+
+// The stack's kept credential, nil if the device holds none.
+func (self *fakeCloudAdapter) credential(stackId sidecar.Id) (*sidecar.CloudCredential, error) {
+	return self.credentials.Get(stackId)
+}
+
+// Runs op on the stack with the device's credential, under the IAM's check.
+func (self *fakeCloudAdapter) run(op string, stackId sidecar.Id, body func(stack *fakeCloudStack) error) error {
+	credential, err := self.credential(stackId)
+	if err != nil {
+		return err
+	}
+	self.cloud.stateLock.Lock()
+	defer self.cloud.stateLock.Unlock()
+	if err := self.cloud.authorize(op, stackId, credential); err != nil {
+		return err
+	}
+	stack := self.cloud.stacks[stackId]
+	if stack == nil || stack.state == FakeCloudGone {
+		if op == "find" {
+			return body(nil)
+		}
+		return &sidecar.CloudError{Code: sidecar.CloudCodeUnknownStack, Reason: "the cloud holds no such stack"}
+	}
+	return body(stack)
+}
+
+// The cloud's name.
+func (self *fakeCloudAdapter) Cloud() string {
+	return self.cloud.cloud
+}
+
+// The plan as asked, its price from a catalog the fake makes up per machine type.
+func (self *fakeCloudAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanArgs) (*sidecar.CloudPlan, error) {
+	self.cloud.stateLock.Lock()
+	self.cloud.calls = append(self.cloud.calls, &CloudCall{Op: "plan"})
+	self.cloud.stateLock.Unlock()
+	machineType := "fake-" + args.Shape
+	return &sidecar.CloudPlan{
+		Cloud: args.Cloud, Kind: args.Kind, Shape: args.Shape, Region: args.Region, MachineType: machineType,
+		DataDiskGiB: args.DataDiskGiB,
+		Price:       &sidecar.CloudPrice{VmNanoUsdPerHour: 50_000_000, DiskNanoUsdPerHour: 1_000_000, Source: sidecar.CloudPriceSourceCatalog},
+	}, nil
+}
+
+// Makes the stack under the credential's account, its invite in the VM's metadata.
+func (self *fakeCloudAdapter) CreateStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
+	credential, err := self.credential(args.StackId)
+	if err != nil {
+		return nil, err
+	}
+	self.cloud.stateLock.Lock()
+	defer self.cloud.stateLock.Unlock()
+	if err := self.cloud.authorize("create", args.StackId, credential); err != nil {
+		return nil, err
+	}
+	if stack, ok := self.cloud.stacks[args.StackId]; ok && stack.state != FakeCloudGone {
+		return nil, &sidecar.CloudError{Code: sidecar.CloudCodeConflict, Reason: "the stack's resources exist"}
+	}
+	name := "ur-" + args.StackId.String()
+	resources := &sidecar.CloudStackResources{
+		StackId: args.StackId, Cloud: self.cloud.cloud, Account: credential.Account, Region: args.Plan.Region,
+		Names: map[string]string{"instance": name, "disk": name + "-data"},
+	}
+	stack := &fakeCloudStack{resources: resources, plan: *args.Plan, invite: args.Invite, state: FakeCloudRunning, inviteCount: 1}
+	if args.Identity != nil {
+		stack.identities = append(stack.identities, args.Identity)
+	}
+	self.cloud.stacks[args.StackId] = stack
+	return cloneFakeCloudResources(resources), nil
+}
+
+// The stack by its label, nil where none exists.
+func (self *fakeCloudAdapter) FindStack(ctx context.Context, stackId sidecar.Id) (*sidecar.CloudStackResources, error) {
+	var resources *sidecar.CloudStackResources
+	err := self.run("find", stackId, func(stack *fakeCloudStack) error {
+		if stack != nil {
+			resources = cloneFakeCloudResources(stack.resources)
+		}
+		return nil
+	})
+	return resources, err
+}
+
+// The serial console's first maxByteCount bytes.
+func (self *fakeCloudAdapter) ReadConsole(ctx context.Context, resources *sidecar.CloudStackResources, maxByteCount int64) ([]byte, error) {
+	var output []byte
+	err := self.run("console", resources.StackId, func(stack *fakeCloudStack) error {
+		output = stack.console[:min(int64(len(stack.console)), maxByteCount)]
+		output = append([]byte{}, output...)
+		return nil
+	})
+	return output, err
+}
+
+// Starts the VM.
+func (self *fakeCloudAdapter) Start(ctx context.Context, resources *sidecar.CloudStackResources) error {
+	return self.run("start", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.state = FakeCloudRunning
+		return nil
+	})
+}
+
+// Stops the VM.
+func (self *fakeCloudAdapter) Stop(ctx context.Context, resources *sidecar.CloudStackResources) error {
+	return self.run("stop", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.state = FakeCloudStopped
+		return nil
+	})
+}
+
+// Changes a stopped VM's machine type and grows its disk.
+func (self *fakeCloudAdapter) Resize(ctx context.Context, resources *sidecar.CloudStackResources, machineType string, dataDiskGiB int64) error {
+	return self.run("resize", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.state != FakeCloudStopped {
+			return &sidecar.CloudError{Code: sidecar.CloudCodeConflict, Reason: "the VM is running"}
+		}
+		if dataDiskGiB < stack.plan.DataDiskGiB {
+			return &sidecar.CloudError{Code: sidecar.CloudCodeInvalid, Reason: "a disk does not shrink"}
+		}
+		stack.plan.MachineType, stack.plan.DataDiskGiB = machineType, dataDiskGiB
+		return nil
+	})
+}
+
+// Deletes the VM and its disk.
+func (self *fakeCloudAdapter) Delete(ctx context.Context, resources *sidecar.CloudStackResources) error {
+	return self.run("delete", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.state = FakeCloudGone
+		stack.console = nil
+		stack.invite = ""
+		return nil
+	})
+}
+
+// Adds a device's identity to the stack's pool.
+func (self *fakeCloudAdapter) AddIdentity(ctx context.Context, resources *sidecar.CloudStackResources, identity *sidecar.CloudDeviceIdentity) error {
+	return self.run("add_identity", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.identities = append(stack.identities, identity)
+		return nil
+	})
+}
+
+// Removes a device's identity by its certificate's fingerprint.
+func (self *fakeCloudAdapter) RemoveIdentity(ctx context.Context, resources *sidecar.CloudStackResources, certificateSha256 string) error {
+	return self.run("remove_identity", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.identities = slices.DeleteFunc(stack.identities, func(identity *sidecar.CloudDeviceIdentity) bool {
+			return identity.CertificateSha256 == certificateSha256
+		})
+		return nil
+	})
+}
+
+// The VM's state.
+func (self *fakeCloudAdapter) Status(ctx context.Context, resources *sidecar.CloudStackResources) (*sidecar.CloudVmStatus, error) {
+	status := &sidecar.CloudVmStatus{}
+	err := self.run("status", resources.StackId, func(stack *fakeCloudStack) error {
+		status.State = stack.state
+		return nil
+	})
+	return status, err
+}
+
+// Replaces the VM's invite, once the first lapsed.
+func (self *fakeCloudAdapter) ReplaceInvite(ctx context.Context, resources *sidecar.CloudStackResources, invite string) error {
+	return self.run("replace_invite", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.invite = invite
+		stack.inviteCount += 1
+		return nil
+	})
+}
+
+// A copy of resources.
+func cloneFakeCloudResources(resources *sidecar.CloudStackResources) *sidecar.CloudStackResources {
+	copied := *resources
+	copied.Names = map[string]string{}
+	for role, name := range resources.Names {
+		copied.Names[role] = name
+	}
+	return &copied
+}

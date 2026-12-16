@@ -73,6 +73,9 @@ const (
 	StorageRoutePairing
 	// /mail/v1/remote/ on the mail receiver's island: a device paired with it.
 	StorageRoutePairedMail
+	// POST /evs/v1/store/migrate: a peer the store admits, which the Sidecar's route then judges a migration's driver
+	// (storage_migrate_remote.go).
+	StorageRouteDriver
 )
 
 // Whether a peer of class reaches a route of this access.
@@ -84,6 +87,8 @@ func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
 	case StorageRoutePairedMail:
 		return class == StoragePeerPaired
+	case StorageRouteDriver:
+		return class == StoragePeerAdmitted
 	}
 	return false
 }
@@ -507,7 +512,7 @@ func (self *StorageService) SetAppOpen(open bool) {
 // exact path, or a prefix ending in /, that no route already names. A request reaches it only from a peer access
 // allows.
 func (self *StorageService) Mount(pattern string, access StorageRouteAccess, handler http.Handler) error {
-	if !strings.HasPrefix(pattern, "/") || handler == nil || access < StorageRouteScoped || StorageRoutePairedMail < access {
+	if !strings.HasPrefix(pattern, "/") || handler == nil || access < StorageRouteScoped || StorageRouteDriver < access {
 		return errors.New("storage service: a route needs a path, an access and a handler")
 	}
 	self.routesLock.Lock()

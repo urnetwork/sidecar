@@ -24,6 +24,8 @@
 //	                         signed disclosure-ack statement in base64, kept opaque for CTRUST-M12-02 to verify (§2.8)
 //	history                  {member_share}: auto, or a share of the network's storage from 0.05 to 1 (§24.10,
 //	                         Q-CTXH-16), which §16.4's example omits
+//	programs                 {share}: anyone, team or off, who may see a member's shared program (§29.12; QD-1521,
+//	                         PROG-M13-14), compiled into AclComputeRows.programs_share for every reader alike
 //
 // Each key narrows where §16.4 says so, and none lets an admin read a member's connection. A network with no document
 // keeps the block alone in the config head's compute.hujson (ConfigHeadComputePath), a document holding the compute key
@@ -180,6 +182,13 @@ var aclComputeApprovalKindsAll = []SidecarActionKind{
 	SidecarActionSupportSend,
 }
 
+// programs.share's values by name (§29.12; QD-1521).
+var aclComputeProgramsShares = map[string]protocol.ProgramsShareMode{
+	"anyone": protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
+	"team":   protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+	"off":    protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+}
+
 // FB section 5's feedback.egress values (§28.6).
 var aclComputeSupportEgresses = []string{"on", "persons", "auto_only", "off"}
 
@@ -210,6 +219,7 @@ type AclComputeBlock struct {
 	Approvals   *AclComputeApprovals
 	Disclosures []AclComputeDisclosure
 	History     *AclComputeHistory
+	Programs    *AclComputePrograms
 }
 
 // One budget (§16.4).
@@ -287,6 +297,12 @@ type AclComputeHistory struct {
 	MemberShareAuto bool
 	// Otherwise the share in millionths, within the settings' bounds.
 	MemberSharePpm uint32
+}
+
+// programs (§29.12).
+type AclComputePrograms struct {
+	// anyone, team or off as written, never 0: a programs key names its share.
+	Share protocol.ProgramsShareMode
 }
 
 // Every selector the block names, budgets' subjects and egress exits, in the order written: what a writer's tables must
@@ -396,6 +412,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		case "history":
 			return func() (err error) {
 				block.History, err = self.readComputeHistory(settings)
+				return err
+			}
+		case "programs":
+			return func() (err error) {
+				block.Programs, err = self.readComputePrograms()
 				return err
 			}
 		}
@@ -876,6 +897,34 @@ var ErrAclComputeRecordInvalid = errors.New("invalid compute record")
 // The network has a document, which holds its own compute block: a block-alone record has no place beside it, and a
 // first document that names a block of its own while the network keeps one alone needs the person to reconcile them.
 var ErrAclComputeRecordBesideDocument = errors.New("the network's document holds its compute block, so no block-alone record stands beside it")
+
+// programs: {share: anyone, team or off}, the share named, since a programs key that names none would read as no
+// choice.
+func (self *aclPolicyReader) readComputePrograms() (*AclComputePrograms, error) {
+	programs := &AclComputePrograms{}
+	err := self.readFields(func(key string) func() error {
+		if key != "share" {
+			return nil
+		}
+		return func() (err error) {
+			programs.Share, err = aclPolicyRead(self, func(text string) (protocol.ProgramsShareMode, error) {
+				share, known := aclComputeProgramsShares[text]
+				if !known {
+					return 0, aclPolicyRefusal("an unknown programs share")
+				}
+				return share, nil
+			})
+			return err
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if programs.Share == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_UNSPECIFIED {
+		return nil, self.refuse(aclPolicyRefusal("programs with no share"))
+	}
+	return programs, nil
+}
 
 // The block a network with no document keeps alone (ConfigHeadComputePath): HuJSON holding {"compute": {...}} and no
 // other key, parsed as a document's block is. nil and an error wrapping ErrAclPolicyInvalid, and ErrAclComputeRecordInvalid

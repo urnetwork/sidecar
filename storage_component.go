@@ -20,8 +20,11 @@
 // CapBytes, DiskBytes, FreeBytes, Full, Migrations) reach SidecarStorageState through the source "service".
 //
 // The island it holds carries the pairing route, POST /evs/v1/store/pair, mounted with StorageRoutePairing and answered
-// by the Sidecar (storage_pair_route.go). The island registers evs/store marked island (syncPairingListen) while
-// its person's pairing is open, a peer is paired or a hand-off is pending.
+// by the Sidecar (storage_pair_route.go). Every store it holds carries the migration driver's route, POST
+// /evs/v1/store/migrate, mounted with StorageRouteDriver and answered by the Sidecar's engine for an Owner's device
+// (storage_migrate_remote.go), whose jobs end before the store closes. At each limits answer it records the
+// designating island's whole move (storage_migrate_designate.go). The island registers evs/store marked island
+// (syncPairingListen) while its person's pairing is open, a peer is paired or a hand-off is pending.
 //
 // A downgrade's grace reaches it through the source "grace" (storage_grace_status.go; §20.7; FS-136's device notices),
 // which the component starts at each Opened, before the store opens, checks again at each limits answer, since the
@@ -72,6 +75,8 @@ type storageComponent struct {
 	network      bool
 	releaseHold  func()
 	removeSource func()
+	// ends the migration driver's route's jobs before the store closes (storage_migrate_remote.go)
+	closeDriver func()
 	// the island's evs/store registration while pairing wants it (storage_pair_route.go)
 	pairingListener *StorageListener
 	closed          bool
@@ -154,14 +159,22 @@ func (self *storageComponent) Close() {
 }
 
 // At each limits answer: opens or closes the store as the mode moved, then checks the grace's warnings again, since the
-// verified config that says whether this device is an Owner's may stand only after the grace was first checked.
+// verified config that says whether this device is an Owner's may stand only after the grace was first checked, and
+// records the designating island's whole move once its log designates another device (storage_migrate_designate.go).
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
 	self.stateLock.Lock()
 	grace := self.grace
+	open := !self.closed && self.networkId != nil
 	self.stateLock.Unlock()
 	if grace != nil {
 		grace.Check()
+	}
+	if open {
+		// the proposal reads only this device's verified state and its sealed records
+		if _, err := self.sidecar.ProposeStorageMoves(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
+		}
 	}
 }
 
@@ -322,6 +335,12 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		service.Close()
 		return err
 	}
+	// the migration driver's route, answered by the Sidecar's engine for an Owner's device (storage_migrate_remote.go)
+	closeDriver, err := self.sidecar.mountStoreMigrateDriver(service)
+	if err != nil {
+		service.Close()
+		return err
+	}
 	var releaseHold func()
 	if network && self.sidecar.instance != nil {
 		releaseHold = self.sidecar.instance.Hold()
@@ -344,6 +363,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if self.closed || self.networkId == nil || *self.networkId != networkId {
 		self.stateLock.Unlock()
 		removeSource()
+		closeDriver()
 		if releaseHold != nil {
 			releaseHold()
 		}
@@ -354,6 +374,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.network = network
 	self.releaseHold = releaseHold
 	self.removeSource = removeSource
+	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
 	self.sidecar.StorageChanged()
 	return nil
@@ -366,12 +387,14 @@ func (self *storageComponent) closeStore() {
 	wake := self.wake
 	releaseHold := self.releaseHold
 	removeSource := self.removeSource
+	closeDriver := self.closeDriver
 	pairingListener := self.pairingListener
 	self.service = nil
 	self.wake = nil
 	self.network = false
 	self.releaseHold = nil
 	self.removeSource = nil
+	self.closeDriver = nil
 	self.pairingListener = nil
 	self.stateLock.Unlock()
 	if pairingListener != nil {
@@ -383,6 +406,10 @@ func (self *storageComponent) closeStore() {
 	}
 	if removeSource != nil {
 		removeSource()
+	}
+	if closeDriver != nil {
+		// the route's jobs stop as a kill would, before the store they run on closes
+		closeDriver()
 	}
 	if err := service.Close(); err != nil {
 		self.sidecar.log.Warningf("[storage]the store closed with an error: %s", err)

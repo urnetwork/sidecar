@@ -20,6 +20,9 @@ type ProgramSettings struct {
 	EdgeMaxCount int
 	// Inputs per definition. Zero allows none.
 	InputMaxCount int
+	// Bytes of one run input's value, a file input's text included, which the run's first prompt carries. Zero allows
+	// no value, so a program that asks an input cannot run.
+	RunInputMaxByteCount int
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
 	// Bytes in a compressed archive. Zero allows no archive data.
@@ -84,6 +87,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		AgentMaxCount:             64,
 		EdgeMaxCount:              512,
 		InputMaxCount:             16,
+		RunInputMaxByteCount:      256 * 1024,
 		RecentWindow:              30 * 24 * time.Hour,
 		CompressedMaxByteCount:    64 * 1024 * 1024,
 		ExpandedMaxByteCount:      512 * 1024 * 1024,
