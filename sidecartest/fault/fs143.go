@@ -25,7 +25,8 @@
 // FI-2's cloud share (fsCloudAskedDeletes): no delete reaches a cloud but one the person asked for, so no unknown answer
 // cleans anything up.
 //
-// What T2 leaves out here: a cloud enclave on each cloud (FS-145's evidence check, STORAGE-814 T71; with no enclave
+// What T2 leaves out here: the plan's egress estimate, which the engine's CloudPrice does not carry; a cloud enclave on
+// each cloud (FS-145's evidence check, STORAGE-814 T71; with no enclave
 // provider the wizard stops an enclave kind at CLOUD_EVIDENCE); Community's store indexer, seeded as FS-129 does; the
 // stack's own network with no ingress rule and the VM's outbound-only reach, which FakeCloud does not model; the cloud
 // stopping a VM for an unpaid bill or a quota; the console's answer lost while create waits for the boot line; the
