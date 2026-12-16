@@ -42,7 +42,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 4 | [No work left behind: open questions and unmerged work](#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | CO-72, UI-45, CO-73 | 2026-12-07 | DESIGN-COMPUTE.md: a new §36, 69 edits across the front matter, §2, §7, §13, §15, §16, §18, §19, §24, §29, §31, §33 to §35 and the registers, and 6 to Appendix K; DESIGN-UI.md: 15 edits; INTEGRATION.md section 10: THR-1 to THR-17, with SITE-7's change for entries 2 and 5; its notes in research_notes/No work left behind/. It folds in after entries 1 and 3, and changes one earlier owner position, approved by the owner (CO-73) | folded |
 | 5 | [ur.io/cli: "No work left behind"](#5-uriocli-no-work-left-behind-ui-46) | UI-46 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 4, whose tracking it names | folded |
 | 6 | [Redaction and human-only input](#6-redaction-and-human-only-input-co-74-co-76) | CO-74, CO-76, CO-75 | 2026-12-07 | DESIGN-COMPUTE.md: a new §37, 64 edits across the front matter, §2, §7, §15, §18 to §21, §24, §31, §32, §36 and the registers, and 3 to Appendix K; DESIGN.md: 3 edits to §16.7 and §16.8; RECORD.md: 3 edits to its file hashes; DESIGN-UI.md: 6 edits; INTEGRATION.md section 10: SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10, with SITE-7's change for entry 7. It folds in after entry 4, changes no earlier owner position, and records the owner's decision of Q-CTXH-10 (CO-75) | folded |
-| 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | decided |
+| 7 | [ur.io/cli: "Secrets stay secret"](#7-uriocli-secrets-stay-secret-ui-47) | UI-47 | 2026-12-07 | DESIGN-UI.md's owner statements and CLI page; the site mockup's CLI page; FOCUS-SITE-HANDOFF.md; INTEGRATION.md's SITE-7. It lands with entry 6, whose human-only input and redaction it names | folded |
 | 8 | [Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`](#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | CO-77, CO-81, CO-79 | 2026-12-07 | DESIGN-COMPUTE.md: a new §38, 32 edits across the front matter, §2, §7, §8, §15, §18 to §20 and the registers, and 3 to Appendix K; DESIGN.md: 10 edits to §4.10, §5.8, §16.7 and §16.16; DESIGN-UI.md: 3 edits, and the site mockup's install box; INTEGRATION.md section 10: INST-1 to INST-27, with SITE-7's change for the install box's `ur setup`; its notes in research_notes/Getting started with ur install/. It folds in after entry 6, changes no earlier owner position, and records the owner's answers (CO-79) | decided |
 | 9 | [Files: names indexed, mentions linked, and `open`](#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | CO-78, UI-48, CO-80 | 2026-12-07 | DESIGN-COMPUTE.md: a new §39, 57 edits across the front matter, §2, §7, §15, §18 to §20, §24, §32, §33, §36, §37 and the registers, and 3 to Appendix K; DESIGN.md: 11 edits to §11.14, §16.5, §16.7, §16.10 and §18.5; RECORD.md: 7 edits to section 6.4's bodies and section 7's search text; DESIGN-UI.md: 8 edits; INTEGRATION.md section 10: FILE-1 to FILE-11 and OPEN-1 to OPEN-11. It folds in after entry 8, changes no earlier owner position, and records the owner's answers to its two questions (CO-80) | decided |
 | 10 | [TEE inference at launch: Partner P, and Chutes paid in gamma](#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | CO-82, CO-84, CO-85, CO-83, CO-97 | 2026-12-07, amended 2026-12-08 | DESIGN-COMPUTE.md: 159 edits across the front matter, §2 to §6, §9, §10, §14, §18, §19, §34 and the registers, and 2 to Appendix K; INTEGRATION.md section 10: TEEP-1 to TEEP-11, which gate version 0, with MODEL-4, GATE-1, MAIL-6, BOT-2 and PAR-14 changed. Built before the merge, it folds in after entry 9, changes six earlier owner positions, three approved by the owner and one by the owner's own words, the other two as the designer reads CO-82 and CO-84, and records the owner's answers to its eight questions (CO-83), CO-85, and CO-97, which pays Chutes in gamma, as every Bittensor provider, with USDC a fallback once Chutes confirms it in writing | decided; blocks the current build: built before the merge |
@@ -90,55 +90,7 @@ Folded on 2026-12-15 (QD-1838) in commit c4f0e75e2: DESIGN-COMPUTE.md §37 with 
 
 ## 7. ur.io/cli: "Secrets stay secret" (UI-47)
 
-### The owner's words
-
-> "in ur.io /cli, add a feature "secrets stay secret"". The owner gave the name; offered the line "Secrets stay secret: passwords you type go straight to the tool, never to the model, and tokens are redacted from your history", the owner chose it, then revised it: "`Secrets stay secret: passwords` should be `Secrets stay secret: sensitive info ...`", and then: "`and tokens are redacted from your history` should be `and are redacted from your locally encrypted history`". So the line reads "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history", "goes" and "is" agreeing with "info" (2026-12-07).
-
-Decided 2026-12-07. It lands in the second pass, with entry 6 (CO-74, CO-76), whose human-only input and redaction it names.
-
-### Summary
-
-The CLI page's "Get more from your AI" gains a ninth point: "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history". It names entry 6's human-only input and redaction (DESIGN-COMPUTE §37): a secret an agent needs is typed into ur's own dialog and goes only into the tool call, and a token is redacted from the person's history, which is sealed on their own devices before it leaves them. Like "No work left behind", it states what the design does, not a measured figure, so SITE-7's rule that figures wait for the bench doesn't hold it back, and it names no other product. It goes live with entry 6, so the page never claims what the build doesn't have.
-
-### Changes to the current text
-
-1. **DESIGN-UI.md, owner statements.** After entry 5's UI-46 statement (its item 1), the line that starts `> UI-46 (2026-12-07):`, add a blank line and:
-
-```text
-> UI-47 (2026-12-07): "in ur.io /cli, add a feature "secrets stay secret""; offered the line "Secrets stay secret: passwords you type go straight to the tool, never to the model, and tokens are redacted from your history", the owner chose it, then revised it: "`Secrets stay secret: passwords` should be `Secrets stay secret: sensitive info ...`", and "`and tokens are redacted from your history` should be `and are redacted from your locally encrypted history`", so it reads "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (DESIGN-SECOND-PASS.md, entry 7)
-```
-
-2. **DESIGN-UI.md, the CLI page.**
-   - Replace `Under it, the owner's eight points (Q-UI-109, UI-38, UI-42, UI-44, UI-46):` (entry 5's text) with `Under it, the owner's nine points (Q-UI-109, UI-38, UI-42, UI-44, UI-46, UI-47):`.
-   - Replace `until the person finishes or drops each. Under the points,` (entry 5's text) with:
-
-```text
-until the person finishes or drops each; and "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47), the human-only input and redaction of COMPUTE §37 (CO-74, CO-76): a secret an agent needs is typed into ur's own dialog and goes only into the tool call, and a token is redacted from the person's history, sealed on their own devices, at their word. Under the points,
-```
-
-3. **design/mocks/ui-site.html, the CLI page (`w-cli`).**
-   - In its header, replace `the headline and the owner's eight points` (entry 5's text) with `the headline and the owner's nine points`.
-   - In the points' grid, replace entry 2's `<div class="fgrid four">` with `<div class="fgrid three">`, so the nine cards sit three by three. The page has no other `fgrid four` grid.
-   - After entry 5's card whose heading is `<h3>No work left behind</h3>`, add:
-
-```html
-        <div class="fc"><span class="fic coral"><svg class="i"><use href="#i-key"/></svg></span><div class="lab" style="color:#ff8a7a">Secrets</div><h3>Secrets stay secret</h3><p>Sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history.</p></div>
-```
-
-4. **FOCUS-SITE-HANDOFF.md.** Replace `2. **Eight points:**` (entry 5's text) with `2. **Nine points:**`. After entry 5's bullet `   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads, so it goes live with the second pass)`, add:
-
-```text
-   - "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47; DESIGN-COMPUTE §37's human-only input and redaction, so it goes live with the second pass)
-```
-
-5. **INTEGRATION.md section 10, SITE-7.** Section 10 is generated, so entry 6's `patch17_scrub.py` makes these changes in e2e-plan, and the render shows them (entry 6's Tests, "SITE-7, changed at the fold").
-   - In step 1, the page shows "the nine points", "Secrets stay secret" named among them beside "Instant results", "Full audit trail", "Zero waits" and "No work left behind".
-   - In its sources line, UI-47 after UI-46.
-   - In section 10.5's map, a row: UI-47, "The CLI page says "Secrets stay secret"", pointing to SITE-7. check.py's universe then runs to UI-47, UI-43 staying outside it, as it is today.
-
-### Tests
-
-There is no new test. SITE-7 covers the point once item 5 is folded in.
+Folded on 2026-12-15 (QD-1838) in commit e765611d9: UI-47 among DESIGN-UI.md's owner statements and the CLI page's ninth point, "Secrets stay secret", in DESIGN-UI.md, the site mockup's CLI page (`w-cli`, its grid now three by three) and FOCUS-SITE-HANDOFF.md; [SITE-7](INTEGRATION.md#site-7)'s sources and first step, with UI-47's row in INTEGRATION.md section 10.5's map, were changed at entry 6's fold (c4f0e75e2); no new test.
 
 ## 8. Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor` (CO-77, CO-81)
 
