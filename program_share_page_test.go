@@ -194,10 +194,10 @@ func TestProgramShareDeclaredStepsBoundArchiveSize(t *testing.T) {
 		size uint64
 		data []byte
 	}{
-		{"size too small", valid.AgentxSize - 1, archive},
-		{"size too large", valid.AgentxSize + 1, archive},
-		{"truncated", valid.AgentxSize, archive[:len(archive)-1]},
-		{"trailing byte", valid.AgentxSize, append(bytes.Clone(archive), 0)},
+		{name: "size too small", size: valid.AgentxSize - 1, data: archive},
+		{name: "size too large", size: valid.AgentxSize + 1, data: archive},
+		{name: "truncated", size: valid.AgentxSize, data: archive[:len(archive)-1]},
+		{name: "trailing byte", size: valid.AgentxSize, data: append(bytes.Clone(archive), 0)},
 	} {
 		share := &protocol.ProgramShareBody{AgentxSize: test.size, AgentxSha256: valid.AgentxSha256}
 		markup.Reset()
@@ -308,10 +308,10 @@ func TestProgramShareDeclaredStepsCompactTiers(t *testing.T) {
 			label    string
 			ordinals []int
 		}{
-			{fmt.Sprintf("To do (%d)", len(pending)), pending},
-			{"Done (3)", []int{1, 10, 13}},
-			{"Failed (1)", []int{6}},
-			{"Skipped (1)", []int{7}},
+			{label: fmt.Sprintf("To do (%d)", len(pending)), ordinals: pending},
+			{label: "Done (3)", ordinals: []int{1, 10, 13}},
+			{label: "Failed (1)", ordinals: []int{6}},
+			{label: "Skipped (1)", ordinals: []int{7}},
 		}
 		if len(groups) != len(expectedGroups) {
 			t.Fatalf("%d steps: got %d disclosure groups", stepCount, len(groups))
@@ -353,9 +353,9 @@ func TestProgramShareDeclaredStepsSettingsSetTiers(t *testing.T) {
 		visible   []int
 		todo      []int
 	}{
-		{0, []int{3}, []int{2, 4}},
-		{1, []int{3, 2}, []int{4}},
-		{2, []int{3, 2, 4}, nil},
+		{todoCount: 0, visible: []int{3}, todo: []int{2, 4}},
+		{todoCount: 1, visible: []int{3, 2}, todo: []int{4}},
+		{todoCount: 2, visible: []int{3, 2, 4}, todo: nil},
 	} {
 		compactViews := testProgramShareWorkChildren(render(3, test.todoCount), atom.Div)
 		if len(compactViews) != 1 {
