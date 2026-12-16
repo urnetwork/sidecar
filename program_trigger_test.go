@@ -92,17 +92,17 @@ func TestTriggerNextAcrossDst(t *testing.T) {
 		after   string
 		want    string
 	}{
-		{"America/New_York", "daily 02:30", "2026-03-08T06:59:59Z", "2026-03-08T07:00:00Z"},
-		{"America/New_York", "daily 02:30", "2026-03-08T07:00:00Z", "2026-03-09T06:30:00Z"},
-		{"America/New_York", "daily 01:30", "2026-11-01T05:00:00Z", "2026-11-01T05:30:00Z"},
-		{"America/New_York", "daily 01:30", "2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z"},
-		{"America/New_York", "daily 01:30", "2026-11-01T06:10:00Z", "2026-11-02T06:30:00Z"},
-		{"Europe/Berlin", "weekly sun 02:30", "2026-10-25T00:00:00Z", "2026-10-25T00:30:00Z"},
-		{"Europe/Berlin", "weekly sun 02:30", "2026-10-25T00:30:00Z", "2026-11-01T01:30:00Z"},
-		{"Australia/Lord_Howe", "daily 02:10", "2026-10-03T15:29:00Z", "2026-10-03T15:30:00Z"},
-		{"Africa/Monrovia", "daily 00:30", "1972-01-07T00:44:29Z", "1972-01-07T00:45:00Z"},
-		{"Pacific/Apia", "once 2011-12-30 09:00", "2011-12-30T09:59:00Z", "2011-12-30T10:00:00Z"},
-		{"America/New_York", "daily 23:30", "2040-12-31T12:00:00Z", "2041-01-01T04:30:00Z"},
+		{zone: "America/New_York", trigger: "daily 02:30", after: "2026-03-08T06:59:59Z", want: "2026-03-08T07:00:00Z"},
+		{zone: "America/New_York", trigger: "daily 02:30", after: "2026-03-08T07:00:00Z", want: "2026-03-09T06:30:00Z"},
+		{zone: "America/New_York", trigger: "daily 01:30", after: "2026-11-01T05:00:00Z", want: "2026-11-01T05:30:00Z"},
+		{zone: "America/New_York", trigger: "daily 01:30", after: "2026-11-01T05:30:00Z", want: "2026-11-02T06:30:00Z"},
+		{zone: "America/New_York", trigger: "daily 01:30", after: "2026-11-01T06:10:00Z", want: "2026-11-02T06:30:00Z"},
+		{zone: "Europe/Berlin", trigger: "weekly sun 02:30", after: "2026-10-25T00:00:00Z", want: "2026-10-25T00:30:00Z"},
+		{zone: "Europe/Berlin", trigger: "weekly sun 02:30", after: "2026-10-25T00:30:00Z", want: "2026-11-01T01:30:00Z"},
+		{zone: "Australia/Lord_Howe", trigger: "daily 02:10", after: "2026-10-03T15:29:00Z", want: "2026-10-03T15:30:00Z"},
+		{zone: "Africa/Monrovia", trigger: "daily 00:30", after: "1972-01-07T00:44:29Z", want: "1972-01-07T00:45:00Z"},
+		{zone: "Pacific/Apia", trigger: "once 2011-12-30 09:00", after: "2011-12-30T09:59:00Z", want: "2011-12-30T10:00:00Z"},
+		{zone: "America/New_York", trigger: "daily 23:30", after: "2040-12-31T12:00:00Z", want: "2041-01-01T04:30:00Z"},
 	} {
 		trigger, err := ParseProgramTrigger(row.trigger, row.zone, nil)
 		if err != nil {
