@@ -16,7 +16,13 @@
 //
 // No other name takes this path: ListenTls and ur bridge public-tls refuse mta-sts, and the front takes a handler for
 // the system publish alone (newTlsFrontTarget). MAIL-M8-08's receiver calls this with its policy handler; nothing
-// else does. connect legs only. Safe for concurrent use.
+// else does.
+//
+// A program share host is §13.9's second system publish (DESIGN-COMPUTE §29.11; PROG-M13-16): the same composition
+// under tls/443/programs-<h>[.<scope>], whose registration is ListenProgramSharePublish's, whose front's policy is
+// ProgramShareServer's (its grant: the share audience, http, open routes, no expiry; its routes: the shares' built-in
+// table), and whose handler is the share server's page. serveProgramSharePublish composes it for the share server
+// alone. connect legs only. Safe for concurrent use.
 
 package sidecar
 
@@ -25,6 +31,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // The system publish's host, the last segment of tlsSystemPublishName.
@@ -94,10 +101,72 @@ func (self *Sidecar) ServeTlsSystemPublish(ctx context.Context, handler http.Han
 	})
 }
 
+// A program share host's system publish (the file header's second paragraph): host's front, its registration through
+// ListenProgramSharePublish under held, its grant and routes from policy, and handler, ProgramShareServer's page.
+// ErrTlsComponentAbsent on a Sidecar that runs no tls component.
+func (self *Sidecar) serveProgramSharePublish(ctx context.Context, host string, handler http.Handler, policy TlsFrontPolicy, held func(now time.Time) bool) (*TlsSystemPublish, error) {
+	component := self.tlsComponent()
+	if component == nil {
+		return nil, ErrTlsComponentAbsent
+	}
+	networkId := self.enrolledNetworkId()
+	identity := self.currentIdentity()
+	if networkId == nil || identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	_, secrets, err := self.tlsDevice()
+	if err != nil {
+		return nil, err
+	}
+	return component.serveSystemPublishAs(ctx, host, handler, nil, &tlsListenParts{
+		NetworkId: *networkId,
+		SidecarId: identity.SidecarId,
+		Register: func(ctx context.Context, address string, listenSettings *SocketListenSettings) (tlsListenRegistration, error) {
+			listener, err := self.ListenProgramSharePublish(ctx, host, listenSettings, held)
+			if err != nil {
+				return nil, err
+			}
+			return listener, nil
+		},
+		Policy:    policy,
+		Secrets:   secrets,
+		IssuerUrl: self.settings.AuthUrl,
+		Clock:     self.clock,
+		Log:       self.log,
+	})
+}
+
+// The front policy over this device's verified config, which a share host's policy asks what it does not answer
+// itself: membership, identity keys and consent.
+func (self *Sidecar) tlsFrontConfigPolicy() TlsFrontPolicy {
+	identity := self.currentIdentity()
+	sidecarId := Id{}
+	if identity != nil {
+		sidecarId = identity.SidecarId
+	}
+	return NewTlsFrontConfigPolicy(sidecarId, func() *ConfigState {
+		state, err := self.configState()
+		if err != nil {
+			return nil
+		}
+		return state
+	})
+}
+
 // The system publish on this component, through parts: its names, the network's certificate, then the registration,
 // then the front with handler as its target. Nothing registers without the certificate, and nothing is ordered for a
 // caller with no handler.
 func (self *TlsComponent) serveSystemPublish(ctx context.Context, handler http.Handler, settings *TlsSystemPublishSettings, parts *tlsListenParts) (*TlsSystemPublish, error) {
+	return self.serveSystemPublishAs(ctx, tlsSystemPublishHost, handler, settings, parts)
+}
+
+// serveSystemPublish under host: mta-sts, or a program share host (socketProgramShareName), which the front refuses
+// for any other.
+func (self *TlsComponent) serveSystemPublishAs(ctx context.Context, host string, handler http.Handler, settings *TlsSystemPublishSettings, parts *tlsListenParts) (*TlsSystemPublish, error) {
+	name := "tls/443/" + host
+	if name != tlsSystemPublishName && !socketProgramShareName(name) {
+		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts or a share host alone", ErrTlsListenInvalid)
+	}
 	if handler == nil {
 		return nil, fmt.Errorf("%w: the system publish needs its component's handler", ErrTlsListenInvalid)
 	}
@@ -108,7 +177,7 @@ func (self *TlsComponent) serveSystemPublish(ctx context.Context, handler http.H
 	if err != nil {
 		return nil, err
 	}
-	serverNames, err := tlsPublishServerNames(tlsSystemPublishHost, names)
+	serverNames, err := tlsPublishServerNames(host, names)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +185,7 @@ func (self *TlsComponent) serveSystemPublish(ctx context.Context, handler http.H
 		return nil, err
 	}
 	target := &TlsFrontTarget{
-		Name:          tlsSystemPublishName,
+		Name:          name,
 		ServerNames:   serverNames,
 		AppMode:       socketListenDefaultTlsAppMode,
 		SystemPublish: true,
@@ -124,7 +193,7 @@ func (self *TlsComponent) serveSystemPublish(ctx context.Context, handler http.H
 	}
 	listenSettings := TlsFrontListenSettings(target, false)
 	listenSettings.Weight = settings.Weight
-	registration, err := parts.Register(ctx, tlsSystemPublishName, listenSettings)
+	registration, err := parts.Register(ctx, name, listenSettings)
 	if err != nil {
 		return nil, err
 	}
