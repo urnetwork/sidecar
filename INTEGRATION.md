@@ -35,7 +35,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 277 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 288 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -568,7 +568,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **277 tests** in 29 areas: 95 P0, 167 P1 and 15 P2. It assumes the first version is all of
+This section plans **288 tests** in 30 areas: 100 P0, 173 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -609,7 +609,10 @@ sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined la
 getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
 SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
 joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
-OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests.
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold.
 
 ### 10.1 What a test is, and is not
 
@@ -820,7 +823,7 @@ parentheses.
 | [MAIL-3](#mail-3) | Answer, rotate, burn | P1 | M9 | stack (hosted, store) |
 | [MAIL-4](#mail-4) | Send to the internet, provably from my own device | P0 | M9 | stack (hosted); live (Gmail, Outlook, Yahoo test accounts) |
 | [MAIL-5](#mail-5) | A shared inbox for a few people | P1 | M8; sends at M9 | stack (hosted, store) |
-| [MAIL-6](#mail-6) | Mail that tidies itself | P1 | M13a; TEE models at M15 | stack (hosted, store) |
+| [MAIL-6](#mail-6) | Mail that tidies itself | P1 | M13a; TEE models at M12b | stack (hosted, store) |
 | [MAIL-7](#mail-7) | The mail app I already use | P1 | M7; sends at M9 | stack (hosted, store) |
 | [MAIL-8](#mail-8) | A team that runs its own mail front | P2 | M9 | stack (hosted); live (a test domain) |
 
@@ -864,7 +867,7 @@ parentheses.
 | [MODEL-1](#model-1) | Chat on the phone for free, offline | P0 | M11 | stack (fake engine) |
 | [MODEL-2](#model-2) | A local model in the terminal | P2 | M11 | stack (fake engine); live (a Linux machine with a GPU) |
 | [MODEL-3](#model-3) | A remote model, after an honest warning | P0 | M12b | stack; live (engy, SayGM) |
-| [MODEL-4](#model-4) | A model inside verified hardware | P1 | M15 | stack; live (Chutes, after its gate) |
+| [MODEL-4](#model-4) | A model inside verified hardware | P1 | M12b | stack; live (Partner P, then Chutes, each after its gate) |
 | [MODEL-5](#model-5) | Only the models we allow | P1 | M12a; direct models at M12b | stack |
 | [MODEL-6](#model-6) | A CI runner uses a model under the network's say-so | P1 | M12b | stack |
 | [MODEL-7](#model-7) | Sign in to ChatGPT once, use it everywhere | P0 | M12a; ur.io at M13a | stack; live (OpenAI, a test account) |
@@ -876,7 +879,7 @@ parentheses.
 
 | Test | What happens | Pri. | Milestone | Legs |
 |---|---|---|---|---|
-| [GATE-1](#gate-1) | Codex on any model, on one balance | P0 | M12a; direct models at M12b, TEE models at M15 | stack (recorded); live (current and previous Codex) |
+| [GATE-1](#gate-1) | Codex on any model, on one balance | P0 | M12a; direct and TEE models at M12b | stack (recorded); live (current and previous Codex) |
 | [GATE-2](#gate-2) | Claude Code through the gateway | P1 | M13b | stack (recorded); live (Claude Code) |
 | [GATE-3](#gate-3) | Many sessions at once, each its own | P1 | M12a; Claude Code at M13b | stack |
 | [GATE-4](#gate-4) | Another harness borrows my plan, once I say so | P1 | M12a | stack |
@@ -898,7 +901,7 @@ parentheses.
 | Test | What happens | Pri. | Milestone | Legs |
 |---|---|---|---|---|
 | [BOT-1](#bot-1) | Ask the bot to do something with my files | P0 | M11; git at M13a | stack (hosted, store, island) |
-| [BOT-2](#bot-2) | An agent hires others | P1 | M11; direct models at M12b, TEE models at M15 | stack |
+| [BOT-2](#bot-2) | An agent hires others | P1 | M11; direct and TEE models at M12b | stack |
 | [BOT-3](#bot-3) | "What are my agents doing?" | P0 | M11; teams at M13, enclaves at M14 | stack (hosted, store) |
 | [BOT-4](#bot-4) | Start at the desk, finish on the train | P0 | M11 | stack (hosted, store, island) |
 | [BOT-5](#bot-5) | Drive my desktop's agent from my phone | P1 | M14 | stack (Node) |
@@ -1170,6 +1173,22 @@ parentheses.
 | [OPEN-10](#open-10) | Share and Export on each surface, and their record | P1 | second pass, on M11; apps on M12a; ur.io on M13a | stack (ScriptedModel, a pseudo-terminal) |
 | [OPEN-11](#open-11) | The console's editor: every key does one thing | P1 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
 
+**TEEP.** TEE inference at launch: a second TEE provider, and Chutes at its gate
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TEEP-1](#teep-1) | A second TEE provider's models answer in verified hardware | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) |
+| [TEEP-2](#teep-2) | Every refusal of the checks, on the provider's vectors | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-3](#teep-3) | The binding scheme ties the key to the device's own nonce | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-4](#teep-4) | The E2E envelope round trips, streaming included | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its answers) |
+| [TEEP-5](#teep-5) | The usage inside the ciphertext checks the charge | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-6](#teep-6) | Paying the provider directly, checked request by request | P1 | M12b | stack (FakeInferenceProvider's TEE half, a fake provider account) |
+| [TEEP-7](#teep-7) | The disclosure: shown, never asked, and honest about the audit | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-8](#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-9](#teep-9) | A TEE request never reaches a route outside the TEE | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
+| [TEEP-10](#teep-10) | No codename reaches a person | P0 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-11](#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1220,7 +1239,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Case | What it is | Tests |
 |---|---|---|
 | CF-1 | Local inference | [MODEL-1](#model-1), [MODEL-2](#model-2), [BOT-2](#bot-2), [SITE-2](#site-2) |
-| CF-2 | Remote inference in a TEE | [MODEL-4](#model-4) |
+| CF-2 | Remote inference in a TEE | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4) |
 | CF-3 | Gateway call | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3) |
 | CF-4 | Buy credits | [PAY-1](#pay-1) |
 | CF-5 | Threshold top-up | [PAY-3](#pay-3) |
@@ -1249,15 +1268,15 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Case | What it is | Tests |
 |---|---|---|
 | CO-1 | Inference on the device or remote, through the embedded Harness, in apps and the terminal | [MODEL-1](#model-1), [MODEL-2](#model-2) |
-| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3) |
+| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9) |
+| CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5) |
 | CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1) |
 | CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
 | CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3) |
-| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5) |
+| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6), [DUE-11](#due-11) |
 | CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | CO-13 | Process: research the providers | *not a test: a process statement* |
@@ -1265,7 +1284,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9) |
 | CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
@@ -1273,21 +1292,21 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-19 (4) | The agent graph, and the bot finding and messaging agents | [BOT-3](#bot-3) |
 | CO-20 | One indexer enclave a network, granted a mailbox at a time | [ENC-4](#enc-4) |
 | CO-21 | Enclaves on Bittensor providers only | [ENC-1](#enc-1) |
-| CO-22 | Where credits went | [PAY-1](#pay-1) |
+| CO-22 | Where credits went | [PAY-1](#pay-1), [TEEP-5](#teep-5) |
 | CO-23 | The local Harness manages the enclaves' Harnesses | [ENC-2](#enc-2) |
 | CO-24 | Summarize mail and add its events to a calendar | [TOOL-3](#tool-3) |
 | CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3), [PAR-11](#par-11), [THR-16](#thr-16), [SCRUB-4](#scrub-4), [SCRUB-15](#scrub-15), [SCRUB-18](#scrub-18), [FILE-5](#file-5), [FILE-11](#file-11), [OPEN-8](#open-8) |
 | CO-26 | Search within Parallel's terms | [GATE-1](#gate-1), [GATE-2](#gate-2), [PAY-2](#pay-2), [TOOL-1](#tool-1) |
 | CO-27 | Parallel, called directly by each device | [TOOL-1](#tool-1) |
-| CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](#model-3), [MODEL-4](#model-4), [ENC-1](#enc-1) |
+| CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](#model-3), [MODEL-4](#model-4), [ENC-1](#enc-1), [TEEP-11](#teep-11) |
 | CO-28 (enclaves) | Hippius, Lium and Cathedral for enclaves | [ENC-1](#enc-1) |
 | CO-29 | A modified client's search payment still pays URnetwork its share | [TOOL-1](#tool-1) |
 | CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
 | CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
-| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7) |
 | CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5) |
 | CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
@@ -1336,6 +1355,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-79 | The owner's answers on getting started: every change for all the harnesses picked shown in one preview, then one approval, and `ur install <name>` as today; `ur setup`, which is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, `--purge` signing the device out first, and a store held only on the device keeps owner decision 816's confirmation | [INST-3](#inst-3), [INST-8](#inst-8), [INST-17](#inst-17) |
 | CO-80 | The owner's answers on files: the names index covers what sidecar touches, the person's repos, every session's workspace and the folders they add, never the whole home folder; at a terminal `open` uses the person's own editor where one is set and ur's otherwise; the apps always use ur's, which has Share and Export | [FILE-1](#file-1), [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-10](#open-10) |
 | CO-81 | `ur doctor` fixes the local setup and install | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
+| CO-82 | A second TEE inference provider, Partner P, ready at launch, paid directly since it has no subnet | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10) |
+| CO-83 | The owner's answers on Partner P and Chutes: a codename until Partner P agrees to be named, and none of its models reaches a person before then; its models at launch, at AP if its evidence proves only its base image, not held for the external audit, the disclosure saying it is pending; Chutes' adapter built now, and Chutes under its public terms with no signed agreement; entry 10 built before the merge, its tests gating version 0, and launch holding until Partner P or Chutes passes | [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
+| CO-84 | Chutes for launch too, joining once its gate passes | [MODEL-4](#model-4), [TEEP-11](#teep-11) |
+| CO-85 | Chutes paid in USDC, the fallback to gamma since CO-97 | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| CO-97 | Chutes paid in gamma from the compute balance, as every Bittensor provider, with USDC its fallback once Chutes confirms it in writing | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1498,26 +1522,26 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 108 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8) |
+| `NewHarness` | 117 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11) |
 | `GetApprovals` | 80 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
-| `Models` | 27 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
+| `Models` | 34 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| `Compute` | 20 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | `Threads` | 20 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
-| `Compute` | 17 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `Programs` | 13 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
+| `Disclosures` | 11 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | `RemoteHarnesses` | 10 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
-| `Disclosures` | 7 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
 | `GetState` | 6 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
@@ -1727,13 +1751,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur bash` | 4 | [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-10](#human-10) |
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | `ur calendar` | 1 | [TOOL-3](#tool-3) |
-| `ur compute` | 6 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1) |
+| `ur compute` | 9 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | `ur connect` | 4 | [START-3](#start-3), [TEAM-3](#team-3), [REC-7](#rec-7), [TOOL-4](#tool-4) |
 | `ur connections` | 1 | [TOOL-4](#tool-4) |
 | `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
 | `ur devices` | 3 | [START-2](#start-2), [START-4](#start-4), [TEAM-5](#team-5) |
 | `ur directory` | 1 | [TEAM-6](#team-6) |
-| `ur disclosures` | 4 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
+| `ur disclosures` | 6 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
 | `ur doctor` | 8 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
 | `ur enclave` | 4 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19) |
@@ -1747,7 +1771,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
-| `ur infer` | 2 | [MODEL-2](#model-2), [MODEL-3](#model-3) |
+| `ur infer` | 10 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | `ur install` | 23 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
 | `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
@@ -1758,7 +1782,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 16 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10) |
+| `ur models` | 23 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
@@ -1798,15 +1822,15 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 242 |
+| api | 253 |
 | evs | 221 |
-| compute | 83 |
-| connect | 81 |
+| compute | 94 |
+| connect | 82 |
 | gkm | 56 |
 | push | 33 |
 | sockets | 32 |
 | mxedge | 19 |
-| taskworker | 15 |
+| taskworker | 17 |
 | tlsedge | 13 |
 | dns | 11 |
 | quota | 11 |
@@ -1824,19 +1848,19 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
 | FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9) |
-| FakeGammaChain | [PAY-7](#pay-7) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7) |
-| FakeInferenceProvider's TEE half | [MODEL-4](#model-4) |
+| FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9) |
+| FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4) |
 | FakeSupport | [HELP-1](#help-1) |
-| FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4) |
+| FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11) |
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
 | FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
 | GNU grep | [FIND-3](#find-3) |
 | Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27) |
-| NewFakeBase | [PAY-7](#pay-7) |
+| NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
 | ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
@@ -1850,6 +1874,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a fake of OpenAI's API | [MODEL-9](#model-9), [GATE-4](#gate-4) |
 | a fake of OpenAI's issuer and Responses API | [MODEL-7](#model-7) |
 | a fake of xAI's issuer and API | [MODEL-8](#model-8) |
+| a fake provider account | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | a fixture shop | [MAIL-2](#mail-2) |
 | a fixture site | [SITE-6](#site-6) |
 | a gamma chain | [PAY-5](#pay-5) |
@@ -1911,7 +1936,7 @@ itself (10.1).
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17) |
 | Bot | T3 | [ENC-1](#enc-1) |
-| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6) |
+| Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
 | Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
@@ -2033,8 +2058,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 95 |
-| P1 | every other use case, at its milestone | 167 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 100 |
+| P1 | every other use case, at its milestone | 173 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -2046,8 +2071,8 @@ features a test needs, P0 before P1 before P2:
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4); **P2** [TEAM-9](#team-9) |
 | 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
-| 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
+| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
+| 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
 | 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §39), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 
@@ -2064,19 +2089,22 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 415 `stack` leg-runs take at most 56 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 38 shards a night and 42 a week at the bounds,
+All 437 `stack` leg-runs take at most 59 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 39 shards a night and 44 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when its 147 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11 and OPEN-1 to OPEN-11 gate the second pass alone, by the same rule: neither version 0 nor a
   milestone's exit waits on them. The milestone each names after "second pass" is the part it builds on, and wave 8
   orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -2129,7 +2157,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, and TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -3452,7 +3480,7 @@ gkm, api.
 
 ##### MAIL-6. Mail that tidies itself
 
-*P1 · M13a; TEE models at M15 · stack (hosted, store) · from UI-12, PLAN-email*
+*P1 · M13a; TEE models at M12b · stack (hosted, store) · from UI-12, PLAN-email*
 
 A person's inboxes judge spam with the model they chose, offer one-tap unsubscribe, and put events on their calendar.
 
@@ -4203,11 +4231,11 @@ FakeInferenceProvider.
 
 ##### MODEL-4. A model inside verified hardware
 
-*P1 · M15 · stack; live (Chutes, after its gate) · from CO-2, CO-28, CO-32, CF-2*
+*P1 · M12b · stack; live (Partner P, then Chutes, each after its gate) · from CO-2, CO-28, CO-32, CF-2, CO-82, CO-84*
 
 A person picks a model that runs in a TEE: their own device checks the hardware before it sends anything.
 
-**Who:** dana, a `chutes-*` model, instances good and bad.
+**Who:** dana, a model of each of two TEE providers, stand-ins for Partner P's and Chutes', instances good and bad.
 
 1. Dana turns on TEE only, picks the model and chats. An instance presents a debug build, a replayed report, a stale
    ticket, a swapped key.
@@ -4416,8 +4444,8 @@ ScriptedModel, fake providers.
 
 ##### GATE-1. Codex on any model, on one balance
 
-*P0 · M12a; direct models at M12b, TEE models at M15 · stack (recorded); live (current and previous Codex) · from
-CO-4, CF-3, CO-26*
+*P0 · M12a; direct and TEE models at M12b · stack (recorded); live (current and previous Codex) · from CO-4, CF-3,
+CO-26*
 
 A developer points Codex at the local gateway and uses local and remote models on one balance.
 
@@ -4758,7 +4786,7 @@ touches nothing else on the machine.
 
 ##### BOT-2. An agent hires others
 
-*P1 · M11; direct models at M12b, TEE models at M15 · stack · from CO-11, CO-12, CF-1, CF-15*
+*P1 · M11; direct and TEE models at M12b · stack · from CO-11, CO-12, CF-1, CF-15*
 
 An agent starts child agents on other models, each within the rules and the budget, and gathers their answers.
 
@@ -6980,8 +7008,9 @@ wait the stack reaches, and a test build with one blocking receive planted in a 
 
 **Holds**
 
-- Every `Row` the code names is a row of Appendix K, every row is named by a call, and each matches its calls in
-  cause, holds, deadline and default; a mismatch fails, naming the row and the call.
+- Every `Row` the code names is a row of Appendix K, every row is named by a call but those of cause `outside`, which
+  hold the build rather than a run (entry 10), and each matches its calls in cause, holds, deadline and default; a
+  mismatch fails, naming the row and the call.
 - Every `wait` event of the run names a row of Appendix K, with that row's cause.
 - A blocking receive, a sleep or a condition wait in the Harness's packages outside `Wait` fails the vet analyzer with
   its file and line, unless it is an allowed exception named with its reason: the planted receive is caught.
@@ -11381,6 +11410,424 @@ ScriptedModel.
 
 *In* `user_open_test.go`, `TestE2eUserOpen11`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-4), §39.15, §39.20; §7.11;
 DESIGN-UI.md CN15, CN16, CN17.
+
+#### TEEP. TEE inference at launch: a second TEE provider, and Chutes at its gate
+
+<a id="teep-1"></a>
+
+##### TEEP-1. A second TEE provider's models answer in verified hardware
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) · from CO-82,
+CO-2, CO-18, CF-2*
+
+Once G-PROV-partner-p passes on its recorded vectors, Partner P's models join the catalog under its agreed name and
+label; a call from the Harness, the gateway or the apps is sealed on the device to a key that a listed instance's
+verified evidence binds, the broker relaying only ciphertext, and the record carries the verified result.
+
+**Who:** dana (laptop, phone) with credit, a staging policy whose `providers` line pins a stand-in for Partner P under
+the slug `ptest`, its two catalog models, its measurement profiles and roots, and two instances of each model on
+FakeInferenceProvider's TEE half, with FakeTeeEvidence's TDX quotes and NVIDIA GPU evidence.
+
+1. The gate's check runs on the recorded vectors: E1 to E4, E5d's payment path, E6's record, E7's two instances a
+   model, the evidence host's access through the tunnel and every vector's expected verdict pass, and the policy gains
+   the provider's line.
+2. Dana picks one of its models in the app: its badge shows the label, AP, and the disclosure's summary line, and
+   nothing asks first.
+3. She chats: her device reads the model's instance list and evidence over its own TLS through the broker's tunnel,
+   verifies them, seals the request to a listed instance's bound key, and opens the streamed answer itself.
+4. Codex, through the gateway, and an agent on her phone call the same model; each call carries its own verified
+   result.
+
+**Holds**
+
+- Each `model_call` holds the `AttestationResult`: the provider, the label, the scheme, the profile, the TCB, the GPUs
+  and the instance, with evidence level 4 on `platform` and the model's name at level 2.
+- The broker and the provider's API see the clear header, sizes and times, never the request or the answer.
+- Dana's two devices and her agents' enclave send one cache salt to the provider, and another member's device derives
+  none of hers.
+
+**Also:** A model the policy doesn't pin is listed unusable, with its reason, and never called.
+
+*Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
+`ur models`, `ur infer`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep1`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-partner-p; D-TEEP-1, D-TEEP-3),
+§5.3, §5.5, §6.6, §6.8.
+
+<a id="teep-2"></a>
+
+##### TEEP-2. Every refusal of the checks, on the provider's vectors
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-82, CO-2, CF-2*
+
+The device refuses an instance, with nothing sent and no other model or provider tried, for each failure §5.3 names,
+and says which check failed.
+
+**Who:** dana with TEE only on, the stand-in provider's model, and FakeTeeEvidence's negative vectors for it.
+
+1. The instances present, one failure each: a measurement no profile of the policy pins; a TCB that is OutOfDate, and
+   one at SWHardeningNeeded for an advisory the policy doesn't name; TD attributes with DEBUG set; an E2E key the
+   report data doesn't bind; an instance id the provider's list for the model doesn't name; GPU evidence with
+   confidential computing off, in DevTools mode, or whose NRAS token doesn't chain to the pinned root; and evidence
+   for another nonce.
+2. With every instance failing, Dana's call fails `tee_unverified`, naming each failed check.
+3. One instance's evidence then passes: the call goes to it, and to no other.
+
+**Holds**
+
+- Every failure refuses before the request is sealed: no byte of it leaves the device for a failed instance.
+- No failure moves the call to another model, provider or label.
+- The record names the refusal and holds no `AttestationResult`.
+
+**Also:** Collateral older than the policy's maximum age for its vendor, or under its minimum TCB evaluation data
+number, is refused the same way.
+
+*Uses* sdk: `Models` (SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur models set --tee-only on`,
+`ur infer`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep2`. *Builds on* DESIGN-COMPUTE §5.3, §5.4 (D-ATTEST-1, D-ATTEST-10,
+D-TEEP-1), §4.7; §18's attestation row.
+
+<a id="teep-3"></a>
+
+##### TEEP-3. The binding scheme ties the key to the device's own nonce
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-82, CF-2*
+
+The device recomputes `partner-p-e2e-v1`'s report data from its own nonce and the key it will seal to, takes a key
+only from an instance whose evidence binds it, and never lets the broker choose the instance.
+
+**Who:** dana, the stand-in provider with four instances of a model, and a broker fake that can swap or withhold the
+keys `prepare` returns.
+
+1. Dana's device reads the instance list and evidence through the tunnel; `prepare` returns the instances' E2E keys
+   and one-use nonces; each key is checked against its instance's report data.
+2. The broker fake swaps two instances' keys: both are refused. It withholds all but one key: the `prepare` is
+   refused, its keys covering fewer than half of the listed instances.
+3. Evidence fetched for one call's nonce is offered for the next call's: it doesn't verify.
+4. Over 200 calls the device picks among the verified instances at random, weighted by their load hints.
+
+**Holds**
+
+- No key reaches the seal but one that its instance's evidence binds together with the device's nonce.
+- The broker never narrows the choice below half of the listed instances.
+
+**Also:** An instance that the list names for another model is refused for this one.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur infer`; services: compute, api; outside: FakeInferenceProvider's
+TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep3`. *Builds on* DESIGN-COMPUTE §5.5 (D-ATTEST-3, D-ATTEST-6, D-ATTEST-10),
+§6.6.
+
+<a id="teep-4"></a>
+
+##### TEEP-4. The E2E envelope round trips, streaming included
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its
+answers) · from CO-82, CF-2*
+
+A request sealed on the device to an instance's key, with a fresh ephemeral key and the provider's one-use nonce,
+opens only inside that instance, and its streamed answer opens chunk by chunk on the device; the envelope matches the
+provider's test vectors, and a relay that alters, drops or replays a chunk stops the stream.
+
+**Who:** dana, the stand-in provider's model on FakeInferenceProvider's TEE half, the provider's test vectors, and,
+for the live leg, Partner P's staging endpoint.
+
+1. Dana's request is sealed with the vectors' keys and nonce: the ciphertext equals the vectors', byte for byte.
+2. The answer streams in 40 chunks, a tool call among them; each opens on the device in order, the broker relaying
+   them byte for byte with its keepalives.
+3. A relay flips a byte in chunk 7; another drops chunk 12; another replays chunk 1: each stream stops with
+   `tee_unverified`, nothing after the fault opened.
+4. A one-use nonce sent a second time is refused by the instance.
+
+**Holds**
+
+- No plaintext of the request or the answer exists outside Dana's device and the instance.
+- The live leg sends the same request to Partner P's staging endpoint once its answers and vectors are in.
+
+**Also:** An answer that streams past the call's hold is cut there.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur infer`; services: compute, api; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep4`. *Builds on* DESIGN-COMPUTE §6.6 (D-INFER-3, D-TEEP-3); §18's E2E client
+row.
+
+<a id="teep-5"></a>
+
+##### TEEP-5. The usage inside the ciphertext checks the charge
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-82, CO-3, CO-22*
+
+The TEE's own usage, inside the ciphertext, is compared on the device with the charge the broker made from the
+provider's clear usage; a difference over 2% or 50 tokens raises `charge_mismatch` and holds the charge for review,
+where the provider's usage record for the request id settles it.
+
+**Who:** dana with credit, the stand-in provider's model, and a provider fake whose clear usage can be set apart from
+the usage it seals.
+
+1. Dana's call ends: the sealed usage and the clear usage agree, and the charge is that usage at the prices of the
+   catalog version the call named.
+2. The fake reports clear usage 5% over the sealed usage: Dana's device raises `charge_mismatch` in
+   `ur compute status` and the apps and reports the request id, and the charge is held for review.
+3. The provider's usage record, read by the request id, agrees with the sealed usage, and the review settles at it.
+4. A call Dana stops mid-answer is charged as the provider bills a stream closed early.
+
+**Holds**
+
+- The device's check reads only the usage inside the ciphertext, which the broker cannot alter.
+- Disputes count by network, at most 10 a day, and change no catalog by themselves.
+
+**Also:** An answer that carries no usage inside the ciphertext fails E3 at the gate and in the canary.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Compute`; CLI: `ur compute status`, `ur infer`; services: compute, api;
+outside: FakeInferenceProvider's TEE half.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep5`. *Builds on* DESIGN-COMPUTE §6.7 (D-BAL-3, D-BAL-11), §9.7, §4.3's E3.
+
+<a id="teep-6"></a>
+
+##### TEEP-6. Paying the provider directly, checked request by request
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, a fake provider account) · from CO-82, CO-85, CO-10*
+
+URnetwork's account at the provider is paid in US dollars by the rail its agreement fixes, sized by the forecast and
+the rail's lead time; its balance is read hourly; each day's charges reconcile request by request with the provider's
+usage records; a shortfall refuses new calls with `capacity`; no gamma is minted or spent for it.
+
+**Who:** the treasury's jobs and an operator on the stack, the stand-in provider with a fake account whose top-ups
+land two days after they are sent, a recorded week of forecast, and dana with credit.
+
+1. The forecast puts the provider's daily cost at $400: when the account falls under the lead time plus 1.5 days,
+   $1,400, the top-up job asks for a transfer raising it to the lead time plus 3 days, $2,000, and the operator sends
+   it and records it.
+2. Dana's calls run: each charge's request id matches one of the provider's usage records, and the day's
+   reconciliation balances within 1%.
+3. A charged call that the provider has no usage record for after a day pages; a request the provider bills that
+   URnetwork never charged opens a review.
+4. A transfer is late: once the account can't cover a new call's hold, new calls fail `capacity` with a retry time,
+   running calls finishing.
+5. An operator raises the chain stop: the provider's calls answer `paused`, as every paid model's do, and resume when
+   two operators clear it.
+
+**Holds**
+
+- No gamma, mint or spend is made for the provider, and its cost is booked in US dollars.
+- The provider sees URnetwork's account, never Dana.
+
+**Also:** A top-up the provider hasn't credited two days past its lead time pauses its calls and pages, and the
+agreement's notice clause is raised.
+
+**Also:** Chutes' USDC fallback, once Chutes confirms it in writing (K-112): its top-ups, from the treasury's account
+to Chutes' deposit address alone on NewFakeBase, reconcile the same way, and stop with the chain stop.
+
+*Uses* sdk: `Compute`, `NewHarness` (NewAgent, Prompt); CLI: `ur compute status`; services: compute, taskworker, api;
+outside: FakeInferenceProvider's TEE half, a fake provider account, NewFakeBase.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep6`. *Builds on* DESIGN-COMPUTE §10.10 (D-TEEP-2), §10.4, §10.7, §9.4, §4.3's
+E5d.
+
+<a id="teep-7"></a>
+
+##### TEEP-7. The disclosure: shown, never asked, and honest about the audit
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-82, CO-33, CO-34*
+
+The provider's disclosure line shows on each of its models' badges and asks nothing, as a TEE provider's does; its
+text says what AP leaves inside the boundary and that the external audit of the attestation code is still pending;
+when the audit passes, a new version drops that line, marked changed and asking no one; a move to A1 is a new gate
+check and a new version.
+
+**Who:** dana (laptop, phone), the stand-in provider's model at AP, and a staging policy whose disclosure texts the
+test sets.
+
+1. Dana picks the model: no `disclosure` request is raised; the badge shows the summary line, and the full text opens
+   from it, naming the provider itself among what could be exposed and saying the external audit of the code on her
+   device that checks the TEE is still pending.
+2. A child agent and a gateway call reach the model with no acknowledgment, and neither is refused for one.
+3. The audit passes: the next policy carries version 2 without that line; the line shows "changed" on both devices
+   until Dana opens it, and nothing asks.
+4. The provider's evidence starts covering its serving code: the gate runs again, the label becomes A1, and version 3
+   no longer names the provider among what could be exposed.
+
+**Holds**
+
+- No text shows that the newest verified policy doesn't carry.
+- A changed fact is a new version; a change of words alone is a revision.
+
+**Also:** Chutes' text carries the same audit line, and loses it with the same version change.
+
+*Uses* sdk: `Models` (Catalog), `Disclosures`, `NewHarness` (NewAgent, Prompt); CLI: `ur disclosures`, `ur models`;
+services: compute, api; outside: FakeInferenceProvider's TEE half.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep7`. *Builds on* DESIGN-COMPUTE §2.8 (D-CTRUST-3, D-CTRUST-4, D-TEEP-6),
+§4.3, Q-TEEP-1, Q-TEEP-2, Q-TEEP-6.
+
+<a id="teep-8"></a>
+
+##### TEEP-8. The 90-day recheck: a changed fact, a failed rule
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-82, CO-33*
+
+G-PROV-any runs the provider's gate again every 90 days, E1 to E4, E5d, E6 and E7, and its disclosure's text against
+them; a changed fact makes a new version, and a failure takes its models out of the catalog for new work.
+
+**Who:** the compute rota's recheck on the stack's clock, the stand-in provider, and its fakes changed between checks.
+
+1. At 90 days the recheck passes, and nothing changes.
+2. The provider adds a subprocessor that keeps logs outside the TEE: the recheck records it, and the disclosure's next
+   version names it.
+3. The provider rolls a new image without the notice its agreement asks for: the new measurement matches no profile,
+   its instances fail, the recheck fails E4, and its models leave the catalog for new work, calls already running
+   ending as they would.
+4. The new profile, reviewed, enters a new policy: the models return.
+
+**Holds**
+
+- Devices never read the provider's live measurement list, only the signed policy's reviewed profiles.
+- A failed recheck never moves a call to another provider.
+
+**Also:** A recheck that finds fewer than two instances of a model (E7) pages, and the model is listed unavailable
+with its reason.
+
+**Also:** Chutes' public terms change: the recheck reads them again, and a change that bars embedding takes its models
+out (D-TEEP-9).
+
+*Uses* sdk: `Models` (Catalog), `Disclosures`; CLI: `ur models`; services: compute, api; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep8`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-any), §5.4's review, §2.8.
+
+<a id="teep-9"></a>
+
+##### TEEP-9. A TEE request never reaches a route outside the TEE
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) · from CO-82, CO-2, CO-18*
+
+A request for a TEE model goes only to the TEE route the policy pins for its provider, sealed to a verified key; a
+broker that sends it anywhere else delivers ciphertext no one there can open, and the device refuses what comes back;
+the provider's plain API never receives a TEE model's request.
+
+**Who:** dana, a model the stand-in provider serves both in its TEE and on a plain route, as Chutes' API does for some
+of its models, a broker fake that can rewrite a call's route, and FakeInferenceProvider recording what its plain route
+receives.
+
+1. Dana calls the TEE model: the envelope goes to the pinned TEE route, and the plain route receives nothing.
+2. The broker fake rewrites the route to the plain one: the plain route receives ciphertext it cannot open, and
+   whatever it answers, Dana's device opens nothing and fails the call `tee_unverified`.
+3. A catalog that lists the TEE model at the plain route's host is refused on the device: the host isn't the policy's.
+4. With TEE only on, Dana's list holds the TEE models alone; a plain twin, where one exists, is another entry with its
+   own name, label `none` and disclosure.
+
+**Holds**
+
+- No byte of a TEE request reaches any route in plaintext, and in ciphertext none but the pinned one unless the broker
+  misroutes it, which the device detects.
+- The device never falls back to a plain route or to a model without a TEE.
+
+**Also:** The provider's written answer on how its API keeps TEE requests off its other routes is part of its gate's
+record.
+
+*Uses* sdk: `Models` (SetSettings), `NewHarness` (NewAgent, Prompt); CLI: `ur models set --tee-only on`, `ur infer`;
+services: compute, api; outside: FakeInferenceProvider's TEE half, FakeInferenceProvider.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep9`. *Builds on* DESIGN-COMPUTE §6.6 (D-TEEP-4), §2.4's IC-1, §6.2's
+R-INFER-3.
+
+<a id="teep-10"></a>
+
+##### TEEP-10. No codename reaches a person
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-82, CO-33*
+
+Until Partner P agrees to be named, its line lives in the staging policy alone; the production signer refuses any
+line, text or name holding a codename; once it is named, every string a person sees carries its name and none the
+codename.
+
+**Who:** the policy pipeline with its staging and production keys and its list of codenames, "Partner P" and
+`partner-p`, the stand-in provider's line under the codename in staging, and dana on a production build.
+
+1. The pipeline signs the staging policy with the codename's line: staging and CI builds verify it, and show the
+   staging banner.
+2. The production signer is given a policy holding that line: it refuses, naming the codename; a disclosure text, a
+   catalog entry or a locale's translation holding "Partner P" is refused the same way.
+3. A catalog name with the slug `partner-p` is refused by §6.3's rule, which allows no hyphen in a slug.
+4. With the provider named and its line renamed, the production policy signs; a scan of the release's catalog, its
+   disclosure texts in every locale, model names, `ur models`, `ur disclosures`, `ur infer`'s errors and the apps'
+   strings finds neither codename.
+
+**Holds**
+
+- A production device never renders a codename.
+- The scan runs on every release.
+
+**Also:** A badge or card for a provider whose line a production policy lacks shows nothing, not the codename.
+
+*Uses* sdk: `Models` (Catalog), `Disclosures`; CLI: `ur models`, `ur disclosures`, `ur infer`; services: compute, api;
+outside: FakeInferenceProvider's TEE half.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep10`. *Builds on* DESIGN-COMPUTE §5.4 (D-ATTEST-8, D-TEEP-7), §6.3, Q-TEEP-3,
+Q-TEEP-8.
+
+<a id="teep-11"></a>
+
+##### TEEP-11. Chutes joins once its gate passes, paid in gamma, with no agreement
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider
+account) · from CO-84, CO-10, CO-28, CO-85*
+
+Chutes' adapter, built with the TEE path, runs against a development account in staging and CI alone; until
+G-PROV-chutes passes, no production policy or catalog lists Chutes' models; the gate needs gamma that credits
+URnetwork's hotkey at Chutes' service and pays its TEE routes, and the gate's technical checks, no signed agreement;
+once it passes, a new policy and catalog admit Chutes, with no release; USDC is a fallback, sent only once Chutes
+confirms it in writing and only while gamma can't pay it.
+
+**Who:** the compute rota, Chutes' adapter on FakeInferenceProvider's TEE half with Chutes' evidence format,
+`chute_id`s and gamma service (btauth/1, a balance endpoint, 402 once the balance runs out), FakeGammaChain with
+SN64's gamma on, the treasury's mint and spend jobs, a fake Chutes account taking USDC on NewFakeBase for the
+fallback, and dana with TEE only on.
+
+1. The gate's check runs before URnetwork's hotkey has spent at Chutes' service: every technical check passes on the
+   development account, and the gate fails on E5 alone: no gamma spent at SN64's service has credited URnetwork's
+   hotkey.
+2. The production catalog lists no `chutes-*` model; Dana's TEE-only list holds the stand-in provider's models; a call
+   naming a Chutes model is refused `model_refused` with its reason.
+3. The mint job fills URnetwork's deposit on SN64, and a test spend at Chutes' service hotkey is credited at its
+   balance endpoint; a call to its E2E routes, signed by btauth/1 under the hotkey, is paid from that balance: the
+   gate passes with no agreement on record, the signed policy gains Chutes' line, and the broker's catalog lists its
+   models at its next read.
+4. Dana calls a Chutes model: it answers attested, sealed with Chutes' envelope on the same TEE path; the spend job
+   keeps Chutes' balance, read hourly, between 1.5 and 3 days of forecast, and the day's charges reconcile against
+   `GammaSpent` and the fall of the balance; a call whose hold the balance can't cover fails `capacity` with a retry
+   time, and the spend job runs at once.
+5. Chutes' evidence endpoint answers 429 to URnetwork's addresses past a rate: the broker serves beacon-nonce evidence
+   per instance per 2-minute window, devices keep their 10-minute passes, and a call that finds no verified instance
+   fails `capacity` with a retry time, never a lesser check.
+
+**Holds**
+
+- No Chutes model reaches a person before its gate passes.
+- No USDC is sent to Chutes, and no deposit address is whitelisted, before Chutes' written confirmation is on record.
+- Joining takes a policy and a catalog, never a release; moving to the fallback and back takes configuration alone.
+
+**Also:** The fallback: FakeGammaChain stops crediting spends at Chutes' service; with Chutes' written confirmation on
+record (K-112), the configuration moves Chutes' payment to USDC, a test top-up from the treasury's account lands at
+the fake account's deposit address on NewFakeBase and is credited, and Dana's calls go on, the chain stop halting both
+rails; without it, Chutes' calls fail `capacity` once the balance runs out, its models leave the catalog for new work
+after 48 hours, and no USDC moves.
+
+**Also:** Chutes objects to the reading of its terms: a policy takes its line out at once, its running calls end, and
+its gate runs again only if terms are agreed.
+
+**Also:** The external audit, still pending, holds neither provider's models, and both disclosures say it is pending.
+
+*Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt), `Compute`; CLI: `ur models`, `ur infer`,
+`ur compute status`; services: compute, taskworker, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
+FakeGammaChain, NewFakeBase, a fake provider account.
+
+*In* `user_teep_test.go`, `TestE2eUserTeep11`. *Builds on* DESIGN-COMPUTE §4.7 (G-PROV-chutes; D-PROV-2, D-TEEP-2,
+D-TEEP-5, D-TEEP-9, D-TEEP-10), §10.4, §10.10, §5.6, Q-TEEP-4, Q-TEEP-12, Q-TEEP-13, Q-TEEP-14.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
