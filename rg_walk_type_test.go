@@ -59,33 +59,32 @@ func TestRgWalkWorkspaceTypeFilters(t *testing.T) {
 			files: []string{".ignored.sh", ".hidden.txt", "src/source.rs", "src/nested.sh"},
 		},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			match, err := rgCompileTypeFilters(fixture.filters)
-			if err != nil || (match == nil) != (len(fixture.filters) == 0) {
-				t.Fatalf("compile check failed: match available %t, error %v", match != nil, err)
-			}
-			options := rgWalkOptions{}
-			if match != nil {
-				options.FileType = func(name string) rgWalkIgnoreMatch {
-					switch name {
-					case ".hidden-dir.sh", "folder.rs", "pruned.sh", "src", ".ignored.sh":
-						t.Errorf("non-admitted leaf %q reached the file-type classifier", name)
-					}
-					return match(name)
+		match, err := rgCompileTypeFilters(fixture.filters)
+		if err != nil || (match == nil) != (len(fixture.filters) == 0) {
+			t.Errorf("%s: compile check failed: match available %t, error %v", fixture.name, match != nil, err)
+			continue
+		}
+		options := rgWalkOptions{}
+		if match != nil {
+			options.FileType = func(name string) rgWalkIgnoreMatch {
+				switch name {
+				case ".hidden-dir.sh", "folder.rs", "pruned.sh", "src", ".ignored.sh":
+					t.Errorf("%s: non-admitted leaf %q reached the file-type classifier", fixture.name, name)
 				}
+				return match(name)
 			}
-			var files []string
-			result, err := rgWalkWorkspace(t.Context(), workspace, fixture.paths, options, rgWalkTestSettings(), func(file rgWalkFile) bool {
-				files = append(files, file.DisplayPath)
-				return true
-			}, func(issue rgWalkIssue) bool {
-				t.Errorf("unexpected issue: %+v", issue)
-				return false
-			})
-			if err != nil || result.Stop != rgWalkComplete || result.FileCount != len(fixture.files) || !slices.Equal(files, fixture.files) {
-				t.Fatalf("files %q, want %q, walk %+v, error %v", files, fixture.files, result, err)
-			}
+		}
+		var files []string
+		result, err := rgWalkWorkspace(t.Context(), workspace, fixture.paths, options, rgWalkTestSettings(), func(file rgWalkFile) bool {
+			files = append(files, file.DisplayPath)
+			return true
+		}, func(issue rgWalkIssue) bool {
+			t.Errorf("%s: unexpected issue: %+v", fixture.name, issue)
+			return false
 		})
+		if err != nil || result.Stop != rgWalkComplete || result.FileCount != len(fixture.files) || !slices.Equal(files, fixture.files) {
+			t.Errorf("%s: files %q, want %q, walk %+v, error %v", fixture.name, files, fixture.files, result, err)
+		}
 	}
 }
 
@@ -204,23 +203,22 @@ func TestRgWalkWorkspaceTypeFiltersTrailingDot(t *testing.T) {
 			files:   []string{".private.", "LICENSE.", ".dir./nested.sh"},
 		},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			match, err := rgCompileTypeFilters(fixture.filters)
-			if err != nil || (match == nil) != (len(fixture.filters) == 0) {
-				t.Fatalf("compile check failed: match available %t, error %v", match != nil, err)
-			}
-			options := rgWalkOptions{FileType: match, Filter: fixture.filter}
-			var files []string
-			result, err := rgWalkWorkspace(t.Context(), workspace, fixture.paths, options, rgWalkTestSettings(), func(file rgWalkFile) bool {
-				files = append(files, file.DisplayPath)
-				return true
-			}, func(issue rgWalkIssue) bool {
-				t.Errorf("unexpected issue: %+v", issue)
-				return false
-			})
-			if err != nil || result.Stop != rgWalkComplete || result.FileCount != len(fixture.files) || !slices.Equal(files, fixture.files) {
-				t.Fatalf("files %q, want %q, walk %+v, error %v", files, fixture.files, result, err)
-			}
+		match, err := rgCompileTypeFilters(fixture.filters)
+		if err != nil || (match == nil) != (len(fixture.filters) == 0) {
+			t.Errorf("%s: compile check failed: match available %t, error %v", fixture.name, match != nil, err)
+			continue
+		}
+		options := rgWalkOptions{FileType: match, Filter: fixture.filter}
+		var files []string
+		result, err := rgWalkWorkspace(t.Context(), workspace, fixture.paths, options, rgWalkTestSettings(), func(file rgWalkFile) bool {
+			files = append(files, file.DisplayPath)
+			return true
+		}, func(issue rgWalkIssue) bool {
+			t.Errorf("%s: unexpected issue: %+v", fixture.name, issue)
+			return false
 		})
+		if err != nil || result.Stop != rgWalkComplete || result.FileCount != len(fixture.files) || !slices.Equal(files, fixture.files) {
+			t.Errorf("%s: files %q, want %q, walk %+v, error %v", fixture.name, files, fixture.files, result, err)
+		}
 	}
 }
