@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -196,6 +197,7 @@ func copySocketRegistration(registration *sidecar.SocketRegistration) *sidecar.S
 	kept.SealedName = bytes.Clone(registration.SealedName)
 	kept.Alpn = slices.Clone(registration.Alpn)
 	kept.Claim = bytes.Clone(registration.Claim)
+	kept.StoreGenesis = bytes.Clone(registration.StoreGenesis)
 	kept.CertifiedNames = slices.Clone(registration.CertifiedNames)
 	kept.AcmeNames = nil
 	for _, acmeName := range registration.AcmeNames {
@@ -501,6 +503,8 @@ func (self *FakeSocketStore) ApplyPage(ctx context.Context, page *socketsservice
 				group.listeners[page.ListenerClientId] = listener
 				group.version += 1
 			}
+			// a tls/ entry's stated expiry among the rest, as server's m:<L> keeps it, which a Community ticket's grant
+			// end reads (sock-1; QD-1576)
 			listener.registration = copySocketRegistration(registration)
 			listener.sidecarId = copySocketId(page.SidecarId)
 			listener.policyVersion = max(page.PolicyVersion, listener.policyVersion)
@@ -632,6 +636,7 @@ func fakeSocketCandidate(listenerClientId connect.Id, listener *fakeSocketListen
 	}
 	return &socketsservice.SocketCandidate{
 		ListenerClientId:     listenerClientId,
+		SidecarId:            copySocketId(listener.sidecarId),
 		ListenId:             fakeSocketListenId(listener.registration),
 		Protocol:             listener.registration.Protocol,
 		Version:              listener.registration.Version,
@@ -748,7 +753,9 @@ func (self *FakeSocketStore) Pick(ctx context.Context, request *socketsservice.S
 		listenerClientIds := fakeSocketSortedListenerIds(group)
 		// a keyed pick reads the whole group, since a sample would move a key's listener (SOCK-M6-01), and so does
 		// one with a server name, whose listeners may be few (17.2.10)
-		if self.settings.SampleCount < len(listenerClientIds) && len(request.AffinityKey) == 0 && request.ServerName == "" {
+		// and so does one naming evs/store's holder, which a sample could miss (D-SOCK-17)
+		if self.settings.SampleCount < len(listenerClientIds) && len(request.AffinityKey) == 0 && request.ServerName == "" &&
+			request.HolderSidecarId == nil {
 			random := rand.New(rand.NewPCG(uint64(request.SampleSeed), 0))
 			random.Shuffle(len(listenerClientIds), func(i int, j int) {
 				listenerClientIds[i], listenerClientIds[j] = listenerClientIds[j], listenerClientIds[i]
@@ -760,15 +767,16 @@ func (self *FakeSocketStore) Pick(ctx context.Context, request *socketsservice.S
 			candidates = append(candidates, fakeSocketCandidate(listenerClientId, group.listeners[listenerClientId]))
 		}
 		pick := socketsservice.PickSocketListeners(candidates, &socketsservice.SocketPickRequest{
-			DialerClientId: request.DialerClientId,
-			Protocol:       request.Protocol,
-			MinVersion:     request.MinVersion,
-			Alpns:          request.Alpns,
-			AffinityKey:    request.AffinityKey,
-			ServerName:     request.ServerName,
-			NowMillis:      nowMillis,
-			FirstDraw:      request.FirstDraw,
-			SecondDraw:     request.SecondDraw,
+			DialerClientId:  request.DialerClientId,
+			Protocol:        request.Protocol,
+			MinVersion:      request.MinVersion,
+			Alpns:           request.Alpns,
+			AffinityKey:     request.AffinityKey,
+			ServerName:      request.ServerName,
+			HolderSidecarId: request.HolderSidecarId,
+			NowMillis:       nowMillis,
+			FirstDraw:       request.FirstDraw,
+			SecondDraw:      request.SecondDraw,
 		}, scheduler)
 		result.Outcome = pick.Outcome
 		if pick.Outcome != socketsservice.SocketPickFound {
@@ -827,6 +835,51 @@ func (self *FakeSocketStore) ListListeners(ctx context.Context, networkId connec
 	return listeners, nil
 }
 
+var _ socketsservice.SocketListenersStore = (*FakeSocketStore)(nil)
+
+// See socketsservice.SocketListenersStore. The cursor is the last listener client id returned, in hex, so pages come
+// in listener client id order, the order this fake's scan of a group gives, and none repeats.
+func (self *FakeSocketStore) ListListenerPage(ctx context.Context, networkId connect.Id, nameKey []byte, cursor string, count int) ([]*socketsservice.SocketStoreListener, string, error) {
+	listeners := []*socketsservice.SocketStoreListener{}
+	nextCursor := ""
+	err := self.call(ctx, "ListListenerPage", func(nowMillis int64) error {
+		if count <= 0 || len(nameKey) == 0 {
+			return fmt.Errorf("%w: a count of %d or no name key", socketsservice.ErrSocketStoreRequest, count)
+		}
+		var after *connect.Id
+		if cursor != "" {
+			var afterBytes []byte
+			if _, err := fmt.Sscanf(cursor, "%x", &afterBytes); err != nil {
+				return fmt.Errorf("%w: a cursor no page gave", socketsservice.ErrSocketStoreRequest)
+			}
+			afterId, err := connect.IdFromBytes(afterBytes)
+			if err != nil {
+				return fmt.Errorf("%w: a cursor no page gave", socketsservice.ErrSocketStoreRequest)
+			}
+			after = &afterId
+		}
+		group := self.liveGroupWithLock(fakeSocketGroupKey{networkId: networkId, nameKey: string(nameKey)}, nowMillis)
+		if group == nil {
+			return nil
+		}
+		for _, listenerClientId := range fakeSocketSortedListenerIds(group) {
+			if after != nil && listenerClientId.Cmp(*after) <= 0 {
+				continue
+			}
+			if len(listeners) == count {
+				nextCursor = fmt.Sprintf("%x", listeners[len(listeners)-1].Candidate.ListenerClientId.Bytes())
+				break
+			}
+			listeners = append(listeners, fakeSocketStoreListener(listenerClientId, group.listeners[listenerClientId]))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return listeners, nextCursor, nil
+}
+
 // See socketsservice.SocketStore. The cursor is the last name key returned, in hex, so pages come in
 // name key order and none repeats.
 func (self *FakeSocketStore) ListNames(ctx context.Context, networkId connect.Id, cursor string, count int) ([]*sidecar.SocketListName, string, error) {
@@ -878,6 +931,32 @@ func (self *FakeSocketStore) ListNames(ctx context.Context, networkId connect.Id
 		return nil, "", err
 	}
 	return names, nextCursor, nil
+}
+
+// See socketsservice.SocketStore: the live groups of the network whose edge name begins prefix, exclude's left out.
+func (self *FakeSocketStore) CountLiveNames(ctx context.Context, networkId connect.Id, prefix string, exclude []string) (int, error) {
+	count := 0
+	err := self.call(ctx, "CountLiveNames", func(nowMillis int64) error {
+		for key := range self.groups {
+			if key.networkId != networkId || !strings.HasPrefix(key.nameKey, prefix) || slices.Contains(exclude, key.nameKey) {
+				continue
+			}
+			group := self.liveGroupWithLock(key, nowMillis)
+			if group == nil {
+				continue
+			}
+			// an edge name, never a token path whose bytes happen to begin prefix
+			if group.listeners[fakeSocketSortedListenerIds(group)[0]].registration.Name == "" {
+				continue
+			}
+			count += 1
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // See socketsservice.SocketStore.

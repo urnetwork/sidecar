@@ -2,7 +2,7 @@
 
 // GatewayTarget: the root's gateway in process, the target a test replays a transcript against (see doc.go). It is
 // the daemon's own GatewayServer with its fronts mounted, hosting one T2 Sidecar's network (sidecartest.Net's
-// AddSidecar), its grant made as `ur install-harness --gateway` makes one and its port held on 127.0.0.1 and [::1] as
+// AddSidecar), its grant made as `ur install --gateway` makes one and its port held on 127.0.0.1 and [::1] as
 // the daemon holds it, so a request passes the listener's Host and browser checks, the token, the run binding, the
 // grant, the router and the recorder in their order (§8.4). Beside the daemon's parts it holds two stand-ins, since
 // what they stand for lives where a sidecartest package cannot build it:

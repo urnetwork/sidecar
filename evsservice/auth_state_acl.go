@@ -145,7 +145,7 @@ func (self *AclEvsAuthState) Repo(principal *sidecar.Principal, repoId sidecar.I
 	if row == nil {
 		return nil, EvsAuthDenied
 	}
-	facts := &EvsRepoFacts{Kind: row.GetKind(), NetworkId: sidecar.Id(principal.NetworkId)}
+	facts := &EvsRepoFacts{Kind: row.GetKind(), Inbox: row.GetInbox(), NetworkId: sidecar.Id(principal.NetworkId)}
 	if len(row.GetOwnerMemberId()) != 0 {
 		ownerMemberId, err := sidecar.IdFromBytes(row.GetOwnerMemberId())
 		if err != nil {

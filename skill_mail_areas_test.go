@@ -113,6 +113,36 @@ func TestSkillMailAreasGoldens(t *testing.T) {
 	}
 }
 
+// Every profile renders the same bounded Mail text, which names the two tools built into the native local Harness.
+func TestMailSkillTextMatchesItsGolden(t *testing.T) {
+	const path = "testdata/skill/sidecar-mail.md"
+	golden, err := testSkillGoldenFiles.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultSidecarSettings()
+	settings.Skill.Installed = append(settings.Skill.Installed, SkillMailName)
+	set := SkillSet(settings)
+	index := slices.IndexFunc(set, func(skill *SidecarSkill) bool { return skill.Name == SkillMailName })
+	if index < 0 {
+		t.Fatal("the selected Mail area is missing")
+	}
+	for _, profile := range SkillProfiles() {
+		text, err := set[index].Text(profile, set)
+		if err != nil || text != string(golden) {
+			t.Fatalf("%s did not render the Mail golden, error %v", profile, err)
+		}
+		checkSkillTextBounds(t, SkillMailName, text, settings.Skill, settings.Skill.WordCounts[SkillMailName])
+	}
+	for _, name := range []string{HarnessToolMailList, HarnessToolMailRead} {
+		spec := harnessToolSpecs[name]
+		if spec == nil || !slices.Contains(spec.Profiles, HarnessProfileLocal) ||
+			!strings.Contains(string(golden), "`"+name+"`") {
+			t.Errorf("the Mail text or native local registry lacks %s", name)
+		}
+	}
+}
+
 // The body of an embedded skill's SKILL.md with its whitespace runs made single spaces and its letters lower case.
 func testSkillMailAreaBody(t *testing.T, name string) string {
 	t.Helper()

@@ -43,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,6 +52,32 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The queue names the plan, never the entry bodies. Only a remote Community binding assigns a queue id.
+type recordPlanOrder struct {
+	QueueId  Id                 `json:"queue_id"`
+	Source   recordReceiptStore `json:"source"`
+	Existing *Id                `json:"existing,omitempty"`
+}
+
+// The writer pump alone offers batches for deferred delivery. Direct deposits, including required read receipts,
+// and approval notice writes still need an immediate answer from the holder.
+type recordQueueBinding interface {
+	bindRecordQueue(*recordWriter)
+	newRecordOrder(context.Context) (context.Context, *recordPlanOrder, error)
+	bindRecordOrder(context.Context, *recordPushPlan) (context.Context, error)
+	confirmRecordAnswer(*recordWriter, *recordPushPlan) error
+	dispatchRecord(context.Context, *recordWriter, *recordPushPlan) error
+}
+
+// Only installed on a private writer before its first bind. These
+// operations never invoke an observer, take a writer lock or wait for
+// admitted work. The existing ordinary writer has no admission owner.
+type recordQueueAdmission interface {
+	observeBinding(RecordStreams)
+	enter(RecordStreams) bool
+	leave()
+}
 
 // One log's entries on their way to evs. Fields are the writer's stateLock's.
 type recordLogQueue struct {
@@ -278,12 +305,10 @@ func (self *recordWriter) queueLogIds() []Id {
 	return logIds
 }
 
-// Carries journaled entries to evs until ctx ends, calling tend, when given, at each pass before it pumps. See the
-// file's header. No pass starts once ctx has ended, a wake taken as it ended included, so nothing is tended, drained
-// from the spool or planned past the end, and an ended ctx asks the clock for nothing.
+// Carries journals to evs under the record's run lock, calling tend at each pass before pumping. A wake taken as ctx
+// ends starts no pass, so nothing is tended, drained from the spool or planned past the end.
 func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context)) {
-	self.runLock.Lock()
-	defer self.runLock.Unlock()
+	var captureDelay time.Duration
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
 		if tend != nil {
@@ -301,6 +326,13 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 			// a writer that ended as the pass ran asks the clock for nothing
 			return
 		}
+		if self.captureBlocksPump() {
+			// An unresolved capture stops load before any log can advance. There may be no queue
+			// yet, or a queue already due whose deadline would wake this loop continuously.
+			captureDelay = self.waitCaptureRetry(ctx, captureDelay)
+			continue
+		}
+		captureDelay = 0
 		stop := func() bool { return false }
 		if wakeAt, ok := self.nextWake(); ok {
 			// for that time itself (QD-1425); signal never blocks, so a time already reached may signal here
@@ -311,6 +343,44 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 		case <-self.wake:
 		}
 		stop()
+	}
+}
+
+// Sample outside the queue lock. No writer lock is held while waiting on the clock.
+func (self *recordWriter) captureBlocksPump() bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	return self.capturePending
+}
+
+// Use the push retry bounds, doubling without overflowing a duration. Ordinary writer calls can
+// still resolve the capture immediately. A wake from the failed attempt itself cannot skip the wait.
+func (self *recordWriter) waitCaptureRetry(ctx context.Context, previous time.Duration) time.Duration {
+	delay, limit := self.settings.PushCoalesce, self.settings.DepositInterval
+	if delay <= 0 {
+		delay = defaultSidecarRecordSettings().PushCoalesce
+	}
+	if limit <= 0 {
+		limit = delay
+	}
+	if previous > 0 {
+		delay = previous + min(previous, limit-previous)
+	}
+	delay = min(delay, limit)
+	due := make(chan struct{})
+	stop := ClockAfterFuncAt(self.clock, self.clock.Now().Add(delay), func() { close(due) })
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-due:
+			return delay
+		case <-self.wake:
+			if !self.captureBlocksPump() {
+				return 0
+			}
+		}
 	}
 }
 
@@ -386,6 +456,12 @@ func (self *recordWriter) Flush(ctx context.Context) error {
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
+	if owner := self.privateQueue; owner != nil {
+		if !owner.enter(self.boundStreams()) {
+			return ErrRecordStreamsUnavailable
+		}
+		defer owner.leave()
+	}
 	if err := self.load(); err != nil {
 		return err
 	}
@@ -454,15 +530,34 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		plan = built
 	}
-	commit, err := self.send(ctx, plan)
-	if err != nil {
-		self.refused(plan, err)
-		return false, err
-	}
-	if err := self.committed(plan, commit); err != nil {
+	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
+		if err := binding.dispatchRecord(ctx, self, plan); err != nil {
+			return false, err
+		}
+	} else if plan.Order != nil {
+		self.backoff(logId)
+		return false, ErrRecordStreamsUnavailable
+	} else if err := self.sendDirect(ctx, plan); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// Hosted, local and test bindings use the writer's ordinary refusal and commit paths.
+func (self *recordWriter) sendDirect(ctx context.Context, plan *recordPushPlan) error {
+	commit, err := self.send(ctx, plan)
+	if err != nil {
+		self.refused(plan, err)
+		return err
+	}
+	return self.committed(plan, commit)
+}
+
+// The writer's pump serializes changes to an installed plan.
+func (self *recordWriter) currentPlan(logId Id) *recordPushPlan {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.queueWithLock(logId).plan
 }
 
 // Reconciles the verified stream head and resends all already signed work before enabling fresh signatures. The
@@ -475,7 +570,18 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 	}() {
 		return nil
 	}
-	read, err := self.chain.readWriterStream(ctx, self.boundStreams(), logId, self.identityPublicKey)
+	streams := self.boundStreams()
+	plan := self.currentPlan(logId)
+	if binding, ok := streams.(recordQueueBinding); ok {
+		var err error
+		ctx, err = binding.bindRecordOrder(ctx, plan)
+		if err != nil {
+			return err
+		}
+	} else if plan != nil && plan.Order != nil {
+		return ErrRecordStreamsUnavailable
+	}
+	read, err := self.chain.readWriterStream(ctx, streams, logId, self.identityPublicKey)
 	raised := false
 	if err == nil && read.head != nil {
 		raised, err = func() (bool, error) {
@@ -541,6 +647,116 @@ func (self *recordWriter) backoff(logId Id) {
 	queue.nextAttemptMillis = nowMillis + delay.Milliseconds()
 }
 
+// A local hold is neither a server refusal nor a reason to replace a durable plan.
+var errRecordHistoryHeld = errors.New("record: history waits for available holder capacity")
+
+// The Community history bytes logId may still send before the stop threshold, 0 where history waits, and -1 where no
+// such limit applies (hosted stores, or no session component installed the gate).
+func (self *recordWriter) historyBytesLeft(logId Id) int64 {
+	self.stateLock.Lock()
+	room := self.historyRoom
+	self.stateLock.Unlock()
+	if room == nil {
+		return -1
+	}
+	return room(logId)
+}
+
+// An ingested session entry travels in the keeper's plan outside the writer's own journal.
+// Conservatively count the whole deposited entry, reading only its size.
+func (self *recordPushPlan) afterIngested(room int64) int64 {
+	if room <= 0 {
+		return room
+	}
+	for _, entry := range self.Entries {
+		ingested := entry.Ingested
+		if ingested == nil || entry.BodyPath == "" {
+			continue
+		}
+		size := int64(len(ingested.Entry))
+		if ingested.blob != nil {
+			size = ingested.blob.Size()
+		} else if ingested.EntryFile != "" {
+			size = ingested.EntryByteCount
+		}
+		if size <= 0 || size >= room {
+			return 0
+		}
+		room -= size
+	}
+	return room
+}
+
+// A deposit carries every body inline. On a stream a withheld header can always go,
+// but a plan carrying its body or a previously held payload must still fit at dispatch.
+func (self *recordWriter) planCarriesHistory(plan *recordPushPlan) bool {
+	if len(plan.Bodies) != 0 {
+		return true
+	}
+	if plan.Deposit {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		entries := self.queueWithLock(plan.LogId).planSeqEntries
+		for _, entry := range plan.Entries {
+			if sealed := entries[entry.Seq]; sealed == nil || sealed.BodyApart {
+				return true
+			}
+		}
+		return false
+	}
+	for _, entry := range plan.Entries {
+		if entry.BodyPath != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Recheck even saved plans. Reject the whole plan without changing its entries, queue
+// position, signed wire request, or attempt identity. Acknowledgement never calls this.
+func (self *recordWriter) checkHistoryPlan(plan *recordPushPlan) error {
+	if !self.planCarriesHistory(plan) {
+		return nil
+	}
+	available := self.historyBytesLeft(plan.LogId)
+	room := plan.afterIngested(available)
+	if room < 0 {
+		return nil
+	}
+	if room == 0 {
+		return errRecordHistoryHeld
+	}
+	for _, body := range plan.Bodies {
+		held, err := self.readHeldBody(plan.LogId, body.Counter)
+		if err != nil {
+			return err
+		}
+		if held.Seq != body.Seq || held.byteCount() <= 0 {
+			return ErrRecordChainCorrupt
+		}
+		if held.byteCount() >= room {
+			return errRecordHistoryHeld
+		}
+		room -= held.byteCount()
+	}
+	// Own bodies already occupy journal space at admission. Count their sealed bytes
+	// after commit too, until a new sample can include them. Held bodies are extra.
+	count := available - room
+	self.stateLock.Lock()
+	entries := self.queueWithLock(plan.LogId).planSeqEntries
+	for _, entry := range plan.Entries {
+		if own := entries[entry.Seq]; own != nil {
+			count += min(int64(len(own.Signed)), math.MaxInt64-count)
+			if !entry.BodyHeld {
+				count += min(own.sealedBodyByteCount(), math.MaxInt64-count)
+			}
+		}
+	}
+	self.stateLock.Unlock()
+	plan.historyBytes = count
+	return nil
+}
+
 // Sends a plan as its push or deposit, between record.push's barriers.
 func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*RecordStreamCommit, error) {
 	streams := self.boundStreams()
@@ -553,6 +769,9 @@ func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*Reco
 		// the batch holds its entries' keys and salts, and its bodies' blobs, until the deposit has gone
 		defer release()
 		testHookBarrier("record.push.before", hookKey)
+		if err := self.checkHistoryPlan(plan); err != nil {
+			return nil, err
+		}
 		commit, err := streams.Deposit(ctx, plan.LogId, deposit)
 		testHookBarrier("record.push.after", hookKey)
 		return commit, err
@@ -563,6 +782,9 @@ func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*Reco
 	}
 	defer release()
 	testHookBarrier("record.push.before", hookKey)
+	if err := self.checkHistoryPlan(plan); err != nil {
+		return nil, err
+	}
 	commit, err := streams.Append(ctx, plan.LogId, push)
 	testHookBarrier("record.push.after", hookKey)
 	return commit, err
@@ -749,6 +971,15 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 
 // A plan committed: the chain's records acknowledged, the counter written, the plan dropped, then the hooks.
 func (self *recordWriter) committed(plan *recordPushPlan, commit *RecordStreamCommit) error {
+	if plan.historyBytes > 0 && !plan.historyCharged {
+		self.stateLock.Lock()
+		charge := self.historyCommit
+		self.stateLock.Unlock()
+		if charge != nil {
+			charge(plan.historyBytes)
+		}
+		plan.historyCharged = true
+	}
 	if plan.Deposit {
 		// kept before the plan is acknowledged, so a failure sends the plan again, to the same commit (D-MCP-10)
 		if err := self.keepDeposit(plan, commit); err != nil {

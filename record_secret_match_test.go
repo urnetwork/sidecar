@@ -127,7 +127,7 @@ func newTestSecretMatchReaderKeys(t *testing.T, instance *SidecarInstance, netwo
 			return &bridge.Signed{
 				Body:      bytes.Clone(body),
 				SignerId:  sidecarId.Bytes(),
-				Signature: ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: testRecordSigningKey(identityKey).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		},

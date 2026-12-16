@@ -29,17 +29,17 @@ import (
 )
 
 func TestTlsCustomKeyThumbprintIsRfc7638s(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	coordinate := func(value *big.Int) string {
-		bytes := make([]byte, 32)
+		bytes := make([]byte, 48)
 		value.FillBytes(bytes)
 		return base64.RawURLEncoding.EncodeToString(bytes)
 	}
 	// the required members, lexicographic, no whitespace (RFC 7638 §3.2, §3.3's EC example's shape)
-	want := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + coordinate(key.X) + `","y":"` + coordinate(key.Y) + `"}`))
+	want := sha256.Sum256([]byte(`{"crv":"P-384","kty":"EC","x":"` + coordinate(key.X) + `","y":"` + coordinate(key.Y) + `"}`))
 	if got := TlsCustomKeyThumbprint(&key.PublicKey); string(got) != string(want[:]) {
 		t.Fatalf("%x, want %x", got, want)
 	}
@@ -122,12 +122,12 @@ func TestTlsAcmeOrderDeadByStatus(t *testing.T) {
 
 func TestTlsCustomOrdererChecksTheChainItRegisters(t *testing.T) {
 	now := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
-	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	caTemplate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour * 24 * 365), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	caDer, _ := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
 	caCert, _ := x509.ParseCertificate(caDer)
-	deviceKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	otherKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	deviceKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	otherKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	csr, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{"www.customer.example"}}, deviceKey)
 	leaf := func(publicKey any, names []string, notAfter time.Time) [][]byte {
 		der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(7), NotBefore: now, NotAfter: notAfter, DNSNames: names}, caCert, publicKey, caKey)
@@ -151,6 +151,16 @@ func TestTlsCustomOrdererChecksTheChainItRegisters(t *testing.T) {
 		if _, ok := orderer.checkChain(row, chain); ok {
 			t.Errorf("%s passed", name)
 		}
+	}
+	// a P-256 leaf is refused by the chain's own check, even for a row whose CSR is on that key (D-TLS-17)
+	p256Key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	p256Csr, _ := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{"www.customer.example"}}, p256Key)
+	p256Row := &TlsCertRecord{CustomHost: "www.customer.example", Csr: p256Csr}
+	if _, ok := orderer.checkChain(p256Row, leaf(&p256Key.PublicKey, []string{"www.customer.example"}, now.Add(time.Hour))); ok {
+		t.Error("a P-256 leaf passed")
+	}
+	if reason := orderer.checkRow(&TlsCustomAccount{Domain: "customer.example"}, p256Row); reason != TlsCustomReasonCsr {
+		t.Errorf("a P-256 CSR's row: %q", reason)
 	}
 }
 
@@ -1058,7 +1068,7 @@ func newTlsCustomDnsWorld(t *testing.T, settings *TlsCustomSettings, leaseMs uin
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"strings"
@@ -109,7 +108,7 @@ func TestMailBurnerReplyQueuesUnderItsLabel(t *testing.T) {
 	if file == nil {
 		t.Fatal("no entry under the reply's key")
 	}
-	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) ed25519.PublicKey {
+	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte {
 		if sidecarId == world.device {
 			return signer.publicKey()
 		}

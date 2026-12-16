@@ -5,7 +5,8 @@
 // §30.13's two disclosures, built by the policy builder and offered to the device's own store, read back through the
 // Sidecar's plan definitions with no ticket; listed by the daemon's compute.disclosure.list as `ur disclosures` reads
 // it; acknowledged by the person through compute.disclosure.ack, only then letting that plan connect; and a signed
-// change turning a plan off, a refused signature and expiry. The policy's hosts are .example ones (QD-1772).
+// change turning a plan off, a refused signature and expiry, each new policy's plans and each connection's wait
+// written to the Sidecar's support log. The policy's hosts are .example ones (QD-1772).
 
 package sidecar
 
@@ -68,11 +69,30 @@ func testPlanRegisteredOffer(t *testing.T, world *testSafetyApprovalWorld, chang
 	return policy
 }
 
+// Adds the plans component to world's Sidecar as its registration does at start (plan_support.go), the Sidecar's support
+// log being log, or none for nil.
+func testPlanRegisteredAddPlans(t *testing.T, world *testSafetyApprovalWorld, log *SupportLog) {
+	t.Helper()
+	if log != nil {
+		world.core.settings.SupportLog = log
+	}
+	components, ok := world.core.compute.Load().(*sidecarComputeComponents)
+	if !ok {
+		t.Fatal("the world's Sidecar has no compute components")
+	}
+	added := newSidecarComputeComponents(world.core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(planComponentName, newSidecarPlans, nil),
+	})
+	world.core.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(components.entries), added.entries...)})
+}
+
 // The registered source lists exactly the newly signed plans with no ticket; a changed document under the old signature
 // is refused and leaves them; a signed change turning one plan off unlists it alone; and at the policy's not_after every
 // plan is withheld.
 func TestPlanRegisteredPolicyActivation(t *testing.T) {
 	world := newTestSafetyApprovalWorld(t, "{\"version\":1}")
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	testPlanRegisteredAddPlans(t, world, log)
 	source, err := world.core.PlanDefinitionSource()
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +149,22 @@ func TestPlanRegisteredPolicyActivation(t *testing.T) {
 	if stale, err := source.PlanDefinitions(); stale != nil || !errors.Is(err, ErrComputePolicyNotCurrent) {
 		t.Fatalf("plans past the policy's not_after: %+v, %v", stale, err)
 	}
+	// each policy version's line once: none, both plans, the off switch's one; the refused offer and expiry nothing
+	want := []string{"definitions_read info count=0", "definitions_read info count=2-9", "definitions_read info count=1"}
+	if got := testPlanSupportEvents(t, log); !slices.Equal(got, want) {
+		t.Errorf("the Sidecar's plans events %q, want %q", got, want)
+	}
+}
+
+// A Sidecar whose plans component did not register or construct lists no plan and connects none, and says why.
+func TestPlanRegisteredWithoutThePlansComponent(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, "{\"version\":1}")
+	if source, err := world.core.PlanDefinitionSource(); source != nil || !errors.Is(err, ErrComputeComponentUnavailable) {
+		t.Fatalf("plans without the component: %v, %v", source, err)
+	}
+	if check, err := world.core.PlanDisclosureCheck(); check != nil || !errors.Is(err, ErrComputeComponentUnavailable) {
+		t.Fatalf("a plan's disclosure check without the component: %v, %v", check, err)
+	}
 }
 
 // The daemon's list shows each signed plan's whole disclosure, unacknowledged and asking before connecting, beside the
@@ -137,6 +173,8 @@ func TestPlanRegisteredPolicyActivation(t *testing.T) {
 // name is refused as one under a harness, writing nothing.
 func TestPlanRegisteredDisclosureList(t *testing.T) {
 	world, server := newTestSafetyApprovalWriter(t, "{\"version\":1}")
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	testPlanRegisteredAddPlans(t, world, log)
 	policy := testPlanRegisteredOffer(t, world, testPlanRegisteredChanges(t, testAttestFirstChanges()))
 	version1 := testDisclosureDesignVersion1(t)
 
@@ -232,5 +270,14 @@ func TestPlanRegisteredDisclosureList(t *testing.T) {
 	if chatgpt, grok := views["plan:chatgpt"], views["plan:grok"]; chatgpt == nil || chatgpt.Acknowledged != 1 || !chatgpt.Covered ||
 		grok == nil || grok.Acknowledged != 0 || grok.Covered {
 		t.Fatalf("the list after the acknowledgment: %+v, %+v", chatgpt, grok)
+	}
+	want := []string{
+		"definitions_read info count=2-9",
+		"disclosure_required info plan=chatgpt plan_acknowledged_before=false",
+		"disclosure_required info plan=grok plan_acknowledged_before=false",
+		"disclosure_required info plan=grok plan_acknowledged_before=false",
+	}
+	if got := testPlanSupportEvents(t, log); !slices.Equal(got, want) {
+		t.Errorf("the Sidecar's plans events %q, want %q", got, want)
 	}
 }

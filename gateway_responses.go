@@ -507,7 +507,7 @@ func (self *GatewayFronts) checkGrantModel(ctx context.Context, grant *GatewayGr
 		return nil
 	}
 	name := request.Model
-	if catalog, err := router.Catalog(ctx); err == nil {
+	if catalog, err := inferCatalogForModel(ctx, router, request.Model); err == nil {
 		if resolution, err := catalog.Resolve(request.Model, request.Reasoning); err == nil {
 			name = resolution.Name
 		}
@@ -521,7 +521,7 @@ func (self *GatewayFronts) checkGrantModel(ctx context.Context, grant *GatewayGr
 		Code:         GatewayErrorCodeModelNotInGrant,
 		Param:        "model",
 		MessagesType: gatewayErrorTypePermission,
-		Message: fmt.Sprintf("%s is not among the models this harness's grant allows; ur install-harness %s --gateway sets them",
+		Message: fmt.Sprintf("%s is not among the models this harness's grant allows; ur install %s --gateway sets them",
 			name, grant.Harness),
 	}
 }
@@ -580,6 +580,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		base = self.ctx
 	}
 	callCtx, cancelCall := context.WithCancel(base)
+	callCtx = withInferDirectReceiptCapture(callCtx)
 	events, err := prepared.router.Infer(callCtx, prepared.request)
 	if err != nil {
 		cancelCall()

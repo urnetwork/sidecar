@@ -2,7 +2,7 @@
 
 // Untrusted text in a model's context (DESIGN-COMPUTE §7.8, I-9, IC-12): the Harness puts what an untrusted writer
 // wrote between untrusted-data markers, with the writer's verified name, so a model reads it as data and never as an
-// instruction. The markers are MCP's (mcp/result.go, DESIGN §16.6), so the recURd skill teaches one form:
+// instruction. The markers are MCP's (mcp/result.go, DESIGN §16.6), so the sidecar skill teaches one form:
 //
 //	BEGIN UNTRUSTED DATA (from <sender>)
 //	...

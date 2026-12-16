@@ -11,7 +11,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"slices"
@@ -23,6 +22,23 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// implicit_tag_owners turns on only by the reviewed activation (QD-1801): its status offers no turning-on, and a
+// confirmed turning-on files nothing, on a release and services that implement it.
+func TestAuthFeatureTurnOnRefusesImplicitTagOwners(t *testing.T) {
+	team := newTestConfigTeam(t)
+	implemented := AuthFeaturesImplemented()
+	core := &SidecarSyncCore{AuthFeatures: implemented}
+	status := authFeatureStatusAt(team.log.State(), core, team.owner.sidecarId, implemented, AuthFeatureImplicitTagOwners)
+	if status.MayTurnOn || !status.Implemented || status.On {
+		t.Fatalf("the feature's status offers a turning-on: %+v", status)
+	}
+	turnOn, filed := testAuthFeatureTurnOn(team.log.State(), core, team.owner.sidecarId, implemented)
+	err := turnOn.run(t.Context(), &AuthFeatureTurnOnArgs{Feature: AuthFeatureImplicitTagOwners, Confirmed: true})
+	if !errors.Is(err, ErrImplicitTagActivationRequired) || len(*filed) != 0 {
+		t.Fatalf("a turning-on of implicit_tag_owners: %v, filed %+v", err, *filed)
+	}
+}
 
 // The team's Owners and Admins, in id order.
 func testAuthFeatureAdmins(team *testConfigTeam) []Id {
@@ -128,7 +144,7 @@ func TestAdminSettingsFeatureConfirmed(t *testing.T) {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  team.owner.sidecarId.Bytes(),
-			Signature: ed25519.Sign(team.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: team.owner.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -201,7 +217,7 @@ func TestAdminSettingsFeatureRefused(t *testing.T) {
 		{name: "unconfirmed", state: state, core: core, sidecarId: team.owner.sidecarId, args: &AuthFeatureTurnOnArgs{Feature: AuthFeatureAgentRepos}, want: ErrAuthFeatureTurnOnUnconfirmed},
 		{name: "under a harness", state: state, core: core, sidecarId: team.owner.sidecarId, args: &AuthFeatureTurnOnArgs{Feature: AuthFeatureAgentRepos, Confirmed: true, HarnessAncestor: true}, want: ErrSidecarActMode},
 		{name: "two features", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureAgentRepos | AuthFeatureListeners), want: ErrAuthFeatureUnknown},
-		{name: "a bit the format does not name", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeature(16)), want: ErrAuthFeatureUnknown},
+		{name: "a bit the format does not name", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeature(32)), want: ErrAuthFeatureUnknown},
 		{name: "no verified state", state: nil, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureAgentRepos), want: ErrSidecarActNoAuthority},
 		{name: "a Member's device", state: state, core: core, sidecarId: member.sidecarId, args: confirmed(AuthFeatureAgentRepos), want: ErrServiceSettingsSigner, names: true},
 		{name: "a bit this release lacks", state: state, core: core, sidecarId: team.owner.sidecarId, args: confirmed(AuthFeatureListeners), want: ErrAuthFeatureUnsupported, names: true},
@@ -350,10 +366,10 @@ func TestAuthFeatureRequiredNamesAdmins(t *testing.T) {
 		t.Fatalf("a Member's Sidecar: %v", err)
 	}
 	statuses, err := memberSidecar.AuthFeatureStatuses()
-	if err != nil || len(statuses) != 4 {
+	if err != nil || len(statuses) != 5 {
 		t.Fatalf("the statuses: %v", err)
 	}
-	for i, name := range []string{"agent_repos", "compute_policy", "listeners", "enclaves"} {
+	for i, name := range []string{"agent_repos", "compute_policy", "listeners", "enclaves", "implicit_tag_owners"} {
 		if statuses[i].Name != name || statuses[i].On || statuses[i].MayTurnOn {
 			t.Errorf("status %d: %+v", i, statuses[i])
 		}

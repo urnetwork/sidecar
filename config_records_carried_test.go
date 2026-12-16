@@ -22,7 +22,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -76,8 +75,8 @@ func testCarriedAdmit(world *testWriterWorld, signer testWriterDevice, device te
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: device.publicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	}))
 	if err != nil {

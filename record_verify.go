@@ -118,7 +118,7 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if len(key) == 0 {
 		return nil, fmt.Errorf("%w: no identity key for its writer", ErrRecordEntryRefused)
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, key); err != nil {
+	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
 	if recordProgramKind(header.Kind()) {

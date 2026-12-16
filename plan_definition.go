@@ -149,15 +149,21 @@ func (self *PlanDefinition) AllowsUrl(target string) bool {
 // Decodes one bounded, strictly typed plans line. An absent line lists no plans. Refuses the whole line
 // if any definition is invalid or any id appears twice, including disabled definitions.
 func ParsePlanDefinitions(raw []byte, policyVersion uint64, settings *PlanSettings) (*PlanDefinitions, error) {
+	definitions, _, err := parsePlanDefinitions(raw, policyVersion, settings)
+	return definitions, err
+}
+
+// ParsePlanDefinitions, with the class of the step that refused the line, for the support log (plan_support.go).
+func parsePlanDefinitions(raw []byte, policyVersion uint64, settings *PlanSettings) (*PlanDefinitions, SupportLogPlanDefinitionsRefusal, error) {
 	result := &PlanDefinitions{PolicyVersion: policyVersion}
 	if len(raw) == 0 {
-		return result, nil
+		return result, 0, nil
 	}
 	if settings == nil {
 		settings = DefaultPlanSettings()
 	}
 	if settings.DefinitionLineMaxByteCount < len(raw) {
-		return nil, fmt.Errorf("%w: plans line exceeds its byte limit", ErrPlanDefinitionRefused)
+		return nil, SupportLogPlanDefinitionsRefusalTooLong, fmt.Errorf("%w: plans line exceeds its byte limit", ErrPlanDefinitionRefused)
 	}
 	limits := &AttestSettings{
 		PolicyMaxDepth:           settings.DefinitionMaxDepth,
@@ -165,82 +171,82 @@ func ParsePlanDefinitions(raw []byte, policyVersion uint64, settings *PlanSettin
 		PolicyMaxStringByteCount: settings.DefinitionMaxStringByteCount,
 	}
 	if err := computePolicyJsonStrict(raw, reflect.TypeFor[[]*PlanDefinition](), limits); err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrPlanDefinitionRefused, err)
+		return nil, SupportLogPlanDefinitionsRefusalNotStrict, fmt.Errorf("%w: %s", ErrPlanDefinitionRefused, err)
 	}
 	var definitions []*PlanDefinition
 	if err := json.Unmarshal(raw, &definitions); err != nil {
-		return nil, fmt.Errorf("%w: plans line does not decode", ErrPlanDefinitionRefused)
+		return nil, SupportLogPlanDefinitionsRefusalNotDecoded, fmt.Errorf("%w: plans line does not decode", ErrPlanDefinitionRefused)
 	}
 	seenPlanIds := map[string]bool{}
 	for index, definition := range definitions {
-		if err := definition.check(settings); err != nil {
-			return nil, fmt.Errorf("%w: plans[%d]: %s", ErrPlanDefinitionRefused, index, err)
+		if refusal, err := definition.check(settings); err != nil {
+			return nil, refusal, fmt.Errorf("%w: plans[%d]: %s", ErrPlanDefinitionRefused, index, err)
 		}
 		if seenPlanIds[definition.Id] {
-			return nil, fmt.Errorf("%w: a plan id appears twice", ErrPlanDefinitionRefused)
+			return nil, SupportLogPlanDefinitionsRefusalIdRepeated, fmt.Errorf("%w: a plan id appears twice", ErrPlanDefinitionRefused)
 		}
 		seenPlanIds[definition.Id] = true
 		if *definition.On {
 			result.definitions = append(result.definitions, definition)
 		}
 	}
-	return result, nil
+	return result, 0, nil
 }
 
-// Checks the closed plan ids, sign-in modes, credential origins and response contracts.
-func (self *PlanDefinition) check(settings *PlanSettings) error {
+// Checks the closed plan ids, sign-in modes, credential origins and response contracts. A refusal names its class.
+func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinitionsRefusal, error) {
 	if self.On == nil || self.Disclosure != "plan:"+self.Id || !serviceClientPattern.MatchString(self.SignIn.ClientId) {
-		return errors.New("enablement, public client id or disclosure is invalid")
+		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("enablement, public client id or disclosure is invalid")
 	}
 	for _, origin := range []string{self.Hosts.Issuer, self.Hosts.Api} {
 		host, ok := strings.CutPrefix(strings.TrimSuffix(origin, ":443"), "https://")
 		if !ok || settings.HostMaxByteCount < len(host) || !computePolicyHostPattern.MatchString(host) {
-			return errors.New("issuer or API origin is not a DNS host over HTTPS on port 443")
+			return SupportLogPlanDefinitionsRefusalHosts, errors.New("issuer or API origin is not a DNS host over HTTPS on port 443")
 		}
 	}
 	if self.Api.Store || !self.Api.Stream ||
 		self.Api.Responses.Method != computePolicyMethodPost || !planApiPath(self.Api.Responses.Path, "/responses") ||
 		self.Api.Models.Method != computePolicyMethodGet || !planApiPath(self.Api.Models.Path, "/models") {
-		return errors.New("API requires safe Responses and Models paths, with storage off and streaming on")
+		return SupportLogPlanDefinitionsRefusalApi, errors.New("API requires safe Responses and Models paths, with storage off and streaming on")
 	}
 	if self.Renewal.Kind != string(ServiceRotationStrict) || self.Renewal.GraceSeconds != 0 {
-		return errors.New("renewal must be strict with zero grace")
+		return SupportLogPlanDefinitionsRefusalRenewal, errors.New("renewal must be strict with zero grace")
 	}
 	switch self.Id {
 	case PlanIdChatGpt:
 		if self.Name != "ChatGPT" || self.SignIn.Kind != PlanSignInBrowser || self.SignIn.Pkce != "S256" ||
 			!self.SignIn.RegisterAtFirstUse || !serviceWords(self.SignIn.NameHint, settings.DefinitionMaxStringByteCount) || self.SignIn.Referrer != "" {
-			return errors.New("ChatGPT needs browser registration with S256 and a name hint")
+			return SupportLogPlanDefinitionsRefusalSignIn, errors.New("ChatGPT needs browser registration with S256 and a name hint")
 		}
 		if self.Renewal.AccessTokenSeconds <= 0 || math.MaxInt64/int64(time.Second) < self.Renewal.AccessTokenSeconds {
-			return errors.New("ChatGPT needs a positive access token lifetime in range")
+			return SupportLogPlanDefinitionsRefusalRenewal, errors.New("ChatGPT needs a positive access token lifetime in range")
 		}
 	case PlanIdGrok:
 		if self.Name != "Grok" || self.SignIn.Kind != PlanSignInDeviceCode || len(self.SignIn.Scopes) == 0 ||
 			!serviceWords(self.SignIn.Referrer, settings.DefinitionMaxStringByteCount) || self.SignIn.Pkce != "" ||
 			self.SignIn.RegisterAtFirstUse || self.SignIn.NameHint != "" || self.Renewal.AccessTokenSeconds != 0 {
-			return errors.New("Grok needs device-code sign-in with scopes, a referrer and the response's token lifetime")
+			return SupportLogPlanDefinitionsRefusalSignIn, errors.New("Grok needs device-code sign-in with scopes, a referrer and the response's token lifetime")
 		}
 	default:
-		return errors.New("unknown plan id")
+		return SupportLogPlanDefinitionsRefusalUnknownPlan, errors.New("unknown plan id")
 	}
 	if slices.ContainsFunc(self.SignIn.Scopes, func(scope string) bool { return !serviceScopePattern.MatchString(scope) }) ||
 		computePolicyDuplicate(self.SignIn.Scopes) {
-		return errors.New("a sign-in scope is invalid or repeated")
+		return SupportLogPlanDefinitionsRefusalScopes, errors.New("a sign-in scope is invalid or repeated")
 	}
 	seenCodes := map[string]bool{}
 	for _, codes := range [][]string{self.Errors.Limit, self.Errors.NotAllowed, self.Errors.Revoked} {
 		if len(codes) == 0 {
-			return errors.New("each error outcome needs a code")
+			return SupportLogPlanDefinitionsRefusalErrorCodes, errors.New("each error outcome needs a code")
 		}
 		for _, code := range codes {
 			if seenCodes[code] || !computePolicyWordPattern.MatchString(code) {
-				return errors.New("an error code is invalid or repeated")
+				return SupportLogPlanDefinitionsRefusalErrorCodes, errors.New("an error code is invalid or repeated")
 			}
 			seenCodes[code] = true
 		}
 	}
-	return nil
+	return 0, nil
 }
 
 // A literal absolute path on the API origin with the required endpoint name.
@@ -258,17 +264,26 @@ type PlanDefinitionSource interface {
 type PlanPolicyDefinitionSource struct {
 	gate     *ComputePolicyGate
 	settings PlanSettings
+	// the Sidecar's support-log report of each policy version's line, or nil to write none (plan_support.go)
+	report *planDefinitionsReport
 }
 
-// Binds plan reads to a device's policy gate with settings owned by this source.
+// Binds plan reads to a device's policy gate with settings owned by this source. It writes no support log: the
+// Sidecar's own source does (Sidecar.PlanDefinitionSource).
 func NewPlanPolicyDefinitionSource(gate *ComputePolicyGate, settings *PlanSettings) *PlanPolicyDefinitionSource {
+	return newPlanPolicyDefinitionSource(gate, settings, nil)
+}
+
+// A source whose reads report to report, which may be nil.
+func newPlanPolicyDefinitionSource(gate *ComputePolicyGate, settings *PlanSettings, report *planDefinitionsReport) *PlanPolicyDefinitionSource {
 	if settings == nil {
 		settings = DefaultPlanSettings()
 	}
-	return &PlanPolicyDefinitionSource{gate: gate, settings: *settings}
+	return &PlanPolicyDefinitionSource{gate: gate, settings: *settings, report: report}
 }
 
-// Reads a fresh policy snapshot each time, with no fallback to a superseded line.
+// Reads a fresh policy snapshot each time, with no fallback to a superseded line. The first read of each policy
+// version writes what its line listed, or why it was refused, to the support log.
 func (self *PlanPolicyDefinitionSource) PlanDefinitions() (*PlanDefinitions, error) {
 	if self.gate == nil {
 		return nil, ErrComputePolicyNotCurrent
@@ -277,17 +292,24 @@ func (self *PlanPolicyDefinitionSource) PlanDefinitions() (*PlanDefinitions, err
 	if err != nil {
 		return nil, err
 	}
-	return ParsePlanDefinitions(policy.Plans, policy.Version, &self.settings)
+	definitions, refusal, err := parsePlanDefinitions(policy.Plans, policy.Version, &self.settings)
+	self.report.read(policy.Version, definitions, refusal, err)
+	return definitions, err
 }
 
 // This Sidecar's plan definitions, read at each call from its newest verified policy through its remote-work gate, the
-// policy's own lifetime and clock floors and no ticket (QD-1742); or an error wrapping ErrComputeComponentUnavailable
-// that says why there is none, and then no plan is listed and none signs in. The source holds the plan defaults until
-// the Sidecar's settings carry a PlanSettings (settings.go is reserved; plan_settings.go).
+// policy's own lifetime and clock floors and no ticket (QD-1742), each policy version's outcome written once to its
+// support log; or an error wrapping ErrComputeComponentUnavailable that says why there is none, and then no plan is
+// listed and none signs in. The source holds the plan defaults until the Sidecar's settings carry a PlanSettings
+// (settings.go is reserved; plan_settings.go).
 func (self *Sidecar) PlanDefinitionSource() (PlanDefinitionSource, error) {
 	gate, err := self.ComputePolicyGate()
 	if err != nil {
 		return nil, err
 	}
-	return NewPlanPolicyDefinitionSource(gate, DefaultPlanSettings()), nil
+	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return newPlanPolicyDefinitionSource(gate, DefaultPlanSettings(), plans.report), nil
 }

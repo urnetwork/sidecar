@@ -242,6 +242,8 @@ type testSupportHost struct {
 	spendDecisions [][]byte
 	// the action the spend's decisions hash, nil for the one filed
 	spendAction []byte
+	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
+	withdrawn []Id
 }
 
 // The credential the host holds, which the scan refuses.
@@ -284,6 +286,13 @@ func (self *testSupportHost) RegisterEffectLookup(kind SidecarActionKind, lookup
 	}
 	self.lookups[kind] = lookup
 	return func() {}
+}
+
+func (self *testSupportHost) supportWithdraw(ctx context.Context, approvalId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withdrawn = append(self.withdrawn, approvalId)
+	return nil
 }
 
 func (self *testSupportHost) Runs() (*RunStore, error) {

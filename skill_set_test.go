@@ -83,7 +83,7 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 	settings := DefaultSidecarSettings()
 	settings.Support.ServiceEnabled = true
 	expect(t, settings, SkillName, SkillGitName)
-	settings.Skill.Installed = []string{SupportSkillName, SkillGitName, "sidecar-network", SkillName}
+	settings.Skill.Installed = []string{SupportSkillName, SkillGitName, "sidecar-future", SkillName}
 	for _, tier := range []string{"free", "pro", "team"} {
 		settings.Skill.NetworkTiers = []string{tier}
 		expect(t, settings, SkillName, SkillGitName, SupportSkillName)
@@ -142,17 +142,23 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 		}
 		const want = "- Read `sidecar-git` for repository discovery, Git access, and file-mode storage.\n" +
 			"- Read `sidecar-approvals` for outward actions and pending approvals.\n" +
+			"- Read `sidecar-network` for private names and addresses, port forwards, subnet routes, and the listeners list.\n" +
+			"- Read `sidecar-sharing` for listening on a socket name and sharing files by link.\n" +
+			"- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n" +
 			"- Read `sidecar-mail` for inbox summaries, reading messages, and mail approvals.\n" +
 			"- Read `sidecar-search` for index and web search, and reading web pages.\n" +
 			"- Read `sidecar-calendar` for listing and changing calendar events.\n" +
+			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
 			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
 		}
 		withoutAreas, err := SkillTextForSet(profile, nil)
 		if err != nil || strings.Contains(withoutAreas, "`sidecar-git`") || strings.Contains(withoutAreas, "`sidecar-approvals`") ||
-			strings.Contains(withoutAreas, "`sidecar-mail`") || strings.Contains(withoutAreas, "`sidecar-search`") ||
-			strings.Contains(withoutAreas, "`sidecar-calendar`") || strings.Contains(withoutAreas, "`sidecar-support`") {
+			strings.Contains(withoutAreas, "`sidecar-network`") || strings.Contains(withoutAreas, "`sidecar-sharing`") ||
+			strings.Contains(withoutAreas, "`sidecar-publish`") || strings.Contains(withoutAreas, "`sidecar-mail`") ||
+			strings.Contains(withoutAreas, "`sidecar-search`") || strings.Contains(withoutAreas, "`sidecar-calendar`") ||
+			strings.Contains(withoutAreas, "`sidecar-programs`") || strings.Contains(withoutAreas, "`sidecar-support`") {
 			t.Errorf("%s: core rendered an unavailable skill (%v)", profile, err)
 		}
 	}
@@ -198,5 +204,24 @@ func TestSkillRenderingIgnoresTheNetwork(t *testing.T) {
 	}
 	if after := render(); !maps.Equal(before, after) {
 		t.Fatal("network content changed the skill rendering")
+	}
+}
+
+// An install's recorded names select the release's rows in the release's order, whatever the record's order, with no
+// tier or switch applied; a name the release does not hold selects nothing.
+func TestSkillsNamedKeepTheReleaseOrder(t *testing.T) {
+	names := func(skills []*SidecarSkill) []string {
+		result := []string{}
+		for _, skill := range skills {
+			result = append(result, skill.Name)
+		}
+		return result
+	}
+	got := names(SkillsNamed([]string{SupportSkillName, "sidecar-unknown", SkillGitName, SkillName}))
+	if want := []string{SkillName, SkillGitName, SupportSkillName}; !slices.Equal(got, want) {
+		t.Fatalf("named %v, want %v", got, want)
+	}
+	if got := SkillsNamed(nil); len(got) != 0 {
+		t.Fatalf("no names selected %v", names(got))
 	}
 }

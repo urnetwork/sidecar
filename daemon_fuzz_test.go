@@ -17,6 +17,7 @@ func FuzzDaemonHello(f *testing.F) {
 	f.Add([]byte(`{"ur_local":1,"mode":"git","version":"synthetic-version","repo":"k7q2m9/repo","service":"git-upload-pack"}`))
 	f.Add([]byte(`{"ur_local":1,"mode":"mcp","version":"synthetic-version","cwd":"synthetic-canary-cwd"}`))
 	f.Add([]byte(`{"ur_local":1,"mode":"socket","version":"synthetic-version","socket":"k7q2m9:db/primary"}`))
+	f.Add([]byte(`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"manage","rpc_harness":"ur","ur_confirmed":true}`))
 	f.Add([]byte(`{"ur_local":1}`))
 	f.Add([]byte(``))
 	helloByteCount := DefaultSidecarSettings().LocalSettings.HelloByteCount
@@ -36,6 +37,13 @@ func FuzzDaemonHello(f *testing.F) {
 		}
 		switch hello.Mode {
 		case DaemonModeMcp, DaemonModeControl, DaemonModeHook, DaemonModeGit, DaemonModeGitHook, DaemonModeSocket:
+			if hello.Network != "" || hello.RpcMode != "" || hello.RpcHarness != "" || hello.Confirmed {
+				t.Fatalf("mode %q accepted harness-rpc's fields", hello.Mode)
+			}
+		case DaemonModeHarnessRpc:
+			if hello.RpcMode == "" || hello.RpcHarness == "" {
+				t.Fatal("harness-rpc accepted without its link's mode and harness")
+			}
 		default:
 			t.Fatalf("accepted mode %q", hello.Mode)
 		}

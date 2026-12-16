@@ -154,7 +154,7 @@ func TestDaemonBridgeShareMethodsTakeAConfirmedCall(t *testing.T) {
 
 	// an accept: the code as typed, the aliases and the ShareKey's fingerprint answered
 	shareId, sharing := testConfigId("daemon share"), testConfigId("daemon sharing network")
-	sharePublicKey := bytes.Repeat([]byte{0x5c}, 32)
+	sharePublicKey := bytes.Repeat([]byte{0x5c}, bridge.SigningPublicKeySize)
 	backend.accepted = &BridgeShareAccepted{ShareId: shareId, SharingNetworkId: sharing, Status: BridgeShareAcceptStatusActive,
 		Aliases: []*bridge.BridgeShareAlias{{Index: 0, AliasHostBits: 0x8001, Length: 32}}, SharePublicKey: sharePublicKey}
 	accepted, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: " " + reply.Code + "\n"})
@@ -269,7 +269,7 @@ func TestDaemonBridgeActivateIsAPersonsConfirmedCallAlone(t *testing.T) {
 
 // A ShareKey's fingerprint is its public key's SHA-256 in lowercase hex, sixteen groups of four digits.
 func TestBridgeShareKeyFingerprintIsItsKeysSha256InGroups(t *testing.T) {
-	sharePublicKey := bytes.Repeat([]byte{0x5c}, 32)
+	sharePublicKey := bytes.Repeat([]byte{0x5c}, bridge.SigningPublicKeySize)
 	sum := sha256.Sum256(sharePublicKey)
 	fingerprint := FormatBridgeShareKeyFingerprint(sharePublicKey)
 	groups := strings.Split(fingerprint, " ")
@@ -281,7 +281,7 @@ func TestBridgeShareKeyFingerprintIsItsKeysSha256InGroups(t *testing.T) {
 			t.Fatalf("a group of %d digits: %q", len(group), fingerprint)
 		}
 	}
-	if FormatBridgeShareKeyFingerprint(bytes.Repeat([]byte{0x5d}, 32)) == fingerprint {
+	if FormatBridgeShareKeyFingerprint(bytes.Repeat([]byte{0x5d}, bridge.SigningPublicKeySize)) == fingerprint {
 		t.Fatal("two keys share a fingerprint")
 	}
 }
@@ -398,7 +398,7 @@ func TestDaemonBridgeActivateShowsTheShareThenActivatesWhatWasShown(t *testing.T
 	head, saves := world.heads.savedHead()
 	pins := ReadBridgeShareGrants(head)
 	row = world.server.row(invite.ShareId)
-	if len(pins) != 1 || hex.EncodeToString(pins[0].GetGrantId()) != activated.GrantId || !bytes.Equal(pins[0].GetSharePublicKey(), sharePublicKey) ||
+	if len(pins) != 1 || hex.EncodeToString(pins[0].GetGrantId()) != activated.GrantId || !bytes.Equal(pins[0].GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) ||
 		!bytes.Equal(pins[0].GetAcceptingNetworkId(), world.other.Bytes()) ||
 		!bytes.Equal(pins[0].GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) ||
 		!bytes.Equal(pins[0].GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) {

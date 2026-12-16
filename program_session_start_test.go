@@ -12,7 +12,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"slices"
 	"sync"
@@ -36,6 +35,10 @@ type testProgramRouter struct {
 	stateLock sync.Mutex
 	answers   []string
 	requests  []*sidecar.InferRequest
+	// While set, a call waits for it to close before it answers, and one whose context ends first answers a canceled
+	// stream; held takes one value as each such call starts waiting.
+	hold chan struct{}
+	held chan struct{}
 }
 
 func newTestProgramRouter(t *testing.T) *testProgramRouter {
@@ -58,10 +61,12 @@ func (self *testProgramRouter) Catalog(ctx context.Context) (*sidecar.InferCatal
 }
 
 func (self *testProgramRouter) Infer(ctx context.Context, request *sidecar.InferRequest) (<-chan *sidecar.InferEvent, error) {
+	var hold, held chan struct{}
 	answer := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request)
+		hold, held = self.hold, self.held
 		if len(self.answers) == 0 {
 			return "done"
 		}
@@ -70,6 +75,22 @@ func (self *testProgramRouter) Infer(ctx context.Context, request *sidecar.Infer
 		return answer
 	}()
 	events := make(chan *sidecar.InferEvent, 4)
+	if hold != nil {
+		go func() {
+			defer close(events)
+			events <- &sidecar.InferEvent{Kind: sidecar.InferEventStart}
+			held <- struct{}{}
+			select {
+			case <-hold:
+				events <- &sidecar.InferEvent{Kind: sidecar.InferEventText, Text: answer}
+				events <- &sidecar.InferEvent{Kind: sidecar.InferEventEnd}
+			case <-ctx.Done():
+				events <- &sidecar.InferEvent{Kind: sidecar.InferEventError,
+					Error: &sidecar.InferError{Code: sidecar.InferErrorCanceled, Message: "canceled"}}
+			}
+		}()
+		return events, nil
+	}
 	events <- &sidecar.InferEvent{Kind: sidecar.InferEventStart}
 	events <- &sidecar.InferEvent{Kind: sidecar.InferEventText, Text: answer}
 	events <- &sidecar.InferEvent{Kind: sidecar.InferEventUsage, Usage: &sidecar.InferUsage{InputTokens: 10, OutputTokens: 2}}
@@ -89,7 +110,7 @@ func (self *testProgramRouter) made() []*sidecar.InferRequest {
 	return slices.Clone(self.requests)
 }
 
-// The recURd skill as these tests fix it, keeping each registration's program and parent as a card would name them.
+// The sidecar skill as these tests fix it, keeping each registration's program and parent as a card would name them.
 type testProgramSkill struct {
 	stateLock sync.Mutex
 	programs  map[string]*sidecar.Id
@@ -251,7 +272,7 @@ func testProgramRecordOver(device *testRecordDevice, runs *sidecar.RunStore) *si
 	device.t.Helper()
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
 		Store:             device.store,
 		Sign:              device.sign,
 		Spool:             device.spool,

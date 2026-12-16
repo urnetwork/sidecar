@@ -40,11 +40,11 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}
 	// a page Worker's admission carries §7.10's stale revocations of its member's other Workers (D-TEAM-29)
 	var workerId *Id
-	if sidecarIsPageWorker(request.Capabilities) {
+	if sidecarIsPageWorker(request.Capabilities) || request.browser != nil && request.browser.Mode == BrowserAdmissionMemberPage {
 		workerId = &request.SidecarId
 	}
 	var confirm *protocol.OwnerConfirm
-	if request.browser != nil && request.browser.Mode == BrowserAdmissionPage {
+	if request.browser != nil {
 		// A pre-existing personal vault's consent list grows on OwnerConfirm.
 		confirm = &protocol.OwnerConfirm{SidecarId: request.SidecarId.Bytes()}
 	}
@@ -54,16 +54,17 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		NetworkId:         identity.NetworkId.Bytes(),
 		SidecarId:         request.SidecarId.Bytes(),
 		IdentityPublicKey: request.IdentityPublicKey,
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          request.MemberId.Bytes(),
 		Capabilities:      request.Capabilities,
 	}, confirm)
 }
 
 // Opens an admission item for a new device of this device's member, which PendingApprovals lists with its safety
-// number until a person decides it. Answers its id.
+// number, over the request's identity key's hash, until a person decides it. A request's key must have a signing key's
+// length, so the number is never missing from an item a person may approve. Answers its id.
 func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error) {
-	if request == nil || len(request.IdentityPublicKey) == 0 {
+	if request == nil || !isSigningKeyLength(request.IdentityPublicKey) {
 		return Id{}, ErrSidecarApprovalUnknown
 	}
 	self.alarms.stateLock.Lock()

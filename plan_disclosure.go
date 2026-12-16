@@ -45,14 +45,22 @@ func planDisclosurePersonal(id string) bool {
 // The check a plan's connection and its calls wait on. See the file header.
 type PlanDisclosureCheck struct {
 	check *ComputeDisclosureCheck
+	// where RequireConnect writes why a connection waits or is refused (plan_support.go)
+	supportLog SupportLogWriter
 }
 
-// A plan check over the device's disclosure check (disclosure_check.go).
+// A plan check over the device's disclosure check (disclosure_check.go). It writes no support log: the Sidecar's own
+// check does (Sidecar.PlanDisclosureCheck).
 func NewPlanDisclosureCheck(check *ComputeDisclosureCheck) (*PlanDisclosureCheck, error) {
+	return newPlanDisclosureCheck(check, nil)
+}
+
+// A plan check whose connections write to supportLog, which may be nil.
+func newPlanDisclosureCheck(check *ComputeDisclosureCheck, supportLog SupportLogWriter) (*PlanDisclosureCheck, error) {
 	if check == nil {
 		return nil, errors.New("plan disclosure check: a disclosure check")
 	}
-	return &PlanDisclosureCheck{check: check}, nil
+	return &PlanDisclosureCheck{check: check, supportLog: SupportLogOrNone(supportLog)}, nil
 }
 
 // The verdict for connecting or calling the plan planId now: its disclosure's current version, whether the person's own
@@ -61,47 +69,68 @@ func NewPlanDisclosureCheck(check *ComputeDisclosureCheck) (*PlanDisclosureCheck
 // whatever the network's state names. An id outside the plan family is refused as ErrComputeDisclosureIdInvalid; a
 // policy with nothing to acknowledge, as a DisclosureRequiredError with its reason.
 func (self *PlanDisclosureCheck) Check(ctx context.Context, planId string) (*ComputeDisclosureVerdict, error) {
+	verdict, _, err := self.verdict(ctx, planId)
+	return verdict, err
+}
+
+// Check, with the class of a refusal for the support log.
+func (self *PlanDisclosureCheck) verdict(ctx context.Context, planId string) (*ComputeDisclosureVerdict, SupportLogPlanDisclosureRefusal, error) {
 	verdict, err := self.check.Check(ctx, PlanDisclosureId(planId))
 	if err != nil {
-		return nil, err
+		return nil, planDisclosureSupportRefusal(err), err
 	}
 	if !verdict.Asks {
 		// the registry has every plan ask (computeDisclosureAsks); one that did not would pass unseen, so refuse it
-		return nil, &DisclosureRequiredError{Id: verdict.Id, Version: verdict.Version, Scope: verdict.Scope,
+		return nil, SupportLogPlanDisclosureRefusalAsksNothing, &DisclosureRequiredError{Id: verdict.Id, Version: verdict.Version, Scope: verdict.Scope,
 			cause: fmt.Errorf("%w: it asks nothing", ErrComputeDisclosureRefused)}
 	}
 	if verdict.Scope != ComputeDisclosureScopePerson {
 		verdict.Covered, verdict.InGrace, verdict.GraceEnd, verdict.Askable = false, false, time.Time{}, false
 	}
-	return verdict, nil
+	return verdict, 0, nil
 }
 
 // nil where the person's own acknowledgment covers connecting the plan planId now. Else disclosure_required: naming the
 // current version, the summary in locale and the fix, which the connect screen and `ur plan connect` answer by showing
 // the whole text for the person's acknowledgment, or, on a sidecar that reads no person's acknowledgments, wrapping
-// ErrPlanDisclosureNotPersonal, since none can be given there.
+// ErrPlanDisclosureNotPersonal, since none can be given there. Each outcome but a plain cover writes its code: waiting
+// on the person, connecting under the previous version's grace, or refused by its class.
 func (self *PlanDisclosureCheck) RequireConnect(ctx context.Context, planId string, locale string) error {
-	verdict, err := self.Check(ctx, planId)
+	plan := planSupportLogPlan(planId)
+	verdict, refusal, err := self.verdict(ctx, planId)
 	if err != nil {
+		self.supportLog.Event(SupportLogCodePlansDisclosureRefused, SupportLogFieldPlan(plan), SupportLogFieldPlanDisclosureRefusal(refusal))
 		return err
 	}
 	if verdict.Covered {
+		if verdict.InGrace {
+			self.supportLog.Event(SupportLogCodePlansDisclosureInGrace, SupportLogFieldPlan(plan))
+		}
 		return nil
 	}
 	summary, _ := self.check.registry.Line(verdict.Id, locale)
 	if verdict.Scope != ComputeDisclosureScopePerson {
+		self.supportLog.Event(SupportLogCodePlansDisclosureRefused, SupportLogFieldPlan(plan),
+			SupportLogFieldPlanDisclosureRefusal(SupportLogPlanDisclosureRefusalNotPersonal))
 		return &DisclosureRequiredError{Id: verdict.Id, Version: verdict.Version, Summary: summary, Scope: verdict.Scope,
 			cause: ErrPlanDisclosureNotPersonal}
 	}
+	self.supportLog.Event(SupportLogCodePlansDisclosureRequired, SupportLogFieldPlan(plan),
+		SupportLogFieldPlanAcknowledgedBefore(verdict.Acknowledged != 0))
 	return verdict.Required(summary)
 }
 
-// This Sidecar's plan disclosure check over its disclosure check, or an error wrapping ErrComputeComponentUnavailable
-// that says why there is none: with none, no plan connects and no plan's call goes ahead.
+// This Sidecar's plan disclosure check over its disclosure check, writing to its support log; or an error wrapping
+// ErrComputeComponentUnavailable that says why there is none: with none, no plan connects and no plan's call goes
+// ahead.
 func (self *Sidecar) PlanDisclosureCheck() (*PlanDisclosureCheck, error) {
 	check, err := self.ComputeDisclosureCheck()
 	if err != nil {
 		return nil, err
 	}
-	return NewPlanDisclosureCheck(check)
+	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return newPlanDisclosureCheck(check, plans.supportLog)
 }

@@ -33,7 +33,8 @@
 //     the nonce), which relays it unread;
 //  7. the answer: an answer from another route or one that does not open under the call's envelope is tee_unverified.
 //     Once the answer opens, the attestation event precedes the first token. The provider half parses the opened stream
-//     to the envelope's authenticated end. A completed answer without usage inside the ciphertext is tee_unverified.
+//     to the envelope's authenticated end, given the model id the policy pins; an answer that names another model is
+//     tee_unverified. A completed answer without usage inside the ciphertext is tee_unverified.
 //     The path shows the sealed usage with the broker's charge and compares their counts (inferCheckCharge, §6.7).
 //     A difference past the tolerance raises charge_mismatch.
 //
@@ -132,7 +133,7 @@ type inferTeeInvokeRequest struct {
 	// Informational maxima: the broker holds the model's worst case (§9.7).
 	MaxInputTokens  uint32
 	MaxOutputTokens uint32
-	// The call's agent, nil for none.
+	// The agent whose budget pays for the call, nil without an agent.
 	AgentId *Id
 	// Whether the sealed body asks for a stream.
 	Stream bool
@@ -553,7 +554,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		Nonce:           invocation.nonce,
 		MaxInputTokens:  inferDirectTokens(call.Entry.ContextWindow),
 		MaxOutputTokens: inferDirectTokens(call.Entry.MaxOutput),
-		AgentId:         call.Request.AgentId,
+		AgentId:         call.Request.agentForBilling(),
 		Stream:          plan.request.Stream,
 		Method:          http.MethodPost,
 		Route:           scope.invoke,
@@ -596,7 +597,12 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	}
 	emit(&InferEvent{Kind: InferEventAttestation, Attest: invocation.attestation})
 	reader := &inferTeeOpenedReader{opened: opened}
-	end, err := plan.half.ReadStream(ctx, &InferProviderAnswer{StatusCode: relayed.StatusCode, Header: relayed.Header, Body: reader}, emit)
+	end, err := plan.half.ReadStream(ctx, &InferProviderAnswer{
+		StatusCode:      relayed.StatusCode,
+		Header:          relayed.Header,
+		Body:            reader,
+		ProviderModelId: scope.providerModelId,
+	}, emit)
 	if ctx.Err() != nil {
 		return inferErrorOf(ctx.Err())
 	}
@@ -612,6 +618,12 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	}
 	if end == nil {
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse, newInferError(InferErrorEngineFailed, "the provider's opened answer did not parse"))
+	}
+	// the model pin: an opened answer that names a model names the one the policy pins, which its half also holds
+	// before emitting anything where its answer arrives whole
+	if end.ServedModelId != "" && end.ServedModelId != scope.providerModelId {
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerError,
+			newInferError(InferErrorTeeUnverified, "the answer names another model than the one the signed policy pins"))
 	}
 	// the rest of the answer, to the envelope's authenticated end
 	trail, err := io.Copy(io.Discard, io.LimitReader(reader, self.teeSettings.AnswerTrailMaxByteCount+1))

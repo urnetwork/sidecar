@@ -147,34 +147,34 @@ func TestInferTeeBeaconAdmissionRefusesInvalidEvidence(t *testing.T) {
 		{name: "replayed document from another round", relayed: rounds[1201], signedFor: rounds[1200], check: AttestCheckBody},
 		{name: "mixed device and beacon nonces", relayed: rounds[1201], check: AttestCheckBody},
 	}
+	// each case starts from the settings' chain key, as the test ends with it
+	chainKey := verifier.settings.BeaconPublicKey
+	t.Cleanup(func() { verifier.settings.BeaconPublicKey = chainKey })
 	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			if test.chainKey != "" {
-				original := verifier.settings.BeaconPublicKey
-				verifier.settings.BeaconPublicKey = test.chainKey
-				t.Cleanup(func() { verifier.settings.BeaconPublicKey = original })
-			}
-			ctx := context.Background()
-			admission, err := beginInferTeeAdmission(ctx, call, verifier)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var nonce []byte
-			if test.signedFor.Round == 0 {
-				nonce = admission.state.Load().nonce
-			}
-			record := testInferTeeBeaconRecord(t, world, world.instanceId, test.signedFor, nonce)
-			record.Round = test.relayed
-			transport := world.tdx.provider.Transport
-			prepared := testInferTeePrepared(world)
-			invoke, err := admission.takeBeaconInvocation(ctx, prepared, []inferTeeBeaconEvidence{record}, http.MethodPost, transport.Invoke, transport.Envelope)
-			if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), test.check) {
-				t.Fatalf("invalid beacon evidence yielded an invocation or an unexpected check: %v", err)
-			}
-			if again, err := admission.takeInvocation(ctx, prepared, http.MethodPost, transport.Invoke, transport.Envelope); again != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
-				t.Fatalf("the admission fell back after invalid beacon evidence: %v", err)
-			}
-		})
+		verifier.settings.BeaconPublicKey = chainKey
+		if test.chainKey != "" {
+			verifier.settings.BeaconPublicKey = test.chainKey
+		}
+		ctx := context.Background()
+		admission, err := beginInferTeeAdmission(ctx, call, verifier)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		var nonce []byte
+		if test.signedFor.Round == 0 {
+			nonce = admission.state.Load().nonce
+		}
+		record := testInferTeeBeaconRecord(t, world, world.instanceId, test.signedFor, nonce)
+		record.Round = test.relayed
+		transport := world.tdx.provider.Transport
+		prepared := testInferTeePrepared(world)
+		invoke, err := admission.takeBeaconInvocation(ctx, prepared, []inferTeeBeaconEvidence{record}, http.MethodPost, transport.Invoke, transport.Envelope)
+		if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), test.check) {
+			t.Fatalf("%s: invalid beacon evidence yielded an invocation or an unexpected check: %v", test.name, err)
+		}
+		if again, err := admission.takeInvocation(ctx, prepared, http.MethodPost, transport.Invoke, transport.Envelope); again != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
+			t.Fatalf("%s: the admission fell back after invalid beacon evidence: %v", test.name, err)
+		}
 	}
 }
 
@@ -229,25 +229,23 @@ func TestInferTeeBeaconAdmissionRefusesMissingEvidenceAndChangedKey(t *testing.T
 		{name: "duplicate beacon evidence", records: []inferTeeBeaconEvidence{record, record}},
 		{name: "substituted envelope key", records: []inferTeeBeaconEvidence{record}, changeKey: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
-			admission, err := beginInferTeeAdmission(ctx, call, verifier)
-			if err != nil {
-				t.Fatal(err)
-			}
-			prepared := testInferTeePrepared(world)
-			if test.changeKey {
-				prepared[0].E2ePublicKey[0] ^= 1
-			}
-			transport := world.tdx.provider.Transport
-			invoke, err := admission.takeBeaconInvocation(ctx, prepared, test.records, http.MethodPost, transport.Invoke, transport.Envelope)
-			if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
-				t.Fatalf("an incomplete or changed prepare received a beacon invocation: %v", err)
-			}
-			if again, err := admission.takeInvocation(ctx, testInferTeePrepared(world), http.MethodPost, transport.Invoke, transport.Envelope); again != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
-				t.Fatalf("the admission fell back to device-nonce mode: %v", err)
-			}
-		})
+		ctx := context.Background()
+		admission, err := beginInferTeeAdmission(ctx, call, verifier)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		prepared := testInferTeePrepared(world)
+		if test.changeKey {
+			prepared[0].E2ePublicKey[0] ^= 1
+		}
+		transport := world.tdx.provider.Transport
+		invoke, err := admission.takeBeaconInvocation(ctx, prepared, test.records, http.MethodPost, transport.Invoke, transport.Envelope)
+		if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
+			t.Fatalf("%s: an incomplete or changed prepare received a beacon invocation: %v", test.name, err)
+		}
+		if again, err := admission.takeInvocation(ctx, testInferTeePrepared(world), http.MethodPost, transport.Invoke, transport.Envelope); again != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
+			t.Fatalf("%s: the admission fell back to device-nonce mode: %v", test.name, err)
+		}
 	}
 }
 
@@ -300,44 +298,42 @@ func TestInferTeeBeaconAdmissionCountsDistinctBoundKeys(t *testing.T) {
 		{name: "shared VM key", other: &sharedVM},
 		{name: "shared envelope key", other: sharedEnvelopeKey},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			const otherId = "instance-alias"
-			const failedId = "instance-down"
-			verifier.dialer = newTestAttestDialer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				nonce, err := hex.DecodeString(request.URL.Query().Get("nonce"))
-				if err != nil || len(nonce) != 32 {
-					writer.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				err = json.NewEncoder(writer).Encode(map[string]any{
-					"evidence": []any{
-						testInferTeeBeaconEntry(t, world, world.instanceId, nonce),
-						testInferTeeBeaconEntry(t, test.other, otherId, nonce),
-					},
-					"failed_instance_ids": []string{failedId},
-				})
-				if err != nil {
-					t.Error(err)
-				}
-			}))
-			ctx := context.Background()
-			admission, err := beginInferTeeAdmission(ctx, call, verifier)
+		const otherId = "instance-alias"
+		const failedId = "instance-down"
+		verifier.dialer = newTestAttestDialer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			nonce, err := hex.DecodeString(request.URL.Query().Get("nonce"))
+			if err != nil || len(nonce) != 32 {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			err = json.NewEncoder(writer).Encode(map[string]any{
+				"evidence": []any{
+					testInferTeeBeaconEntry(t, world, world.instanceId, nonce),
+					testInferTeeBeaconEntry(t, test.other, otherId, nonce),
+				},
+				"failed_instance_ids": []string{failedId},
+			})
 			if err != nil {
-				t.Fatal(err)
+				t.Errorf("%s: %v", test.name, err)
 			}
-			prepared := append(testInferTeePrepared(world),
-				inferTeePreparedInstance{InstanceId: otherId, E2ePublicKey: test.other.e2eKey, Nonces: []string{"other-invoke-nonce"}},
-			)
-			records := []inferTeeBeaconEvidence{
-				testInferTeeBeaconRecord(t, world, world.instanceId, round, nil),
-				testInferTeeBeaconRecord(t, test.other, otherId, round, nil),
-			}
-			transport := world.tdx.provider.Transport
-			invoke, err := admission.takeBeaconInvocation(ctx, prepared, records, http.MethodPost, transport.Invoke, transport.Envelope)
-			if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), "verified 1 of 3") {
-				t.Fatalf("an alias or the failed row changed the verified coverage: %v", err)
-			}
-		})
+		}))
+		ctx := context.Background()
+		admission, err := beginInferTeeAdmission(ctx, call, verifier)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		prepared := append(testInferTeePrepared(world),
+			inferTeePreparedInstance{InstanceId: otherId, E2ePublicKey: test.other.e2eKey, Nonces: []string{"other-invoke-nonce"}},
+		)
+		records := []inferTeeBeaconEvidence{
+			testInferTeeBeaconRecord(t, world, world.instanceId, round, nil),
+			testInferTeeBeaconRecord(t, test.other, otherId, round, nil),
+		}
+		transport := world.tdx.provider.Transport
+		invoke, err := admission.takeBeaconInvocation(ctx, prepared, records, http.MethodPost, transport.Invoke, transport.Envelope)
+		if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), "verified 1 of 3") {
+			t.Fatalf("%s: an alias or the failed row changed the verified coverage: %v", test.name, err)
+		}
 	}
 }
 
