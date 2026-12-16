@@ -107,10 +107,10 @@ func TestMailRemoteAppsBurnerThroughThePairedReceiver(t *testing.T) {
 	device := pair.paired.client
 	receiverActions := len(receiver.gate.actions)
 
-	site := "https://www.github.com/login"
+	site := "https://www.shop.test/login"
 	created, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: site})
 	if err != nil || created == nil || !testMailBurnerLabelPattern.MatchString(created.Label) ||
-		!strings.HasPrefix(created.Address, "github@"+created.Label+".") || created.EntryId == (Id{}) || created.Info == nil {
+		!strings.HasPrefix(created.Address, "shop@"+created.Label+".") || created.EntryId == (Id{}) || created.Info == nil {
 		t.Fatalf("E's burner %+v: %v", created, err)
 	}
 	if burner := testMailRemoteAppsBurner(t, receiver, created.Label); burner == nil || burner.MailboxRepoId != pair.mailboxId ||
