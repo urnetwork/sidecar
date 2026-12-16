@@ -162,7 +162,7 @@ func TestRecordAccountingStatementWorkingSet(t *testing.T) {
 		t.Fatalf("unrelated entries matched %t and grew %d bytes", match, growth)
 	}
 	var control []*RecordReadEntry
-	copied := evsHeapGrowthWhile(t, func() {
+	copied := evsHeapGrowthHeld(t, func() {
 		control = reader.Entries(vault)
 	})
 	runtime.KeepAlive(control)

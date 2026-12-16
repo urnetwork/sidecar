@@ -47,7 +47,7 @@ func TestRecordRetentionMarkWorkingSet(t *testing.T) {
 	}
 	// The previous mark took this snapshot of every entry before filtering by policy.
 	var snapshot []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() {
+	control := evsHeapGrowthHeld(t, func() {
 		snapshot = reader.Entries(logId)
 	})
 	runtime.KeepAlive(snapshot)

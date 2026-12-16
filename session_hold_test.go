@@ -108,7 +108,7 @@ func TestSessionLiveHoldWorkingSet(t *testing.T) {
 		t.Fatalf("live hold valid %v, heap growth %d", valid, growth)
 	}
 	var snapshot []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() {
+	control := evsHeapGrowthHeld(t, func() {
 		snapshot = storage.record.reader.Entries(log.logId)
 	})
 	runtime.KeepAlive(snapshot)

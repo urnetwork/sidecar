@@ -98,7 +98,7 @@ func TestRecordRetentionBasePathsWorkingSet(t *testing.T) {
 		t.Fatalf("got %v, grew %d bytes", paths, growth)
 	}
 	var entries []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() { entries = reader.Entries(logId) })
+	control := evsHeapGrowthHeld(t, func() { entries = reader.Entries(logId) })
 	runtime.KeepAlive(entries)
 	runtime.KeepAlive(reader)
 	if control <= evsTestWorkingSetByteCount {

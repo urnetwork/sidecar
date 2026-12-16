@@ -145,7 +145,7 @@ func TestRecordCostInlineWorkingSet(t *testing.T) {
 		t.Fatalf("projection returned %d costs and grew %d bytes, error %v", len(costs), growth, err)
 	}
 	var entries []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() {
+	control := evsHeapGrowthHeld(t, func() {
 		entries, _ = reader.EntriesOfKinds(logId, 0, RecordKindContext, RecordKindCost)
 	})
 	runtime.KeepAlive(entries)

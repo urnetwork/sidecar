@@ -161,7 +161,7 @@ func TestSessionViewRunWorkingSet(t *testing.T) {
 		t.Fatalf("single-run view grew %d bytes, error %v", growth, err)
 	}
 	var full []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() { full = reader.Entries(log.logId) })
+	control := evsHeapGrowthHeld(t, func() { full = reader.Entries(log.logId) })
 	runtime.KeepAlive(full)
 	runtime.KeepAlive(reader)
 	if control <= evsTestWorkingSetByteCount {

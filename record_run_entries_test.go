@@ -110,7 +110,7 @@ func TestRecordRunEntriesWorkingSet(t *testing.T) {
 		t.Fatalf("got %d ids, grew %d bytes, error %v", len(ids), growth, err)
 	}
 	var full []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() { full = eraser.record.reader.Entries(log.logId) })
+	control := evsHeapGrowthHeld(t, func() { full = eraser.record.reader.Entries(log.logId) })
 	runtime.KeepAlive(full)
 	runtime.KeepAlive(eraser)
 	if control <= evsTestWorkingSetByteCount {

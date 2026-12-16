@@ -100,7 +100,7 @@ func TestRecordReaderEntriesPageWorkingSet(t *testing.T) {
 		t.Fatalf("page got %d of %d, grew %d bytes, error %v", len(page), total, growth, err)
 	}
 	var full []*RecordReadEntry
-	control := evsHeapGrowthWhile(t, func() { full = reader.Entries(logId) })
+	control := evsHeapGrowthHeld(t, func() { full = reader.Entries(logId) })
 	runtime.KeepAlive(full)
 	runtime.KeepAlive(reader)
 	if control <= evsTestWorkingSetByteCount {

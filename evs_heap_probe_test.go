@@ -125,6 +125,21 @@ func evsHeapProbeRunChild(t *testing.T, caseName string) {
 // lowers the heap under the baseline and hides that much of f's growth.
 func evsHeapGrowthWhile(t *testing.T, f func()) uint64 {
 	t.Helper()
+	return evsHeapGrowth(t, f, false)
+}
+
+// As evsHeapGrowthWhile, and also what f still holds when it returns, through one more stopped-world sample once f has
+// returned: an f that ends within one evsHeapProbeSampleWait can run wholly between two samples and show none of what it
+// kept. The caller keeps what f returns live past this call (runtime.KeepAlive), or that last sample cannot count it. A
+// working-set test's control, which must show that a bulk copy crosses the bound, measures that copy with this.
+func evsHeapGrowthHeld(t *testing.T, f func()) uint64 {
+	t.Helper()
+	return evsHeapGrowth(t, f, true)
+}
+
+// The sampling of evsHeapGrowthWhile, with one more sample after f returns where held asks for it.
+func evsHeapGrowth(t *testing.T, f func(), held bool) uint64 {
+	t.Helper()
 	if os.Getenv(evsHeapProbeChildEnv) == "" {
 		t.Fatalf("evsHeapGrowthWhile samples exactly only in a stopped-world child: begin %s with evsHeapProbeInChild", t.Name())
 	}
@@ -168,6 +183,11 @@ func evsHeapGrowthWhile(t *testing.T, f func()) uint64 {
 	f()
 	close(done)
 	sampling.Wait()
+	if held {
+		runtime.GC()
+		marked := live()
+		peak = max(peak, marked-min(marked, baseline))
+	}
 	if os.Getenv(evsHeapProbeDebugEnv) != "" {
 		t.Logf("the marked bytes passed the heap's objects by %d bytes at most, a double count left out", clamped)
 	}

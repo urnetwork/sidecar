@@ -171,7 +171,7 @@ func TestRecordReaderLocalInlineWorkingSet(t *testing.T) {
 	}
 	defer log.ordered[0].CommittedBlob.Close()
 	var whole []byte
-	control := evsHeapGrowthWhile(t, func() { whole, err = RecordStreamBytes(source) })
+	control := evsHeapGrowthHeld(t, func() { whole, err = RecordStreamBytes(source) })
 	runtime.KeepAlive(whole)
 	runtime.KeepAlive(reader)
 	runtime.KeepAlive(streams)
