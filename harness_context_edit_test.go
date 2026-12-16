@@ -492,3 +492,51 @@ func TestHarnessContextEditJournalsCopiesWithoutNewToolCalls(t *testing.T) {
 		t.Fatalf("a cut branch has %d copies of %d", len(copies), len(branch.entries)-2)
 	}
 }
+
+// Compaction stays the backstop behind context_edit: after an edit, a compaction's call summarizes the edited view, its
+// entry joins the branch, and the next request carries the summary.
+func TestHarnessContextEditCompactionStaysTheBackstop(t *testing.T) {
+	world := newHarnessContextEditWorld(t)
+	script := newHarnessToolsLoadScript(world)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	script.push([][3]string{{"f1", "web_fetch", `{}`}},
+		[][3]string{{"e1", harnessToolContextEdit, `{"op":"shorten","ids":["f1"]}`}}, "Shortened.")
+	world.prompt(t, agent, "Read the changelog.")
+	tail := harnessContextEditStarts(world, agent)
+	if len(tail) != 1 {
+		t.Fatalf("%d branches", len(tail))
+	}
+	script.push("The run read the changelog and kept its first and last lines.")
+	if err := agent.Compact(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := world.check.direct.called()
+	summarized := calls[len(calls)-1].Request
+	shortened := HarnessUntrustedText("tool web_fetch", "Changelog\n[... result shortened ...]\nend of page")
+	// the result was its batch's last, so the meter's line follows it as its own part
+	if answer := harnessContextEditAnswer(summarized, "f1"); answer == nil || len(answer.Parts) == 0 || answer.Parts[0].Text != shortened ||
+		strings.Contains(answer.Text(), "removed Gamma") {
+		t.Fatalf("the compaction summarized %+v", answer)
+	}
+	compactions := world.journal.entries(agent.run.Id(), HarnessPiEntryCompaction)
+	if len(compactions) != 1 {
+		t.Fatalf("%d compactions", len(compactions))
+	}
+	path, err := world.journal.branchPath(agent.run.Id(), compactions[0].Id())
+	if err != nil || !slices.ContainsFunc(path, func(node *HarnessJournalNode) bool { return node.Entry.Id() == tail[0].Tail }) {
+		t.Fatalf("the compaction is not on the branch: %v", err)
+	}
+	script.push("Next.")
+	world.prompt(t, agent, "Go on.")
+	calls = world.check.direct.called()
+	last := calls[len(calls)-1].Request
+	found := false
+	for _, message := range last.Messages {
+		if strings.Contains(message.Text(), "kept its first and last lines") {
+			found = true
+		}
+	}
+	if !found || harnessContextEditAnswer(last, "f1") != nil {
+		t.Fatal("the next request does not carry the compaction's summary in the edited view's place")
+	}
+}
