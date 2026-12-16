@@ -229,175 +229,188 @@ func TestUnlockWithRecoveryCodeRefusesWithoutWrites(t *testing.T) {
 		{name: "present corrupt", want: ErrSidecarStoreFailed, keepItem: true},
 		{name: "locked", want: ErrSidecarStoreLocked},
 		{name: "failed", want: ErrSidecarStoreFailed},
+		{name: "revoked", want: ErrSidecarRecoveryUnlockUnavailable},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			backend := NewSidecarMemoryBackend()
-			keyStore := newFakeKeyStore()
-			first := newInstanceOn(t, backend, keyStore)
-			var passphrase []byte
-			if test.name == "pass wrap" {
-				passphrase = []byte("fixture pass")
-			}
-			if err := first.Unlock(passphrase); err != nil {
-				t.Fatal(err)
-			}
-			record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
-			switch test.name {
-			case "words":
-				words = "synthetic-invalid-recovery-entry"
-			case "checksum":
-				words = strings.Repeat("abandon ", recoveryCodeWordCount)
-			case "other network code":
-				other := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-				if err := other.Unlock(nil); err != nil {
-					t.Fatal(err)
-				}
-				_, words = recordRecoveryUnlockTestNetwork(t, other, NewId(), 0x50)
-			case "no recovery copy":
-				if err := first.sealRecoveryCopy(record.NetworkId, nil, nil); err != nil {
-					t.Fatal(err)
-				}
-			case "missing keychain wrap":
-				if err := backend.Remove(keychainWrapPath(record.NetworkId)); err != nil {
-					t.Fatal(err)
-				}
-			case "mismatched identity":
-				record.SidecarId = NewId()
-				if err := first.RecordNetwork(record); err != nil {
-					t.Fatal(err)
-				}
-			case "another recorded network":
-				enrollTestNetwork(t, first, NewId())
-			case "another unrecorded network":
-				if _, err := first.createKeychain(NewId()); err != nil {
-					t.Fatal(err)
-				}
-			case "copied device":
-				record.ReplaceRequired = true
-				if err := first.RecordNetwork(record); err != nil {
-					t.Fatal(err)
-				}
-			case "present corrupt":
-				for name := range keyStore.nameValues {
-					keyStore.nameValues[name] = []byte{1}
-				}
-			case "locked":
-				keyStore.answer(SidecarKeyStoreLocked)
-			case "failed":
-				keyStore.answer(SidecarKeyStoreFailed)
-			}
-			first.Close()
-			if !test.keepItem {
-				keyStore.lose()
-			}
-			before := backendSnapshot(t, backend)
-			items, writes, deletes := keyStore.snapshot(), keyStore.writeCount, keyStore.deleteCount
-			instance := newInstanceOn(t, backend, keyStore)
-			log := &mailVaultTestLogger{}
-			instance.log = log
-			local := recoveryUnlockTestSidecar(instance, record.NetworkId)
-			if test.name == "unrelated instance name" {
-				local.settings.Instance = SidecarInstanceForNetwork(NewId())
-			}
-			err := local.UnlockWithRecoveryCode(words)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("the recovery returned %v, want %v", err, test.want)
-			}
-			if strings.Contains(err.Error(), strings.TrimSpace(words)) || strings.Contains(log.text(), strings.TrimSpace(words)) {
-				t.Fatal("the recovery words reached an error or log")
-			}
-			if keyStore.writeCount != writes || keyStore.deleteCount != deletes ||
-				!maps.EqualFunc(items, keyStore.snapshot(), bytes.Equal) {
-				t.Fatal("the refused recovery changed the key store")
-			}
-			requireSameBackend(t, before, backend)
-		})
+		requireRecoveryUnlockRefusalWritesNothing(t, test.name, test.want, test.keepItem)
 	}
+}
+
+// One case of TestUnlockWithRecoveryCodeRefusesWithoutWrites, named in each of its failures: the attempt answers want
+// and changes no file and no key store item, and the words reach no error or log.
+func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want error, keepItem bool) {
+	backend := NewSidecarMemoryBackend()
+	keyStore := newFakeKeyStore()
+	first := newInstanceOn(t, backend, keyStore)
+	var passphrase []byte
+	if name == "pass wrap" {
+		passphrase = []byte("fixture pass")
+	}
+	if err := first.Unlock(passphrase); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	switch name {
+	case "words":
+		words = "synthetic-invalid-recovery-entry"
+	case "checksum":
+		words = strings.Repeat("abandon ", recoveryCodeWordCount)
+	case "other network code":
+		other := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		if err := other.Unlock(nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, words = recordRecoveryUnlockTestNetwork(t, other, NewId(), 0x50)
+	case "no recovery copy":
+		if err := first.sealRecoveryCopy(record.NetworkId, nil, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	case "missing keychain wrap":
+		if err := backend.Remove(keychainWrapPath(record.NetworkId)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	case "mismatched identity":
+		record.SidecarId = NewId()
+		if err := first.RecordNetwork(record); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	case "another recorded network":
+		enrollTestNetwork(t, first, NewId())
+	case "another unrecorded network":
+		if _, err := first.createKeychain(NewId()); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	case "copied device":
+		record.ReplaceRequired = true
+		if err := first.RecordNetwork(record); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	case "present corrupt":
+		for item := range keyStore.nameValues {
+			keyStore.nameValues[item] = []byte{1}
+		}
+	case "locked":
+		keyStore.answer(SidecarKeyStoreLocked)
+	case "failed":
+		keyStore.answer(SidecarKeyStoreFailed)
+	}
+	first.Close()
+	if !keepItem {
+		keyStore.lose()
+	}
+	before := backendSnapshot(t, backend)
+	items, writes, deletes := keyStore.snapshot(), keyStore.writeCount, keyStore.deleteCount
+	instance := newInstanceOn(t, backend, keyStore)
+	log := &mailVaultTestLogger{}
+	instance.log = log
+	local := recoveryUnlockTestSidecar(instance, record.NetworkId)
+	switch name {
+	case "unrelated instance name":
+		local.settings.Instance = SidecarInstanceForNetwork(NewId())
+	case "revoked":
+		// a revoked device starts over nowhere, under its code or otherwise (QD-1764)
+		local.lifecycle.state = SidecarStateRevoked
+	}
+	err := local.UnlockWithRecoveryCode(words)
+	if !errors.Is(err, want) {
+		t.Fatalf("%s: the recovery returned %v, want %v", name, err, want)
+	}
+	if strings.Contains(err.Error(), strings.TrimSpace(words)) || strings.Contains(log.text(), strings.TrimSpace(words)) {
+		t.Fatalf("%s: the recovery words reached an error or log", name)
+	}
+	if keyStore.writeCount != writes || keyStore.deleteCount != deletes ||
+		!maps.EqualFunc(items, keyStore.snapshot(), bytes.Equal) {
+		t.Fatalf("%s: the refused recovery changed the key store", name)
+	}
+	requireSameBackend(t, before, backend)
 }
 
 // The wrap and the record header both open. The saved binding must also agree with the recovered identity.
 func TestUnlockWithRecoveryCodeRefusesMismatchedSignedBinding(t *testing.T) {
 	for _, mismatch := range []string{"network", "sidecar", "client", "generation", "legacy generation", "identity key", "client key", "signature"} {
-		t.Run(mismatch, func(t *testing.T) {
-			backend := NewSidecarMemoryBackend()
-			keyStore := newFakeKeyStore()
-			first := newInstanceOn(t, backend, keyStore)
-			if err := first.Unlock(nil); err != nil {
-				t.Fatal(err)
-			}
-			record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
-			secrets := first.secrets(record.NetworkId, sidecarCoreSecretsNamespace)
-			saved, err := loadSidecarIdentity(secrets)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer saved.keys.erase()
-			binding, err := VerifySidecarIdentityBinding(saved.binding)
-			if err != nil {
-				t.Fatal(err)
-			}
-			otherKeys, err := newSidecarIdentityKeys(first.random)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer otherKeys.erase()
-			identitySeed, clientSeed := saved.keys.identitySeed, saved.keys.clientKeySeed
-			switch mismatch {
-			case "network":
-				binding.NetworkId = NewId()
-			case "sidecar":
-				binding.SidecarId = NewId()
-			case "client":
-				binding.ClientId = NewId()
-			case "legacy generation":
-				record.Generation = 0
-				if err := first.RecordNetwork(record); err != nil {
-					t.Fatal(err)
-				}
-				binding.Generation++
-			case "generation":
-				binding.Generation++
-			case "identity key":
-				identitySeed = otherKeys.identitySeed
-				binding.IdentityPublicKey = nil
-			case "client key":
-				clientSeed = otherKeys.clientKeySeed
-				binding.ClientPublicKey = nil
-			}
-
-			// Use the canonical signer for the divergent binding, then seal it beside the original header and seeds.
-			saved.binding, err = NewSidecarIdentityBinding(binding, identitySeed, clientSeed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if mismatch == "signature" {
-				saved.binding[len(saved.binding)-1] ^= 1
-			}
-			encoded := saved.encode()
-			defer clear(encoded)
-			if err := secrets.Put(sidecarIdentityRecordName, encoded); err != nil {
-				t.Fatal(err)
-			}
-			first.Close()
-			keyStore.lose()
-			before := backendSnapshot(t, backend)
-			writes, deletes := keyStore.writeCount, keyStore.deleteCount
-
-			recording := &recordingBackend{SidecarStoreBackend: backend}
-			local := recoveryUnlockTestSidecar(newInstanceOn(t, recording, keyStore), record.NetworkId)
-			if err := local.UnlockWithRecoveryCode(words); !errors.Is(err, ErrSidecarStoreFailed) {
-				t.Fatalf("recovery returned %v, want store failure", err)
-			}
-			requireState(t, local.instance, SidecarInstanceLost)
-			if recording.tempCount != 0 {
-				t.Fatal("the refused recovery started a file write")
-			}
-			if len(keyStore.snapshot()) != 0 || keyStore.writeCount != writes || keyStore.deleteCount != deletes {
-				t.Fatal("the refused recovery changed the key store")
-			}
-			requireSameBackend(t, before, backend)
-		})
+		requireRecoveryUnlockRefusesMismatchedBinding(t, mismatch)
 	}
+}
+
+// One case of TestUnlockWithRecoveryCodeRefusesMismatchedSignedBinding, named in each of its failures: a saved binding
+// that differs from the recovered identity in mismatch fails the store and writes nothing.
+func requireRecoveryUnlockRefusesMismatchedBinding(t *testing.T, mismatch string) {
+	backend := NewSidecarMemoryBackend()
+	keyStore := newFakeKeyStore()
+	first := newInstanceOn(t, backend, keyStore)
+	if err := first.Unlock(nil); err != nil {
+		t.Fatalf("%s: %v", mismatch, err)
+	}
+	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	secrets := first.secrets(record.NetworkId, sidecarCoreSecretsNamespace)
+	saved, err := loadSidecarIdentity(secrets)
+	if err != nil {
+		t.Fatalf("%s: %v", mismatch, err)
+	}
+	defer saved.keys.erase()
+	binding, err := VerifySidecarIdentityBinding(saved.binding)
+	if err != nil {
+		t.Fatalf("%s: %v", mismatch, err)
+	}
+	otherKeys, err := newSidecarIdentityKeys(first.random)
+	if err != nil {
+		t.Fatalf("%s: %v", mismatch, err)
+	}
+	defer otherKeys.erase()
+	identitySeed, clientSeed := saved.keys.identitySeed, saved.keys.clientKeySeed
+	switch mismatch {
+	case "network":
+		binding.NetworkId = NewId()
+	case "sidecar":
+		binding.SidecarId = NewId()
+	case "client":
+		binding.ClientId = NewId()
+	case "legacy generation":
+		record.Generation = 0
+		if err := first.RecordNetwork(record); err != nil {
+			t.Fatalf("%s: %v", mismatch, err)
+		}
+		binding.Generation++
+	case "generation":
+		binding.Generation++
+	case "identity key":
+		identitySeed = otherKeys.identitySeed
+		binding.IdentityPublicKey = nil
+	case "client key":
+		clientSeed = otherKeys.clientKeySeed
+		binding.ClientPublicKey = nil
+	}
+
+	// Use the canonical signer for the divergent binding, then seal it beside the original header and seeds.
+	saved.binding, err = NewSidecarIdentityBinding(binding, identitySeed, clientSeed)
+	if err != nil {
+		t.Fatalf("%s: %v", mismatch, err)
+	}
+	if mismatch == "signature" {
+		saved.binding[len(saved.binding)-1] ^= 1
+	}
+	encoded := saved.encode()
+	defer clear(encoded)
+	if err := secrets.Put(sidecarIdentityRecordName, encoded); err != nil {
+		t.Fatalf("%s: %v", mismatch, err)
+	}
+	first.Close()
+	keyStore.lose()
+	before := backendSnapshot(t, backend)
+	writes, deletes := keyStore.writeCount, keyStore.deleteCount
+
+	recording := &recordingBackend{SidecarStoreBackend: backend}
+	local := recoveryUnlockTestSidecar(newInstanceOn(t, recording, keyStore), record.NetworkId)
+	if err := local.UnlockWithRecoveryCode(words); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("%s: recovery returned %v, want store failure", mismatch, err)
+	}
+	requireState(t, local.instance, SidecarInstanceLost)
+	if recording.tempCount != 0 {
+		t.Fatalf("%s: the refused recovery started a file write", mismatch)
+	}
+	if len(keyStore.snapshot()) != 0 || keyStore.writeCount != writes || keyStore.deleteCount != deletes {
+		t.Fatalf("%s: the refused recovery changed the key store", mismatch)
+	}
+	requireSameBackend(t, before, backend)
 }
 
 // Stores a valid near-limit unlock wrap and rewraps the authenticated fixture roots at that generation.
@@ -457,57 +470,62 @@ func TestUnlockWithRecoveryCodeRetriesAcrossCommitInterruptions(t *testing.T) {
 		{name: "ordinary", generation: 1},
 		{name: "last generation", generation: math.MaxUint64 - 1},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newCrashWorld(t)
-			first := world.open(world.keyStore())
-			if err := first.Unlock(nil); err != nil {
-				t.Fatal(err)
-			}
-			record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
-			if test.generation != 1 {
-				setRecoveryUnlockTestGeneration(t, first, record.NetworkId, test.generation)
-			}
-			wrap, err := first.readKeychainWrap(record.NetworkId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			first.Close()
-			clear(world.keyStoreItems)
-			world.reboot(false)
-
-			forEachKill(t, world, func(world *crashWorld) error {
-				instance := world.open(world.keyStore())
-				defer instance.Close()
-				return recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words)
-			}, func(world *crashWorld, trace []string, died bool) {
-				instance := world.open(world.keyStore())
-				if err := instance.Unlock(nil); errors.Is(err, ErrSidecarKeystoreLost) && died {
-					if err := recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words); err != nil {
-						t.Fatalf("the recovery retry after %q: %v", trace, err)
-					}
-				} else if err != nil {
-					t.Fatalf("the ordinary unlock after %q: %v", trace, err)
-				}
-				requireRecoveryUnlockIdentity(t, instance, record)
-				next, err := instance.readKeychainWrap(record.NetworkId)
-				if err != nil || !bytes.Equal(wrap.recovery, next.recovery) {
-					t.Fatalf("the recovery copy after %q: %v", trace, err)
-				}
-				if test.generation == math.MaxUint64-1 {
-					unlock, err := instance.readUnlockWrap()
-					if err != nil || unlock == nil || unlock.store == nil || unlock.generation != math.MaxUint64 ||
-						unlock.store.generation != math.MaxUint64 || next.roots[0].unlockGeneration != math.MaxUint64 {
-						t.Fatalf("the final generation after %q: %v", trace, err)
-					}
-				}
-				instance.Close()
-
-				reopened := restartOpen(t, world, trace)
-				defer reopened.Close()
-				requireRecoveryUnlockIdentity(t, reopened, record)
-			})
-		})
+		requireRecoveryUnlockRetriesAcrossKills(t, test.name, test.generation)
 	}
+}
+
+// One case of TestUnlockWithRecoveryCodeRetriesAcrossCommitInterruptions, named in each of its failures: a kill at any
+// write of a recovery unlock from an unlock wrap at generation leaves either the loss, which a retry recovers, or the
+// recorded sidecar opening normally.
+func requireRecoveryUnlockRetriesAcrossKills(t *testing.T, name string, generation uint64) {
+	world := newCrashWorld(t)
+	first := world.open(world.keyStore())
+	if err := first.Unlock(nil); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
+	if generation != 1 {
+		setRecoveryUnlockTestGeneration(t, first, record.NetworkId, generation)
+	}
+	wrap, err := first.readKeychainWrap(record.NetworkId)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	first.Close()
+	clear(world.keyStoreItems)
+	world.reboot(false)
+
+	forEachKill(t, world, func(world *crashWorld) error {
+		instance := world.open(world.keyStore())
+		defer instance.Close()
+		return recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words)
+	}, func(world *crashWorld, trace []string, died bool) {
+		instance := world.open(world.keyStore())
+		if err := instance.Unlock(nil); errors.Is(err, ErrSidecarKeystoreLost) && died {
+			if err := recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words); err != nil {
+				t.Fatalf("%s: the recovery retry after %q: %v", name, trace, err)
+			}
+		} else if err != nil {
+			t.Fatalf("%s: the ordinary unlock after %q: %v", name, trace, err)
+		}
+		requireRecoveryUnlockIdentity(t, instance, record)
+		next, err := instance.readKeychainWrap(record.NetworkId)
+		if err != nil || !bytes.Equal(wrap.recovery, next.recovery) {
+			t.Fatalf("%s: the recovery copy after %q: %v", name, trace, err)
+		}
+		if generation == math.MaxUint64-1 {
+			unlock, err := instance.readUnlockWrap()
+			if err != nil || unlock == nil || unlock.store == nil || unlock.generation != math.MaxUint64 ||
+				unlock.store.generation != math.MaxUint64 || next.roots[0].unlockGeneration != math.MaxUint64 {
+				t.Fatalf("%s: the final generation after %q: %v", name, trace, err)
+			}
+		}
+		instance.Close()
+
+		reopened := restartOpen(t, world, trace)
+		defer reopened.Close()
+		requireRecoveryUnlockIdentity(t, reopened, record)
+	})
 }
 
 func TestUnlockWithRecoveryCodeSerializesConcurrentAttempts(t *testing.T) {
