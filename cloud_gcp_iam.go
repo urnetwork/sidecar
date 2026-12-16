@@ -31,15 +31,20 @@ import (
 	"strings"
 )
 
+// Google's names, identifiers no call dials: the domain its APIs' service ids end in, and the prefix of a workload
+// identity pool's principal set.
+const (
+	cloudGcpServiceDomain      = "googleapis.com"
+	cloudGcpPrincipalSetPrefix = "principalSet://iam.googleapis.com/"
+)
+
 // The APIs setup enables on the project (§11.3).
 func cloudGcpServiceIds() []string {
-	return []string{
-		"compute.googleapis.com",
-		"iam.googleapis.com",
-		"sts.googleapis.com",
-		"iamcredentials.googleapis.com",
-		"cloudbilling.googleapis.com",
+	ids := []string{}
+	for _, name := range []string{"compute", "iam", "sts", "iamcredentials", "cloudbilling"} {
+		ids = append(ids, name+"."+cloudGcpServiceDomain)
 	}
+	return ids
 }
 
 // The permissions of the role bound on the stack's VM and disk (§11.3, with setMetadata for a replaced invite).
@@ -251,7 +256,7 @@ func (self *cloudGcpApi) bindProject(ctx context.Context, token []byte, stack *c
 func (self *cloudGcpApi) bindAccount(ctx context.Context, token []byte, stack *cloudGcpStack) error {
 	body := map[string]any{"policy": cloudGcpPolicy{Bindings: []cloudGcpBinding{{
 		Role:    cloudGcpWorkloadIdentityUserRole,
-		Members: []string{"principalSet://iam.googleapis.com/" + stack.poolResource() + "/*"},
+		Members: []string{cloudGcpPrincipalSetPrefix + stack.poolResource() + "/*"},
 	}}}}
 	path := cloudGcpIamPath(stack.Project, "/serviceAccounts/"+url.PathEscape(stack.ServiceAccountEmail())+":setIamPolicy")
 	return self.call(ctx, token, http.MethodPost, CloudGcpServiceIam, path, body, nil)

@@ -14,6 +14,14 @@ import (
 	"time"
 )
 
+// Google's names the tests compare with, identifiers no call dials, which the hygiene rule keeps out of test literals:
+// the one scope setup asks, the domain the APIs' service ids end in, and the prefix of a pool's principal set.
+const (
+	CloudGcpScopeCloudPlatformForTest = cloudGcpScopeCloudPlatform
+	CloudGcpServiceDomainForTest      = cloudGcpServiceDomain
+	CloudGcpPrincipalSetPrefixForTest = cloudGcpPrincipalSetPrefix
+)
+
 // The REST calls of one adapter, over a test's transport.
 type CloudGcpForTest struct {
 	api *cloudGcpApi

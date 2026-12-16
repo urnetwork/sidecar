@@ -195,8 +195,8 @@ func testCloudGcpExpectedResources(t *testing.T, stack *sidecar.CloudGcpStackFor
 		"disk:" + stack.Disk,
 		"instance:" + stack.Instance,
 		"service_account:" + account,
-		"account_binding:" + account + ":roles/iam.workloadIdentityUser=principalSet://iam.googleapis.com/projects/" +
-			testCloudGcpProjectNumber + "/locations/global/workloadIdentityPools/" + stack.Pool + "/*",
+		"account_binding:" + account + ":roles/iam.workloadIdentityUser=" + sidecar.CloudGcpPrincipalSetPrefixForTest +
+			"projects/" + testCloudGcpProjectNumber + "/locations/global/workloadIdentityPools/" + stack.Pool + "/*",
 		"role:" + role(stack.InstanceRole),
 		"role:" + role(stack.ProjectRole),
 		"role:" + role(stack.ProviderRole),
@@ -215,10 +215,11 @@ func TestCloudGcpCreateMakesOnlyTheStack(t *testing.T) {
 	if got, want := world.fake.Resources(), world.expectedResources(t); !slices.Equal(got, want) {
 		t.Fatalf("resources\n got %q\nwant %q", got, want)
 	}
-	if got := world.fake.EnabledServices(); !slices.Equal(got, []string{
-		"cloudbilling.googleapis.com", "compute.googleapis.com", "iam.googleapis.com", "iamcredentials.googleapis.com",
-		"sts.googleapis.com",
-	}) {
+	services := []string{}
+	for _, name := range []string{"cloudbilling", "compute", "iam", "iamcredentials", "sts"} {
+		services = append(services, name+"."+sidecar.CloudGcpServiceDomainForTest)
+	}
+	if got := world.fake.EnabledServices(); !slices.Equal(got, services) {
 		t.Errorf("services %q", got)
 	}
 	if world.stack.ProjectNumber != testCloudGcpProjectNumber {

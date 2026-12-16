@@ -30,7 +30,7 @@ func TestCloudGcpSignInTokenNeverStored(t *testing.T) {
 	}
 	query := authorization.Query()
 	// one scope, S256, online access so Google issues no refresh token, nothing granted elsewhere riding along
-	if query.Get("scope") != "https://www.googleapis.com/auth/cloud-platform" || query.Get("code_challenge_method") != "S256" ||
+	if query.Get("scope") != sidecar.CloudGcpScopeCloudPlatformForTest || query.Get("code_challenge_method") != "S256" ||
 		query.Get("access_type") != "online" || query.Has("include_granted_scopes") || query.Get("client_id") != testCloudGcpClientId {
 		t.Errorf("authorization %v", query)
 	}
@@ -152,7 +152,7 @@ func TestCloudGcpSignInRefusals(t *testing.T) {
 	if _, err := signIn.Complete(t.Context(), redirect); sidecar.CloudGcpErrorForTest(err) != "sign_in" {
 		t.Errorf("without the scope: %v", err)
 	}
-	world.fake.SetGrantedScope("https://www.googleapis.com/auth/cloud-platform")
+	world.fake.SetGrantedScope(sidecar.CloudGcpScopeCloudPlatformForTest)
 	// a sign-in past its lifetime
 	signIn = begin()
 	redirect, err = world.fake.Approve(signIn.AuthorizationUrl())
