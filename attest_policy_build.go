@@ -22,7 +22,8 @@
 // label moving between A1 and AP, which its disclosures state, and the external audit's pending line coming or going
 // (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
 // the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
-// published (CheckProductionRelease).
+// published (CheckProductionRelease). Build and CheckSignable also hold back provider transport descriptors until
+// the oldest release in use can read them (QD-1794).
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -80,6 +81,8 @@ var (
 	errComputePolicyBuildChange = errors.New("a change does not apply")
 	// The devices' parse refuses what was built, or a line its owner reads does not parse.
 	errComputePolicyBuildFormat = errors.New("a device would not take it")
+	// Older readers reject the entire policy when a provider carries a transport descriptor.
+	errComputePolicyBuildTeeTransport = errors.New("TEE transport signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
@@ -108,6 +111,9 @@ type ComputePolicyBuildSettings struct {
 	// How near its batch's expiry the newest ticket's horizon is reported as near: 7 days, the page §14.7 names, the
 	// slack a missed weekly sitting leaves (§14.10). Non-positive reports only a horizon passed.
 	TicketHorizonWarning time.Duration
+	// A signing sitting may enable provider transport descriptors once the oldest release in use reads them.
+	// False keeps both staging and production policies readable by earlier releases (QD-1794).
+	TeeTransportSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
@@ -118,6 +124,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		PolicyMaxLifetime:    90 * 24 * time.Hour,
 		PolicyExpiryWarning:  14 * 24 * time.Hour,
 		TicketHorizonWarning: 7 * 24 * time.Hour,
+		TeeTransportSignable: false,
 	}
 }
 
@@ -416,7 +423,24 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkPlans(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkTeeTransport(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
+}
+
+// Checks the final provider set so a reissue and an independently supplied signing document obey the same rule.
+func (self *ComputePolicyBuilder) checkTeeTransport(policy *ComputePolicy) error {
+	if self.settings.TeeTransportSignable {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		if provider.Transport != nil {
+			return computePolicyBuildError(errComputePolicyBuildTeeTransport,
+				"provider %s carries transport before all releases in use can read it", provider.Id)
+		}
+	}
+	return nil
 }
 
 // Applies changes to policy, a copy of previous (nil for the first), in the change set's order, and says what each
@@ -994,6 +1018,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkPlans(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkTeeTransport(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()
