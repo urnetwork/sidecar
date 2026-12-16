@@ -282,7 +282,8 @@ func TestSessionVaultTotalsStaleHolderCount(t *testing.T) {
 			t.Cleanup(func() { g.close() })
 			record := testPrivateLiveHold(t, g).record
 			world := newTestSessionTotals(t, record)
-			record.writer.store = &testSessionTotalsJournal{world.store, world.store.SidecarStore.(sessionJournalCounter)}
+			record.writer.store = &testSessionTotalsJournal{testSessionTotalsStore: world.store,
+				sessionJournalCounter: world.store.SidecarStore.(sessionJournalCounter)}
 			caps := world.storage.caps
 			caps.store = world.store
 			status := SessionStoreStatus{HolderId: Id{9}, StoreMode: StorageModeIsland, selection: 1,

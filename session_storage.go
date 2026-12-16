@@ -562,12 +562,14 @@ type sessionExpiryWindow struct {
 	after *sessionExpiryBlob
 }
 
+// A session_blob an expiry may erase: its entry, push time and the bytes erasing it frees.
 type sessionExpiryBlob struct {
 	entryId Id
 	pushed  int64
 	size    int64
 }
 
+// The expiry's order, oldest first: by push time, which evs bounds, then by entry id.
 func sessionExpiryOrder(a, b sessionExpiryBlob) int {
 	if order := cmp.Compare(a.pushed, b.pushed); order != 0 {
 		return order

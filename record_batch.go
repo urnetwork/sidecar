@@ -650,6 +650,8 @@ func (self *recordWriter) backoff(logId Id) {
 // A local hold is neither a server refusal nor a reason to replace a durable plan.
 var errRecordHistoryHeld = errors.New("record: history waits for available holder capacity")
 
+// The Community history bytes logId may still send before the stop threshold, 0 where history waits, and -1 where no
+// such limit applies (hosted stores, or no session component installed the gate).
 func (self *recordWriter) historyBytesLeft(logId Id) int64 {
 	self.stateLock.Lock()
 	room := self.historyRoom

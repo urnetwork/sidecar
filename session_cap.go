@@ -385,6 +385,8 @@ func (self *SessionCaps) publish(vaultId Id, state *SessionCapState) {
 	self.publishWithLock(vaultId, state)
 }
 
+// publish, the caller holding stateLock: the vault checked, whether history is held, and a clone of state, its
+// reserved holder sample cleared.
 func (self *SessionCaps) publishWithLock(vaultId Id, state *SessionCapState) {
 	self.vaultId = vaultId
 	self.capped = state.Capped()
@@ -906,6 +908,7 @@ func (self *SessionStoreStatus) identified() bool {
 		(self.StoreMode == StorageModeIsland || self.StoreMode == StorageModeNetwork)
 }
 
+// Whether current is a status of the same store generation: its holder, mode and genesis, never its device name.
 func (self *SessionStoreStatus) sameStore(current *SessionStoreStatus) bool {
 	return self.HolderId == current.HolderId && self.StoreMode == current.StoreMode &&
 		bytes.Equal(self.StoreGenesisSha256, current.StoreGenesisSha256)
@@ -919,6 +922,8 @@ func (self *SessionCaps) committedBytes() int64 {
 	return self.committed
 }
 
+// The history bytes this device committed that the holder's sample does not count yet: those carried over from the
+// previous process, and those since the sample was issued, saturating.
 func (self *SessionStoreStatus) unreported(committed int64) int64 {
 	return self.carried + min(max(0, committed-self.committedAt), math.MaxInt64-self.carried)
 }
