@@ -16,6 +16,11 @@
 // interface otherwise (owner decision 84; plan-CORE-cli-ui-missing #6). Service urls come from §18.9's host table, the
 // one copy of those names (QD-119), and every dial goes through HTTPS_PROXY when it names a proxy (https_proxy.go); a
 // table or a proxy ur cannot use runs no Sidecar, and status says why.
+//
+// --cloud-boot=gcp|aws is a cloud VM image's unit's (D-CORE-26): while the instance records no network, the daemon
+// reads the wizard's invite from the cloud's metadata, enrolls with it and writes its boot record to the serial
+// console before it serves, and once enrolled never reads the metadata again (cloud_boot.go). It needs --listen naming
+// loopback alone, state on disk and an unprivileged user, and refuses a host with no serial console.
 
 package main
 
@@ -52,7 +57,7 @@ const urKeyStoreDirectoryName = "keystore"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "daemon",
-		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...]",
+		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--cloud-boot=<cloud>]",
 		summary: "run the instance's daemon in the foreground",
 		run:     runUrDaemon,
 	})
@@ -619,6 +624,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
+	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
+	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
+	if err != nil {
+		return err
+	}
 
 	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
 	if err != nil {
@@ -950,7 +960,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		ingest.Close(closeCtx)
 	}()
 	// §16.18's harness OpenTelemetry (QD-822; status_telemetry.go): the telemetry listener on 127.0.0.1 at the port ur
-	// install-harness sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
+	// install sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
 	// default); it ends before the ingest it captures into
 	telemetry := mcp.NewIngestTelemetryListener(&mcp.IngestTelemetryListenerArgs{Ingest: ingest, StateDirectory: stateDirectory})
 	defer telemetry.Close()
@@ -967,7 +977,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
 	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
-	// §16.6's config check over the seals ur install-harness wrote (cmd_install_harness.go): a harness with none, or
+	// §16.6's config check over the seals ur install wrote (cmd_install.go): a harness with none, or
 	// whose files no longer hold ur's entries, taints its runs
 	configCheck := mcp.HarnessConfigCheck(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
 		StateDirectory: stateDirectory,
@@ -1006,6 +1016,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// name the user's home, so only their count is logged
 	if listening := daemon.ServeAppGroupSockets(); 0 < len(listening) && log.V(1).Enabled() {
 		log.Infof("[ur]listening in %d app-group containers too", len(listening))
+	}
+	// a cloud VM's first start enrolls from its metadata's invite once everything is composed and before the daemon
+	// serves, as a `ur connect --token` arriving first would (D-CORE-26; cloud_boot.go)
+	if cloudBoot != "" {
+		host := &cloudBootHost{Write: cloudBootSerialWrite}
+		if err := runUrCloudBoot(ctx, network, cloudBoot, cli.settings.CloudBoot, host, log); err != nil {
+			daemon.Close()
+			return err
+		}
 	}
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

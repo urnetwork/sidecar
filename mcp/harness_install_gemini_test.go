@@ -387,7 +387,7 @@ func TestGeminiRefusesAmbiguousSettings(t *testing.T) {
 }
 
 // What the install and `ur status` say of Gemini CLI: the trust line, its own models (Google's), the fail-closed
-// form's limit as for Codex, no exporter, and no gateway at this release (Q-GW-3), which ur uninstall-harness gemini
+// form's limit as for Codex, no exporter, and no gateway at this release (Q-GW-3), which ur uninstall gemini --gateway
 // answers too.
 func TestGeminiInstallSays(t *testing.T) {
 	if note := HarnessInstallNote(geminiHookHarness); !strings.Contains(note, "trust") || !strings.HasSuffix(note, "\n") {
@@ -409,7 +409,7 @@ func TestGeminiInstallSays(t *testing.T) {
 	if err := HarnessGatewayRefusal(geminiHookHarness); !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "Q-GW-3") {
 		t.Errorf("the gateway: %v", err)
 	}
-	// ur uninstall-harness gemini: no gateway to take out, refused by the same answer before anything is read
+	// ur uninstall gemini --gateway: no gateway to take out, refused by the same answer before anything is read
 	state := t.TempDir()
 	if _, err := PlanHarnessGatewayUninstall(&HarnessGatewayUninstallArgs{
 		Harness:        geminiHookHarness,

@@ -1,6 +1,6 @@
 // LiveHarness: a real harness binary against a gateway, for the compute rota's per-release run (DESIGN-COMPUTE §14.10,
 // §18's gateway row), where UR_CONFORMANCE_HARNESS names the binary. The run is the person's: `codex --profile ur
-// exec <prompt>` under a temporary HOME holding the profile §8.8 gives `ur install-harness codex --gateway` to write
+// exec <prompt>` under a temporary HOME holding the profile §8.8 gives `ur install codex --gateway` to write
 // (~/.codex/ur.config.toml: model_provider ur, the model, web_search disabled, the provider on the gateway's base URL
 // with wire_api responses, external_web_access false, and a credential command), so the harness reaches the gateway
 // through its own config, unchanged (R-CCTX-10). Until GW-M12-07's install lands, the profile is written here in §8.8's

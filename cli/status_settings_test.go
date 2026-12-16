@@ -47,7 +47,7 @@ func TestUrStatusNamesRecordCostForEveryTeamNetwork(t *testing.T) {
 	text := stdout.String()
 	for _, want := range []string{
 		"network " + on.String() + ": record_cost on, the Team's default: per-run cost totals go to the team record as well as your vault",
-		"network " + on.String() + ": record_required on: ur install-harness writes fail-closed hooks",
+		"network " + on.String() + ": record_required on: ur install writes fail-closed hooks",
 		"network " + off.String() + ": record_cost off: per-run cost totals stay in your vault",
 		"network " + unknown.String() + ": record_cost and record_required are not known here",
 	} {
@@ -104,7 +104,7 @@ func TestUrStatusNamesFailOpenHarnessesWhileATeamRequires(t *testing.T) {
 	printUrRequiredHarnesses(cli, &urStatusSettingsReply{Networks: []*urNetworkSettings{{NetworkId: team, Team: true, RecordRequired: true}}})
 	text := stdout.String()
 	if !strings.Contains(text, "grok in your own files: fail-open while network "+team.String()+" requires fail-closed hooks") ||
-		!strings.Contains(text, "until ur install-harness grok runs again") || strings.Contains(text, "claude") {
+		!strings.Contains(text, "until ur install grok runs again") || strings.Contains(text, "claude") {
 		t.Errorf("the lines:\n%s", text)
 	}
 }
