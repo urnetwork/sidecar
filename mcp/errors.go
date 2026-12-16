@@ -6,7 +6,9 @@
 // the server already made (mcp.go's newMcpError), a sidecar sentinel it maps to a constant text, or else a constant
 // "the tool failed". No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
 // a secret among them. On Community an *EvsHolderOfflineError, the store's holder away, answers UNAVAILABLE, retryable,
-// EVS_HOLDER_OFFLINE, its data naming the holder (§16.5's offline row, D-MCP-36).
+// EVS_HOLDER_OFFLINE, its data naming the holder (§16.5's offline row, D-MCP-36), and a *MailOnReceiverError, the mail
+// on a receiver this device is not paired with, answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the
+// receiver (§16.5, D-MCP-41).
 
 package mcp
 
@@ -49,6 +51,9 @@ type McpError struct {
 	// The store's holder an EVS_HOLDER_OFFLINE refusal names in its data beside the constant text (§16.5's offline
 	// row, D-MCP-36): the person's own device, ids and its name. Nil for every other error.
 	Offline *McpHolderOffline
+	// The receiver a MAIL_ON_RECEIVER refusal names in its data beside the constant text (D-MCP-41). Nil for every
+	// other error.
+	Receiver *McpMailReceiver
 }
 
 // The text, which is constant.
@@ -58,19 +63,20 @@ func (self *McpError) Error() string {
 
 // The wire error go-sdk answers with.
 func (self *McpError) wire() *jsonrpc.Error {
-	if self.Drop == nil && self.MaxExpiryMillis == 0 && self.Offline == nil {
+	if self.Drop == nil && self.MaxExpiryMillis == 0 && self.Offline == nil && self.Receiver == nil {
 		return newMcpError(self.Code, self.Message, self.Retryable)
 	}
 	errorData := McpErrorData{Retryable: self.Retryable, Drop: self.Drop, MaxExpiryMillis: self.MaxExpiryMillis}
 	var data []byte
-	if self.Offline == nil {
+	if self.Offline == nil && self.Receiver == nil {
 		data, _ = json.Marshal(&errorData)
 	} else {
-		// McpErrorData's fields, then the holder
+		// McpErrorData's fields, then the holder or the receiver
 		data, _ = json.Marshal(&struct {
 			McpErrorData
-			Offline *McpHolderOffline `json:"offline"`
-		}{McpErrorData: errorData, Offline: self.Offline})
+			Offline  *McpHolderOffline `json:"offline,omitempty"`
+			Receiver *McpMailReceiver  `json:"receiver,omitempty"`
+		}{McpErrorData: errorData, Offline: self.Offline, Receiver: self.Receiver})
 	}
 	return &jsonrpc.Error{Code: self.Code, Message: self.Message, Data: data}
 }
@@ -100,6 +106,18 @@ var (
 	// cannot be reached, and the call needs it; the same call answers once it is back, never waited out here
 	errMcpHolderOffline = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the device that holds this "+
 		"network's store is offline: send the same call again once it is back", true)
+	// MAIL_ON_RECEIVER (§16.5, D-MCP-41): on Community this device's store holds no mail repos and it is not paired
+	// with the receiver, so its mail tools read and send nothing; its data names the receiver where sockets' list
+	// shows it, ids only (I-13)
+	errMcpMailOnReceiver = NewMcpError(McpCodeFailedPrecondition, sidecar.MailOnReceiverCode+": this network's mail is "+
+		"on another of your devices: pair this device with it, or set up a store indexer, in your own terminal or app", false)
+	// A paired device's mail_send naming an internet recipient: remote internet sends are M9's (storage-mail-remote-send)
+	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
+		"your devices, which sends to this network's members alone for now: nothing was sent", false)
+	// A paired device's send that needs this device's gate (a tainted run's, or one asking uses): not built for
+	// remote mail yet, so it fails closed
+	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
+		"and a send that needs an approval cannot go that way yet: nothing was sent", false)
 )
 
 // errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
@@ -109,6 +127,25 @@ func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
 		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
 	}
 	return &refusal
+}
+
+// errMcpMailOnReceiver naming the receiver onReceiver names in its data (McpError.Receiver).
+func mcpMailOnReceiverError(onReceiver *sidecar.MailOnReceiverError) *McpError {
+	refusal := *errMcpMailOnReceiver
+	if onReceiver != nil && onReceiver.Receiver != nil {
+		refusal.Receiver = &McpMailReceiver{SidecarId: onReceiver.Receiver.SidecarId.String()}
+		if onReceiver.Receiver.ClientId != (sidecar.Id{}) {
+			refusal.Receiver.ClientId = onReceiver.Receiver.ClientId.String()
+		}
+	}
+	return &refusal
+}
+
+// The receiver a MAIL_ON_RECEIVER refusal names in its data: its sidecar and client ids, which the person's app resolves
+// to the device's name (STORAGE-814.md section 7's reading). Ids only (I-13).
+type McpMailReceiver struct {
+	SidecarId string `json:"sidecar_id"`
+	ClientId  string `json:"client_id,omitempty"`
 }
 
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
@@ -129,6 +166,21 @@ func mcpWireError(err error) error {
 	if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
 		// any call that met the Community store's holder away, retryable and naming it
 		return mcpHolderOfflineError(offline).wire()
+	}
+	if onReceiver, ok := sidecar.MailOnReceiverOf(err); ok {
+		// a mail tool on a Community device that is not paired with the receiver (D-MCP-41)
+		return mcpMailOnReceiverError(onReceiver).wire()
+	}
+	if errors.Is(err, sidecar.ErrMailOnReceiver) {
+		// the receiver said it no longer holds the mail, or mail_enable on a device whose store holds none while
+		// mail is on elsewhere (mail_client.go's Enable): no receiver to name
+		return errMcpMailOnReceiver.wire()
+	}
+	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {
+		return errMcpMailRemoteInternet.wire()
+	}
+	if errors.Is(err, sidecar.ErrMailRemoteSendGated) {
+		return errMcpMailRemoteGated.wire()
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
