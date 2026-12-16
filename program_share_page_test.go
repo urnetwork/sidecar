@@ -40,6 +40,7 @@ func testProgramShareBinding(archive []byte) *protocol.ProgramShareBody {
 	return &protocol.ProgramShareBody{AgentxSha256: digest[:], AgentxSize: uint64(len(archive))}
 }
 
+// Renders the archive under a share record bound to its exact bytes, with the default settings.
 func testRenderProgramShareWork(archive []byte) (string, error) {
 	var markup strings.Builder
 	err := renderProgramShareDeclaredSteps(&markup, testProgramShareBinding(archive), bytes.NewReader(archive), nil)
@@ -326,6 +327,54 @@ func TestProgramShareDeclaredStepsCompactTiers(t *testing.T) {
 				len(lists) != 1 || !slices.Equal(testProgramShareStepOrdinals(t, lists[0]), want.ordinals) {
 				t.Fatalf("%d steps: incorrect disclosure for %s", stepCount, want.label)
 			}
+		}
+	}
+}
+
+// The plain list's length and the compact layout's to-do rows come from the settings, not from the page.
+func TestProgramShareDeclaredStepsSettingsSetTiers(t *testing.T) {
+	archive := testProgramShareArchive(t, testProgramShareWorkSteps(4))
+	render := func(listMaxCount int, todoCount int) *html.Node {
+		settings := DefaultProgramSettings()
+		settings.ShareStepListMaxCount = listMaxCount
+		settings.ShareCompactTodoCount = todoCount
+		var markup strings.Builder
+		if err := renderProgramShareDeclaredSteps(&markup, testProgramShareBinding(archive), bytes.NewReader(archive), settings); err != nil {
+			t.Fatal(err)
+		}
+		return testProgramShareWorkSection(t, markup.String())
+	}
+
+	if compactViews := testProgramShareWorkChildren(render(4, 3), atom.Div); len(compactViews) != 0 {
+		t.Fatal("a declaration at the list limit should have no compact layout")
+	}
+	for _, test := range []struct {
+		todoCount int
+		visible   []int
+		todo      []int
+	}{
+		{0, []int{3}, []int{2, 4}},
+		{1, []int{3, 2}, []int{4}},
+		{2, []int{3, 2, 4}, nil},
+	} {
+		compactViews := testProgramShareWorkChildren(render(3, test.todoCount), atom.Div)
+		if len(compactViews) != 1 {
+			t.Fatalf("to-do count %d: a declaration over the list limit should have one compact layout", test.todoCount)
+		}
+		visibleLists := testProgramShareWorkChildren(compactViews[0], atom.Ol)
+		if len(visibleLists) != 1 || !slices.Equal(testProgramShareStepOrdinals(t, visibleLists[0]), test.visible) {
+			t.Fatalf("to-do count %d: wrong visible rows", test.todoCount)
+		}
+		var todo []int
+		for _, group := range testProgramShareWorkChildren(compactViews[0], atom.Details) {
+			summaries := testProgramShareWorkChildren(group, atom.Summary)
+			lists := testProgramShareWorkChildren(group, atom.Ol)
+			if len(summaries) == 1 && summaries[0].FirstChild != nil && strings.HasPrefix(summaries[0].FirstChild.Data, "To do ") && len(lists) == 1 {
+				todo = testProgramShareStepOrdinals(t, lists[0])
+			}
+		}
+		if !slices.Equal(todo, test.todo) {
+			t.Fatalf("to-do count %d: folded to-do rows %v, want %v", test.todoCount, todo, test.todo)
 		}
 	}
 }

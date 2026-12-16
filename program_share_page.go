@@ -13,11 +13,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-const (
-	programShareSmallStepCount   = 12
-	programShareCompactTodoCount = 3
-)
-
 //go:embed programpage/declared_steps.html
 var programShareDeclaredStepsHtml string
 
@@ -92,21 +87,21 @@ func renderProgramShareDeclaredSteps(writer io.Writer, share *protocol.ProgramSh
 			Count:   step.Count,
 		}
 	}
-	if programShareSmallStepCount < len(view.Steps) {
-		view.Compact = compactProgramShareSteps(view.Steps)
+	if settings.ShareStepListMaxCount < len(view.Steps) {
+		view.Compact = compactProgramShareSteps(view.Steps, settings.ShareCompactTodoCount)
 	}
 	return programShareDeclaredStepsTemplate.Execute(writer, view)
 }
 
 // Keeps the declaration order within the priority, next and folded rows.
-func compactProgramShareSteps(steps []programShareStepView) *programShareCompactSteps {
+func compactProgramShareSteps(steps []programShareStepView, todoCount int) *programShareCompactSteps {
 	var prioritySteps, nextSteps []programShareStepView
 	foldedSteps := make(map[AgentWorkState][]programShareStepView)
 	for _, step := range steps {
 		switch {
 		case step.State == AgentWorkDoing || step.State == AgentWorkBlocked:
 			prioritySteps = append(prioritySteps, step)
-		case step.State == AgentWorkTodo && len(nextSteps) < programShareCompactTodoCount:
+		case step.State == AgentWorkTodo && len(nextSteps) < todoCount:
 			nextSteps = append(nextSteps, step)
 		default:
 			foldedSteps[step.State] = append(foldedSteps[step.State], step)
