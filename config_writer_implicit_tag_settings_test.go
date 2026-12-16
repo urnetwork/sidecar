@@ -22,6 +22,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Records the ordinary ref and BASE operations before forwarding them to the writer's fixtures.
@@ -72,10 +73,21 @@ type testImplicitTagWriterWorld struct {
 	calls  *testImplicitTagWriterCalls
 }
 
-// Starts the normal owner and writer against the in-process ref and sequencer.
+// Starts the normal owner and writer against the in-process ref and sequencer, every base compiled by the writer
+// world's pass-through compile.
 func newTestImplicitTagWriterWorld(t *testing.T) *testImplicitTagWriterWorld {
 	t.Helper()
+	return newTestImplicitTagWriterWorldWith(t, nil)
+}
+
+// As newTestImplicitTagWriterWorld, every base from the network's first compiled by aclCompile, nil for the writer
+// world's pass-through compile, which projects no list.
+func newTestImplicitTagWriterWorldWith(t *testing.T, aclCompile sidecar.ConfigAclCompiler) *testImplicitTagWriterWorld {
+	t.Helper()
 	world := newTestWriterWorld(t)
+	if aclCompile != nil {
+		t.Cleanup(sidecar.RegisterConfigAclCompiler(aclCompile))
+	}
 	world.started()
 	client := world.client()
 	world.caughtUp(client)
@@ -273,9 +285,10 @@ func (self *testImplicitTagWriterWorld) requireVeto(want error, publish func() (
 
 // A valid Owner-signed flagged record sealing no inventory, or another one, cannot prepare or commit an ordinary head;
 // one sealing the head's own inventory publishes a BASE whose rows list the reviewed id, and an edit of the tags file
-// afterwards is refused until the new inventory is sealed (reviewed and activated again).
+// afterwards is refused until the new inventory is sealed (reviewed and activated again). Every base is ACL's own
+// compile, which projects the list.
 func TestConfigWriterPublishesOnlyASealedBit16(t *testing.T) {
-	fixture := newTestImplicitTagWriterWorld(t)
+	fixture := newTestImplicitTagWriterWorldWith(t, sidecartest.AclAdmissionCompile)
 	for _, seal := range []func([sha256.Size]byte) []byte{testImplicitTagWriterUnsealed, testImplicitTagWriterOtherSeal} {
 		signed := fixture.prospectiveSettings(seal)
 		fixture.requireVeto(sidecar.ErrImplicitTagInventoryUnsealed, func() (*bridge.AuthPin, error) {

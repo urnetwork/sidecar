@@ -10,6 +10,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -40,14 +41,20 @@ func (self *aclCompileWorld) tagAt(name string, atomId Id) {
 	self.tags.Atoms = append(self.tags.Atoms, &protocol.ConfigAtomName{Name: name, AtomId: atomId.Bytes()})
 }
 
-// The input sealed as an activation seals it: its tags file's commitment in the settings' field.
+// The input sealed as an activation seals it: its tags file's commitment in the settings' field, derived here from
+// the file's bytes alone, independently of the strict read, so a file the read refuses is sealed too: SHA-256 over
+// the inventory's domain, the network id, whether the file is present, and its exact bytes, length-prefixed.
 func testAclImplicitTagsSeal(t testing.TB, input *AclCompileInput) *AclCompileInput {
 	t.Helper()
-	inventory, err := aclReadImplicitTagInventory(input.NetworkId, input.tagsFile.present, input.tagsFile.raw, aclImplicitTagNamespaces{})
-	if err != nil {
-		t.Fatal(err)
+	data := append([]byte("urnetwork-sidecar-v1/implicit-tag-inventory\x00"), input.NetworkId.Bytes()...)
+	presence := byte(0)
+	if input.tagsFile.present {
+		presence = 1
 	}
-	input.implicitTagInventorySha256 = inventory.commitment[:]
+	data = append(data, presence)
+	data = binary.BigEndian.AppendUint64(data, uint64(len(input.tagsFile.raw)))
+	commitment := sha256.Sum256(append(data, input.tagsFile.raw...))
+	input.implicitTagInventorySha256 = commitment[:]
 	return input
 }
 
