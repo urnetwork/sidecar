@@ -99,7 +99,8 @@ func caseSmtpMailboxAtHolderTakes(ctx context.Context, mailbox sidecar.SmtpMailb
 	if err := smtpMailboxSuiteSameOutcomes(read, outcomes); err != nil {
 		return err
 	}
-	replaced := []*sidecar.SmtpDomainOutcome{{Domain: "mail.example", Outcome: sidecar.SmtpOutcomeQueued, UpdateTime: outcomes[0].UpdateTime}}
+	// the deferred domain sent, as a host's claim and result replace it; a sent one no later write reopens
+	replaced := []*sidecar.SmtpDomainOutcome{{Domain: "third.example", Mode: sidecar.SmtpModeBdat, Outcome: sidecar.SmtpOutcomeSent, UpdateTime: outcomes[0].UpdateTime, TlsLevel: sidecar.SmtpTlsLevelIndependentMx}}
 	if err := holder.WriteOutcomesAtHolder(ctx, effectKey, replaced, take); err != nil {
 		return err
 	}

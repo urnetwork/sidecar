@@ -10,7 +10,7 @@
 //	         as none until then; no write at the holder goes, so no hand-off is judged from the cache
 //	back     the queue delivers in the order made: o/ lists, or/ names its send, ListQueuedOutbox is empty, and a write
 //	         at the holder sees the holder's record, take refusing it writing nothing and take accepting it holding
-//	         the write to it
+//	         the write to it, which reopens no sent domain
 //	push     a push of several paths away from the holder is one queued change, read back path by path, a path read at
 //	         the holder's version while its change waits a conflict at once, and delivered whole
 //
@@ -141,10 +141,11 @@ func TestMailDesktopSendsWhileHolderAway(t *testing.T) {
 	if len(seen) != 1 || *seen[0] != *sent[0] {
 		t.Fatalf("take saw %+v", seen)
 	}
+	// accepted, written at the holder over that record, whose sent domain no later write reopens
 	if err := mailbox.WriteOutcomesAtHolder(ctx, effectKey, started, func([]*SmtpDomainOutcome) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	if named, read, err := mailbox.ReadSendOutcomes(ctx, effectKey); err != nil || named != sendId || len(read) != 1 || *read[0] != *started[0] {
+	if named, read, err := mailbox.ReadSendOutcomes(ctx, effectKey); err != nil || named != sendId || len(read) != 1 || *read[0] != *sent[0] {
 		t.Fatalf("or/ after the hand-off: %s %+v, %v", named, read, err)
 	}
 }

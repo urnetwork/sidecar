@@ -58,6 +58,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -82,9 +83,11 @@ var (
 // reaches.
 const mailQueuedVersionBit = uint64(1) << 63
 
-// The version a read of queueId's queued change answers: its first 8 bytes under mailQueuedVersionBit.
+// The version a read of queueId's queued change answers: the first 8 bytes of SHA-256 over the whole id under
+// mailQueuedVersionBit, since an id's leading bytes are its millisecond, which two changes may share.
 func mailQueuedVersion(queueId Id) uint64 {
-	return mailQueuedVersionBit | binary.BigEndian.Uint64(queueId[:8])
+	sum := sha256.Sum256(queueId[:])
+	return mailQueuedVersionBit | binary.BigEndian.Uint64(sum[:8])
 }
 
 // The paths of a write that moved, a subset of what the write named, in its order.
