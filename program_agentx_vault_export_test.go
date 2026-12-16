@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// The bridge the enrolled archive test (program_agentx_vault_test.go) reaches the .agentx entry through: an enrolled
-// device on the native sealed store whose archive staging the test observes, and the entry's export and import.
+// The bridge the enrolled archive tests (program_agentx_vault_test.go, program_agentx_work_vault_test.go) reach the
+// .agentx entry through: an enrolled device on the native sealed store whose archive staging the test observes, and
+// the entry's export, preview and import.
 // Tests only.
 
 package sidecar
@@ -64,6 +65,16 @@ func (self *AgentxHostForTest) Import(ctx context.Context, input io.Reader) (*Pr
 		return nil, [sha256.Size]byte{}, err
 	}
 	return archive.definition, archive.sourceSha256, nil
+}
+
+// Reads an archive for review through the device's bounded entry and answers its checked definition, its declared
+// starting plan and the execution digest a standing approval of that definition covers (nil when it can have none).
+func (self *AgentxHostForTest) Preview(ctx context.Context, input io.Reader) (*Program, *AgentWorkPlan, *[sha256.Size]byte, error) {
+	preview, err := self.Host.previewProgramAgentx(ctx, input)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return preview.archive.definition, preview.declaredWork, preview.executionSha256, nil
 }
 
 // Payloads moved into the network's archive staging so far.

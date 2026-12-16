@@ -175,7 +175,12 @@ func (self *programExportReview) scan(ctx context.Context, program *Program) (*P
 	settings := self.settings
 	settings.ExpandedMaxByteCount = min(settings.ExpandedMaxByteCount, self.limits.definitionMaxByteCount)
 	check := func(candidate *Program) bool {
-		_, _, err := agentxDefinitionAllowance(candidate, &agentxPreparedMembers{}, &settings)
+		// the declared starting plan's bytes, as the archive writer measures and writes them
+		work, err := programWorkBytes(candidate, &settings)
+		if err != nil {
+			return false
+		}
+		_, _, err = agentxDefinitionAllowance(candidate, &agentxPreparedMembers{}, work, &settings)
 		return err == nil && candidate.Validate(&settings) == nil
 	}
 	if !check(program) {

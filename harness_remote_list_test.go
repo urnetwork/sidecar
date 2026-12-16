@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -232,5 +233,32 @@ func TestRemoteHarnessDevicesRefuseChangedSnapshot(t *testing.T) {
 	}
 	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 1 {
 		t.Fatalf("fresh snapshot = %+v, %v", rows, err)
+	}
+}
+
+// The sdk's rows: each device's id, name, kind and probe state, reach unknown, under fixed JSON names; another member
+// is refused, and a member with no other device answers an empty list rather than nil.
+func TestRemoteHarnessesForMemberViewsTheRoster(t *testing.T) {
+	core, net := newTestRemoteHarnessRoster(t)
+	if views, err := core.RemoteHarnessesForMember(t.Context(), net.member); err != nil || views == nil || len(views) != 0 {
+		t.Fatalf("no other device = %+v, %v", views, err)
+	}
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(desktop, "desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+
+	views, err := core.RemoteHarnessesForMember(t.Context(), net.member)
+	want := RemoteHarnessView{
+		Id: "device:" + desktop.sidecarId.String(), Kind: "device", State: "unknown", Reach: RemoteHarnessReachUnknown,
+	}
+	if err != nil || len(views) != 1 || *views[0] != want {
+		t.Fatalf("views = %+v, %v, want %+v", views, err, want)
+	}
+	encoded, err := json.Marshal(views[0])
+	wantJson := `{"id":"device:` + desktop.sidecarId.String() + `","name":"","kind":"device","state":"unknown","reach":"unknown"}`
+	if err != nil || string(encoded) != wantJson {
+		t.Fatalf("json = %s, %v, want %s", encoded, err, wantJson)
+	}
+	if views, err := core.RemoteHarnessesForMember(t.Context(), net.ownerMemberId); views != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("another member's views = %+v, %v", views, err)
 	}
 }
