@@ -60,6 +60,9 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "gateway run", owner: "GW-M12-08"},
 	{form: "install --gateway", owner: "GW-M12-07"},
 	{form: "uninstall --gateway", owner: "GW-M12-07"},
+	// the whole uninstall beside it (§15.1's `ur uninstall <binary>`; DESIGN §16.7; owner decision 819), the plan's
+	// harness-uninstall-command, which no ledger task names
+	{form: "uninstall", owner: "HARNESS-818-T20"},
 	// the compute balance (§9, §16.4, §21.9)
 	{form: "compute status", owner: "BAL-M12-18"},
 	{form: "compute buy", owner: "BAL-M12-18"},
@@ -166,6 +169,8 @@ var urComputeCommandDesign = []urComputeCommandForm{
 // The forms whose owners have not registered them. Each area's command task builds its own; this file's lines are
 // the review phase's to prune (C-29).
 var urComputeCommandUnbuilt = []string{
+	// registered, and refused until harness-uninstall-core's plan lands (cmd_uninstall.go's runUrUninstallWhole)
+	"uninstall",
 	// registered, and refused until HARN-M14-03's attach lands (cmd_harness.go's urHarnessAttachEntry)
 	"harness --enclave",
 	"harness rpc --session --new --harness",

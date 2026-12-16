@@ -1,4 +1,4 @@
-// Gateway uninstall tests through the CLI parser, the sealed removal plan and local daemon control.
+// Uninstall tests through the CLI parser, the sealed removal plan and local daemon control.
 
 package main
 
@@ -21,7 +21,8 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-// Checks the gateway-only command's usage and rejects unsupported forms before loading the installation.
+// Checks both forms' usage and rejects --project with --gateway, and the plain form while it is unbuilt, before
+// loading the installation.
 func TestUninstallGatewayUsage(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -30,8 +31,10 @@ func TestUninstallGatewayUsage(t *testing.T) {
 	}{
 		{name: "help", args: []string{"--help"}, wantExit: urExitOk},
 		{name: "bare", wantExit: urExitUsage},
-		{name: "plain", args: []string{"codex"}, wantExit: urExitUsage},
+		{name: "plain", args: []string{"codex"}, wantExit: urExitFailed},
+		{name: "plain project", args: []string{"codex", "--project"}, wantExit: urExitFailed},
 		{name: "project", args: []string{"codex", "--gateway", "--project"}, wantExit: urExitUsage},
+		{name: "project first", args: []string{"codex", "--project", "--gateway"}, wantExit: urExitUsage},
 	} {
 		cli, stdout, stderr := newTestUrCli("")
 		cli.stateDirectory = func(string) (string, error) {
