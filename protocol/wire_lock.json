@@ -49,7 +49,8 @@
         {"number":4,"name":"features","kind":"uint64"},
         {"number":5,"name":"max_body_byte_count","kind":"uint32"},
         {"number":6,"name":"initial_window","kind":"uint32"},
-        {"number":7,"name":"binding","kind":"bytes"}
+        {"number":7,"name":"binding","kind":"bytes"},
+        {"number":8,"name":"session_proof","kind":"bytes"}
       ]
     },
     {
@@ -61,7 +62,18 @@
         {"number":4,"name":"features","kind":"uint64"},
         {"number":5,"name":"max_body_byte_count","kind":"uint32"},
         {"number":6,"name":"initial_window","kind":"uint32"},
-        {"number":7,"name":"binding","kind":"bytes"}
+        {"number":7,"name":"binding","kind":"bytes"},
+        {"number":8,"name":"session_proof","kind":"bytes"}
+      ]
+    },
+    {
+      "name": "urnetwork.sidecar.SessionProof",
+      "fields": [
+        {"number":1,"name":"network_id","kind":"bytes"},
+        {"number":2,"name":"sidecar_id","kind":"bytes"},
+        {"number":3,"name":"client_id","kind":"bytes"},
+        {"number":4,"name":"peer_client_id","kind":"bytes"},
+        {"number":5,"name":"exporter","kind":"bytes"}
       ]
     },
     {
@@ -435,7 +447,8 @@
         {"number":6408,"name":"SIGNED_WINDOW_DELEGATION"},
         {"number":6409,"name":"SIGNED_SHARE_CERT"},
         {"number":6657,"name":"SIGNED_SIDECAR_BINDING"},
-        {"number":6658,"name":"SIGNED_AGENT_CERT"}
+        {"number":6658,"name":"SIGNED_AGENT_CERT"},
+        {"number":6659,"name":"SIGNED_SESSION_PROOF"}
       ]
     }
   ]

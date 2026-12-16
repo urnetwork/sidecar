@@ -667,6 +667,11 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 	defer func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.communityEnded {
+			// the held listen withdrew or its mail repos moved out while this pass ran: the Problem says so, and a
+			// pass that ends after it must not leave the status saying nothing (mail_receiver_community.go)
+			return
+		}
 		self.problem = problem
 	}()
 
