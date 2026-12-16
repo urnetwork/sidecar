@@ -5,8 +5,9 @@
 // run: NewAgent registers it (§20.5), opens its run (harness_run.go), makes its workspace in the local profile,
 // picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
 // system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the sidecar skill, before any
-// other instruction (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's schema. A run that continues
-// or forks another keeps that run's salt; any other draws its own.
+// other instruction (R-SKILL-1, R-HARN-7), then the person's standing instructions (§33.7, harness_instructions.go) and
+// the spec's instructions, then each tool's schema. A run that continues or forks another keeps that run's salt; any
+// other draws its own.
 //
 //   - Prompt starts a run of turns and returns once it is accepted, refused while the agent runs (use Steer or
 //     FollowUp); WaitForIdle waits for the run to settle.
@@ -47,7 +48,7 @@ type HarnessAgentSpec struct {
 	Parent *Id
 	// USD per day, per month and per run (§16.4); nil spends from no agent budget.
 	Budget *HarnessBudget
-	// After the sidecar skill and before the person's prompt.
+	// After the sidecar skill and the person's standing instructions, before the person's prompt.
 	Instructions string
 	// The turns one prompt runs; 0 takes HarnessSettings.MaxTurnCount.
 	MaxTurnCount int
@@ -288,6 +289,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
+	standingInstructions, err := self.standingInstructions(ctx)
+	if err != nil {
+		return nil, err
+	}
 	resolution, err := self.modelEntry(ctx, spec.Model)
 	if err != nil {
 		return nil, err
@@ -358,7 +363,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)
-	if err := agent.journalStart(ctx, skillText, resolution, continuation, start.link); err != nil {
+	if err := agent.journalStart(ctx, skillText, standingInstructions, resolution, continuation, start.link); err != nil {
 		workspace.Remove()
 		lifeCancel()
 		return nil, err
@@ -376,18 +381,21 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 }
 
 // Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
-// the instructions, each tool's schema), a root, or for a continuation hanging from the continued run's node, or for a
-// launched child hanging from its root link back to the parent (§24.4); the system messages adding the tools past
-// HarnessSettings.SystemToolByteCount, each hanging from the one before; and the run's first model_change.
-func (self *harnessAgent) journalStart(ctx context.Context, skillText string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
+// the person's standing instructions, the spec's instructions, each tool's schema), a root, or for a continuation
+// hanging from the continued run's node, or for a launched child hanging from its root link back to the parent (§24.4);
+// the system messages adding the tools past HarnessSettings.SystemToolByteCount, each hanging from the one before; and
+// the run's first model_change.
+func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingInstructions string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
 	saltLine, err := harnessCacheSaltLine(continuation)
 	if err != nil {
 		return err
 	}
 	self.saltLine = saltLine
 	// the skill's section renders first, so the salt is the system text's first line; then the skills the agent's
-	// tools come with, after the sidecar skill (§28.4's support), and the instructions
-	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, self.spec.Instructions)
+	// tools come with, after the sidecar skill (§28.4's support), the person's standing instructions and the spec's
+	// instructions. A continuation's system message patches the original, so its person's section is always written:
+	// an empty one clears the instructions the continued run started with.
+	sections := harnessModeSections(self.mode, saltLine, skillText, self.toolSet, standingInstructions, continuation != nil, self.spec.Instructions)
 	// the tools past what one system message carries go in system messages right after it, before the model_change
 	toolRuns := harnessPiToolRuns(harnessPiToolsOf(self.toolSet), self.harness.settings.SystemToolByteCount)
 	now := self.harness.clock.Now()
