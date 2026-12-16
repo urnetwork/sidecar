@@ -35,10 +35,11 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 136 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 153 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
-  gate version 0 (section 10.9).
+  gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67), which
+  gate the second pass instead (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -563,7 +564,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **136 tests** in 21 areas: 45 P0, 80 P1 and 11 P2. It assumes the first version is all of DESIGN.md
+This section plans **153 tests** in 22 areas: 48 P0, 93 P1 and 12 P2. It assumes the first version is all of DESIGN.md
 (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a person's
 first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -590,7 +591,11 @@ hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifi
 BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
 CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
 (CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
-making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14.
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12.
 
 ### 10.1 What a test is, and is not
 
@@ -970,6 +975,28 @@ parentheses.
 | [DAY-3](#day-3) | A privacy-minded person's month | P2 | M13b | stack |
 | [DAY-4](#day-4) | The bad day | P1 | M14 | stack |
 
+**PAR.** Parallel by default: no bottlenecks, no blockers (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [PAR-1](#par-1) | An approval waits, and the work goes on | P0 | second pass, on M11; budget raises on M12a, the classifier and schedules on M13a | stack (ScriptedModel) |
+| [PAR-2](#par-2) | A question doesn't stop the run | P1 | second pass, on M11; the bench's setting on M12a | stack (ScriptedModel) |
+| [PAR-3](#par-3) | Calls run at once unless they touch the same thing | P0 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-4](#par-4) | A read starts before the answer ends | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-5](#par-5) | A slow command becomes a job | P1 | second pass, on M11; providers' enclaves on M14 | stack (ScriptedModel) |
+| [PAR-6](#par-6) | Children's answers arrive on their own | P1 | second pass, on M11; alternates on M12b, readers on M14 | stack (ScriptedModel) |
+| [PAR-7](#par-7) | Each writer works on its own branch, and the merge is checked | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [PAR-8](#par-8) | A plan runs as a graph | P1 | second pass, on M13a | stack (ScriptedModel) |
+| [PAR-9](#par-9) | A busy provider gives way, but only to one I named | P1 | second pass, on M12b | stack |
+| [PAR-10](#par-10) | The summary is ready before it's needed | P2 | second pass, on M11; the working budget's trigger on M12a | stack (ScriptedModel) |
+| [PAR-11](#par-11) | A slow store never stalls a turn | P1 | second pass, on M11 | stack (hosted, store) |
+| [PAR-12](#par-12) | The person is never blocked | P0 | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel, recorded harnesses) |
+| [PAR-13](#par-13) | Every wait is seen, named and timed | P1 | second pass, on M11; each wait from its section's milestone | stack (ScriptedModel) |
+| [PAR-14](#par-14) | Every wait is in the register | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [PAR-15](#par-15) | Web search down, and the run goes on | P1 | second pass, on M13b; enclaves on M14 | stack |
+| [PAR-16](#par-16) | The bench measures time and waits, and sets them per model | P1 | second pass, on M11; settings on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PAR-17](#par-17) | The reviewer works beside the agent, and the checks run at once | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -992,7 +1019,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | F11 | Search, and find agents working on a task | [FIND-1](#find-1), [FIND-4](#find-4) |
 | F12 | A phone's "search more" answered by an indexer | [FIND-2](#find-2), [ENC-4](#enc-4) |
 | F13 | Announce, find and request | [TEAM-6](#team-6), [DAY-2](#day-2) |
-| F14 | A Community device writes to the network store, and queues while the holder is away | [HOME-3](#home-3), [LIFE-7](#life-7) |
+| F14 | A Community device writes to the network store, and queues while the holder is away | [HOME-3](#home-3), [LIFE-7](#life-7), [PAR-11](#par-11) |
 
 **DESIGN §22.7, the scenarios.** S3 and S4 are split by device and member.
 
@@ -1055,17 +1082,17 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1) |
 | CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
-| CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1) |
+| CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
 | CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3) |
 | CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5) |
-| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2) |
-| CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6) |
+| CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | CO-13 | Process: research the providers | *not a test: a process statement* |
 | CO-14 | Process: design only, every question answered | *not a test: a process statement* |
 | CO-15 | Ask what my agents are doing, message one or all, keep replying | [BOT-3](#bot-3), [DAY-2](#day-2) |
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
-| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9) |
 | CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
@@ -1076,7 +1103,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-22 | Where credits went | [PAY-1](#pay-1) |
 | CO-23 | The local Harness manages the enclaves' Harnesses | [ENC-2](#enc-2) |
 | CO-24 | Summarize mail and add its events to a calendar | [TOOL-3](#tool-3) |
-| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3) |
+| CO-25 | All Harness context history in EVS, continued anywhere | [BOT-4](#bot-4), [ENC-3](#enc-3), [SITE-3](#site-3), [PAR-11](#par-11) |
 | CO-26 | Search within Parallel's terms | [GATE-1](#gate-1), [GATE-2](#gate-2), [PAY-2](#pay-2), [TOOL-1](#tool-1) |
 | CO-27 | Parallel, called directly by each device | [TOOL-1](#tool-1) |
 | CO-28 | The providers: Parallel; engy, SayGM, Chutes; Hippius, Lium, Cathedral | [MODEL-3](#model-3), [MODEL-4](#model-4), [ENC-1](#enc-1) |
@@ -1104,23 +1131,25 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-47 | A local model in the browser on ur.io | [SITE-2](#site-2), [SITE-3](#site-3) |
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
-| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1) |
+| CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8) |
 | CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2) |
-| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6) |
+| CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| CO-55 | Choose where your model calls leave | [MODEL-9](#model-9) |
-| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8) |
+| CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9) |
+| CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13) |
 | CO-57 | The owner's answers on the Harness's two modes | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4) |
 | CO-60 | Say why pairing a stronger reviewer pays, and add amplifiers to the Harness | [BOT-11](#bot-11) |
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13) |
 | CO-62 | The console opens with a guide to getting more from your AI | [BOT-13](#bot-13) |
-| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13) |
+| CO-63 | A key does one thing whatever the context; a Stop pill stops a run | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4) |
-| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14) |
+| CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17) |
+| CO-68 | The owner's answer on a busy attached session: the sender picks New session, Queue or Auto | [PAR-12](#par-12) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1133,7 +1162,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-5 | The owner's answers (umbrella) | *not a test: the owner's answers, each taken by the test of its screen* |
 | UI-6 | Categories with an inbox and rotating addresses | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [DAY-3](#day-3) |
 | UI-7 | Open app: stores on mobile, the web app on a computer | [SITE-1](#site-1), [SITE-6](#site-6) |
-| UI-8 | Sessions: switch, resume, new, compact | [BOT-4](#bot-4) |
+| UI-8 | Sessions: switch, resume, new, compact | [BOT-4](#bot-4), [PAR-12](#par-12) |
 | UI-9 | The session pill and screen | [BOT-4](#bot-4) |
 | UI-10 | New groups and adding people | [MAIL-5](#mail-5) |
 | UI-11 | Passkeys per site | [MAIL-2](#mail-2), [SITE-4](#site-4) |
@@ -1152,7 +1181,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-24 | Community's local storage in every app | [START-5](#start-5), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-7](#home-7), [HOME-9](#home-9), [HOME-11](#home-11), [DAY-3](#day-3) |
 | UI-25 | The cloud setup wizard | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | UI-26 | The menu bar's devices and listeners | [NET-6](#net-6) |
-| UI-27 | A progress bar and a busy dot for every program | [PROG-3](#prog-3) |
+| UI-27 | A progress bar and a busy dot for every program | [PROG-3](#prog-3), [PAR-13](#par-13) |
 | UI-28 | The owner's answers on progress, and size tiers for every list | [PROG-3](#prog-3) |
 | UI-29 | Reviewer pairing, easy to set up | [BOT-11](#bot-11) |
 | UI-30 | The owner's answer on setting up a reviewer | [BOT-11](#bot-11) |
@@ -1169,6 +1198,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
 | UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
 | UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
+| UI-44 | The CLI page says "Zero waits" | [SITE-7](#site-7) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -1278,11 +1308,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `GetApprovals` | 56 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7) |
-| `NewHarness` | 39 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3) |
-| `GetEvs` | 24 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5) |
+| `GetApprovals` | 60 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13) |
+| `NewHarness` | 55 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17) |
+| `GetEvs` | 25 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| `Models` | 16 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2) |
+| `Models` | 20 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17) |
 | `Compute` | 14 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4) |
 | `Storage` | 14 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
@@ -1292,13 +1322,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `GetSockets` | 8 | [HOME-3](#home-3), [HOME-10](#home-10), [TEAM-4](#team-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [WEB-4](#web-4), [WEB-5](#web-5) |
 | `Disclosures` | 7 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
+| `Programs` | 6 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13) |
+| `Agents` | 5 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
 | `SetPushToken` | 5 | [START-1](#start-1), [TEAM-6](#team-6), [MAIL-1](#mail-1), [REC-2](#rec-2), [LIFE-7](#life-7) |
-| `Agents` | 4 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3) |
 | `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
 | `Plans` | 4 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4) |
-| `Programs` | 4 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3) |
 | `RemoteHarnesses` | 4 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3) |
 | `AckNetworkDisclosure` | 3 | [NET-6](#net-6), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
 | `Connections` | 3 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4) |
@@ -1311,12 +1341,12 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `CloudSetup` | 2 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | `GetDiscovery` | 2 | [NET-5](#net-5), [NET-6](#net-6) |
 | `GetState` | 2 | [START-1](#start-1), [START-6](#start-6) |
+| `HarnessRuns` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
+| `ModelEgresses` | 2 | [MODEL-9](#model-9), [PAR-9](#par-9) |
 | `SetLocalInferenceHost` | 2 | [MODEL-1](#model-1), [BOT-8](#bot-8) |
 | `Close` | 1 | [STORE-1](#store-1) |
 | `GetSidecarId` | 1 | [START-2](#start-2) |
 | `GetStateReason` | 1 | [START-1](#start-1) |
-| `HarnessRuns` | 1 | [BOT-6](#bot-6) |
-| `ModelEgresses` | 1 | [MODEL-9](#model-9) |
 | `NewAgent` | 1 | [MODEL-1](#model-1) |
 | `NewSidecarLocal` | 1 | [START-1](#start-1) |
 | `OpenSsh` | 1 | [ENC-1](#enc-1) |
@@ -1416,68 +1446,73 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `agent_broadcast` | 1 | [BOT-3](#bot-3) |
 | `agent_close` | 1 | [BOT-3](#bot-3) |
 | `agent_find` | 1 | [BOT-3](#bot-3) |
-| `agent_inbox` | 1 | [BOT-3](#bot-3) |
-| `agent_launch` | 5 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3) |
+| `agent_inbox` | 2 | [BOT-3](#bot-3), [PAR-6](#par-6) |
+| `agent_launch` | 8 | [BOT-2](#bot-2), [BOT-7](#bot-7), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PROG-3](#prog-3), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8) |
 | `agent_list` | 1 | [BOT-3](#bot-3) |
 | `agent_prompt` | 3 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4) |
 | `agent_register` | 1 | [BOT-3](#bot-3) |
-| `agent_send` | 2 | [BOT-3](#bot-3), [SAFE-1](#safe-1) |
+| `agent_send` | 3 | [BOT-3](#bot-3), [SAFE-1](#safe-1), [PAR-6](#par-6) |
 | `agent_stop` | 2 | [BOT-2](#bot-2), [ENC-2](#enc-2) |
 | `agent_summary` | 2 | [BOT-3](#bot-3), [BOT-8](#bot-8) |
-| `agent_wait` | 3 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4) |
-| `bash` | 5 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7) |
+| `agent_wait` | 5 | [BOT-2](#bot-2), [ENC-2](#enc-2), [SAFE-4](#safe-4), [PAR-6](#par-6), [PAR-13](#par-13) |
+| `ask_person` | 3 | [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13) |
+| `bash` | 7 | [BOT-10](#bot-10), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PAR-3](#par-3), [PAR-5](#par-5) |
 | `calendar_add` | 5 | [BOT-10](#bot-10), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4) |
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
-| `calendar_list` | 1 | [TOOL-3](#tool-3) |
+| `calendar_list` | 2 | [TOOL-3](#tool-3), [PAR-15](#par-15) |
 | `calendar_update` | 1 | [TOOL-3](#tool-3) |
 | `compute_balance` | 1 | [PAY-4](#pay-4) |
-| `compute_budget_raise` | 1 | [PAY-4](#pay-4) |
+| `compute_budget_raise` | 2 | [PAY-4](#pay-4), [PAR-1](#par-1) |
 | `compute_spend` | 1 | [PAY-1](#pay-1) |
 | `connection_request` | 1 | [TOOL-4](#tool-4) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
-| `context_edit` | 2 | [BOT-7](#bot-7), [BOT-9](#bot-9) |
-| `edit` | 4 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7) |
+| `context_edit` | 3 | [BOT-7](#bot-7), [BOT-9](#bot-9), [PAR-10](#par-10) |
+| `edit` | 8 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-10](#bot-10), [ENC-7](#enc-7), [PAR-2](#par-2), [PAR-5](#par-5), [PAR-7](#par-7), [PAR-17](#par-17) |
 | `enclave_create` | 1 | [ENC-1](#enc-1) |
 | `enclave_delete` | 1 | [ENC-1](#enc-1) |
 | `enclave_list` | 1 | [ENC-1](#enc-1) |
 | `enclave_start` | 1 | [ENC-1](#enc-1) |
 | `enclave_stop` | 1 | [ENC-1](#enc-1) |
-| `evs_list` | 1 | [BOT-1](#bot-1) |
-| `evs_read` | 1 | [BOT-1](#bot-1) |
+| `evs_list` | 2 | [BOT-1](#bot-1), [PAR-1](#par-1) |
+| `evs_read` | 5 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-5](#par-5), [PAR-15](#par-15) |
 | `evs_repos` | 1 | [BOT-1](#bot-1) |
-| `evs_write` | 1 | [BOT-1](#bot-1) |
+| `evs_write` | 4 | [BOT-1](#bot-1), [PAR-1](#par-1), [PAR-3](#par-3), [PAR-13](#par-13) |
 | `find` | 2 | [BOT-1](#bot-1), [BOT-7](#bot-7) |
-| `git` | 2 | [BOT-1](#bot-1), [ENC-1](#enc-1) |
+| `git` | 4 | [BOT-1](#bot-1), [ENC-1](#enc-1), [PAR-7](#par-7), [PAR-15](#par-15) |
 | `grep` | 2 | [BOT-1](#bot-1), [BOT-9](#bot-9) |
 | `harness_continue` | 1 | [ENC-3](#enc-3) |
 | `harness_list` | 1 | [ENC-2](#enc-2) |
 | `harness_models` | 1 | [BOT-6](#bot-6) |
-| `harness_run` | 1 | [BOT-6](#bot-6) |
+| `harness_run` | 3 | [BOT-6](#bot-6), [PAR-1](#par-1), [PAR-12](#par-12) |
 | `harness_run_steer` | 1 | [BOT-6](#bot-6) |
 | `harness_run_stop` | 1 | [BOT-6](#bot-6) |
 | `harness_run_wait` | 1 | [BOT-6](#bot-6) |
+| `job_read` | 1 | [PAR-5](#par-5) |
+| `job_stop` | 1 | [PAR-5](#par-5) |
+| `job_wait` | 1 | [PAR-5](#par-5) |
 | `listeners_list` | 1 | [NET-6](#net-6) |
 | `ls` | 2 | [BOT-1](#bot-1), [BOT-8](#bot-8) |
 | `mail_list` | 2 | [TOOL-3](#tool-3), [PROG-2](#prog-2) |
 | `mail_read` | 3 | [ENC-3](#enc-3), [TOOL-3](#tool-3), [PROG-2](#prog-2) |
 | `models_list` | 1 | [BOT-2](#bot-2) |
-| `read` | 5 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12) |
+| `read` | 9 | [BOT-1](#bot-1), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-12](#bot-12), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-10](#par-10) |
 | `record_append` | 1 | [BOT-3](#bot-3) |
 | `record_query` | 1 | [BOT-3](#bot-3) |
 | `result_read` | 1 | [BOT-9](#bot-9) |
 | `reviewer_ask` | 1 | [BOT-11](#bot-11) |
+| `rg` | 1 | [PAR-15](#par-15) |
 | `search` | 1 | [BOT-3](#bot-3) |
-| `service_call` | 3 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4) |
-| `ssh_exec` | 1 | [ENC-2](#enc-2) |
+| `service_call` | 4 | [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-15](#par-15) |
+| `ssh_exec` | 2 | [ENC-2](#enc-2), [PAR-15](#par-15) |
 | `support_list` | 1 | [HELP-1](#help-1) |
 | `support_read` | 1 | [HELP-1](#help-1) |
 | `support_send` | 1 | [HELP-1](#help-1) |
 | `tools_load` | 2 | [BOT-7](#bot-7), [BOT-9](#bot-9) |
-| `web_fetch` | 5 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4) |
-| `web_search` | 1 | [TOOL-1](#tool-1) |
+| `web_fetch` | 6 | [BOT-2](#bot-2), [BOT-7](#bot-7), [TOOL-2](#tool-2), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PAR-1](#par-1) |
+| `web_search` | 2 | [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | `work_items` | 1 | [PROG-3](#prog-3) |
-| `work_plan` | 1 | [PROG-3](#prog-3) |
-| `write` | 4 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12) |
+| `work_plan` | 3 | [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-17](#par-17) |
+| `write` | 7 | [BOT-1](#bot-1), [BOT-8](#bot-8), [BOT-10](#bot-10), [BOT-12](#bot-12), [PAR-4](#par-4), [PAR-7](#par-7), [PAR-17](#par-17) |
 
 **The CLI commands.**
 
@@ -1486,7 +1521,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `git-remote-ur` | 3 | [STORE-1](#store-1), [STORE-5](#store-5), [REC-4](#rec-4) |
 | `ur acl` | 3 | [HOME-10](#home-10), [TEAM-4](#team-4), [MODEL-5](#model-5) |
 | `ur admin` | 5 | [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [SAFE-3](#safe-3) |
-| `ur agents` | 3 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2) |
+| `ur agents` | 4 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | `ur approvals` | 1 | [SAFE-1](#safe-1) |
 | `ur approve` | 9 | [TEAM-6](#team-6), [MAIL-4](#mail-4), [NET-2](#net-2), [REC-2](#rec-2), [PAY-4](#pay-4), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4) |
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
@@ -1503,8 +1538,8 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur evs` | 7 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur gateway` | 5 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4) |
-| `ur git` | 2 | [FIND-4](#find-4), [BOT-1](#bot-1) |
-| `ur harness` | 16 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3) |
+| `ur git` | 3 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
+| `ur harness` | 32 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -1519,15 +1554,15 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 8 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8) |
+| `ur models` | 10 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 3 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4) |
-| `ur program` | 4 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3) |
+| `ur program` | 6 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13) |
 | `ur record` | 4 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4) |
 | `ur rg` | 2 | [FIND-3](#find-3), [FIND-4](#find-4) |
-| `ur run` | 1 | [BOT-6](#bot-6) |
+| `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
@@ -1552,14 +1587,14 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 102 |
-| evs | 96 |
-| connect | 51 |
-| gkm | 46 |
-| compute | 34 |
+| api | 119 |
+| evs | 112 |
+| connect | 55 |
+| gkm | 51 |
+| compute | 43 |
 | sockets | 32 |
+| push | 20 |
 | mxedge | 19 |
-| push | 18 |
 | taskworker | 15 |
 | tlsedge | 13 |
 | dns | 11 |
@@ -1569,20 +1604,20 @@ Names of `ur` in the designs that no test uses, and why:
 | dnsedge | 6 |
 | certs | 3 |
 | lb | 3 |
-| searchsigner | 2 |
+| searchsigner | 3 |
 
 **The outside parties and fixtures.**
 
 | Party or fake | Tests |
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
-| FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3) |
+| FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
 | FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4) |
 | FakeGammaChain | [PAY-7](#pay-7) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4) |
-| FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
-| FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
+| FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
+| FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4) |
 | FakeSupport | [HELP-1](#help-1) |
 | FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4) |
@@ -1592,7 +1627,7 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -1607,7 +1642,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a gamma chain | [PAY-5](#pay-5) |
 | a headless browser | [SITE-7](#site-7) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1) |
@@ -1616,13 +1651,13 @@ Names of `ur` in the designs that no test uses, and why:
 | an HTTPS proxy | [REC-7](#rec-7) |
 | an intercepting HTTPS proxy | [START-3](#start-3) |
 | every fake | [DAY-4](#day-4) |
-| fake providers | [MODEL-10](#model-10) |
+| fake providers | [MODEL-10](#model-10), [PAR-16](#par-16) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
-| the bench's fixtures | [MODEL-10](#model-10) |
-| the cloud fakes | [ENC-5](#enc-5) |
+| the bench's fixtures | [MODEL-10](#model-10), [PAR-16](#par-16) |
+| the cloud fakes | [ENC-5](#enc-5), [PAR-3](#par-3), [PAR-5](#par-5) |
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
 | the legal tool | [LIFE-3](#life-3) |
@@ -1655,7 +1690,7 @@ itself (10.1).
 | Burner | B18 | [MAIL-6](#mail-6) |
 | Burner | B19 | [MAIL-6](#mail-6) |
 | Burner | B20 | [MAIL-6](#mail-6) |
-| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4) |
+| Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12) |
 | Bot | T2 | [BOT-5](#bot-5) |
 | Bot | T3 | [ENC-1](#enc-1) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6) |
@@ -1663,30 +1698,30 @@ itself (10.1).
 | Bot | T6 | [BOT-3](#bot-3) |
 | Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4) |
 | Bot | T8 | [BOT-3](#bot-3) |
-| Bot | T9 | [BOT-4](#bot-4) |
+| Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12) |
 | Bot | T10 | [BOT-4](#bot-4) |
 | Bot | T11 | [BOT-4](#bot-4) |
 | Bot | T12 | [TOOL-1](#tool-1) |
 | Bot | T13 | [PROG-1](#prog-1), [PROG-2](#prog-2) |
-| Bot | T14 | [PROG-1](#prog-1) |
+| Bot | T14 | [PROG-1](#prog-1), [PAR-13](#par-13) |
 | Bot | T15 | [PROG-1](#prog-1) |
 | Bot | T16 | [PROG-1](#prog-1) |
 | Bot | T17 | [PROG-1](#prog-1) |
 | Bot | T18 | [PROG-2](#prog-2) |
-| Bot | T19 | [BOT-6](#bot-6) |
+| Bot | T19 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | Bot | T20 | [BOT-6](#bot-6) |
 | Bot | T21 | [BOT-6](#bot-6) |
 | Bot | T22 | [BOT-6](#bot-6) |
 | Bot | T23 | [MODEL-7](#model-7) |
 | Bot | T24 | [MODEL-9](#model-9) |
-| Bot | T25 | [PROG-3](#prog-3) |
-| Bot | T26 | [PROG-3](#prog-3) |
+| Bot | T25 | [PROG-3](#prog-3), [PAR-8](#par-8) |
+| Bot | T26 | [PROG-3](#prog-3), [PAR-8](#par-8) |
 | Bot | T27 | [PROG-3](#prog-3) |
 | Bot | T28 | [BOT-11](#bot-11) |
-| Bot | T29 | [BOT-10](#bot-10) |
+| Bot | T29 | [BOT-10](#bot-10), [PAR-17](#par-17) |
 | Bot | T30 | [BOT-12](#bot-12) |
-| Bot | T31 | [BOT-11](#bot-11) |
-| Bot | T32 | [BOT-14](#bot-14) |
+| Bot | T31 | [BOT-11](#bot-11), [PAR-17](#par-17) |
+| Bot | T32 | [BOT-14](#bot-14), [PAR-2](#par-2) |
 | Bot | T33 | [BOT-14](#bot-14) |
 | Bot | T34 | [BOT-14](#bot-14) |
 | Support | S1 | [HELP-1](#help-1) |
@@ -1714,7 +1749,7 @@ itself (10.1).
 | Bridge and menu bar | D1 | [HOME-3](#home-3), [NET-6](#net-6) |
 | Bridge and menu bar | D2 | [NET-6](#net-6) |
 | Bridge and menu bar | D3 | [NET-6](#net-6) |
-| Bridge and menu bar | D4 | [PROG-3](#prog-3) |
+| Bridge and menu bar | D4 | [PROG-3](#prog-3), [PAR-13](#par-13) |
 | Storage | ST1 | [HOME-4](#home-4) |
 | Storage | ST2 | [HOME-3](#home-3) |
 | Storage | ST3 | [HOME-1](#home-1) |
@@ -1733,13 +1768,13 @@ itself (10.1).
 | Storage | ST16 | [HOME-6](#home-6) |
 | Storage | ST17 | [ENC-4](#enc-4) |
 | Storage | ST18 | [HOME-2](#home-2) |
-| Console | CN1 | [BOT-13](#bot-13) |
+| Console | CN1 | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | Console | CN2 | [BOT-13](#bot-13) |
 | Console | CN3 | [BOT-13](#bot-13) |
 | Console | CN4 | [BOT-13](#bot-13) |
 | Console | CN5 | [BOT-13](#bot-13) |
-| Console | CN6 | [BOT-13](#bot-13), [BOT-14](#bot-14) |
-| Console | CN7 | [BOT-13](#bot-13) |
+| Console | CN6 | [BOT-13](#bot-13), [BOT-14](#bot-14), [PAR-2](#par-2) |
+| Console | CN7 | [BOT-13](#bot-13), [PAR-12](#par-12) |
 | Console | CN8 | [BOT-13](#bot-13) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
@@ -1759,9 +1794,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 45 |
-| P1 | every other use case, at its milestone | 80 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 11 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 48 |
+| P1 | every other use case, at its milestone | 93 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 12 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -1775,6 +1810,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34), each on the part it names | **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -1789,15 +1825,17 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 198 `stack` leg-runs take at most 27 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 18 shards a night and 21 a week at the bounds,
+All 220 `stack` leg-runs take at most 30 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 20 shards a night and 23 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when all 136 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on
+  them. The milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -1850,7 +1888,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17, added on 2026-12-06, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -4613,8 +4651,9 @@ member.
 
 1. On the phone Dana says it. The picker had listed "Opus 5.5 · Claude Code · sidecar on dana-laptop". Dana accepts
    that harness's disclosure once.
-2. The session is busy: the run waits, then starts in it. A shell command's prompt comes to the phone, and Dana allows
-   it, steers, then reads the result.
+2. The session is busy, and the fix would write in its folder: with `when_busy` at Auto the run queues, the phone
+   saying "queued: it would write in the same folder", and starts in the session when its current work ends (CO-68). A
+   shell command's prompt comes to the phone, and Dana allows it, steers, then reads the result.
 3. Two sessions offer the model: Dana picks one. None does: Dana is told which harness would. Dana withdraws a waiting
    run.
 
@@ -5531,9 +5570,9 @@ program with no goal, Dana's enclave.
 1. Dana runs the migration program. Its entry agent sends its plan with `work_plan`, then the step's 500 repos with
    `work_items`, 100 at a time. The bar fills as steps and repos finish, failed ones in the error color, and after two
    steps "about 25 min left" appears.
-2. The agent adds 8 steps: the bar moves back and says "8 added". It waits on an approval: the dot turns Waiting, and
-   "Needs you (1)" shows on the phone, whose tap opens the approval. The enclave goes offline: the program's page
-   names it.
+2. The agent adds 8 steps: the bar moves back and says "8 added". It waits on an approval with nothing else to do: the
+   dot turns Waiting, and "Needs you (1)" shows on the phone, whose tap opens the approval. The enclave goes offline:
+   the program's page names it.
 3. The support program shows a striped bar that never moves and "5 open · 31 done in 24 h". The program with no goal
    shows its agents running. Dana reads all three in `ur program ls`, in `ur program show --items` and in the desktop
    menu's Programs.
@@ -5776,16 +5815,16 @@ store, from M13a, while it is online.
 
 ##### SITE-7. The CLI page says what you get, and only what's measured
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
 then follows a box to the docs.
 
 **Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the six points under it, "Instant
-   results" and "Full audit trail" among them; the two that carry figures read without them, since the bench hasn't
-   published any.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the seven points under it, "Instant
+   results", "Full audit trail" and "Zero waits" among them; the two that carry figures read without them, since the
+   bench hasn't published any.
 2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
    follows the Amplifiers box and the Console box to their docs pages.
 
@@ -6109,6 +6148,745 @@ Everything goes wrong at once, and every promise still holds.
 *Uses* sdk: every accessor; services: every block; outside: every fake.
 
 *In* `user_day_test.go`, `TestE2eUserDay4`. *Builds on* `TestE2eChurnLoad`, FS-1 on.
+
+#### PAR. Parallel by default: no bottlenecks, no blockers (second pass)
+
+<a id="par-1"></a>
+
+##### PAR-1. An approval waits, and the work goes on
+
+*P0 · second pass, on M11; budget raises on M12a, the classifier and schedules on M13a · stack (ScriptedModel) · from
+CO-67*
+
+A call that needs the person is parked: it answers at once, the agent goes on with what doesn't need it, and once the
+person decides, the call is rebuilt and checked against what they approved, and its result comes as a message. Nothing
+runs before the person approves.
+
+**Who:** acme's cleo (Member, laptop and phone), her agent on a scripted model, the shared repo `acme/site`, whose
+AGENTS.md and `.mcp.json` instruct every member's harness, so an agent's write of either is O (DESIGN §16.5), and ben
+(Admin), who edits AGENTS.md himself.
+
+1. Cleo asks her agent to tidy the site's docs and add a rule to AGENTS.md. Its first response calls `evs_read` of
+   `docs/setup.md`, `evs_list` of `acme/site` and `evs_write` of AGENTS.md. The write is parked: `approval_pending`
+   and `call_parked` come, and its result is `{parked, waiting_on}` with "This hasn't happened yet". The two reads end
+   with their results, and the next request goes to the model with all three while the approval waits.
+2. The agent edits `docs/setup.md` and `docs/faq.md` and reads AGENTS.md, all at once, though the parked write names
+   AGENTS.md. Cleo's phone shows the approval, and the run reads Working with one call waiting on her.
+3. Mid-turn, Cleo approves on her phone. The Harness rebuilds the write, finds its effect the one she approved, and
+   runs it once: `call_resumed` says it ran, and its result reaches the agent as a steer before its next request.
+4. The agent parks a write of `.mcp.json`, has nothing else to do, and ends its turn naming what it waits on: the run
+   reads Waiting. Cleo denies it. The denial starts a follow-up turn, and the agent's final message says the file was
+   left as it was.
+5. The agent parks a second write of AGENTS.md, and the run ends. Ben changes AGENTS.md, then Cleo approves: rebuilt,
+   the write would now replace Ben's version, so it doesn't run, and Cleo gets a new approval showing what changed.
+   She approves that one, the write runs once, and its result resumes the run.
+
+**Holds**
+
+- No parked call has an effect before its approval: AGENTS.md and `.mcp.json` gain no version from the run before
+  `approval_resolved`, each approved write lands exactly once after it, and the denied one never.
+- A call whose target changed after the person saw it never runs on the old approval: it goes back to the person as a
+  new approval, showing what changed.
+- A parked call holds nothing else: the reads, the edits and the later read of AGENTS.md ran while it waited, none of
+  them ordered after it.
+- Each decision reaches the agent once, as a steer when it is mid-turn and otherwise as a follow-up that resumes the
+  run, ended or not. The record keeps the call, its decision and its result as one call.
+
+**Also:** An approval expires unanswered: its call never runs, and the expiry arrives as a message. A `harness_run`
+waiting on its harness's disclosure, a parked call with no approval request of its own, expires after 24 hours,
+failing `disclosure_required` as a message. A `compute_budget_raise` parks the same way, and the budget changes only
+once it is approved. In a tainted run in auto mode, a response with two composed fetches and two reads: the classifier
+decides both fetches together, beside the reads. In a scheduled run, an action outside its standing approval is parked
+and the run goes on with its work inside the scope, the pause limit counting from that first parked action.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `evs_read`,
+`evs_list`, `evs_write`, `compute_budget_raise`, `web_fetch`, `harness_run`; services: evs, gkm, api, push; outside:
+ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar1`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-2, Q-PAR-8), Appendix K, §7.8,
+§29.10; DESIGN §16.5.
+
+<a id="par-2"></a>
+
+##### PAR-2. A question doesn't stop the run
+
+*P1 · second pass, on M11; the bench's setting on M12a · stack (ScriptedModel) · from CO-67, CO-65*
+
+In a run the person attends, the agent's question returns at once, and the agent goes on with what the answer won't
+change; the answer arrives as a steer, and a question the agent settles itself it withdraws. With nothing else left,
+the run waits, and the answer resumes it. A model the bench set to ask and wait still waits.
+
+**Who:** dana (laptop, phone), an agent on a scripted model in guided mode, a repo with the release notes of 2.2 to
+2.4 and a CHANGELOG, and a second scripted model that a test policy sets, as the bench would, to ask and wait.
+
+1. Dana asks the agent in the laptop's console to tidy up the release notes. It calls `ask_person` with "Which
+   release?" and three choices, the newest recommended: the call answers at once, `{asked}`, with "Go on with what the
+   answer won't change". Needs you shows 1 in the console and on the phone, and the next request goes out at once: the
+   agent fixes the broken links in all three releases' notes.
+2. Mid-turn, Dana picks 2.4 on the phone. The answer reaches the agent as a steer before its next request, naming the
+   question and her choice, and the agent rewrites 2.4's notes.
+3. It asks "Link the CHANGELOG?", then finds the CHANGELOG already linked and calls `ask_person(withdraw: <id>, why)`
+   with why "the CHANGELOG is already linked": the card on the phone reads "Withdrawn: the CHANGELOG is already
+   linked", and Needs you shows 0.
+4. It asks "Keep the old headings?" and has nothing else to do: it ends its turn saying it waits on that answer, and
+   the run reads Waiting. Dana answers 40 minutes later: a follow-up turn resumes the run with her answer, and the run
+   ends with its check.
+5. The same task on the second model: its `ask_person` returns only with Dana's answer, and no request goes to the
+   model meanwhile.
+
+**Holds**
+
+- With ask-and-go-on, no request to the model waits on the person: the request after `ask_person` follows its result
+  at once, and each answer reaches the model exactly once.
+- An answer is the person's own words and adds no taint, and the record keeps each question with its answer, or with
+  why it was withdrawn, as one call (§33.5).
+- A run no one attends keeps §33.5's rule: it takes the recommended choice at once and lists it under "Decided for
+  you". The cap stays 3 `ask_person` calls a prompt in guided mode, a withdrawn question counting.
+
+**Also:** Dana answers on the laptop while the phone shows the same question: one answer counts, and the phone shows
+it answered. The program's question timeout passes: the recommended choice is taken and listed as decided for her. A
+lean model asks and goes on the same way.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`, `Models` (Catalog); CLI: `ur`,
+`ur harness`; bot tools: `ask_person`, `read`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar2`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-3, Q-PAR-2), §33.5.
+
+<a id="par-3"></a>
+
+##### PAR-3. Calls run at once unless they touch the same thing
+
+*P0 · second pass, on M11 · stack (ScriptedModel) · from CO-67*
+
+The Harness runs a response's calls at once, except calls whose keys conflict, the same thing or one inside the other
+where at least one writes, which run in call order; a command that only reads runs beside the reads.
+
+**Who:** dana (laptop), an agent on a scripted model in the local profile with the file repo `ur://dana/notes`, which
+holds a.txt and b.txt, and an agent in `build1`, an enclave in Dana's own cloud, with a Go repo.
+
+1. The agent's response calls `evs_read` of a.txt, `evs_write` of b.txt and `evs_write` of a.txt, in that order, and
+   the test holds the store's answer to the read. While it is held, the write of b.txt runs and lands, and the write
+   of a.txt doesn't run. Released, the read returns a.txt's old text, and only then does the write of a.txt run and
+   land.
+2. The next response writes c.txt and d.txt, then c.txt again: c.txt and d.txt land at once, and the second write of
+   c.txt lands after the first.
+3. In `build1` a response calls `bash` with `git status`, `read` of `main.go` and `read` of `go.mod`: all three run at
+   once. The next calls `bash` with `go build ./...`, then `bash` with `go vet ./...`: `go vet` starts only after
+   `go build` ends.
+4. A response calls `read` of `notes.md`, `bash` with `cat notes.md > copy.md`, then `read` of `copy.md`: the first
+   read runs beside the command, which writes `copy.md`, and the second read waits for it.
+
+**Holds**
+
+- `tool_execution_start` comes in call order in every response, each call's end as it settles, and the next request
+  carries the results in call order.
+- Two calls whose keys conflict never overlap, on every seed of the weekly run, and each such wait is a `wait` with
+  cause `key`; calls whose keys don't conflict never wait for each other.
+- A command on the read-only list reads its workspace; one that redirects, pipes into a writer or edits in place
+  writes the files it names, and any other command writes its workspace, which conflicts with every file inside it.
+
+**Also:** A response of 20 reads of different files runs all 20 at once. A read after a write of the same file in one
+response waits for the write, and returns the new text. A tool a skill brings, which names no keys, is ordered with
+every call that touches a key.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `evs_read`, `evs_write`,
+`read`, `bash`; services: evs, gkm, api, connect; outside: ScriptedModel, the cloud fakes.
+
+*In* `user_par_test.go`, `TestE2eUserPar3`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-4), §7.4's tools row, §7.5.
+
+<a id="par-4"></a>
+
+##### PAR-4. A read starts before the answer ends
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-67*
+
+A read the model asks for starts as soon as its arguments are complete in the stream, while every call before it is a
+read; writes, outward calls and every call after the first of them start when the response ends, and a response cut by
+length runs nothing.
+
+**Who:** sam (laptop), an agent on a scripted model whose responses the test streams piece by piece and can hold, and
+a repo of notes.
+
+1. The model streams a call to `read` notes/a.md, then 2 KB of text, then a call to `write` notes/b.md, and the test
+   holds the stream after the text. While it is held, the read's `tool_execution_start` and its end both come; the
+   write's start comes only after the response's `message_end`.
+2. A response calls `write` of notes/c.md, then `read` of notes/c.md and `read` of notes/d.md: neither read starts
+   early, and the read of c.md returns the new text once the write has landed.
+3. A response cut by length carries a complete call to `read` notes/a.md and a cut call to `write`: both fail with the
+   note that the response was cut at the output limit. The read's early result is kept in the record and left out of
+   the model's context, and the next request carries the two failures and none of the read's text.
+
+**Holds**
+
+- No write or outward call, and no call after one, starts before `message_end`, and no call of a response cut by
+  length takes effect.
+- An early read's result reaches the model in the next request, in call order, as any result does.
+- An early read starts only once its call is journaled and has passed §31.5's check: a call to a tool the agent lacks
+  never starts.
+
+**Also:** A response with five reads starts each as its arguments complete: five starts come before `message_end`.
+Guided and lean modes alike.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `write`; services:
+evs, api; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar4`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-4's early start), §7.4's length
+stop, §31.5.
+
+<a id="par-5"></a>
+
+##### PAR-5. A slow command becomes a job
+
+*P1 · second pass, on M11; providers' enclaves on M14 · stack (ScriptedModel) · from CO-67*
+
+A call still running past its foreground limit becomes a job: it answers at once with what it has printed so far, the
+agent goes on, and the job's result comes as a message when it ends. The agent can read, wait on and stop its jobs.
+
+**Who:** dana (laptop), `build1`, an enclave in her own cloud with a Go repo whose tests run until the test lets them
+end, and an agent there on a scripted model whose foreground limit a test policy sets to 5 s.
+
+1. The agent runs `bash` with `go test ./...` and a `timeout_s` of 1,800. At 5 s the call answers `{job, so_far}`, the
+   first and last lines printed so far, and `job_start` comes. The next request goes to the model at once, and the
+   agent edits the README meanwhile, while `job_update` brings the output so far, at most every 5 s.
+2. The tests end mid-turn: `job_end` comes, and the job's result reaches the agent as a steer before its next request,
+   with the exit status and the output's head and tail; `job_read` returns the same result.
+3. It starts `go test -run TestSoak -count=200 ./...` with `background: true`, which answers at once as a job, and
+   stops it with `job_stop`: the process is gone, and `job_end` says it was stopped, with the output so far.
+4. It starts nine jobs at once: eight run, and the ninth shows as queued until one of them ends, then runs.
+5. It starts one more and ends its turn: the run shows the job running, and when the job ends, its result starts a
+   follow-up turn that resumes the run.
+
+**Holds**
+
+- The model's `timeout_s` stays the hard stop: a job that reaches it is stopped and its result marked `timed_out`,
+  whatever the foreground limit.
+- Each job is one call in the record, with its result, its time and its charge, as the call would have; its output is
+  capped and taints as `bash`'s does.
+- `job_wait` on two jobs returns, with `any`, when the first ends and, with `all`, when both have, or at its timeout
+  with those ended so far, never earlier; it never becomes a job itself.
+
+**Also:** `job_read` of a running job gives its output so far, and the job runs on. A write to the workspace behind a
+running `bash` job waits for the job's end, a `wait` with cause `key`. In the local profile on Community, an
+`evs_read` that waits on the store's away holder becomes a job at the limit, and its result lands when the holder is
+back.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `job_read`,
+`job_wait`, `job_stop`, `edit`, `evs_read`; services: evs, connect, api; outside: ScriptedModel, the cloud fakes.
+
+*In* `user_par_test.go`, `TestE2eUserPar5`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-5, Q-PAR-5, Q-PAR-6), §7.5's `bash`
+row.
+
+<a id="par-6"></a>
+
+##### PAR-6. Children's answers arrive on their own
+
+*P1 · second pass, on M11; alternates on M12b, readers on M14 · stack (ScriptedModel) · from CO-67, CO-11, CO-12*
+
+An agent launches children and goes on: each child's answer reaches it as a message when the child ends, children
+write to each other directly, a child's questions go straight to the person, and a launch past the run's backstop
+waits rather than fails.
+
+**Who:** dana (laptop, phone), a lead agent on a scripted model, and the children it launches with what they need.
+
+1. The lead launches `api-docs` and `changelog` with their instructions, `intent`, its own intent fields, and `paths`,
+   and goes on: its next request goes out at once while both children run.
+2. `changelog` ends first: its final answer reaches the lead as a message naming it, then `api-docs`'s. The lead never
+   calls `agent_wait`.
+3. `api-docs` asks Dana with `ask_person` which version to document: the question reaches her phone labeled with the
+   child's name, and her answer goes to the child. The lead's context holds neither.
+4. `changelog` sends `api-docs` a note with `agent_send`, and `api-docs` reads it with `agent_inbox`: the lead relays
+   nothing.
+5. In a second run the lead launches three children and, with nothing else to do, calls `agent_wait` on them with
+   `any`: it returns the first to end. It then calls `agent_wait` with `all` and no timeout while one child runs on:
+   at 10 minutes it returns the two ended so far, and the last answer arrives as a message.
+6. The lead launches 40 children at once: those past the run's backstop of 32 agents at work wait, each a `wait` with
+   cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
+
+**Holds**
+
+- Each child's answer reaches the lead's context exactly once, as a message or as `agent_wait`'s result, and the
+  record keeps it under the child's name.
+- Each child's first request holds the instructions, the lead's intent fields and the paths its launch gave it.
+- Taint follows the work as §7.9 says: a tainted child's answer taints the lead when it arrives.
+- Depth stays 4: a launch at a fifth level is refused, as before.
+
+**Also:** On a remote model the children's calls spread over its instances and the alternate Dana named. A reader
+launched with an answer schema: only its checked values arrive, as a message, and the lead stays untainted. A child's
+approval reaches Dana as the child's, naming it.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Agents` (List, Graph), `GetApprovals`; CLI: `ur harness`,
+`ur agents`; bot tools: `agent_launch`, `agent_wait`, `agent_send`, `agent_inbox`, `ask_person`; services: evs, gkm,
+api, compute; outside: ScriptedModel, FakeInferenceProvider.
+
+*In* `user_par_test.go`, `TestE2eUserPar6`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-6, Q-PAR-9), §7.9, §20.7;
+`TestE2eAgentsConcurrentThread`.
+
+<a id="par-7"></a>
+
+##### PAR-7. Each writer works on its own branch, and the merge is checked
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-67, CO-8*
+
+Children that write in one git repository each work on a copy of the parent's worktree, on a branch of their own that
+is pushed when they end; the parent merges the branches, the merged result is checked, and siblings that touch the
+same files know of each other from the start.
+
+**Who:** dana (laptop), a lead agent on a scripted model with the git-mode repo `ur://dana/app` cloned, two writer
+children and a child with no write tool.
+
+1. The lead launches `api` to change `api/`, `docs` to change `docs/` and `api/README.md`, and `audit`, which has no
+   write tool. The Harness copies the lead's worktree, with its unpushed commits, into `api`'s and `docs`'s own
+   workspaces, on branches `ur/<lead>/api` and `ur/<lead>/docs`, and `audit` reads the lead's workspace. `api` and
+   `docs`, whose paths overlap, are each told of the other at launch, by name.
+2. Both writers edit and commit at the same time, neither waiting on the other's calls. When each ends, the Harness
+   pushes its branch to EVS, and its answer names the branch.
+3. The lead fetches and merges both with the bundled git, the second merge three-way. As each merge lands, the run's
+   outcome checks run on the merged tree as a job, and their result comes to the lead as a message.
+4. In a second run each writer adds a `retries` key to `config.yaml`, in different places: the branches merge cleanly
+   into a file with the key twice, the check of the merged tree fails on it, and its message reaches the lead before
+   the run ends.
+5. In a third run both writers change one line of `README.md`: the second merge stops at the conflict, as stock git's
+   would, and the lead resolves it with `edit`, commits and pushes.
+
+**Holds**
+
+- Until its push, each branch holds only its own child's commits, and no writer writes in another's workspace or in
+  the lead's.
+- The merged tree equals stock git's merge of the same branches, and stock git verifies the pushed history.
+- A child with no write tool gets no copy and no branch, and a tainted child's branch taints the lead's run when it
+  fetches it.
+
+**Also:** A writer launched with `workspace: shared` writes in the lead's workspace, its writes ordered with the
+lead's by keys. A lead with a sparse clone: each copy is sparse too, within the child's workspace cap.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`, `ur git`; bot tools: `agent_launch`,
+`git`, `edit`, `write`; services: evs, gkm, api; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar7`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-6, Q-PAR-4), §13, §7.9, §31.7.
+
+<a id="par-8"></a>
+
+##### PAR-8. A plan runs as a graph
+
+*P1 · second pass, on M13a · stack (ScriptedModel) · from CO-67, CO-50*
+
+Each step of a plan names the steps it needs; every step whose needs are met runs at once, a failed step stops only
+the steps that need it, and a program keeps the graph, so its next run fans out the same way.
+
+**Who:** dana (laptop, phone), an agent on a scripted model, and a release whose plan has four steps, each a child's
+launch: A, the changelog; B, the docs' version; C, the tag, which needs A and B; and D, the announcement's draft,
+which needs A.
+
+1. Dana runs `ur harness --plan "cut release 2.4"`. The agent's plan names each step's needs and what it makes, and
+   the run stops at the plan's card, which shows the graph, with Go (§33.11). `ur program show` lists each step's
+   needs, the lanes and the critical path.
+2. Dana chooses Go. A and B start at once, as two children; D starts when A ends, and C only once both A and B have
+   ended.
+3. Dana runs the program again with B's test failing: A and D finish, B fails its check, and C never starts, shown as
+   blocked by B, and the agent is told which step stopped and why. The run ends saying what was done and what was
+   blocked.
+
+**Holds**
+
+- Each step starts as soon as its last need ends, and never before: the events show A and B starting together, and C
+  after the later of their ends.
+- The program's second run fans out by the graph it kept, as the first did.
+- A step that needs a failed step never runs, and every step that doesn't runs to its end.
+
+**Also:** A plan whose steps name no needs runs every step at once. A plan whose steps each need the one before runs
+them one at a time, in order.
+
+*Uses* sdk: `Programs` (List), `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`, `ur program show`; bot
+tools: `work_plan`, `agent_launch`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar8`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-7), §33.11, §29; DESIGN-UI.md T25,
+T26.
+
+<a id="par-9"></a>
+
+##### PAR-9. A busy provider gives way, but only to one I named
+
+*P1 · second pass, on M12b · stack · from CO-67, CO-18, CO-55*
+
+When a provider refuses a call for rate or capacity, the router moves it to another instance of the model, or to
+another provider's entry only where the person named it as an alternate in advance; never to another model, or to a
+provider they didn't name. In a run the person attends, a call with no first token by the model's p95 is hedged once.
+
+**Who:** dana (laptop), an agent on an engy model, SayGM's entry of the same model, which Dana named as its alternate
+with `ur models set --alternate`, a third provider's entry she didn't name, her choice that her model calls leave from
+URnetwork's exits in one country, a run she attends and a scheduled one no one attends, and a test policy whose
+catalog gives the model a p95 first-token time of 2 s for prompts under 8K tokens and no figure for longer ones.
+
+1. Engy answers 429: the call goes at once to SayGM, the alternate Dana named, from the same exit and before any
+   backoff, and the turn goes on. The answer's badge names SayGM, and the run notes "SayGM answered: engy was busy".
+2. Dana removes the alternate, and engy refuses again: the call goes to no other provider, the third's entry included,
+   and to no other model. It backs off as §7.4 says, then makes the model-failure offer, which now offers "Another
+   provider of this model", once or always.
+3. With SayGM named again, in the run Dana attends, with `hedge` at `auto`, engy sends no first token for 2 s on a
+   short prompt: the router sends one copy to SayGM, keeps the first answer and cancels the other, and the meter shows
+   `hedges 1` with its cost. On a 40K-token prompt, which the catalog gives no figure, the hedge waits 30 s, and after
+   50 calls under 8K tokens it waits the p95 the device measured.
+4. In the scheduled run no one attends, the same delay sends no hedge; with `hedge` at `on` it does, and at `off` no
+   run hedges.
+
+**Holds**
+
+- No call goes to another model, or to another provider unless the person named it as an alternate: with no alternate
+  named, a refused call never moves to another provider.
+- The p95 a hedge waits for is the device's own, per model, provider and prompt-size band (under 8K tokens, 8K to 32K,
+  32K to 128K, over 128K), the catalog's figure standing in until a band has 50 calls, and 30 s where the catalog has
+  none.
+- At most one hedge a call. Each provider's charge is its own usage, charged once, and the request sent to the
+  alternate is the same request, its recorded hash the same.
+- Only Dana's own act writes `models.alternates`; no agent can name an alternate.
+
+**Also:** A model whose entry lists another instance, as a TEE model's does: a refused call moves to that instance
+first. An entry of another label, or whose disclosure Dana hasn't acknowledged, can't be named as an alternate. Engy
+answers again: later calls go to it. A plan's model has one provider and no alternates.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog, Settings, SetSettings), `ModelEgresses`;
+CLI: `ur harness`, `ur models set`; services: compute, api, connect, evs; outside: FakeInferenceProvider.
+
+*In* `user_par_test.go`, `TestE2eUserPar9`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-8, Q-PAR-3), §6.4, §30.8.
+
+<a id="par-10"></a>
+
+##### PAR-10. The summary is ready before it's needed
+
+*P2 · second pass, on M11; the working budget's trigger on M12a · stack (ScriptedModel) · from CO-67*
+
+As a run nears its compaction trigger, the Harness prepares the summary beside the agent's work wherever clearing old
+results won't be enough, and swaps it in at the trigger; a run stops to compact only when a provider refuses a request
+as too large before the summary is ready.
+
+**Who:** sam (phone), an agent on a scripted model with a 32K window in guided mode and a long task, and the same task
+on a lean model.
+
+1. Past 19,660 tokens, 80% of the 24,576-token trigger, clearing older results would not bring the context under, so
+   the summary call starts in the background: `compaction_start` comes, and the agent's next request goes out beside
+   the summary call, not after it.
+2. The summary ends while the agent works. At the trigger the older results are cleared and the summary swapped in:
+   the first request past 24,576 tokens carries the summary and every turn since it was prepared word for word, and no
+   request has waited on a summary call.
+3. In a second run the test holds the summary call: the agent's requests go on past the trigger until the provider
+   refuses one as too large. Only then does the run wait, and it goes on once the summary lands.
+
+**Holds**
+
+- No request to the model waits on a summary call unless the provider refused a request as too large first.
+- The record keeps the whole session: the summary as a branch with the turns it replaced, and the turns since it was
+  prepared in full (§24.4).
+- The summary keeps its fixed sections and the person's words, as §31.6 and §33.9 say.
+
+**Also:** Where clearing alone will bring the context under, no summary is prepared, and at the trigger only the
+results are cleared. On the lean model the agent trims with `context_edit`, and compaction ahead is the backstop.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `context_edit`;
+services: evs, api; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar10`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-9), §7.4's compaction row, §31.6.
+
+<a id="par-11"></a>
+
+##### PAR-11. A slow store never stalls a turn
+
+*P1 · second pass, on M11 · stack (hosted, store) · from CO-67, CO-25, F14*
+
+The record is written beside the run, not in front of it: its entries queue durably on the device, a slow or absent
+store never holds a turn, and the entries reach the store in order once it is back.
+
+**Who:** dana on Pro (laptop, phone), whose store is hosted, and sam on Community (laptop, phone), whose NAS holds the
+store, one variant each, each with an agent on a scripted model and a long task.
+
+1. Mid-run the test cuts the laptop off from the store. The agent's next 20 turns go on without waiting: each request
+   follows its last result with no `store` wait between them, and the run's entries queue in the device's journal.
+2. The test kills the daemon while entries wait and starts it again: the journal still holds every entry.
+3. The store comes back: the waiting entries reach it in the order the run made them, each once, and the phone shows
+   the whole run, each call's context rebuilding to its recorded hash.
+4. With each of the store's answers slowed to 10 s, a second run's 20 turns end while most of their entries still wait
+   to be written.
+
+**Holds**
+
+- No turn waits on the store: a model call waits only for its context's local journal (IC-19), and no `wait` with
+  cause `store` holds a model request or a call that doesn't read the store.
+- Every entry reaches the store exactly once and in order, and the chain verifies (§24.5).
+- Before the entries land, another device shows the run up to its last landed entry, never with a gap in the middle.
+
+**Also:** A call that reads the store, an `evs_read` of a file the device doesn't hold, waits on the store alone, and
+becomes a job past the foreground limit (PAR-5).
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener, Runs), `GetEvs`; CLI: `ur harness`, `ur harness show`;
+services: evs, gkm, api; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar11`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10), §7.7, §24.5; R-HARN-13.
+
+<a id="par-12"></a>
+
+##### PAR-12. The person is never blocked
+
+*P0 · second pass, on M11 · stack (a pseudo-terminal, ScriptedModel, recorded harnesses) · from CO-67, CO-68, CO-63,
+CO-52, UI-8*
+
+Whatever a run is doing, the person can type, steer, stop it, open another session and start another run, in the
+console and in the apps. A run sent to a busy attached session starts a new session or queues, as the sender picks or
+as Auto decides, and its card says which and why.
+
+**Who:** sam (laptop's terminal, phone), an agent on a scripted model with a long task, Claude Code on the laptop busy
+in the folder `notes` with a run of the program `weekly`, the folder `site` beside it, and a busy session of a harness
+that documents no way to start another (§7.12).
+
+1. Sam sends the long task in the console. The test holds the run in each of these states in turn: the model's answer
+   streaming, a tool running, an approval waiting, compaction, and a job running. In each, Sam types a steer: every
+   key echoes, and `queue_update` shows the steer queued before the held state ends; it reaches the model in the next
+   request.
+2. In each state Sam opens a new session and sends a prompt there: its run starts and answers while the first stays
+   held. Back in the first session, Down, Stop and Enter stop it. On the phone, with a run held at an approval, Sam
+   switches to another session, starts a run there, steers it and stops it, while the held run waits on, untouched.
+3. From the phone, with `when_busy` at Auto, Sam sends runs on the model of the busy Claude Code session. A follow-up
+   in `weekly`'s run queues: "queued: it continues the current work". Separate work sent read-only to `notes` starts a
+   new session in Claude Code's plan mode: "started in a new session: it only reads". Separate work that would write
+   in `notes` queues: "queued: it would write in the same folder". Separate work in `site`, outside `notes`, starts a
+   new session: "started in a new session: it works in another folder".
+4. With those 2 extra sessions still running, the next run that Auto would start a session for queues: "queued: 2
+   extra sessions already running".
+5. Once both have ended, Sam's pick overrides Auto: separate work that would write in `notes`, sent with
+   `ur run --when-busy new`, starts a new session, and work in `site` sent with `when_busy` at `queue` queues; one tap
+   on its card then starts it in a new session instead.
+6. Separate read-only work sent to the other harness's busy session queues whatever Sam picks: "queued: this harness
+   can't start another session".
+
+**Holds**
+
+- In every held state each of Sam's acts takes effect before the state ends: the keys echo, the steer is queued, the
+  new run's `agent_start` comes, and Stop ends the run with `aborted`.
+- A `ui_request` holds only the agent that raised it; left unanswered, with Escape or another screen, it waits under
+  Needs you.
+- Auto starts a session only for separate work that runs read-only or in a folder outside the busy session's, and only
+  while fewer than 2 extra sessions that sidecar started run on the device; every other run queues, and each card says
+  which happened and why.
+- A new session is the harness's own, under Sam's own login and plan with the busy session's permission settings,
+  never wider, in the harness's read-only mode where the run was sent read-only; the busy session's turn goes on
+  untouched.
+
+**Also:** The same acts through the sdk, as the apps make them, each while the first run is held: Prompt to another
+agent, Steer, FollowUp and Abort. Sam changes the default from Auto in Settings › Agents, and his next run follows it.
+Sam withdraws a queued run before it starts.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, FollowUp, Abort, AddListener, RespondUi, Runs), `HarnessRuns`
+(Start, List, Stop); CLI: `ur`, `ur harness`, `ur run`; bot tools: `harness_run`; services: evs, api, compute;
+outside: ScriptedModel, a pseudo-terminal.
+
+*In* `user_par_test.go`, `TestE2eUserPar12`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-11, Q-PAR-1 as CO-68 decided it),
+§7.11, §7.12; DESIGN-UI.md CN1, CN7, T9, T19.
+
+<a id="par-13"></a>
+
+##### PAR-13. Every wait is seen, named and timed
+
+*P1 · second pass, on M11; each wait from its section's milestone · stack (ScriptedModel) · from CO-67, CO-56, UI-27*
+
+Every wait in the Harness says what it waits on: a `wait` as it starts and as it ends, with its cause, a deadline and
+a default. The busy dot, the run's card, the meter and the result show the waits, and how much ran at once.
+
+**Who:** dana (laptop, phone), a program of two agents on a scripted model, scripted to meet each wait of Appendix K
+that the stack reaches.
+
+1. For each row of Appendix K the stack reaches, the test causes its wait: an approval, a question, a job, a child
+   agent, a provider's refusal, the store away, a busy session, a device away, and a call held by another's key.
+2. One agent waits on Dana's approval while the other works: the program's dot reads Working, with "1 waiting on you".
+   When both wait, it reads Waiting. The run's card names each wait, what it holds and how long it has waited.
+3. Dana approves after 4 minutes: the run's result says "Waited 4 min on your approval", naming the call, and names no
+   wait shorter than 2 minutes.
+
+**Holds**
+
+- Each wait emits `wait` twice, `phase` start and end, naming its Appendix K row, its cause and what it holds, and at
+  its end how it ended and how long it took; none is silent, and every start has its end.
+- A wait with a deadline ends at it with its row's default, and a wait without one is one whose row says why.
+- The meter line after each turn adds `waits`, the run's time waiting by cause, and `parallel`, its work time over its
+  wall time, and their figures equal those of the run's `wait` events and calls.
+- The dot reads Waiting only when every agent of the run has nothing left but waits.
+
+**Also:** A run with no waits: the meter shows `parallel` and no `waits`. Two waits at once: each cause counts its own
+time, and the wall time counts once.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Programs` (List), `GetApprovals`; CLI: `ur harness`,
+`ur program ls`; bot tools: `ask_person`, `agent_wait`, `evs_write`; services: evs, api, compute, push; outside:
+ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar13`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-1, D-PAR-12), Appendix K, §7.4's
+meter; DESIGN-UI.md's busy indicator.
+
+<a id="par-14"></a>
+
+##### PAR-14. Every wait is in the register
+
+*P1 · second pass, on M11 · stack (ScriptedModel) · from CO-67*
+
+The waits the code makes and Appendix K's rows agree, row by row, and a wait outside the wait helper fails the check,
+so each design change lists its waits in the same change.
+
+**Who:** the Harness's packages and DESIGN-COMPUTE.md's Appendix K at the tested tip, a scripted run through every
+wait the stack reaches, and a test build with one blocking receive planted in a tool, outside the helper, `Wait`.
+
+1. The check reads Appendix K's rows, each `K-n` with its cause, what it holds, its deadline and its default, and
+   every call of `Wait` in the code, with the `Row` it names and the same four.
+2. It runs the scripted session and gathers its `wait` events.
+3. It builds the Harness with the planted receive and checks again.
+
+**Holds**
+
+- Every `Row` the code names is a row of Appendix K, every row is named by a call, and each matches its calls in
+  cause, holds, deadline and default; a mismatch fails, naming the row and the call.
+- Every `wait` event of the run names a row of Appendix K, with that row's cause.
+- A blocking receive, a sleep or a condition wait in the Harness's packages outside `Wait` fails the vet analyzer with
+  its file and line, unless it is an allowed exception named with its reason: the planted receive is caught.
+
+**Also:** A row whose wait the code no longer makes fails as stale. A row without a deadline that doesn't say why
+fails.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; services: evs, api; outside:
+ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar14`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-1, R-PAR-6, R-PAR-8), Appendix K,
+§28.7's vet analyzer; 10.8's item 9.
+
+<a id="par-15"></a>
+
+##### PAR-15. Web search down, and the run goes on
+
+*P1 · second pass, on M13b; enclaves on M14 · stack · from CO-67*
+
+A missing optional service, or a disclosure no one is there to give, fails only the calls that need it, with a message
+naming it, and the run goes on; the Harness's own tools are bundled, so a run never waits on an install.
+
+**Who:** dana (laptop), an agent on a scripted model with a research task over a repo, FakeParallel answering 503, a
+Google connection whose API is down, a CalDAV calendar link, an enclave that can't be reached, and a scheduled run no
+one attends.
+
+1. With FakeParallel answering 503, the agent's response calls `web_search`, `rg` over the repo and `evs_read`:
+   `web_search` fails with a message that web search is unavailable, the other two answer, and the agent finishes from
+   what it has.
+2. Its `service_call` to Google fails naming Google, while its `calendar_list` of the CalDAV link answers.
+3. Its `ssh_exec` to the enclave fails naming the enclave, and its other calls go on.
+4. On a laptop whose PATH holds no `rg`, `git` or `ssh`, the run's `rg`, `git` and `ssh_exec` calls work, and no
+   request goes to a package host.
+5. Web search's disclosure changes a fact, and its grace passes. In the scheduled run, the agent's `web_search` fails
+   alone with `disclosure_required`, naming the disclosure, and the run goes on to its end; a second agent of the run,
+   whose own model's disclosure changed the same way, stops, its stop reason naming it.
+
+**Holds**
+
+- Only the calls that need the missing service or disclosure fail, each with one message naming it; no other call is
+  held or failed, and the run is neither paused nor stopped.
+- The run's result says what was missing and what it left undone.
+- No call waits on an install or a download.
+
+**Also:** The store's holder away on Community: reads come from the cache and writes queue, as R-HARN-13 has it. A
+remote Harness away: the link reconnects, and threads carry the work meanwhile. A command missing from an enclave's
+image fails its call, naming it.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `web_search`, `rg`,
+`evs_read`, `service_call`, `calendar_list`, `ssh_exec`, `git`; services: evs, api, connect, compute, searchsigner;
+outside: ScriptedModel, FakeParallel, FakeOauthIssuer, FakeCalendarServer.
+
+*In* `user_par_test.go`, `TestE2eUserPar15`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-14), §21, §25, §12, §2.8.
+
+<a id="par-16"></a>
+
+##### PAR-16. The bench measures time and waits, and sets them per model
+
+*P1 · second pass, on M11; settings on M12a · stack (the bench's runner, scripted models, fake providers) · from
+CO-67, CO-58*
+
+The harness bench reports each task's wall time, critical path, waits by cause, time inside tools and parallelism,
+beside score and cost; it runs each model with the results that come later on and off, and sets per model how it asks,
+the foreground limit, the batching reminder and step reviews, turning off what hurts it. The settings reach the
+catalog and the next run.
+
+**Who:** URnetwork's bench host, three scripted models: a strong one that makes independent calls in one response, one
+that makes one call a turn, and a weak one that does worse when results come later and does work its questions'
+answers change; and dana's laptop.
+
+1. The bench runs its tasks on the three models. Each task's result gives its wall time, its critical path, its time
+   waiting by cause, its share of time inside tools and its parallelism, beside score, pass^3 and cost per solved
+   task, and says whether its children shortened the critical path.
+2. It runs each model with parked results, asking and going on, jobs and children's pushed answers on and off, paired.
+   The weak model loses more than 3 points with them on, so the bench measures each alone on the single-call tests and
+   turns off for it only those that cost.
+3. On the intent tasks the weak model, going on after its questions, does work the answers change: the bench sets it
+   to ask and wait, and the other two to ask and go on.
+4. The second model gets the guided reminder after 3 consecutive turns of one read each, none taking anything from the
+   results before it; the bench measures it with and without the reminder on the held-out tasks, and turns it off only
+   for a model it hurts.
+5. The bench sets each model's foreground limit, 30 s, lengthened for a model that polls its jobs, and turns step
+   reviews off for a model whose paired reviewer gains nothing by them. The settings ship in the signed policy: Dana's
+   next run on the weak model asks and waits, and on the second, after such a run of reads, gets the reminder.
+
+**Holds**
+
+- A setting the held-out tasks show hurting a model is turned off for it, and the result says which and by how much.
+- The catalog shows these settings beside each model's mode, and a model the bench hasn't measured runs with every one
+  on: it asks and goes on, with a 30 s limit and, in guided mode, the reminder.
+- The guided prompt and the tool descriptions say to make independent calls in one response, give independent parts to
+  children with what they need, go on while something waits and never poll; lean mode's prompt doesn't, and its tool
+  descriptions do.
+
+**Also:** The probe records each model's first-token times at each provider by effort and prompt size, which set the
+catalog's p95 that the router hedges at until the device has its own. A model's settings change at a new bench
+release: its next run uses the new ones. No person's run reaches the bench.
+
+*Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
+ScriptedModel, fake providers.
+
+*In* `user_par_test.go`, `TestE2eUserPar16`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-12, D-PAR-13), §31.4, §18.1.
+
+<a id="par-17"></a>
+
+##### PAR-17. The reviewer works beside the agent, and the checks run at once
+
+*P1 · second pass, on M12a · stack (ScriptedModel as agent and as reviewer) · from CO-67*
+
+A paired reviewer reviews each finished plan step while the agent works on the next, within its cap of consults, and a
+finding reaches the agent as a steer; the run's checks start together, and its end waits for them and the delivery
+consult. The reviewer never acts and gates no call.
+
+**Who:** sam (laptop, phone), an agent on a scripted cheap model in the local profile with a plan of six steps, a
+stronger scripted model Sam paired as its reviewer, and a repo of notes.
+
+1. Sam asks the agent to turn the week's notes into `notes/week.md` and `plan.yaml`. When the plan's first step ends,
+   the reviewer reviews it while the agent works on the second: the test holds the reviewer's answer, and the second
+   step's requests go out and its calls run.
+2. The test releases the review with a finding, that `plan.yaml` drops Tuesday's item. It reaches the agent as a steer
+   between markers naming the reviewer, before its next model request, and the agent fixes the file.
+3. Steps 2 to 4 are each reviewed beside the next. Steps 5 and 6 aren't: the cap of 5 consults a run keeps the last
+   one for delivery.
+4. The agent replies without calling a tool. The parse checks of `notes/week.md` and `plan.yaml` and the report check
+   start together, and with the test holding the report check, both parse checks end first. The delivery consult
+   follows with their results, and `agent_end` comes only once it is in.
+
+**Holds**
+
+- No request to the agent's model waits on a step review: each follows its last result at once, whatever the reviewer
+  is doing.
+- Each finding reaches the agent once, as a steer before its next model request; the reviewer never acts and gates no
+  call.
+- The run makes at most 5 consults, the delivery consult always among them.
+- The checks start together, not one after another, and the run's `check` names each with its result; `agent_end`
+  follows the checks and the delivery consult.
+
+**Also:** The agent loops on a failing call: the stuck consult runs beside its next turn, and its advice arrives as a
+steer. The delivery consult doesn't come by its call's limit: the run ends on its checks alone, its result saying the
+review didn't come. With no reviewer paired, the run ends at its checks. Sam turns the reviewer off on the agent's
+card mid-run: from then on nothing waits for it. A model the bench turned step reviews off for gets only the stuck and
+delivery consults. Each consult is charged to the run on the meter's reviewer line.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Settings, SetSettings); CLI: `ur harness`,
+`ur harness reviewer`; bot tools: `work_plan`, `write`, `edit`; services: evs, api, compute; outside: ScriptedModel.
+
+*In* `user_par_test.go`, `TestE2eUserPar17`. *Builds on* DESIGN-COMPUTE §34 (D-PAR-10, Q-PAR-7), §31.10, §31.7;
+DESIGN-UI.md T29, T31.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
