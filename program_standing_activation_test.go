@@ -136,7 +136,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 		t.Fatal(err)
 	}
 	review, err := standing.Review(ctx, &sidecar.ProgramStandingRequest{
-		ProgramId: program.Id, Trigger: "every weekday at 07:00", Zone: "UTC",
+		ProgramId: program.Id, Trigger: "weekly mon,tue,wed,thu,fri 07:00", Zone: "UTC",
 		RunnerSidecarId: laptop.sidecarId, RunnerName: "Fixture laptop",
 		RunBudgetNanoUsd: 2_000_000_000, MonthBudgetNanoUsd: 40_000_000_000,
 	})
@@ -434,7 +434,7 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 		t.Fatalf("check the approved version: %+v, %v", next, err)
 	}
 	wider := proto.Clone(body).(*protocol.ProgramScheduleBody)
-	wider.Trigger = "hourly"
+	wider.Trigger = "every 2h"
 	if next, err := standing.Check(ctx, approvalId, request.Action.Bytes, wider); err != nil || next == nil || next.Verdict != sidecar.ProgramStandingNotCovered {
 		t.Fatalf("the approved version covered a different trigger: %+v, %v", next, err)
 	}
