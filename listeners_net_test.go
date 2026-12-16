@@ -28,6 +28,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -80,15 +81,9 @@ type testListenersNetWorld struct {
 
 func newTestListenersNetWorld(t *testing.T) (*testListenersNetWorld, *sidecartest.BridgeNetDevice) {
 	t.Helper()
-	return newTestListenersNetWorldWith(t, nil)
-}
-
-// The world over a BridgeNet of settings, nil for its defaults.
-func newTestListenersNetWorldWith(t *testing.T, settings *sidecartest.BridgeNetSettings) (*testListenersNetWorld, *sidecartest.BridgeNetDevice) {
-	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
 	t.Cleanup(net.Close)
-	bridgeNet := sidecartest.NewBridgeNet(t, net, settings)
+	bridgeNet := sidecartest.NewBridgeNet(t, net, nil)
 	t.Cleanup(bridgeNet.Close)
 	hostDevice := bridgeNet.AddDevice("host")
 	return &testListenersNetWorld{t: t, bridgeNet: bridgeNet, listeners: sidecartest.NewListenersNet(bridgeNet), sourcePort: 41000}, hostDevice
@@ -246,19 +241,37 @@ func TestListenersNetNoDocumentReachesByAllowAll(t *testing.T) {
 // to the acknowledgment, so it opens nothing, and the server's own viewer shows the entry blocked for that
 // acknowledgment; once the Owner acknowledges for the network, the server's flow is admitted by the listeners rule, its
 // connection dialed at the host's non-loopback address, and its badge reads reachable by the rule. The person's other
-// device reaches it by DESIGN's allow-all throughout. The server's tag still takes its owner from the world's stand-in
-// (sidecartest.ListenersNetAclCompile): ACL's own compile gives a network with no document's tags no owner until a
-// network turns implicit_tag_owners on by the reviewed activation, and that activation, its ServiceSettings and AclRows
-// fields and the direct-admission check are the SPLIT1 receiver's to build (QD-1587, QD-1754). The case beside this one
-// runs ACL's own compile and is refused.
+// device reaches it by DESIGN's allow-all throughout. All on ACL's own compile (QD-1587, QD-1754, QD-1801): the head's
+// tags file, the canonical table a writer saves, names the server's tag, the Owner activates implicit_tag_owners with
+// that inventory, so the base's rows list the tag, and the Owner's own tagged SidecarAdmit is admitted directly, the
+// tag taking no owner. The case beside this one has no activation and is refused.
 func TestListenersNetImplicitDocumentReachesATaggedServerOnceTheNetworkAcknowledges(t *testing.T) {
-	settings := sidecartest.DefaultBridgeNetSettings()
-	settings.AclCompile = sidecartest.ListenersNetAclCompile
-	world, hostDevice := newTestListenersNetWorldWith(t, settings)
+	world, hostDevice := newTestListenersNetWorld(t)
 	admission := world.bridgeNet.Admission()
 	tagId := admission.Id("listeners server tag")
-	admission.SetTagOwners(map[sidecar.Id]sidecar.Id{tagId: admission.Owner().MemberId})
+	tags, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: "server", AtomId: tagId.Bytes()},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		return head.WithFile(sidecar.ConfigHeadTagsPath, tags)
+	})
+	admission.ActivateImplicitTagOwners()
+	if state := admission.State(); !state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) {
+		t.Fatal("the activation did not turn implicit_tag_owners on")
+	}
 	server := world.listeners.AddTaggedDevice("server", tagId)
+	aclRows := &protocol.AclRows{}
+	if err := proto.Unmarshal(admission.State().Rows().GetAcl(), aclRows); err != nil {
+		t.Fatal(err)
+	}
+	listed := func(id []byte) bool { return bytes.Equal(id, tagId.Bytes()) }
+	if !slices.ContainsFunc(aclRows.GetImplicitAdmissionTagIds(), listed) ||
+		slices.ContainsFunc(aclRows.GetAtoms(), func(atom *protocol.AclAtom) bool { return len(atom.GetTagOwnerMemberIds()) != 0 }) {
+		t.Fatal("the rows do not list the reviewed tag, or a tag took an owner")
+	}
 	phone := world.bridgeNet.AddDevice("phone")
 	listenersHost := world.start(hostDevice)
 	port := world.host.Upstream.TcpPort()
@@ -269,6 +282,9 @@ func TestListenersNetImplicitDocumentReachesATaggedServerOnceTheNetworkAcknowled
 	// it creates, and the implicit rule in every reader's rows, the server among its sources, with no acknowledgment
 	world.listeners.TurnOnListeners()
 	world.host.WaitAdopted(admission.Tip().GetVersion())
+	if state := admission.State(); !state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) {
+		t.Fatal("turning listeners on turned implicit_tag_owners off")
+	}
 	acl, err := admission.State().Acl()
 	if err != nil {
 		t.Fatal(err)
@@ -306,8 +322,8 @@ func TestListenersNetImplicitDocumentReachesATaggedServerOnceTheNetworkAcknowled
 }
 
 // The implicit document on ACL's own compile (QD-1587, QD-1754): a head with no document whose tags file, the canonical
-// table a writer saves, names the server's tag gives that tag no owner, since implicit_tag_owners stays off without the
-// reviewed activation. The Owner's tagged SidecarAdmit is refused at api and by every reader, and with listeners on the
+// table a writer saves, names the server's tag gives that tag no owner and lists it nowhere, since implicit_tag_owners
+// stays off without the reviewed activation. The Owner's tagged SidecarAdmit is refused at api and by every reader, and with listeners on the
 // server is no source the implicit listeners rule names, while the person's other device still reaches the host's
 // socket by DESIGN's allow-all.
 func TestListenersNetImplicitDocumentRefusesATagNobodyOwns(t *testing.T) {
@@ -324,7 +340,7 @@ func TestListenersNetImplicitDocumentRefusesATagNobodyOwns(t *testing.T) {
 		return head.WithFile(sidecar.ConfigHeadTagsPath, tags)
 	})
 	world.listeners.TurnOnListeners()
-	if state := admission.State(); state.AuthFeatureOn(sidecar.AuthFeature(16)) {
+	if state := admission.State(); state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) {
 		t.Fatal("the network turned implicit_tag_owners on without its activation")
 	}
 

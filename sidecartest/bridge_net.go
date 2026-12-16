@@ -121,7 +121,7 @@ type BridgeNetSettings struct {
 	// is held open while the next is asked for, so the kernel hands out another number: 8. Under one counts as one.
 	DaemonListenAttemptCount int
 	// The compile every reader of the network runs at a base (AdmissionTier.AclCompile): nil is ACL's own,
-	// AclAdmissionCompile; the listeners' world lays a stand-in's tag owners over it (ListenersNetAclCompile).
+	// AclAdmissionCompile.
 	AclCompile sidecar.ConfigAclCompiler
 }
 
