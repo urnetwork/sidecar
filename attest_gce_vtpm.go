@@ -139,8 +139,8 @@ func attestVerifyGceVtpm(args *attestGceVtpmArgs) (*AttestGceVtpmClaims, error) 
 		}
 		candidates = append(candidates, certificate)
 	}
-	if err := attestGceVerifyChain(akCertificate, candidates, root.Sha256, args.Now); err != nil {
-		return refuse(AttestTeeCheckOf(err), "the AK: %w", err)
+	if check, err := attestGceVerifyChain(akCertificate, candidates, root.Sha256, args.Now); err != nil {
+		return refuse(check, "the AK: %w", err)
 	}
 
 	attest, err := tpm2.Unmarshal[tpm2.TPMSAttest](evidence.Attest)

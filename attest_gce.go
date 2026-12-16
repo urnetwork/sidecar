@@ -270,8 +270,8 @@ func attestVerifyGceEndorsement(args *attestGceEndorsementArgs) (*AttestGceEndor
 	if settings.GceCertificateMaxCount < len(bundle)+len(extraRoots) {
 		return refuse(AttestTeeCheckFormat, "more than %d certificates", settings.GceCertificateMaxCount)
 	}
-	if err := attestGceVerifyChain(signer, slices.Concat(bundle, extraRoots), root.Sha256, args.Now); err != nil {
-		return nil, &AttestTeeError{Cpu: cpu, Check: AttestTeeCheckOf(err), Err: fmt.Errorf("google's launch endorsement: %w", err)}
+	if check, err := attestGceVerifyChain(signer, slices.Concat(bundle, extraRoots), root.Sha256, args.Now); err != nil {
+		return refuse(check, "the signer: %w", err)
 	}
 	publicKey, ok := signer.PublicKey.(*rsa.PublicKey)
 	if !ok || publicKey.N.BitLen() < settings.GceRsaMinBitCount {
@@ -393,10 +393,10 @@ func attestGceReadTdx(message []byte, endorsed *AttestGceEndorsed) error {
 	return nil
 }
 
-// Verifies leaf's chain through candidates to the root among them whose SHA-256 is rootSha256, at now. The error's
-// check (AttestTeeCheckOf) is root where no certificate is the pinned root or the chain ends elsewhere, signature
-// where a link or a validity window fails.
-func attestGceVerifyChain(leaf *x509.Certificate, candidates []*x509.Certificate, rootSha256 string, now time.Time) error {
+// Verifies leaf's chain through candidates to the root among them whose SHA-256 is rootSha256, at now. Where it does
+// not hold, the check that refuses it and why: root where no certificate is the pinned root or the chain ends
+// elsewhere, signature where a link or a validity window fails.
+func attestGceVerifyChain(leaf *x509.Certificate, candidates []*x509.Certificate, rootSha256 string, now time.Time) (string, error) {
 	roots := x509.NewCertPool()
 	intermediates := x509.NewCertPool()
 	pinned := false
@@ -410,7 +410,7 @@ func attestGceVerifyChain(leaf *x509.Certificate, candidates []*x509.Certificate
 		intermediates.AddCert(candidate)
 	}
 	if !pinned {
-		return &AttestTeeError{Check: AttestTeeCheckRoot, Err: errors.New("no certificate is the root the policy pins")}
+		return AttestTeeCheckRoot, errors.New("no certificate is the root the policy pins")
 	}
 	_, err := leaf.Verify(x509.VerifyOptions{
 		Roots:         roots,
@@ -419,12 +419,12 @@ func attestGceVerifyChain(leaf *x509.Certificate, candidates []*x509.Certificate
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	})
 	if unknown := (x509.UnknownAuthorityError{}); errors.As(err, &unknown) {
-		return &AttestTeeError{Check: AttestTeeCheckRoot, Err: errors.New("the chain ends at a root the policy does not pin")}
+		return AttestTeeCheckRoot, errors.New("the chain ends at a root the policy does not pin")
 	}
 	if err != nil {
-		return &AttestTeeError{Check: AttestTeeCheckSignature, Err: fmt.Errorf("the certificate chain: %w", err)}
+		return AttestTeeCheckSignature, fmt.Errorf("the certificate chain: %w", err)
 	}
-	return nil
+	return "", nil
 }
 
 // A copy of provider for the CPU verifiers, its profiles for cpu that take Google's endorsement filled from endorsed:
