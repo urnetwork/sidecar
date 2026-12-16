@@ -249,75 +249,82 @@ func TestCloudRevokeLiveDirectlyInstalledAuthority(t *testing.T) {
 	}
 }
 
+// The case: acknowledged during local commit.
+func TestCloudRevokeKeepsTimelyApplyAcrossDeadlineAcknowledgedDuringLocalCommit(t *testing.T) {
+	cloudRevokeTestTimelyApplyAcrossDeadline(t, "acknowledged during local commit")
+}
+
+// The case: applied before lost reply.
+func TestCloudRevokeKeepsTimelyApplyAcrossDeadlineAppliedBeforeLostReply(t *testing.T) {
+	cloudRevokeTestTimelyApplyAcrossDeadline(t, "applied before lost reply")
+}
+
 // The signed deadline bounds acceptance of the entry. The issuing call can use a timely exact apply when
 // its synchronous local commit or its post reply takes longer.
-func TestCloudRevokeKeepsTimelyApplyAcrossDeadline(t *testing.T) {
-	for _, scenario := range []string{"acknowledged during local commit", "applied before lost reply"} {
-		t.Run(scenario, func(t *testing.T) {
-			world := newCloudRevokeTestWorld(t)
-			core := world.sidecar
-			clock := newPresenceActTestClock()
-			core.clock = clock
-			core.settings.StatementTimeout = 2 * time.Minute
-			advancePastDeadline := func() { clock.advance(core.settings.StatementTimeout + time.Second) }
-			attempts := make(chan CloudRevokeAttempt, 1)
-			local := newRevokeTestEffects()
-			effects := &cloudRevokeTestEffects{
-				revokeTestEffects: local,
-				remove: func(attempt CloudRevokeAttempt) error {
-					attempts <- attempt
-					return nil
-				},
-			}
-			var applied *bridge.AuthPin
-			if scenario == "acknowledged during local commit" {
-				effects.localCommit = func(sidecarId Id, pin *bridge.AuthPin) {
-					applied = pin
-					cloudRevokeTestApply(t, world, sidecarId, pin)
-					advancePastDeadline()
-				}
-			} else {
-				world.deltaApi.answers = []string{"lost"}
-				api, err := newSidecarApi(core.settings, &cloudRevokeTestTransport{
-					delta: world.deltaApi,
-					before: func() {
-						posts := world.posted(t)
-						entry := world.apply(func(entry *SidecarAuthorityEntry) {
-							world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
-							cloudRevokeTestEffect(entry, posts[0], world.selfId)
-						})
-						applied = entry.Pin
-						advancePastDeadline()
-					},
-				}, world.clock.Now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				api.SetByJwt("a-synthetic-token-for-the-timely-apply-fixture")
-				core.sidecarApi = api
-			}
-			t.Cleanup(core.InstallRevokeEffects(effects))
-			plan := cloudRevokeTestPreview(t, world, true)
-			_, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
-			if (scenario == "acknowledged during local commit" && err != nil) ||
-				(scenario == "applied before lost reply" && !errors.Is(err, ErrSidecarActPending)) {
-				t.Fatalf("unexpected post result: %v", err)
-			}
-			select {
-			case attempt := <-attempts:
-				if applied == nil || attempt.SidecarId != world.otherId || attempt.RevokedAt != applied.GetVersion() {
-					t.Fatalf("cleanup used the wrong entry: %+v", attempt)
-				}
-			case <-cloudRevokeTestWait(t).Done():
-				t.Fatal("the timely exact apply was lost at the deadline")
-			}
-			core.revokePlans.stateLock.Lock()
-			remaining := len(core.revokeWatches.watches)
-			core.revokePlans.stateLock.Unlock()
-			if calls, _ := local.snapshot(); remaining != 0 || !slices.Equal(calls, []string{"commit", "track"}) {
-				t.Fatalf("timely apply left %d subscriptions and local effects %v", remaining, calls)
-			}
-		})
+// Each case runs past the deadline at one point of the issuing call.
+func cloudRevokeTestTimelyApplyAcrossDeadline(t *testing.T, scenario string) {
+	world := newCloudRevokeTestWorld(t)
+	core := world.sidecar
+	clock := newPresenceActTestClock()
+	core.clock = clock
+	core.settings.StatementTimeout = 2 * time.Minute
+	advancePastDeadline := func() { clock.advance(core.settings.StatementTimeout + time.Second) }
+	attempts := make(chan CloudRevokeAttempt, 1)
+	local := newRevokeTestEffects()
+	effects := &cloudRevokeTestEffects{
+		revokeTestEffects: local,
+		remove: func(attempt CloudRevokeAttempt) error {
+			attempts <- attempt
+			return nil
+		},
+	}
+	var applied *bridge.AuthPin
+	if scenario == "acknowledged during local commit" {
+		effects.localCommit = func(sidecarId Id, pin *bridge.AuthPin) {
+			applied = pin
+			cloudRevokeTestApply(t, world, sidecarId, pin)
+			advancePastDeadline()
+		}
+	} else {
+		world.deltaApi.answers = []string{"lost"}
+		api, err := newSidecarApi(core.settings, &cloudRevokeTestTransport{
+			delta: world.deltaApi,
+			before: func() {
+				posts := world.posted(t)
+				entry := world.apply(func(entry *SidecarAuthorityEntry) {
+					world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
+					cloudRevokeTestEffect(entry, posts[0], world.selfId)
+				})
+				applied = entry.Pin
+				advancePastDeadline()
+			},
+		}, world.clock.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.SetByJwt("a-synthetic-token-for-the-timely-apply-fixture")
+		core.sidecarApi = api
+	}
+	t.Cleanup(core.InstallRevokeEffects(effects))
+	plan := cloudRevokeTestPreview(t, world, true)
+	_, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
+	if (scenario == "acknowledged during local commit" && err != nil) ||
+		(scenario == "applied before lost reply" && !errors.Is(err, ErrSidecarActPending)) {
+		t.Fatalf("unexpected post result: %v", err)
+	}
+	select {
+	case attempt := <-attempts:
+		if applied == nil || attempt.SidecarId != world.otherId || attempt.RevokedAt != applied.GetVersion() {
+			t.Fatalf("cleanup used the wrong entry: %+v", attempt)
+		}
+	case <-cloudRevokeTestWait(t).Done():
+		t.Fatal("the timely exact apply was lost at the deadline")
+	}
+	core.revokePlans.stateLock.Lock()
+	remaining := len(core.revokeWatches.watches)
+	core.revokePlans.stateLock.Unlock()
+	if calls, _ := local.snapshot(); remaining != 0 || !slices.Equal(calls, []string{"commit", "track"}) {
+		t.Fatalf("timely apply left %d subscriptions and local effects %v", remaining, calls)
 	}
 }
 
