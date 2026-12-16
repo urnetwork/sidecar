@@ -13,7 +13,7 @@
 //	          i/ push adds payload the list refuses and a consume with no write would lose the message; the deposits
 //	          stand, a lapse's still landing at evs, until the network pays or the repos move, and ingest then takes
 //	          them in order as ever
-//	waiting   MailIngestor.Waiting and MailClient.WaitingMail: the standing deposits read and built as ingest would
+//	waiting   MailIngestor.Waiting and MailClient.WaitingMail (mail_grace_waiting.go): the standing deposits read and built as ingest would
 //	          write them, labels, scores and all, from this device's own read, written nowhere and consumed by no one,
 //	          which a list shows beside the mailbox's own (MailWaitingViewEntries, MailViewEntry.Waiting); at most
 //	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread
@@ -177,23 +177,6 @@ func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error)
 		}
 	}
 	return list, nil
-}
-
-// The member's mailbox's waiting deposits (MailIngestor.Waiting) through its running ingestor: ErrMailNoMailbox before
-// the component has one.
-func (self *MailClient) WaitingMail(ctx context.Context) (*MailWaitingList, error) {
-	ingestor := func() *MailIngestor {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if run, ok := self.componentRun.(*mailComponentRun); ok {
-			return run.ingestor
-		}
-		return nil
-	}()
-	if ingestor == nil {
-		return nil, ErrMailNoMailbox
-	}
-	return ingestor.Waiting(ctx)
 }
 
 // The waiting deposits as a list's entries, each marked Waiting, newest first as a list orders them: shown beside the
