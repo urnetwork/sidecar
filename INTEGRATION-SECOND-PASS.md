@@ -375,25 +375,25 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [TMPL-1](DESIGN-SECOND-PASS.md#tmpl-1) | The gallery, and a preview that writes nothing | **P0** | second pass, on M13a | stack (hosted, a fake git host) |
-| [TMPL-2](DESIGN-SECOND-PASS.md#tmpl-2) | One approval installs a template, and its first pull request holds what the preview showed | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry) |
-| [TMPL-3](DESIGN-SECOND-PASS.md#tmpl-3) | Done is what the checks' output says, read from the base commit's config | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-4](DESIGN-SECOND-PASS.md#tmpl-4) | Every way of weakening a check is refused before the push | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-5](DESIGN-SECOND-PASS.md#tmpl-5) | Its own branches and pull requests, each waiting for a tap, and never main | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-6](DESIGN-SECOND-PASS.md#tmpl-6) | A failing check holds the program's own pull request, never the person's work | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-7](DESIGN-SECOND-PASS.md#tmpl-7) | Pinned and verified tools, no telemetry, and nothing to URnetwork | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy) |
-| [TMPL-8](DESIGN-SECOND-PASS.md#tmpl-8) | Goal, reasons and done; the exact failure; three attempts; real limits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-9](DESIGN-SECOND-PASS.md#tmpl-9) | A check people mark not useful pauses itself | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-10](DESIGN-SECOND-PASS.md#tmpl-10) | Guardrails in each language | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-11](DESIGN-SECOND-PASS.md#tmpl-11) | The CI gate: one check that tells the truth | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-12](DESIGN-SECOND-PASS.md#tmpl-12) | Mutation testing on the lines a change touched | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-13](DESIGN-SECOND-PASS.md#tmpl-13) | Property tests and fuzzing, reproduced before they're fixed | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-14](DESIGN-SECOND-PASS.md#tmpl-14) | The dead-code sweep deletes only with proof from outside the code | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-15](DESIGN-SECOND-PASS.md#tmpl-15) | The eval suite measures a rule against no rule | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-16](DESIGN-SECOND-PASS.md#tmpl-16) | The bench measures a template before it ships | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [TMPL-17](DESIGN-SECOND-PASS.md#tmpl-17) | Updates come as a diff, by the person's act | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
-| [TMPL-18](DESIGN-SECOND-PASS.md#tmpl-18) | A template is an ordinary program | P1 | second pass, on M13a; runs on M14 | stack (ScriptedModel, a pseudo-terminal, a fake git host) |
-| [TMPL-19](DESIGN-SECOND-PASS.md#tmpl-19) | Templates run where a shell is | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-1](INTEGRATION.md#tmpl-1) | The gallery, and a preview that writes nothing | **P0** | second pass, on M13a | stack (hosted, a fake git host) |
+| [TMPL-2](INTEGRATION.md#tmpl-2) | One approval installs a template, and its first pull request holds what the preview showed | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a fake git host, a fixture registry) |
+| [TMPL-3](INTEGRATION.md#tmpl-3) | Done is what the checks' output says, read from the base commit's config | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-4](INTEGRATION.md#tmpl-4) | Every way of weakening a check is refused before the push | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-5](INTEGRATION.md#tmpl-5) | Its own branches and pull requests, each waiting for a tap, and never main | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-6](INTEGRATION.md#tmpl-6) | A failing check holds the program's own pull request, never the person's work | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-7](INTEGRATION.md#tmpl-7) | Pinned and verified tools, no telemetry, and nothing to URnetwork | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy) |
+| [TMPL-8](INTEGRATION.md#tmpl-8) | Goal, reasons and done; the exact failure; three attempts; real limits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-9](INTEGRATION.md#tmpl-9) | A check people mark not useful pauses itself | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-10](INTEGRATION.md#tmpl-10) | Guardrails in each language | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-11](INTEGRATION.md#tmpl-11) | The CI gate: one check that tells the truth | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-12](INTEGRATION.md#tmpl-12) | Mutation testing on the lines a change touched | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-13](INTEGRATION.md#tmpl-13) | Property tests and fuzzing, reproduced before they're fixed | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-14](INTEGRATION.md#tmpl-14) | The dead-code sweep deletes only with proof from outside the code | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-15](INTEGRATION.md#tmpl-15) | The eval suite measures a rule against no rule | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-16](INTEGRATION.md#tmpl-16) | The bench measures a template before it ships | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [TMPL-17](INTEGRATION.md#tmpl-17) | Updates come as a diff, by the person's act | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
+| [TMPL-18](INTEGRATION.md#tmpl-18) | A template is an ordinary program | P1 | second pass, on M13a; runs on M14 | stack (ScriptedModel, a pseudo-terminal, a fake git host) |
+| [TMPL-19](INTEGRATION.md#tmpl-19) | Templates run where a shell is | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a fake git host) |
 
 ### Entry 14: Strong and weak harnesses (CO-95, CO-96)
 

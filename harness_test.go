@@ -431,6 +431,33 @@ func (self *harnessTestWorld) agent(t *testing.T, spec *HarnessAgentSpec) Harnes
 	return agent
 }
 
+// The models component for a fixture Sidecar that lists its own compute components. Every build that builds the
+// Harness registers it (models_key.go), and a new run on a Sidecar's network reads the person's standing instructions
+// from its member harness config (harness_instructions.go, DESIGN-COMPUTE §33.7), so a run refuses to start on a
+// Sidecar without it. Its store reads sidecarId as a device of memberId, a member that holds no vault yet: the
+// defaults, with no standing instructions.
+func testHarnessModelsRegistration(t *testing.T, sidecarId Id, memberId Id) *sidecarComputeRegistration {
+	t.Helper()
+	authority := &testMemberConfigAuthority{
+		members:         map[Id]Id{sidecarId: memberId},
+		consented:       map[Id]bool{sidecarId: true},
+		approvalCapable: map[Id]bool{sidecarId: true},
+		vaults:          map[Id]Id{},
+	}
+	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
+	store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
+		Self:      func() (Id, error) { return sidecarId, nil },
+		Authority: func() (MemberHarnessConfigAuthority, error) { return authority, nil },
+		Settings:  settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newSidecarComputeRegistration(sidecarModelsComponentName, func(core *Sidecar) (*sidecarModels, error) {
+		return &sidecarModels{sidecar: core, settings: settings, infer: infer, store: store}, nil
+	}, nil)
+}
+
 // The events one agent emits, in order.
 type harnessEventLog struct {
 	events chan *HarnessEvent
