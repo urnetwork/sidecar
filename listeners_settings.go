@@ -121,6 +121,9 @@ type ListenersSettings struct {
 	ViewLeaseWait time.Duration
 	// The longest one read of the network's files may take: 1 min, proposed. Positive.
 	ViewReadTimeout time.Duration
+	// Maximum distinct subnet prefixes across the visible devices of one app list, counted once per device.
+	// Nonpositive disables this column. On overflow the answer omits the whole column and reports that fact.
+	ViewSubnetMaxCount int
 	// The longest one live ask may take at the viewer, the host's client resolved, its Hello run and the call answered:
 	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
 	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
@@ -177,13 +180,14 @@ func DefaultListenersSettings() *ListenersSettings {
 		AddressClaimRetryInterval:     1 * time.Minute,
 		HookRetryInterval:             1 * time.Second,
 
-		OfflineAge:      30 * time.Minute,
-		AskMinInterval:  10 * time.Second,
-		ViewLeaseWait:   30 * time.Second,
-		ViewReadTimeout: 1 * time.Minute,
-		AskTimeout:      15 * time.Second,
-		MapTimeout:      11 * time.Minute,
-		DaemonWatchWait: 25 * time.Second,
+		OfflineAge:         30 * time.Minute,
+		AskMinInterval:     10 * time.Second,
+		ViewLeaseWait:      30 * time.Second,
+		ViewReadTimeout:    1 * time.Minute,
+		ViewSubnetMaxCount: 512,
+		AskTimeout:         15 * time.Second,
+		MapTimeout:         11 * time.Minute,
+		DaemonWatchWait:    25 * time.Second,
 
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
