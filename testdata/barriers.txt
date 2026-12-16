@@ -376,6 +376,8 @@ barrier enclave.firewall.apply.after enclave_firewall.go
 barrier enclave.firewall.apply.before enclave_firewall.go
 barrier enclave.guest.enroll.after enclave_guest.go
 barrier enclave.guest.enroll.before enclave_guest.go
+barrier enclave.guest_cloud.enroll.after enclave_guest_cloud.go
+barrier enclave.guest_cloud.enroll.before enclave_guest_cloud.go
 barrier enclave.guest_cloud.settings.after enclave_guest_cloud.go
 barrier enclave.guest_cloud.settings.before enclave_guest_cloud.go
 barrier enclave.settings.write.after enclave_store.go
@@ -1231,6 +1233,7 @@ secret acme_eab_mac_key certsservice/accounts.go
 secret agent_subkey identity_agent.go
 secret auth_key api_routes_core.go
 secret auth_key config_authkey.go
+secret auth_key enclave_guest_cloud.go
 secret bridge-share-code bridge_share_invite.go
 secret bridge-share-key bridge_share_key.go
 secret bridge-share-signer bridge_share_key.go
