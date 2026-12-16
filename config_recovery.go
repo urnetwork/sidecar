@@ -23,11 +23,11 @@
 // proposal a base leaves in its tail takes its kind again on that base's rebuilt rows (configReapplyProposalKind),
 // alike at every reader.
 //
-// RecoveryBind and RecoveryRebind show in the log only member_id, reason, prev_sha256 and the Ed25519 key's hash; the
-// rest is sealed (plan-TEAM-sealed-field-format), so api and readers match bindings by hash, and the anchor that opens
-// the sealed genesis_sig is CORE-M2-06's. A recovery key signs as §6.9's Signers fix it: signer_id its member_id and
-// key_id the raw Ed25519 key, whose hash must be the member's binding in effect. Its statements need no presence
-// countersignature.
+// RecoveryBind and RecoveryRebind show in the log only member_id, reason, prev_sha256 and the signing key's hash (§6.9);
+// the rest is sealed (plan-TEAM-sealed-field-format), so api and readers match bindings by hash, and the anchor that
+// opens the sealed genesis_sig is CORE-M2-06's. A recovery key signs as §6.9's Signers fix it: signer_id its member_id,
+// key_id its key's hash, which must be the member's binding in effect, and public_key the 1,984-byte double key, which
+// must hash to it; both halves must verify. Its statements need no presence countersignature.
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg.
 
@@ -128,8 +128,8 @@ func init() {
 	})
 }
 
-// Verifies a statement a member's recovery key signed: signer_id names a member whose binding in effect is the hash of
-// key_id, the raw Ed25519 key (bridge.VerifyRecoverySigned). A recovery key signs only a SidecarAdmit, an
+// Verifies a statement a member's recovery key signed: signer_id names a member whose binding in effect is key_id, the
+// hash of the double key public_key carries (bridge.VerifyRecoverySigned). A recovery key signs only a SidecarAdmit, an
 // AuthorityProposal and an AuthorityCosign; what each may do is its rule's.
 func (self *ConfigState) verifyRecoverySigner(signed *bridge.Signed, purpose string, signedType bridge.SignedType) (ConfigSigner, error) {
 	switch signedType {
@@ -203,9 +203,9 @@ func configRecoveryBindingTargets(state *ConfigState, statement *configStatement
 func configRecoveryBindingFields(body proto.Message) (memberBytes []byte, prevSha256 []byte, keySha256 []byte, reason bridge.RecoveryRebindReason, rebind bool) {
 	switch binding := body.(type) {
 	case *protocol.RecoveryBind:
-		return binding.GetMemberId(), binding.GetPrevSha256(), binding.GetEd25519PublicKeySha256(), bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_UNSPECIFIED, false
+		return binding.GetMemberId(), binding.GetPrevSha256(), binding.GetSigningKeySha256(), bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_UNSPECIFIED, false
 	case *protocol.RecoveryRebind:
-		return binding.GetMemberId(), binding.GetPrevSha256(), binding.GetEd25519PublicKeySha256(), binding.GetReason(), true
+		return binding.GetMemberId(), binding.GetPrevSha256(), binding.GetSigningKeySha256(), binding.GetReason(), true
 	}
 	return nil, nil, nil, 0, false
 }

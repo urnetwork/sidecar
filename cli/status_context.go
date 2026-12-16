@@ -31,7 +31,7 @@ func urStatusContextLines(networkId sidecar.Id, partials []*sidecar.SessionGatew
 	lines := []string{}
 	for _, partial := range partials {
 		lines = append(lines, fmt.Sprintf("context:    network %s: %s calls its own provider, so its runs keep only what their transcripts show "+
-			"(context_partial, run %s); `ur install-harness %s --gateway` sets it to the gateway",
+			"(context_partial, run %s); `ur install %s --gateway` sets it to the gateway",
 			networkId, partial.Harness, partial.RunId, partial.Harness))
 	}
 	return lines

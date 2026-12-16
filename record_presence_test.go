@@ -1,6 +1,7 @@
-// §22.7's presence row at the root (FS-124; D-MCP-19): VerifyPresenceUse, VerifyPresenceCountersignature and
-// VerifyPresenceRegistration from a key's row, each refusal spoiling one input of something that verifies, so a test
-// cannot pass on an unrelated failure. Both §16.6 profiles run every rule they share.
+// §22.7's presence row at the root (FS-124; D-MCP-19, D-MCP-43): VerifyPresenceSigned, VerifyPresenceCountersignature
+// and VerifyPresenceRegistration from a key's row, each refusal spoiling one input of something that verifies, so a test
+// cannot pass on an unrelated failure. Both §16.6 profiles run every rule they share, and a presence key's signature
+// alone decides nothing.
 //
 // The root verifies against the release's origin table, which these tests cannot replace, so every assertion here
 // reports https://ur.io, QD-073's origin for iOS, macOS, Windows and every CTAP client; the keys are fixed synthetic
@@ -29,7 +30,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -279,33 +279,6 @@ func testPresenceParseRegister(t testing.TB, body []byte) *protocol.KeyRegister 
 	return message.(*protocol.KeyRegister)
 }
 
-// A counter store in memory, the shape a daemon's durable one takes.
-type testPresenceCounter struct {
-	stateLock   sync.Mutex
-	keyIdCounts map[string]uint32
-}
-
-func newTestPresenceCounter() *testPresenceCounter {
-	return &testPresenceCounter{keyIdCounts: map[string]uint32{}}
-}
-
-func (self *testPresenceCounter) UpdatePresenceCount(keyId []byte, update func(storedCount uint32) (uint32, error)) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	signCount, err := update(self.keyIdCounts[string(keyId)])
-	if err != nil {
-		return err
-	}
-	self.keyIdCounts[string(keyId)] = signCount
-	return nil
-}
-
-func (self *testPresenceCounter) count(keyId []byte) uint32 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.keyIdCounts[string(keyId)]
-}
-
 // The two profiles' keys, fixed.
 func testPresenceKeys(t testing.TB) []*testPresenceKey {
 	return []*testPresenceKey{
@@ -314,55 +287,97 @@ func testPresenceKeys(t testing.TB) []*testPresenceKey {
 	}
 }
 
-// A decision's body, as a presence decision carries one: what the key signs per use.
+// A decision's body, as a presence decision carries one.
 var testPresenceDecisionBody = []byte("a synthetic approval decision")
 
 // The action a decision over testPresenceDecisionBody does not approve.
 var testPresenceOtherDecisionBody = []byte("a synthetic approval decision for another action")
 
-// Each profile's positive vector, with and without a counter: the counter stores a webauthn-es256 signCount, and
-// ecdsa-p256-sha256 has none to store.
-func TestVerifyPresenceUsePasses(t *testing.T) {
+// The deciding device whose identity key signs a presence decision: its sidecar id, and the seeds of its double key and
+// of another device's.
+var (
+	testPresenceDeviceId        = bytes.Repeat([]byte{0x5d}, 16)
+	testPresenceDeviceSeed      = bytes.Repeat([]byte{0x5e}, bridge.SigningSeedByteCount)
+	testPresenceOtherDeviceSeed = bytes.Repeat([]byte{0x5f}, bridge.SigningSeedByteCount)
+)
+
+// The deciding device's double key, deterministic.
+func testPresenceDeviceKey() *bridge.SigningSeamKey {
+	return testSigningKeyFromSeed(testPresenceDeviceSeed)
+}
+
+// A presence decision over body as §16.6's presence channel has one signed (D-MCP-43): the deciding device's double
+// signature, with the key's countersignature over the act of that one statement beside it, its signer_id the device's.
+func (self *testPresenceKey) decide(t testing.TB, assertion *testPresenceAssertion, body []byte) *bridge.Signed {
+	signed := &bridge.Signed{
+		Body:      bytes.Clone(body),
+		Signature: testPresenceDeviceKey().Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
+		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
+	}
+	self.countersign(t, assertion, testPresenceDeviceId, []*testPresenceActStatement{{purpose: ApprovalPurpose, signed: signed}})
+	return signed
+}
+
+// VerifyPresenceSigned on a decision, under the deciding device's key.
+func testVerifyPresenceDecision(signed *bridge.Signed, row *bridge.KeyRow) error {
+	return VerifyPresenceSigned(
+		signed,
+		ApprovalPurpose,
+		bridge.SignedType_SIGNED_APPROVAL_DECISION,
+		testPresenceDeviceKey().PublicKey(),
+		row,
+	)
+}
+
+// Each profile's presence decision, the device's double signature with the key's countersignature over the decision's
+// act of one beside it, passes from the device's key and the key's row. No signCount is compared: an assertion
+// reporting none passes, and so does the same count twice.
+func TestVerifyPresenceSignedPasses(t *testing.T) {
 	for _, key := range testPresenceKeys(t) {
-		signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-		if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil); err != nil {
-			t.Errorf("%s without a counter: %v", key.alg, err)
+		signed := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
+		evidence := signed.GetWebauthn()
+		if evidence.GetActSize() != 1 || evidence.GetActIndex() != 0 || len(evidence.GetActPath()) != 0 {
+			t.Errorf("%s: an act of %d at %d, %d hashes", key.alg, evidence.GetActSize(), evidence.GetActIndex(), len(evidence.GetActPath()))
 		}
-		counter := newTestPresenceCounter()
-		if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), counter); err != nil {
-			t.Errorf("%s with a counter: %v", key.alg, err)
+		for range 2 {
+			if err := testVerifyPresenceDecision(signed, key.row()); err != nil {
+				t.Errorf("%s: %v", key.alg, err)
+			}
 		}
-		wantCount := uint32(0)
-		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
-			wantCount = 7
-		}
-		if count := counter.count(key.keyId); count != wantCount {
-			t.Errorf("%s: stored count %d, want %d", key.alg, count, wantCount)
+		noCounter := testGoodPresenceAssertion()
+		noCounter.signCount = 0
+		if err := testVerifyPresenceDecision(key.decide(t, noCounter, testPresenceDecisionBody), key.row()); err != nil {
+			t.Errorf("%s with no counter: %v", key.alg, err)
 		}
 	}
 }
 
-// A row the per-use and countersign checks refuse before reading the statement: none, another purpose, revoked, or
-// an algorithm no presence profile has.
+// A row the countersign check and a presence decision's check refuse before reading the statement: none, another
+// purpose, revoked, or an algorithm no presence profile has, an SSH key's among them.
 func TestPresenceKeyAlgRefusesRows(t *testing.T) {
 	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
+	signed := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
 	sshsig := key.row()
 	sshsig.Purpose = bridge.KeyPurpose_KEY_PURPOSE_SSHSIG
 	noPurpose := key.row()
 	noPurpose.Purpose = bridge.KeyPurpose_KEY_PURPOSE_UNSPECIFIED
 	revoked := key.row()
 	revoked.RevokedAt = 9
-	sshAlg := key.row()
-	sshAlg.Alg = bridge.KeyAlg_KEY_ALG_SSH_ED25519
-	noAlg := key.row()
-	noAlg.Alg = bridge.KeyAlg_KEY_ALG_UNSPECIFIED
-	unknownAlg := key.row()
-	unknownAlg.Alg = bridge.KeyAlg(99)
-	for _, row := range []*bridge.KeyRow{nil, sshsig, noPurpose, revoked, sshAlg, noAlg, unknownAlg} {
-		err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, nil)
-		if !errors.Is(err, ErrPresenceKey) {
-			t.Errorf("per use under %v: %v", row, err)
+	rows := []*bridge.KeyRow{nil, sshsig, noPurpose, revoked}
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_SSH_ED25519,
+		bridge.KeyAlg_KEY_ALG_SSH_RSA,
+		bridge.KeyAlg_KEY_ALG_SSH_MLDSA44_ED25519,
+		bridge.KeyAlg_KEY_ALG_UNSPECIFIED,
+		bridge.KeyAlg(99),
+	} {
+		row := key.row()
+		row.Alg = alg
+		rows = append(rows, row)
+	}
+	for _, row := range rows {
+		if err := testVerifyPresenceDecision(signed, row); !errors.Is(err, ErrPresenceKey) {
+			t.Errorf("a decision under %v: %v", row, err)
 		}
 		if err := VerifyPresenceCountersignature(signed, ApprovalPurpose, row); !errors.Is(err, ErrPresenceKey) {
 			t.Errorf("countersignature under %v: %v", row, err)
@@ -370,128 +385,155 @@ func TestPresenceKeyAlgRefusesRows(t *testing.T) {
 	}
 }
 
-// Another key's row: the same statement verified under it fails the signature.
-func TestVerifyPresenceUseRefusesAWrongKey(t *testing.T) {
+// D-MCP-43, a passkey never approves alone: each profile's own signature over a decision's bytes, valid as a signature
+// over them, decides nothing. VerifyPresenceSigned refuses it before any key is read, whatever device key it is given,
+// and bridge.VerifySigned under the key's own algorithm and public key refuses it too, as a decision, as a cancel and
+// under any purpose but a KeyRegister proof's.
+func TestVerifyPresenceSignedRefusesAPresenceSignatureAlone(t *testing.T) {
+	for _, key := range testPresenceKeys(t) {
+		keyAlg, err := PresenceKeyAlg(key.row())
+		if err != nil {
+			t.Fatal(err)
+		}
+		alone := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
+		if err := testVerifyPresenceDecision(alone, key.row()); !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s alone: %v", key.alg, err)
+		}
+		// with the device's id beside it, still no identity signature
+		claimed := proto.Clone(alone).(*bridge.Signed)
+		claimed.SignerId = bytes.Clone(testPresenceDeviceId)
+		if err := testVerifyPresenceDecision(claimed, key.row()); !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s alone, naming the device: %v", key.alg, err)
+		}
+		err = bridge.VerifySigned(alone, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, keyAlg, key.publicKey)
+		if !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s as its own signer: %v", key.alg, err)
+		}
+		cancel := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, testPresenceDecisionBody)
+		err = bridge.VerifySigned(cancel, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, keyAlg, key.publicKey)
+		if !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s cancelling alone: %v", key.alg, err)
+		}
+		register := key.sign(t, testGoodPresenceAssertion(), bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REGISTER, testPresenceDecisionBody)
+		err = bridge.VerifySigned(register, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REGISTER, keyAlg, key.publicKey)
+		if !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("%s registering under authority: %v", key.alg, err)
+		}
+		// and its proof, the one statement it signs alone, verifies
+		proof := key.sign(t, testGoodPresenceAssertion(), PresenceKeyProofPurpose, bridge.SignedType_SIGNED_KEY_REGISTER, testPresenceDecisionBody)
+		err = bridge.VerifySigned(proof, PresenceKeyProofPurpose, bridge.SignedType_SIGNED_KEY_REGISTER, keyAlg, key.publicKey)
+		if err != nil {
+			t.Errorf("%s over its proof: %v", key.alg, err)
+		}
+	}
+}
+
+// The identity signature comes first, and the countersignature does not stand in for it: a countersignature that
+// verifies beside no identity signature, a spoiled one or another device's is refused as a signature, and an identity
+// signature beside no countersignature, a countersignature by another key, over another decision's act or of another
+// signer's is refused, each by the check that sees it.
+func TestVerifyPresenceSignedNeedsBothSignatures(t *testing.T) {
+	otherDevice := testSigningKeyFromSeed(testPresenceOtherDeviceSeed)
 	for _, key := range testPresenceKeys(t) {
 		other := newTestPresenceKey(t, "another key", key.alg)
-		signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-		err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, other.row(), nil)
-		if !errors.Is(err, bridge.ErrSignedSignature) {
-			t.Errorf("%s: %v", key.alg, err)
-		}
-	}
-}
-
-// An assertion made for another statement, carried with this one: its challenge is the other's, and for
-// ecdsa-p256-sha256 its signature is over the other's bytes.
-func TestVerifyPresenceUseRefusesAReplayedChallenge(t *testing.T) {
-	for _, key := range testPresenceKeys(t) {
-		other := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceOtherDecisionBody)
-		replayed := proto.Clone(other).(*bridge.Signed)
-		replayed.Body = bytes.Clone(testPresenceDecisionBody)
-		err := VerifyPresenceUse(replayed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil)
-		want := bridge.ErrSignedSignature
+		// countersigned bytes other than the key's: webauthn-es256's challenge, checked first, misses them, and an
+		// ecdsa-p256-sha256 signature fails over them
+		wantOtherBytes := bridge.ErrSignedSignature
 		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
-			want = bridge.ErrSignedEvidence
+			wantOtherBytes = bridge.ErrSignedEvidence
 		}
-		if !errors.Is(err, want) {
-			t.Errorf("%s: %v, want %v", key.alg, err, want)
+		cases := []struct {
+			name  string
+			spoil func(signed *bridge.Signed)
+			want  error
+		}{
+			{
+				name:  "no identity signature",
+				spoil: func(signed *bridge.Signed) { signed.Signature = nil },
+				want:  bridge.ErrSignedSignature,
+			},
+			{
+				name: "a spoiled identity signature",
+				spoil: func(signed *bridge.Signed) {
+					signed.Signature[len(signed.Signature)-1] ^= 0x01
+				},
+				want: bridge.ErrSignedSignature,
+			},
+			{
+				name: "another device's identity signature",
+				spoil: func(signed *bridge.Signed) {
+					signed.Signature = otherDevice.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, signed.GetBody())
+				},
+				want: bridge.ErrSignedSignature,
+			},
+			{
+				name: "the countersignature where the identity signature belongs",
+				spoil: func(signed *bridge.Signed) {
+					signed.Signature = bytes.Clone(signed.GetWebauthn().GetSignature())
+				},
+				want: bridge.ErrSignedSignature,
+			},
+			{
+				name:  "no countersignature",
+				spoil: func(signed *bridge.Signed) { signed.Webauthn = nil },
+				want:  bridge.ErrSignedEvidence,
+			},
+			{
+				name: "another key's countersignature",
+				spoil: func(signed *bridge.Signed) {
+					countersigned := other.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
+					signed.Webauthn = countersigned.GetWebauthn()
+					signed.Webauthn.KeyId = bytes.Clone(key.keyId)
+				},
+				want: bridge.ErrSignedSignature,
+			},
+			{
+				name: "a countersignature over another decision's act",
+				spoil: func(signed *bridge.Signed) {
+					signed.Webauthn = key.decide(t, testGoodPresenceAssertion(), testPresenceOtherDecisionBody).GetWebauthn()
+				},
+				want: wantOtherBytes,
+			},
+			{
+				name: "a countersignature of another signer's act",
+				spoil: func(signed *bridge.Signed) {
+					signed.SignerId = []byte("another-synthetic-signer")
+				},
+				want: wantOtherBytes,
+			},
 		}
-	}
-	// and a challenge over another message under an assertion signed whole
-	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	assertion := testGoodPresenceAssertion()
-	assertion.challengeMessage = bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceOtherDecisionBody)
-	signed := key.sign(t, assertion, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-	err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil)
-	if !errors.Is(err, bridge.ErrSignedEvidence) {
-		t.Errorf("another message's challenge: %v", err)
-	}
-}
-
-// The same assertion twice to one store: the second is a counter regression, and the stored count stays.
-func TestVerifyPresenceUseRefusesAReplayToItsCounter(t *testing.T) {
-	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-	counter := newTestPresenceCounter()
-	if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), counter); err != nil {
-		t.Fatal(err)
-	}
-	err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), counter)
-	if !errors.Is(err, ErrPresenceCounter) {
-		t.Errorf("the replay: %v", err)
-	}
-	if count := counter.count(key.keyId); count != 7 {
-		t.Errorf("stored count %d after the replay, want 7", count)
-	}
-}
-
-// signCount above the stored one when either is non-zero, and both zero passing; a refusal stores nothing.
-func TestVerifyPresenceUseComparesTheCounter(t *testing.T) {
-	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	cases := []struct {
-		storedCount uint32
-		signCount   uint32
-		pass        bool
-	}{
-		{storedCount: 0, signCount: 0, pass: true},
-		{storedCount: 0, signCount: 1, pass: true},
-		{storedCount: 9, signCount: 10, pass: true},
-		{storedCount: 9, signCount: 9, pass: false},
-		{storedCount: 9, signCount: 7, pass: false},
-		{storedCount: 5, signCount: 0, pass: false},
-		{storedCount: 0xffffffff, signCount: 0xffffffff, pass: false},
-	}
-	for _, c := range cases {
-		assertion := testGoodPresenceAssertion()
-		assertion.signCount = c.signCount
-		signed := key.sign(t, assertion, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-		counter := newTestPresenceCounter()
-		counter.keyIdCounts[string(key.keyId)] = c.storedCount
-		err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), counter)
-		wantCount := c.storedCount
-		if c.pass {
-			wantCount = c.signCount
-			if err != nil {
-				t.Errorf("stored %d, signed %d: %v", c.storedCount, c.signCount, err)
+		for _, c := range cases {
+			signed := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
+			c.spoil(signed)
+			if err := testVerifyPresenceDecision(signed, key.row()); !errors.Is(err, c.want) {
+				t.Errorf("%s, %s: %v, want %v", key.alg, c.name, err, c.want)
 			}
-		} else if !errors.Is(err, ErrPresenceCounter) {
-			t.Errorf("stored %d, signed %d: %v, want a counter regression", c.storedCount, c.signCount, err)
 		}
-		if count := counter.count(key.keyId); count != wantCount {
-			t.Errorf("stored %d, signed %d: count %d, want %d", c.storedCount, c.signCount, count, wantCount)
+		// the device's identity signature with a countersignature beside it decides nothing under another device's key
+		signed := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
+		err := VerifyPresenceSigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, otherDevice.PublicKey(), key.row())
+		if !errors.Is(err, bridge.ErrSignedSignature) {
+			t.Errorf("%s under another device's key: %v", key.alg, err)
 		}
-		// a verifier with no store compares nothing
-		if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil); err != nil {
-			t.Errorf("stored %d, signed %d, no counter: %v", c.storedCount, c.signCount, err)
+		// nor read as a cancel, or under another purpose
+		err = VerifyPresenceSigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, testPresenceDeviceKey().PublicKey(), key.row())
+		if !errors.Is(err, bridge.ErrSignedTypeMismatch) {
+			t.Errorf("%s as a cancel: %v", key.alg, err)
+		}
+		err = VerifyPresenceSigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDeviceKey().PublicKey(), key.row())
+		if !errors.Is(err, bridge.ErrSignedSignature) {
+			t.Errorf("%s under another purpose: %v", key.alg, err)
+		}
+		if err := VerifyPresenceSigned(nil, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDeviceKey().PublicKey(), key.row()); !errors.Is(err, bridge.ErrSignedMissing) {
+			t.Errorf("%s no statement: %v", key.alg, err)
 		}
 	}
 }
 
-// A store's own failure refuses the use, so a verifier that cannot record a count does not accept one.
-func TestVerifyPresenceUseRefusesWhenItsCounterFails(t *testing.T) {
-	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-	storeFailed := errors.New("a store that cannot write")
-	counter := testPresenceFailingCounter{err: storeFailed}
-	err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), counter)
-	if !errors.Is(err, storeFailed) {
-		t.Errorf("%v", err)
-	}
-}
-
-// A store that fails every update.
-type testPresenceFailingCounter struct {
-	err error
-}
-
-func (self testPresenceFailingCounter) UpdatePresenceCount(keyId []byte, update func(storedCount uint32) (uint32, error)) error {
-	return self.err
-}
-
-// Each webauthn-es256 input the profile fixes, spoiled alone: UP or UV clear, another rp id, a create assertion's type,
-// and an origin off the release table, Android's among them until its hash lands (QD-073).
-func TestVerifyPresenceUseRefusesSpoiledAssertions(t *testing.T) {
+// Each webauthn-es256 input the countersign profile fixes, spoiled alone in a decision's countersignature: UP or UV
+// clear, another rp id, a create assertion's type, and an origin off the release table, Android's among them until its
+// hash lands (QD-073).
+func TestVerifyPresenceSignedRefusesSpoiledAssertions(t *testing.T) {
 	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 	androidHash := sha256.Sum256([]byte("synthetic release signing certificate"))
 	cases := []struct {
@@ -518,77 +560,30 @@ func TestVerifyPresenceUseRefusesSpoiledAssertions(t *testing.T) {
 	for _, c := range cases {
 		assertion := testGoodPresenceAssertion()
 		c.spoil(assertion)
-		signed := key.sign(t, assertion, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-		counter := newTestPresenceCounter()
-		err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), counter)
+		err := testVerifyPresenceDecision(key.decide(t, assertion, testPresenceDecisionBody), key.row())
 		if !errors.Is(err, bridge.ErrSignedEvidence) {
 			t.Errorf("%s: %v", c.name, err)
 		}
-		if count := counter.count(key.keyId); count != 0 {
-			t.Errorf("%s: a refused use stored count %d", c.name, count)
-		}
 	}
 }
 
-// An ES256 assertion presented to a key the row says is ecdsa-p256-sha256: with its evidence it is refused as evidence
-// beside that algorithm, and stripped of it the signature, over the evidence and not the signed bytes, fails.
-func TestVerifyPresenceUseRefusesAnEs256AssertionAsEcdsa(t *testing.T) {
-	key := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
-	asEcdsa := key.row()
+// A decision's countersignature under a row of the other profile: an ES256 assertion presented to a key the row says
+// is ecdsa-p256-sha256 is refused as evidence beside that algorithm, and an ecdsa-p256-sha256 countersignature to a
+// webauthn-es256 row carries no assertion.
+func TestVerifyPresenceSignedRefusesTheOtherProfile(t *testing.T) {
+	webAuthnKey := newTestPresenceKey(t, "webauthn-es256 key a", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	asEcdsa := webAuthnKey.row()
 	asEcdsa.Alg = bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256
-	err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, asEcdsa, nil)
+	err := testVerifyPresenceDecision(webAuthnKey.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody), asEcdsa)
 	if !errors.Is(err, bridge.ErrSignedEvidence) {
-		t.Errorf("with its evidence: %v", err)
+		t.Errorf("webauthn as ecdsa: %v", err)
 	}
-	stripped := proto.Clone(signed).(*bridge.Signed)
-	stripped.Webauthn = nil
-	err = VerifyPresenceUse(stripped, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, asEcdsa, nil)
-	if !errors.Is(err, bridge.ErrSignedSignature) {
-		t.Errorf("stripped: %v", err)
-	}
-	// and the other way: an ecdsa-p256-sha256 signature to a webauthn-es256 row has no evidence
 	ecdsaKey := newTestPresenceKey(t, "ecdsa-p256-sha256 key a", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	ecdsaSigned := ecdsaKey.sign(t, nil, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceDecisionBody)
 	asWebAuthn := ecdsaKey.row()
 	asWebAuthn.Alg = bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256
-	err = VerifyPresenceUse(ecdsaSigned, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, asWebAuthn, nil)
+	err = testVerifyPresenceDecision(ecdsaKey.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody), asWebAuthn)
 	if !errors.Is(err, bridge.ErrSignedEvidence) {
 		t.Errorf("ecdsa as webauthn: %v", err)
-	}
-}
-
-// A presence key's signature over another action's decision, carried as this one's, and one statement read as another
-// type or purpose: what the key signed names the action, its type and its purpose.
-func TestVerifyPresenceUseRefusesAnotherActionsBytes(t *testing.T) {
-	for _, key := range testPresenceKeys(t) {
-		signed := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testPresenceOtherDecisionBody)
-		moved := proto.Clone(signed).(*bridge.Signed)
-		moved.Body = bytes.Clone(testPresenceDecisionBody)
-		if err := VerifyPresenceUse(moved, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil); err == nil {
-			t.Errorf("%s: another action's signature passed", key.alg)
-		}
-		cancel := proto.Clone(signed).(*bridge.Signed)
-		cancel.Type = uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL)
-		if err := VerifyPresenceUse(cancel, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, key.row(), nil); err == nil {
-			t.Errorf("%s: a decision read as a cancel passed", key.alg)
-		}
-		if err := VerifyPresenceUse(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil); err == nil {
-			t.Errorf("%s: a decision read under another purpose passed", key.alg)
-		}
-	}
-}
-
-// A countersignature where the key's own signature belongs is refused, and so is a countersign check run per use.
-func TestVerifyPresenceUseRefusesACountersignature(t *testing.T) {
-	for _, key := range testPresenceKeys(t) {
-		signed := &bridge.Signed{Body: bytes.Clone(testPresenceDecisionBody), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION)}
-		key.countersign(t, testGoodPresenceAssertion(), []byte("synthetic-signer"), []*testPresenceActStatement{{purpose: ApprovalPurpose, signed: signed}})
-		signed.Signature = bytes.Clone(signed.GetWebauthn().GetSignature())
-		err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key.row(), nil)
-		if !errors.Is(err, bridge.ErrSignedEvidence) {
-			t.Errorf("%s: %v", key.alg, err)
-		}
 	}
 }
 
@@ -637,8 +632,8 @@ func TestVerifyPresenceCountersignatureFiveStatementAct(t *testing.T) {
 	}
 }
 
-// The countersign check refuses what the per-use check does but a counter regression, and what only an act has: a
-// path that misses its leaf, another act's root, another signer's act and a size over 65,535.
+// The countersign check refuses a forged, altered or foreign assertion, and what only an act has: a path that misses
+// its leaf, another act's root, another signer's act and a size over 65,535. No signCount is compared (D-MCP-19).
 func TestVerifyPresenceCountersignatureRefuses(t *testing.T) {
 	for _, key := range testPresenceKeys(t) {
 		other := newTestPresenceKey(t, "another key", key.alg)
@@ -963,17 +958,25 @@ type presenceKeyVector struct {
 	PublicKey hexBytes `json:"public_key"`
 }
 
-// One per-use check: the Signed, as encoded, under the key's row, from a stored count, and what it gives.
-type presenceUseVector struct {
-	Name        string   `json:"name"`
-	Key         string   `json:"key"`
-	Purpose     string   `json:"purpose"`
-	Type        uint32   `json:"type"`
-	Signed      hexBytes `json:"signed"`
-	StoredCount uint32   `json:"stored_count"`
-	// The count stored after, which a refusal leaves as it was.
-	CountAfter uint32 `json:"count_after"`
-	Refusal    string `json:"refusal"`
+// The device whose identity key signs the vectors' decisions: its sidecar id, its double key's seed and the key
+// (D-PROTO-27), as signer_id and the signature name them.
+type presenceDeviceVector struct {
+	Name      string   `json:"name"`
+	SidecarId hexBytes `json:"sidecar_id"`
+	Seed      hexBytes `json:"seed"`
+	PublicKey hexBytes `json:"public_key"`
+}
+
+// One presence decision (D-MCP-43): the Signed, as encoded, under the deciding device's double key and the presence
+// key's row, and what it gives.
+type presenceDecisionVector struct {
+	Name    string   `json:"name"`
+	Device  string   `json:"device"`
+	Key     string   `json:"key"`
+	Purpose string   `json:"purpose"`
+	Type    uint32   `json:"type"`
+	Signed  hexBytes `json:"signed"`
+	Refusal string   `json:"refusal"`
 }
 
 // One countersignature: a statement of an act, as encoded, under the key's row.
@@ -997,7 +1000,8 @@ type presenceRegistrationVector struct {
 type presenceVectorFile struct {
 	Comment           string                        `json:"comment"`
 	Keys              []*presenceKeyVector          `json:"keys"`
-	Uses              []*presenceUseVector          `json:"uses"`
+	Devices           []*presenceDeviceVector       `json:"devices"`
+	Decisions         []*presenceDecisionVector     `json:"decisions"`
 	Countersignatures []*presenceCountersignVector  `json:"countersignatures"`
 	Registrations     []*presenceRegistrationVector `json:"registrations"`
 }
@@ -1005,8 +1009,8 @@ type presenceVectorFile struct {
 // What a refusal names, so a vector says which error and not only that one came.
 var presenceRefusals = map[string]error{
 	"presence_key":          ErrPresenceKey,
-	"presence_counter":      ErrPresenceCounter,
 	"presence_registration": ErrPresenceRegistration,
+	"signed_key":            bridge.ErrSignedKey,
 	"signed_evidence":       bridge.ErrSignedEvidence,
 	"signed_signature":      bridge.ErrSignedSignature,
 	"signed_act":            bridge.ErrSignedAct,
@@ -1023,14 +1027,17 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 		return encoded
 	}
 	file := &presenceVectorFile{
-		Comment: "Fixed vectors for the root's VerifyPresenceUse, VerifyPresenceCountersignature and " +
-			"VerifyPresenceRegistration (§16.6's profiles, §7.9's presence row; D-MCP-19, FS-124, QD-086). Keys are " +
-			"synthetic: a key's P-256 scalar is SHA-256(\"" + testPresenceScalarDomain + "\" || seed) and its key_id " +
-			"the first 16 bytes of SHA-256(\"" + testPresenceKeyIdDomain + "\" || seed), as sidecartest.FixturePresenceKey " +
-			"derives them; public keys are SEC 1 uncompressed. Signatures are RFC 6979 deterministic. Every assertion " +
-			"reports origin https://ur.io, QD-073's for every host but Android, which the release table holds. A use is " +
-			"checked from stored_count, and count_after is what a counter holds after. Bytes are lowercase hex. go test " +
-			"-run TestPresenceVectors -update-presence-vectors rewrites this file, which is a format change.",
+		Comment: "Fixed vectors for the root's VerifyPresenceSigned, VerifyPresenceCountersignature and " +
+			"VerifyPresenceRegistration (§16.6's profiles, §7.9's presence row; D-MCP-19, D-MCP-43, FS-124, QD-086). " +
+			"Keys are synthetic: a key's P-256 scalar is SHA-256(\"" + testPresenceScalarDomain + "\" || seed) and its " +
+			"key_id the first 16 bytes of SHA-256(\"" + testPresenceKeyIdDomain + "\" || seed), as " +
+			"sidecartest.FixturePresenceKey derives them; public keys are SEC 1 uncompressed. Signatures are RFC 6979 " +
+			"deterministic, and a device's double signatures deterministic in their ML-DSA half. Every assertion reports " +
+			"origin https://ur.io, QD-073's for every host but Android, which the release table holds. A decision is the " +
+			"device's double signature with a key's countersignature over the decision's act of one beside it, checked " +
+			"under the device's public key and the key's row; a presence key's signature alone decides nothing, and no " +
+			"signCount is compared. Bytes are lowercase hex. go test -run TestPresenceVectors -update-presence-vectors " +
+			"rewrites this file, which is a format change.",
 	}
 	keyNames := map[*testPresenceKey]string{}
 	keys := testPresenceKeys(t)
@@ -1049,84 +1056,94 @@ func testPresenceVectorFile(t *testing.T) *presenceVectorFile {
 		})
 	}
 
+	file.Devices = append(file.Devices, &presenceDeviceVector{
+		Name:      "device",
+		SidecarId: testPresenceDeviceId,
+		Seed:      testPresenceDeviceSeed,
+		PublicKey: testPresenceDeviceKey().PublicKey(),
+	})
 	decision := bridge.SignedType_SIGNED_APPROVAL_DECISION
+	otherDevice := testSigningKeyFromSeed(testPresenceOtherDeviceSeed)
+	decide := func(vector *presenceDecisionVector) {
+		vector.Device = "device"
+		if vector.Purpose == "" {
+			vector.Purpose = ApprovalPurpose
+		}
+		if vector.Type == 0 {
+			vector.Type = uint32(decision)
+		}
+		file.Decisions = append(file.Decisions, vector)
+	}
 	for _, key := range keys {
 		name := keyNames[key]
-		good := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, decision, testPresenceDecisionBody)
-		use := func(vector *presenceUseVector) {
-			vector.Key = name
-			if vector.Purpose == "" {
-				vector.Purpose = ApprovalPurpose
-			}
-			if vector.Type == 0 {
-				vector.Type = uint32(decision)
-			}
-			file.Uses = append(file.Uses, vector)
-		}
+		// webauthn-es256's challenge misses other countersigned bytes before its signature is read
+		otherBytesRefusal := "signed_signature"
 		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
-			use(&presenceUseVector{Name: name + " passes", Signed: marshal(good), CountAfter: 7})
-			use(&presenceUseVector{Name: name + " above its stored count", Signed: marshal(good), StoredCount: 6, CountAfter: 7})
-			use(&presenceUseVector{
-				Name: name + " replayed to its counter", Signed: marshal(good), StoredCount: 7, CountAfter: 7,
-				Refusal: "presence_counter",
-			})
-			use(&presenceUseVector{
-				Name: name + " a counter regression", Signed: marshal(good), StoredCount: 9, CountAfter: 9,
-				Refusal: "presence_counter",
-			})
+			otherBytesRefusal = "signed_evidence"
+		}
+		good := key.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)
+		decide(&presenceDecisionVector{Name: name + " decides", Key: name, Signed: marshal(good)})
+		if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
 			noCounter := testGoodPresenceAssertion()
 			noCounter.signCount = 0
-			use(&presenceUseVector{
-				Name:   name + " with no counter",
-				Signed: marshal(key.sign(t, noCounter, ApprovalPurpose, decision, testPresenceDecisionBody)),
+			decide(&presenceDecisionVector{
+				Name: name + " decides with no counter", Key: name,
+				Signed: marshal(key.decide(t, noCounter, testPresenceDecisionBody)),
 			})
-			for _, spoiled := range []struct {
-				name  string
-				spoil func(assertion *testPresenceAssertion)
-			}{
-				{name: "UP clear", spoil: func(assertion *testPresenceAssertion) { assertion.flags = 0x04 }},
-				{name: "UV clear", spoil: func(assertion *testPresenceAssertion) { assertion.flags = 0x01 }},
-				{name: "another rp", spoil: func(assertion *testPresenceAssertion) { assertion.rpId = "presence.example" }},
-				{name: "an unlisted origin", spoil: func(assertion *testPresenceAssertion) { assertion.origin = "https://presence.example" }},
-				{
-					name: "a replayed challenge",
-					spoil: func(assertion *testPresenceAssertion) {
-						assertion.challengeMessage = bridge.SignedBytes(ApprovalPurpose, decision, testPresenceOtherDecisionBody)
-					},
-				},
-			} {
-				assertion := testGoodPresenceAssertion()
-				spoiled.spoil(assertion)
-				use(&presenceUseVector{
-					Name:    name + " " + spoiled.name,
-					Signed:  marshal(key.sign(t, assertion, ApprovalPurpose, decision, testPresenceDecisionBody)),
-					Refusal: "signed_evidence",
-				})
-			}
-		} else {
-			use(&presenceUseVector{Name: name + " passes", Signed: marshal(good)})
-			replayed := key.sign(t, nil, ApprovalPurpose, decision, testPresenceOtherDecisionBody)
-			replayed.Body = bytes.Clone(testPresenceDecisionBody)
-			use(&presenceUseVector{Name: name + " another action's signature", Signed: marshal(replayed), Refusal: "signed_signature"})
+			noUv := testGoodPresenceAssertion()
+			noUv.flags = 0x01
+			decide(&presenceDecisionVector{
+				Name: name + " UV clear", Key: name,
+				Signed: marshal(key.decide(t, noUv, testPresenceDecisionBody)), Refusal: "signed_evidence",
+			})
 		}
+		decide(&presenceDecisionVector{
+			Name: name + " its signature alone", Key: name,
+			Signed:  marshal(key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, decision, testPresenceDecisionBody)),
+			Refusal: "signed_key",
+		})
+		noIdentity := proto.Clone(good).(*bridge.Signed)
+		noIdentity.Signature = nil
+		decide(&presenceDecisionVector{
+			Name: name + " its countersignature beside no identity signature", Key: name,
+			Signed: marshal(noIdentity), Refusal: "signed_signature",
+		})
+		otherIdentity := proto.Clone(good).(*bridge.Signed)
+		otherIdentity.Signature = otherDevice.Sign(ApprovalPurpose, decision, testPresenceDecisionBody)
+		decide(&presenceDecisionVector{
+			Name: name + " its countersignature beside another device's signature", Key: name,
+			Signed: marshal(otherIdentity), Refusal: "signed_signature",
+		})
+		noCountersignature := proto.Clone(good).(*bridge.Signed)
+		noCountersignature.Webauthn = nil
+		decide(&presenceDecisionVector{
+			Name: name + " the identity signature alone", Key: name,
+			Signed: marshal(noCountersignature), Refusal: "signed_evidence",
+		})
+		otherAct := proto.Clone(good).(*bridge.Signed)
+		otherAct.Webauthn = key.decide(t, testGoodPresenceAssertion(), testPresenceOtherDecisionBody).GetWebauthn()
+		decide(&presenceDecisionVector{
+			Name: name + " a countersignature over another decision's act", Key: name,
+			Signed: marshal(otherAct), Refusal: otherBytesRefusal,
+		})
 		other := newTestPresenceKey(t, "another key", key.alg)
-		use(&presenceUseVector{
-			Name:    name + " by another key",
-			Signed:  marshal(other.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, decision, testPresenceDecisionBody)),
-			Refusal: "signed_signature",
+		otherKey := proto.Clone(good).(*bridge.Signed)
+		otherKey.Webauthn = other.decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody).GetWebauthn()
+		otherKey.Webauthn.KeyId = bytes.Clone(key.keyId)
+		decide(&presenceDecisionVector{
+			Name: name + " another key's countersignature", Key: name,
+			Signed: marshal(otherKey), Refusal: "signed_signature",
 		})
 	}
-	// an ES256 assertion presented to an ecdsa-p256-sha256 row: the webauthn-es256 key's statement, under the ecdsa key's
-	// name, whose row is the ecdsa key's but for the public key; written as the webauthn key's evidence beside a row
-	// that says ecdsa-p256-sha256
-	webAuthnKey := keys[0]
-	asEcdsa := webAuthnKey.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, decision, testPresenceDecisionBody)
-	file.Uses = append(file.Uses, &presenceUseVector{
-		Name:    "an es256 assertion as ecdsa-p256-sha256",
+	// an ES256 countersignature presented to an ecdsa-p256-sha256 row: the webauthn-es256 key's decision, under a row
+	// that is the webauthn key's but for its algorithm
+	file.Decisions = append(file.Decisions, &presenceDecisionVector{
+		Name:    "an es256 countersignature as ecdsa-p256-sha256",
+		Device:  "device",
 		Key:     "webauthn-es256 as ecdsa-p256-sha256",
 		Purpose: ApprovalPurpose,
 		Type:    uint32(decision),
-		Signed:  marshal(asEcdsa),
+		Signed:  marshal(keys[0].decide(t, testGoodPresenceAssertion(), testPresenceDecisionBody)),
 		Refusal: "signed_evidence",
 	})
 
@@ -1282,24 +1299,28 @@ func TestPresenceVectorsVerify(t *testing.T) {
 	if err := json.Unmarshal(presenceVectorsJson, file); err != nil {
 		t.Fatal(err)
 	}
-	if len(file.Keys) != 2 || len(file.Uses) == 0 || len(file.Countersignatures) == 0 || len(file.Registrations) == 0 {
-		t.Fatalf("the file holds %d keys, %d uses, %d countersignatures, %d registrations",
-			len(file.Keys), len(file.Uses), len(file.Countersignatures), len(file.Registrations))
+	if len(file.Keys) != 2 || len(file.Devices) != 1 || len(file.Decisions) == 0 || len(file.Countersignatures) == 0 ||
+		len(file.Registrations) == 0 {
+		t.Fatalf("the file holds %d keys, %d devices, %d decisions, %d countersignatures, %d registrations",
+			len(file.Keys), len(file.Devices), len(file.Decisions), len(file.Countersignatures), len(file.Registrations))
+	}
+	device := file.Devices[0]
+	deviceKey := testSigningKeyFromSeed(device.Seed)
+	if !bytes.Equal(deviceKey.PublicKey(), device.PublicKey) {
+		t.Errorf("%s: the seed holds another key", device.Name)
 	}
 	refusalNames := map[string]bool{}
-	for _, vector := range file.Uses {
+	for _, vector := range file.Decisions {
 		signed := &bridge.Signed{}
 		if err := proto.Unmarshal(vector.Signed, signed); err != nil {
 			t.Fatalf("%s: %v", vector.Name, err)
 		}
-		row := testPresenceVectorRow(t, file, vector.Key)
-		counter := newTestPresenceCounter()
-		counter.keyIdCounts[string(row.GetKeyId())] = vector.StoredCount
-		err := VerifyPresenceUse(signed, vector.Purpose, bridge.SignedType(vector.Type), row, counter)
-		testPresenceVectorVerdict(t, vector.Name, vector.Refusal, err)
-		if count := counter.count(row.GetKeyId()); count != vector.CountAfter {
-			t.Errorf("%s: count %d after, want %d", vector.Name, count, vector.CountAfter)
+		if vector.Device != device.Name {
+			t.Fatalf("%s: no device %q", vector.Name, vector.Device)
 		}
+		row := testPresenceVectorRow(t, file, vector.Key)
+		err := VerifyPresenceSigned(signed, vector.Purpose, bridge.SignedType(vector.Type), device.PublicKey, row)
+		testPresenceVectorVerdict(t, vector.Name, vector.Refusal, err)
 		refusalNames[vector.Refusal] = true
 	}
 	for _, vector := range file.Countersignatures {
@@ -1320,7 +1341,7 @@ func TestPresenceVectorsVerify(t *testing.T) {
 		testPresenceVectorVerdict(t, vector.Name, vector.Refusal, err)
 		refusalNames[vector.Refusal] = true
 	}
-	for _, name := range []string{"", "presence_counter", "presence_registration", "signed_evidence", "signed_signature", "signed_act"} {
+	for _, name := range []string{"", "signed_key", "presence_registration", "signed_evidence", "signed_signature", "signed_act"} {
 		if !refusalNames[name] {
 			t.Errorf("no vector of verdict %q", name)
 		}

@@ -122,7 +122,7 @@ func (self *ComputeProviderSettings) Enabled(id ComputeProviderId) bool {
 		return false
 	}
 	kind, known := ComputeProviderKindOf(id)
-	return known && kind != ComputeProviderKindSearch
+	return known && !computeProviderKindAdapterless(kind)
 }
 
 // id's payment setup, a copy, or none.
@@ -148,7 +148,7 @@ func (self *ComputeProviderSettings) Validate() error {
 		if !known {
 			return fmt.Errorf("compute providers: %q is no provider this build knows", id)
 		}
-		if kind == ComputeProviderKindSearch && 0 < len(envs) {
+		if computeProviderKindAdapterless(kind) && 0 < len(envs) {
 			return fmt.Errorf("compute providers: %s is reached by no adapter, so none is enabled", id)
 		}
 		if id != ComputeProviderIdReference {

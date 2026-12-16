@@ -116,6 +116,8 @@ func configCompileRowsFromRows(rows *bridge.ProjectionRows) (*ConfigCompileRows,
 // admission_sha256, which §10.4 has the first device's credential carry, so a reader of a row's admission hash
 // compares bytes for this device as for one a SidecarAdmit admitted (QD-825).
 func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size]byte) *ConfigCompileRows {
+	// the row holds the Genesis key's hash alone, which the Genesis itself resolves (D-TEAM-44)
+	identityKeySha256 := bridge.SigningKeyHash(genesis.GetOwnerIdentityPublicKey())
 	return &ConfigCompileRows{
 		Members: []*bridge.MemberRow{{
 			MemberId: bytes.Clone(genesis.GetOwnerMemberId()),
@@ -124,8 +126,8 @@ func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         bytes.Clone(genesis.GetOwnerSidecarId()),
 			AdmissionSigners:  [][]byte{bytes.Clone(genesis.GetOwnerSidecarId())},
-			IdentityPublicKey: bytes.Clone(genesis.GetOwnerIdentityPublicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityKeySha256: identityKeySha256[:],
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          bytes.Clone(genesis.GetOwnerMemberId()),
 			AdmissionSha256:   bytes.Clone(genesisChain[:]),
 		}},

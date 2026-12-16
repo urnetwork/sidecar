@@ -1,0 +1,336 @@
+//go:build !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Advances a mirrored ref one complete version at a time. For format 2, all later records are held before checking
+// a missing segment, so replacement is proved by committed changes, including across a replay page or restart.
+func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLog, ref EvsMirrorRef, result *EvsMirrorSyncResult) error {
+	held, _, err := self.store.Ref(log.refId)
+	if err != nil {
+		return err
+	}
+	var copied uint64
+	if held != nil {
+		copied = held.Version
+		chain, err := log.chainAt(copied)
+		if err != nil {
+			return err
+		}
+		if ref.Version < copied || chain != held.Chain {
+			return ErrEvsMirrorHeadLower
+		}
+	}
+	if ref.Version == copied {
+		return nil
+	}
+	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: log.refId, Version: ref.Version}
+	run := &evsMirrorRun{mirror: self, result: result}
+	if self.client.format2Reader() != nil {
+		if err := run.indexMigrationRecords(ctx, log, head); err != nil {
+			return err
+		}
+	}
+	for copied < head.Version {
+		version := copied + 1
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		statement, err := log.checked(version)
+		if err != nil {
+			return err
+		}
+		if err := run.copyMigrationVersion(ctx, log, head, statement); err != nil {
+			return err
+		}
+		if err := self.store.RaiseRef(&EvsMirrorRef{RefId: log.refId, Version: version, Chain: statement.Chain, MirroredAt: self.client.clock.Now()}); err != nil {
+			return err
+		}
+		copied = version
+		result.VersionCount++
+	}
+	return nil
+}
+
+// The newest checked change of a token path is a point lookup, independent of a ref's or repository's size.
+func evsMigrationLatestName(path string) string {
+	hash := sha256.Sum256([]byte(path))
+	return "latest/" + hex.EncodeToString(hash[:])
+}
+
+// Reads the last checked version that changes a token path in this ref.
+func (self *evsMigrationLog) newest(path string) (uint64, error) {
+	return evsMigrationReadVersion(self.store, self.name(evsMigrationLatestName(path)))
+}
+
+// Reads an eight-byte checkpoint. An absent checkpoint starts at zero.
+func evsMigrationReadVersion(store SidecarStore, key string) (uint64, error) {
+	var row [8]byte
+	_, err := evsMigrationReadRow(store, key, row[:])
+	return binary.BigEndian.Uint64(row[:]), err
+}
+
+// Writes the checkpoint after the corresponding copy or check has landed.
+func evsMigrationWriteVersion(store SidecarStore, key string, version uint64) error {
+	var row [8]byte
+	binary.BigEndian.PutUint64(row[:], version)
+	return aclPrefixWriteStoreFile(store, key, row[:])
+}
+
+// Indexes checked paths through the verified head before deciding whether content was replaced.
+func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead) error {
+	cursor := log.name("indexed-records")
+	indexed, err := evsMigrationReadVersion(log.store, cursor)
+	if err != nil {
+		return err
+	}
+	for indexed < head.Version {
+		version := indexed + 1
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		statement, err := log.checked(version)
+		if err != nil {
+			return err
+		}
+		if err := self.indexMigrationRecord(ctx, log, head, statement); err != nil {
+			return err
+		}
+		if err := evsMigrationWriteVersion(log.store, cursor, version); err != nil {
+			return err
+		}
+		indexed = version
+	}
+	return nil
+}
+
+// Writes the newest version for each token path this checked statement changes.
+func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
+	content, err := self.migrationRecords(ctx, head, statement)
+	if err != nil {
+		return err
+	}
+	defer content.Close()
+	return content.EachChange(func(change *EvsCheckedChange) error {
+		return evsMigrationWriteVersion(log.store, log.name(evsMigrationLatestName(change.TokenPath.KeyString())), statement.Version)
+	})
+}
+
+// Verifies one version's records and spools multipart changes to sealed scratch.
+func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
+	// Each version has its own missing-report scope, with the first missing version stopping the copy.
+	self.missing = &evsMirrorMissingSet{limit: 1, nameSet: map[string]bool{}}
+	budget := NewBlobBudget(0)
+	var spool *evsChangeSpool
+	if statement.Statement.Push.GetPartCount() != 0 {
+		spool = newEvsChangeSpool(self.mirror.store.store, budget)
+	}
+	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget)
+	if err != nil || !whole {
+		spool.close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, self.migrationMissing(statement.Version)
+	}
+	return &evsPushContent{Payload: checked, spool: spool}, nil
+}
+
+// Names the version whose required record the source did not serve.
+func (self *evsMirrorRun) migrationMissing(version uint64) error {
+	if len(self.missing.named) != 0 {
+		return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, version, self.missing.named[0].Name)
+	}
+	return fmt.Errorf("%w: incomplete version %d", ErrEvsReseedMirrorPartial, version)
+}
+
+// Copies one verified version's objects and preserves the statement after they settle.
+func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
+	store := self.mirror.store
+	content, err := self.migrationRecords(ctx, head, statement)
+	if err != nil {
+		return err
+	}
+	defer content.Close()
+	checked := content.Payload
+	push := statement.Statement.Push
+	if log.refId == EvsErasureRefId(log.repoId) && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
+		for _, erased := range checked.Erased {
+			if err := self.migrationEraseSlot(ctx, head, erased.SlotId.Bytes()); err != nil {
+				return err
+			}
+		}
+		self.result.ErasureCount++
+	}
+	for _, object := range checked.NewObjects {
+		switch object.Kind {
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
+			key := EvsMirrorSegmentKey(object.Id)
+			found, err := self.migrationObject(ctx, head, key, uint32(object.PaddedSize))
+			if err != nil {
+				return err
+			}
+			if found {
+				continue
+			}
+			replaced := false
+			if self.mirror.client.format2Reader() != nil {
+				replaced, err = evsMigrationReplaced(content, statement.Version, object.Id, log.newest)
+			}
+			if err != nil {
+				return err
+			}
+			if !replaced {
+				name, _ := key.Name()
+				return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
+			}
+			self.result.ReplacedMissingCount++
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
+			key := EvsMirrorSlotKey(object.Id)
+			found, err := self.migrationObject(ctx, head, key, 0)
+			if err != nil {
+				return err
+			}
+			if !found {
+				var erased [1]byte
+				knownErased, err := evsMigrationReadRow(store.store, evsMigrationErasedName(object.Id), erased[:])
+				if err != nil {
+					return err
+				}
+				if !knownErased || erased[0] != 1 {
+					name, _ := key.Name()
+					return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
+				}
+			}
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			// The checked record already holds its staged content.
+		default:
+			return fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
+		}
+	}
+	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 && len(push.GetPathMapSha256()) != 0 {
+		whole, err := self.mirrorMap(ctx, head, statement)
+		if err != nil {
+			return err
+		}
+		if !whole {
+			return self.migrationMissing(statement.Version)
+		}
+	}
+	return store.Put(EvsMirrorStatementKey(log.refId, statement.Version), bytes.NewReader(statement.Statement.Bytes))
+}
+
+var errEvsMigrationSegmentNeeded = errors.New("evs: a checked version still needs the segment")
+
+// A missing segment can be omitted only when every reference is a versionless locator and every path has a later
+// checked change. The changes and latest-version lookups stream from sealed state, including pushes in parts.
+func evsMigrationReplaced(content *evsPushContent, version uint64, segmentId []byte, newest func(string) (uint64, error)) (bool, error) {
+	found := false
+	err := content.EachChange(func(change *EvsCheckedChange) error {
+		if !change.WritesEntry() {
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		for _, locator := range entry.GetChain() {
+			if !bytes.Equal(locator.GetId(), segmentId) {
+				continue
+			}
+			if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT) {
+				return errEvsMigrationSegmentNeeded
+			}
+			later, err := newest(change.TokenPath.KeyString())
+			if err != nil {
+				return err
+			}
+			if later <= version {
+				return errEvsMigrationSegmentNeeded
+			}
+			found = true
+		}
+		return nil
+	})
+	if errors.Is(err, errEvsMigrationSegmentNeeded) {
+		return false, nil
+	}
+	return found && err == nil, err
+}
+
+// The sealed absence record for a slot the erasure ref removed.
+func evsMigrationErasedName(slotId []byte) string {
+	return "replay/erased/" + hex.EncodeToString(slotId)
+}
+
+// A retry below this ERASE removes or overwrites the slot again. The ref can advance only after the slot is stripped
+// or the source served it absent and that absence has been recorded durably.
+func (self *evsMirrorRun) migrationEraseSlot(ctx context.Context, head *EvsVerifiedHead, slotId []byte) error {
+	key := EvsMirrorSlotKey(slotId)
+	store := self.mirror.store
+	if err := store.Remove(key); err != nil {
+		return err
+	}
+	found, err := self.migrationObject(ctx, head, key, 0)
+	if err != nil {
+		return err
+	}
+	if found {
+		return store.store.Remove(evsMigrationErasedName(slotId))
+	}
+	return aclPrefixWriteStoreFile(store.store, evsMigrationErasedName(slotId), []byte{1})
+}
+
+// One encrypted object streams into the sealed mirror. The segment reader presents its bounded HTTP ranges as a
+// single stream, so the mirror commits only after hashing the whole object to its signed SHA-256.
+func (self *evsMirrorRun) migrationObject(ctx context.Context, head *EvsVerifiedHead, key EvsMirrorKey, segmentSize uint32) (bool, error) {
+	mirror := self.mirror
+	if found, err := mirror.store.Has(key); err != nil || found {
+		return found, err
+	}
+	if key.Family == EvsMirrorSegments {
+		if segmentSize == 0 || EvsSegmentMaxByteCount < segmentSize {
+			return false, fmt.Errorf("%w: a segment of %d bytes", ErrEvsMirrorObjectInvalid, segmentSize)
+		}
+		reader := &evsMigrationSegmentReader{ctx: ctx, mirror: mirror, head: head, id: key.ObjectId, size: segmentSize}
+		defer reader.closeRange()
+		if err := mirror.store.Put(key, reader); err != nil {
+			if errors.Is(err, errEvsMigrationSegmentMissing) {
+				return false, nil
+			}
+			return false, err
+		}
+	} else {
+		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version, SlotIds: [][]byte{key.ObjectId}}
+		_, objects, err := mirror.client.postReadWithin(ctx, mirror.repoId, request, NewBlobBudget(0))
+		if err != nil {
+			return false, err
+		}
+		defer objects.close()
+		objectKey := evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(key.ObjectId)}
+		blob := objects.objects[objectKey]
+		if blob == nil || blob.Size() == 0 {
+			return false, nil
+		}
+		reader := blob.Reader()
+		defer reader.Close()
+		if err := mirror.store.Put(key, reader); err != nil {
+			return false, err
+		}
+	}
+	self.result.ObjectCount++
+	return true, nil
+}

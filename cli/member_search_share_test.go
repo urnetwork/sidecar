@@ -34,7 +34,7 @@ func TestEnrolledAppSearchesSharedVaultAtOwnersIndexer(t *testing.T) {
 	}
 	if _, err := world.engines.PostStatement(ctx, app, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(h *bridge.StatementHeader) proto.Message {
 		return &protocol.SidecarAdmit{Header: h, NetworkId: network.Bytes(), SidecarId: ownerId.Bytes(), MemberId: ownerMember.Bytes(),
-			IdentityPublicKey: owner.Identity().IdentityPublicKey, IdentityAlg: "ed25519", Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)}
+			IdentityPublicKey: owner.Identity().IdentityPublicKey, IdentityAlg: "mldsa65-ed25519", Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)}
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 module github.com/urnetwork/sidecar/cli
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/creack/pty v1.1.24
@@ -13,8 +13,8 @@ require (
 	github.com/urnetwork/connect v0.0.0
 	github.com/urnetwork/sidecar v0.0.0
 	github.com/urnetwork/sidecar/smtpproof v0.0.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
@@ -145,6 +145,8 @@ replace github.com/mjl-/mox => ../third_party/mox
 replace github.com/google/go-tdx-guest => ../third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ../third_party/go-sev-guest
+
+replace github.com/google/logger => ../third_party/logger
 
 // The vendored copy of rrule-go v1.8.2, which sidecar's root expands calendars' recurrences with, repeated as the
 // forks above are (third_party/rrule-go/URNETWORK.md, QD-1469).

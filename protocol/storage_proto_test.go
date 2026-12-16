@@ -8,7 +8,6 @@ package protocol
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"slices"
@@ -321,8 +320,8 @@ func TestStorageSignedTypesVerifyOnlyAsThemselves(t *testing.T) {
 			int32(bridge.SignedType_SIGNED_EVS_STORE_MANIFEST))
 	}
 	// a fixed seed, so the test signs the same bytes on every run
-	privateKey := ed25519.NewKeyFromSeed(testStorageBytes(0x31, ed25519.SeedSize))
-	publicKey := privateKey.Public().(ed25519.PublicKey)
+	privateKey := testSigningKey(testStorageBytes(0x31, bridge.SigningSeedByteCount))
+	publicKey := privateKey.PublicKey()
 	moved, err := proto.MarshalOptions{Deterministic: true}.Marshal(&EvsMoved{
 		RepoId: testStorageBytes(0x32, 16), RefId: testStorageBytes(0x33, 16), Version: 9, Chain: testStorageBytes(0x34, 32),
 		MigrationId: testStorageBytes(0x35, 16), SourceGenesisSha256: testStorageBytes(0x36, 32),
@@ -349,13 +348,13 @@ func TestStorageSignedTypesVerifyOnlyAsThemselves(t *testing.T) {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  testStorageBytes(0x39, 16),
-			Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: privateKey.Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}
 	}
 	for _, kind := range kinds[:2] {
 		statement := signed(kind.purpose, kind.signedType, kind.body)
-		if err := bridge.VerifySigned(statement, kind.purpose, kind.signedType, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+		if err := bridge.VerifySigned(statement, kind.purpose, kind.signedType, bridge.SignedKeyAlgSigning, publicKey); err != nil {
 			t.Errorf("%s: %v", kind.purpose, err)
 		}
 		for _, other := range kinds {
@@ -363,14 +362,14 @@ func TestStorageSignedTypesVerifyOnlyAsThemselves(t *testing.T) {
 				continue
 			}
 			// presented as the other type, which the reader expects
-			err := bridge.VerifySigned(statement, other.purpose, other.signedType, bridge.SignedKeyAlgEd25519, publicKey)
+			err := bridge.VerifySigned(statement, other.purpose, other.signedType, bridge.SignedKeyAlgSigning, publicKey)
 			if !errors.Is(err, bridge.ErrSignedTypeMismatch) {
 				t.Errorf("%s read as %s: %v", kind.purpose, other.purpose, err)
 			}
 			// relabeled to the other type, which its signature does not cover
 			relabeled := proto.Clone(statement).(*bridge.Signed)
 			relabeled.Type = uint32(other.signedType)
-			err = bridge.VerifySigned(relabeled, other.purpose, other.signedType, bridge.SignedKeyAlgEd25519, publicKey)
+			err = bridge.VerifySigned(relabeled, other.purpose, other.signedType, bridge.SignedKeyAlgSigning, publicKey)
 			if !errors.Is(err, bridge.ErrSignedSignature) {
 				t.Errorf("%s relabeled as %s: %v", kind.purpose, other.purpose, err)
 			}

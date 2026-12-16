@@ -101,12 +101,12 @@ func (self *fuzzRecordAuth) Vault(memberId Id) (Id, bool) {
 }
 
 func FuzzRecordHeader(f *testing.F) {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x46}, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x46}, bridge.SigningSeedByteCount))
 	auth := &fuzzRecordAuth{
 		pin:       &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)},
 		writerId:  Id(bytes.Repeat([]byte{0x57}, 16)),
 		logId:     Id(bytes.Repeat([]byte{0x4c}, 16)),
-		publicKey: key.Public().(ed25519.PublicKey),
+		publicKey: testIdentityPublicKey(key),
 	}
 	header := &protocol.RecordHeader{
 		EntryId:         bytes.Repeat([]byte{0x45}, 16),
@@ -137,7 +137,7 @@ func FuzzRecordHeader(f *testing.F) {
 		signed := &bridge.Signed{
 			Body:      headerBytes,
 			SignerId:  auth.writerId.Bytes(),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes)),
+			Signature: testRecordSigningKey(key).Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes),
 			Type:      uint32(bridge.SignedType_SIGNED_RECORD_HEADER),
 		}
 		signedBytes, err := proto.Marshal(signed)

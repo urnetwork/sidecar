@@ -132,7 +132,7 @@ func (self *FakeConfigHeadRef) PrepareConfigHead(ctx context.Context, head *side
 			return nil, err
 		}
 	} else {
-		signed.Signature = ed25519.Sign(self.key, bridge.SignedBytes("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body))
+		signed.Signature = SigningKeyOf(self.key).Sign("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body)
 	}
 	signedPush, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -183,6 +183,12 @@ func (self *FakeConfigHeadRef) ConfigHeadPushes(ctx context.Context, after uint6
 type FakeApiConfigReader struct {
 	Api       *FakeApi
 	NetworkId sidecar.Id
+}
+
+// GET /sidecar/signing-key/<hex hash> at the api, which a ConfigClient over this reader asks for a key its rows name
+// by hash alone (sidecar.SigningKeyFetcher).
+func (self *FakeApiConfigReader) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.Api.GetSigningKey(ctx, keyHash)
 }
 
 func (self *FakeApiConfigReader) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {

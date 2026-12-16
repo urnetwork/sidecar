@@ -4,7 +4,8 @@
 // identity gate's record of a verified Hello.
 //
 // The queue is how the inline handler hands work on without waiting. It holds at most
-// PeerQueueMessageCount envelopes, each with its body copied into a pool buffer the queue owns
+// PeerQueueMessageCount envelopes. Chunks of a solicited HeadCheckProof can use the shared reassembly
+// budget for room up to the proof's chunk count (§6.5). Each queued body owns a pool buffer
 // (connect.RetainSubprotocolBytes), so the frame connect lent the handler is free when the handler
 // returns. A source has a worker while its queue holds anything: the handler starts one when it queues
 // into an idle queue, and the worker retires, taking the queue with it, when it finds the queue empty.
@@ -31,7 +32,7 @@ import (
 // One source's queue. Read and written under the Subprotocol's stateLock.
 type subprotocolPeer struct {
 	sourceId connect.Id
-	// oldest first, from head; at most PeerQueueMessageCount waiting
+	// oldest first, from head
 	queuedItems []subprotocolInbound
 	head        int
 	// whether a worker drains this queue
@@ -96,8 +97,9 @@ type subprotocolInbound struct {
 	chunkSha256Malformed bool
 
 	// a pool copy this item owns until release, or nil for an empty body
-	body        []byte
-	releaseBody func()
+	body                []byte
+	releaseBody         func()
+	extraQueueByteCount int64
 }
 
 // Copies what the handler read out of envelope, retaining its body in a pool buffer.
@@ -225,8 +227,12 @@ func (self *Subprotocol) enqueue(
 			self.sourceIdPeers[sourceId] = peer
 		}
 		if self.settings.PeerQueueMessageCount <= peer.queuedCountWithLock() {
-			result = subprotocolQueueFull
-			return
+			extraByteCount := int64(len(item.body))
+			if !self.proofFitsQueueWithLock(peer, &item, envelope) || !self.budget.reserveReassembly(extraByteCount) {
+				result = subprotocolQueueFull
+				return
+			}
+			item.extraQueueByteCount = extraByteCount
 		}
 		peer.pushWithLock(item)
 		if !peer.running {
@@ -247,6 +253,15 @@ func (self *Subprotocol) enqueue(
 	return result
 }
 
+// A complete solicited proof can arrive before its worker drains the normal queue. A proof only
+// extends the queue if the declared body and this chunk fit the layout and its call is still pending.
+func (self *Subprotocol) proofFitsQueueWithLock(peer *subprotocolPeer, item *subprotocolInbound, envelope *protocol.Envelope) bool {
+	return self.expectingHeadCheckProofWithLock(item) &&
+		int64(item.chunkTotalByteCount) <= self.settings.headCheckMaxProofBodyByteCount() &&
+		peer.queuedCountWithLock() < int(item.chunkCount) &&
+		chunkFitsLayout(envelope)
+}
+
 // One source's worker: takes its queue in order until it is empty, then retires. Once the Subprotocol
 // is closing it gives back what is queued without running it, so Close's join returns every buffer.
 func (self *Subprotocol) runPeer(peer *subprotocolPeer) {
@@ -258,6 +273,9 @@ func (self *Subprotocol) runPeer(peer *subprotocolPeer) {
 		item, ok := self.takeOrRetire(peer)
 		if !ok {
 			return
+		}
+		if 0 < item.extraQueueByteCount {
+			self.budget.releaseReassembly(item.extraQueueByteCount)
 		}
 		if self.ctx.Err() != nil {
 			item.release(&self.stats)

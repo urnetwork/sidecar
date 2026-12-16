@@ -1,8 +1,9 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Pi's file tools in the local profile (DESIGN-COMPUTE §7.5, R-HARN-4, IC-7): read, write, edit and ls, with Pi
 // 1.5.0's names, arguments and texts, since models are trained on them, working only in the agent's workspace
-// (harness_workspace.go). grep and find are harness_tool_grep.go's. Each is built in and serves the local profile alone;
+// (harness_workspace.go; on the js legs, ur.io's page Worker's among them, the browser's memory,
+// harness_workspace_memory.go). grep and find are harness_tool_grep.go's. Each is built in and serves the local profile alone;
 // the enclave profile's file tools, which open beneath the agents' container's root, are HARN-M14-05's.
 //
 //   - read returns a file's lines from offset, at most HarnessSettings.ReadLineCount of them and OutputByteCount bytes,

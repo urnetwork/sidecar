@@ -10318,7 +10318,7 @@ message BridgeRuleLink {
 message BridgeRuleShare {
   bytes share_id = 1;
   bytes accepting_network_id = 2;        // Y: the principal's network must be it
-  bytes share_public_key = 3;            // as BridgeState.share_keys carries it
+  bytes share_key_sha256 = 3;            // the hash BridgeState.share_keys carries (QD-1730)
   bytes grant_id = 4;                    // a GrantRevoke of it ends the share between states
   int64 expires = 5;
   repeated BridgeRuleShareTarget targets = 6;   // the targets this host hosts, by index
@@ -10794,9 +10794,9 @@ BridgeShareKeyring, on the accepting admin's device
   Create(share_id)       seed := 32 random bytes (testHookSecret); stored as bridge/share-key/<share_id hex> in that
                          admin's owner-bound secret (§11.12), created If-None-Match; never in the config
   Certify(share_id, g)   signer_seed := 32 random bytes (testHookSecret), fresh for every cert;
-                         cert := Signed{type 0x1909, purpose window-delegation, signer_id := share_id, key_id :=
-                           SHA-256(ShareKey public key), ShareCert{share_id, g, the signer's public key,
-                           not_after_ms := now + ShareCertLifetime}}
+                         cert := Signed{type 0x1909, purpose window-delegation, signer_id := share_id,
+                           key_id := the ShareKey's hash (§6.9), public_key := the ShareKey's public key,
+                           ShareCert{share_id, g, the ShareSigner's public key, not_after_ms := now + ShareCertLifetime}}
 
 renew, on a device that reads the ShareKey and writes the config: each ShareRenewInterval and at each new generation
   g := the config repo's generation as this device holds it (GkmClient.CurrentRepoKey)
@@ -10816,7 +10816,8 @@ use, at every Y sidecar that compiles (a daemon, or an app's forwarding role)
 
 admit, at an X host (bridge.VerifyShareCert, then VerifyWindowDelegation)
   the delegation names a share this state compiled; its share_cert verifies under that share's pinned ShareKey
-  with signer_id the share_id; the cert's share_id is the delegation's; its not_after_ms is ahead and at most
+  from Signed.public_key once it matches the compiled hash (QD-1730), with signer_id the share_id;
+  the cert's share_id is the delegation's; its not_after_ms is ahead and at most
   ShareCertLifetime and §8.6's 60 s away; its generation is at least the share's ratchet; the delegation verifies
   under the cert's signer key; then the same-network row's window client, key, target, not_after and network checks
   a generation above the ratchet: the ratchet is raised and committed to the posture's store before the contract

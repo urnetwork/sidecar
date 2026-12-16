@@ -29,7 +29,7 @@ const testComputeBlockFull = `{"compute": {
   "calendar": {"enabled": false, "egress": "direct"},
   "connect": {"enabled": true, "services": ["google-calendar"], "generic": false, "custom": true, "egress": "auto"},
   "support": {"egress": "persons", "agents": true, "logs": false},
-  "approvals": {"auto": ["fetch_unlisted_url", "service_write"]},
+  "approvals": {"auto": false},
   "disclosures": {"inference:engy": "c3RhdGVtZW50"},
   "history": {"member_share": 0.25},
 }}`
@@ -83,7 +83,7 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 	if block.Support.Egress != "persons" || !*block.Support.Agents || *block.Support.Logs {
 		t.Errorf("support: %+v", block.Support)
 	}
-	if !slices.Equal(block.Approvals.Auto, []SidecarActionKind{SidecarActionFetchUnlistedUrl, SidecarActionServiceWrite}) {
+	if block.Approvals == nil || block.Approvals.AutoAllowed || block.Approvals.Auto != nil {
 		t.Errorf("approvals: %+v", block.Approvals)
 	}
 	if !slices.Equal(block.Disclosures, []AclComputeDisclosure{{Id: "inference:engy", Statement: "c3RhdGVtZW50"}}) {
@@ -95,9 +95,31 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 	if subjects := block.selectors(); len(subjects) != 3 || subjects[2].String() != "tag:exit" {
 		t.Errorf("the block's selectors: %v", subjects)
 	}
-	// approvals may name none, which sends every approval to a person
-	if none := testComputeBlockParsed(t, `{"compute": {"approvals": {"auto": []}}}`); none.Approvals == nil || len(none.Approvals.Auto) != 0 {
-		t.Errorf("approvals naming none: %+v", none.Approvals)
+}
+
+// A block-alone record and a document's block take the same single boolean. Neither accepts the old list of kinds.
+func TestComputeBlockApprovalBoolean(t *testing.T) {
+	for value, want := range map[string]bool{"false": false, "true": true} {
+		source := `{"compute": {"approvals": {"auto": ` + value + `}}}`
+		record, err := ParseAclComputeRecord([]byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range []*AclComputeBlock{record, testComputeBlockParsed(t, source)} {
+			if block.Approvals == nil || block.Approvals.AutoAllowed != want || block.Approvals.Auto != nil {
+				t.Errorf("%s: approvals %+v", source, block.Approvals)
+			}
+		}
+	}
+	for _, value := range []string{`[]`, `["service_write"]`, `"false"`, `1`, `{}`, `null`} {
+		source := []byte(`{"compute": {"approvals": {"auto": ` + value + `}}}`)
+		_, docErr := ParseAclPolicy(source)
+		_, recordErr := ParseAclComputeRecord(source)
+		for _, err := range []error{docErr, recordErr} {
+			if !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), "compute.approvals.auto: invalid acl policy: not true or false") {
+				t.Errorf("%s: %v", source, err)
+			}
+		}
 	}
 }
 
@@ -105,6 +127,10 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 // and never its value.
 func TestComputeBlockUnknownKeyRefused(t *testing.T) {
 	for source, want := range map[string]string{
+		`{"compute": {"egress": "direct"}}`:                                                                "compute.egress: invalid acl policy: an unknown model egress policy",
+		`{"compute": {"egress": "none"}}`:                                                                  "an unknown model egress policy",
+		`{"compute": {"egress": ["any"]}}`:                                                                 "compute.egress:",
+		`{"compute": {"egress": "any", "egress": "auto"}}`:                                                 "a key given twice",
 		`{"compute": {"floor": "AP"}}`:                                                                     "compute: invalid acl policy: an unknown key",
 		`{"compute": {"search": {"enable": true}}}`:                                                        "compute.search: invalid acl policy: an unknown key",
 		`{"compute": {"assurance_floor": "AP", "assurance_floor": "A1"}}`:                                  "a key given twice",
@@ -129,8 +155,8 @@ func TestComputeBlockUnknownKeyRefused(t *testing.T) {
 		`{"compute": {"calendar": {"exit": "tag:exit"}}}`:                                                  "exits names its exit",
 		`{"compute": {"fetch": {"egress": "exits", "exit": "group:a"}}}`:                                   "an exit that is no tag: or sidecar:",
 		`{"compute": {"support": {"egress": "some"}}}`:                                                     "an unknown support egress",
-		`{"compute": {"approvals": {"auto": ["dns_set"]}}}`:                                                "a kind automatic approvals do not decide",
-		`{"compute": {"approvals": {"auto": ["tainted_send", "tainted_send"]}}}`:                           "a kind given twice",
+		`{"compute": {"approvals": {"auto": true, "kinds": []}}}`:                                          "an unknown key",
+		`{"compute": {"approvals": {"auto": false, "auto": true}}}`:                                        "a key given twice",
 		`{"compute": {"approvals": {}}}`:                                                                   "approvals with no auto",
 		`{"compute": {"disclosures": {"engy": "c3RhdGVtZW50"}}}`:                                           "not a disclosure id",
 		`{"compute": {"disclosures": {"inference:Engy": "c3RhdGVtZW50"}}}`:                                 "not a disclosure id",
@@ -210,5 +236,49 @@ func TestComputeBlockRecordHoldsTheBlockAlone(t *testing.T) {
 	}
 	if _, err := ParseAclComputeRecord([]byte(`{"compute": {"floor": "A1"}}`)); !errors.Is(err, ErrAclPolicyInvalid) {
 		t.Errorf("a record with an unknown key: %v", err)
+	}
+}
+
+// PROG-M13-14: programs.share reads anyone, team or off (§29.12; QD-1521), the block's other keys untouched; an unknown
+// value, an unknown key beside share, a programs key naming no share, a share given twice and a value of the wrong type
+// are refused with their field path and never their value.
+func TestComputeBlockProgramsShareParse(t *testing.T) {
+	for text, want := range map[string]protocol.ProgramsShareMode{
+		"anyone": protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
+		"team":   protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+		"off":    protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+	} {
+		block := testComputeBlockParsed(t, `{"compute": {"search": {"enabled": false}, "programs": {"share": "`+text+`"}}}`)
+		if block.Programs == nil || block.Programs.Share != want || block.Search == nil || *block.Search.Enabled {
+			t.Errorf("%s read as %+v", text, block.Programs)
+		}
+		record, err := ParseAclComputeRecord([]byte(`{"compute": {"programs": {"share": "` + text + `"}}}`))
+		if err != nil || record.Programs == nil || record.Programs.Share != want {
+			t.Errorf("%s in a block-alone record: %+v, %v", text, record, err)
+		}
+	}
+	if block := testComputeBlockParsed(t, `{"compute": {"search": {"enabled": true}}}`); block.Programs != nil {
+		t.Errorf("a block naming no programs key: %+v", block.Programs)
+	}
+	for source, want := range map[string]string{
+		`{"compute": {"programs": {"share": "everyone"}}}`:                          "compute.programs.share: invalid acl policy: an unknown programs share",
+		`{"compute": {"programs": {"share": "Team"}}}`:                              "compute.programs.share: invalid acl policy: an unknown programs share",
+		`{"compute": {"programs": {"share": "unspecified"}}}`:                       "an unknown programs share",
+		`{"compute": {"programs": {"share": 2}}}`:                                   "compute.programs.share:",
+		`{"compute": {"programs": {"share": ["team"]}}}`:                            "compute.programs.share:",
+		`{"compute": {"programs": {"share": "team", "audience": "team"}}}`:          "compute.programs: invalid acl policy: an unknown key",
+		`{"compute": {"programs": {"share": "team", "share": "off"}}}`:              "a key given twice",
+		`{"compute": {"programs": {}}}`:                                             "compute.programs: invalid acl policy: programs with no share",
+		`{"compute": {"programs": "off"}}`:                                          "compute.programs: invalid acl policy: not an object",
+		`{"compute": {"programs": {"share": "off"}, "programs": {"share": "off"}}}`: "a key given twice",
+		`{"compute": {"program": {"share": "off"}}}`:                                "compute: invalid acl policy: an unknown key",
+	} {
+		_, err := ParseAclPolicy([]byte(source))
+		if err == nil || !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", source, err, want)
+		}
+		if err != nil && (strings.Contains(err.Error(), "everyone") || strings.Contains(err.Error(), "Team")) {
+			t.Errorf("%s: a refusal repeats its value: %v", source, err)
+		}
 	}
 }

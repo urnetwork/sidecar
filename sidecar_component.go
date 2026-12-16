@@ -14,6 +14,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -46,6 +47,43 @@ type SidecarComponent interface {
 type SidecarActiveComponent interface {
 	// Whether it serves now. Called from the daemon's idle loop: it must not block.
 	Active() bool
+}
+
+// Optional beside SidecarComponent: a component that serves from the instance's store itself, before and apart from any
+// client generation, as the storage component serves the store this device holds, so an island serves its own Sidecar
+// offline (§5.4's Storage; D-CORE-21). The run loop calls Opened once the instance is open and the Sidecar names its
+// network, before that open's first generation starts, and Locked once the instance leaves Open, after the
+// generation has ended; each Open transition calls Opened again. Both run on the run loop, outside every lock, and
+// return promptly: what Opened starts ends at Locked or Close.
+type SidecarStoreComponent interface {
+	Opened(env *SidecarStoreEnv)
+	Locked()
+}
+
+// What a SidecarStoreComponent's Opened gets: the network the open instance holds, with no client, token or key.
+type SidecarStoreEnv struct {
+	NetworkId Id
+	Log       Logger
+}
+
+// Calls each listed SidecarStoreComponent's Opened, in the order they were added.
+func (self *sidecarConnectLeg) storeOpened(networkId Id) {
+	for _, component := range self.componentList() {
+		if storeComponent, ok := component.(SidecarStoreComponent); ok {
+			testHookBarrier("sidecar.store_opened.before", component.Name())
+			storeComponent.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: self.sidecar.log})
+		}
+	}
+}
+
+// Calls each listed SidecarStoreComponent's Locked, in reverse.
+func (self *sidecarConnectLeg) storeLocked() {
+	components := self.componentList()
+	for i := len(components) - 1; 0 <= i; i -= 1 {
+		if storeComponent, ok := components[i].(SidecarStoreComponent); ok {
+			storeComponent.Locked()
+		}
+	}
 }
 
 // Whether any listed component is active.
@@ -121,17 +159,24 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			if !leg.removeComponent(component.Name()) {
-				return
-			}
-			if generation := self.runningGeneration(); generation != nil {
-				if connectGeneration, ok := generation.leg.(*sidecarConnectGeneration); ok {
-					connectGeneration.detach(component.Name())
-				}
-			}
-			component.Close()
+			self.removeComponent(component)
 		})
 	}, nil
+}
+
+// Removes a matching component from the leg, detaches it from the running generation and closes it.
+func (self *Sidecar) removeComponent(component SidecarComponent) bool {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok || !leg.removeComponentIf(component.Name(), component) {
+		return false
+	}
+	if generation := self.runningGeneration(); generation != nil {
+		if current, ok := generation.leg.(*sidecarConnectGeneration); ok {
+			current.detachComponent(component.Name(), component)
+		}
+	}
+	component.Close()
+	return true
 }
 
 // One component attached to one generation.
@@ -178,7 +223,7 @@ func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.attachments[name] != nil || !self.leg.listed(name) {
+		if self.closed || self.attachments[name] != nil || !self.leg.listedComponent(component) {
 			return
 		}
 		componentCtx, cancel := context.WithCancel(self.generation.ctx)
@@ -213,17 +258,26 @@ func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 	testHookBarrier("sidecar.attach.after", name)
 	if err != nil {
 		self.leg.sidecar.log.Warningf("[sidecar]component %s did not attach: %s", name, err)
-		self.detach(name)
+		self.detachComponent(name, component)
 	}
 }
 
 // Ends a component's part of this generation and waits for its queue's worker.
 func (self *sidecarConnectGeneration) detach(name string) {
+	self.detachComponent(name, nil)
+}
+
+// Cancels the matching attachment and drains its queue after releasing the generation lock.
+func (self *sidecarConnectGeneration) detachComponent(name string, expected SidecarComponent) {
 	var attachment *sidecarComponentAttachment
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		attachment = self.attachments[name]
+		if attachment == nil || (expected != nil && !sameSidecarComponent(attachment.component, expected)) {
+			attachment = nil
+			return
+		}
 		delete(self.attachments, name)
 	}()
 	if attachment == nil {
@@ -283,19 +337,43 @@ func (self *sidecarConnectLeg) addComponent(component SidecarComponent) error {
 	if slices.ContainsFunc(self.components, func(other SidecarComponent) bool { return other.Name() == name }) {
 		return fmt.Errorf("%w: a component named %s is there", errInvalidSettings, name)
 	}
+	if bound, ok := component.(interface{ bindSidecar(*Sidecar) error }); ok {
+		if err := bound.bindSidecar(self.sidecar); err != nil {
+			return err
+		}
+	}
 	self.components = append(self.components, component)
 	return nil
 }
 
-// Takes the component of name off the list, reporting whether it was there.
+// Reports whether the expected component remains registered on this leg.
+func (self *sidecarConnectLeg) listedComponent(expected SidecarComponent) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.components, func(component SidecarComponent) bool {
+		return sameSidecarComponent(component, expected)
+	})
+}
+
+// Takes the listed component off the leg, reporting whether it was there.
 func (self *sidecarConnectLeg) removeComponent(name string) bool {
+	return self.removeComponentIf(name, nil)
+}
+
+// Removes by name, requiring a match with the expected component when supplied.
+func (self *sidecarConnectLeg) removeComponentIf(name string, expected SidecarComponent) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	before := len(self.components)
 	self.components = slices.DeleteFunc(self.components, func(component SidecarComponent) bool {
-		return component.Name() == name
+		return component.Name() == name && (expected == nil || sameSidecarComponent(component, expected))
 	})
 	return len(self.components) < before
+}
+
+// Matches names and also checks equality when the expected component can be compared.
+func sameSidecarComponent(component, expected SidecarComponent) bool {
+	return component.Name() == expected.Name() && (!reflect.ValueOf(expected).Comparable() || component == expected)
 }
 
 // The components that re-register after a restore (§19.10).
