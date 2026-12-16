@@ -15,7 +15,8 @@
 // be journaled is not sent. A call that failed leaves its partial message journaled off the path, beside the leaf, so
 // the record keeps each retry and abort and the next call's context does not carry it.
 //
-// A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount).
+// A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount), and
+// opens with the situation note, journaled before the person's words (harness_situation_prompt.go).
 //
 // MaxTurnCount turns per prompt end the run with stop reason max_turns. On a phone the loop starts no model call and
 // no tool call while the app is in the background, settling with stop reason backgrounded at the item boundary, and
@@ -88,6 +89,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if untrusted {
 		sender = input.origin.SenderLabel()
 	}
+	// the situation note opens the prompt, before the person's words (harness_situation_prompt.go)
+	self.deliverSituationNote(ctx, message, untrusted, sender, &newMessages)
 	entry, err := self.journalMessage(ctx, message, untrusted, sender)
 	if err != nil {
 		self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
@@ -205,6 +208,10 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 		untrusted, sender := !item.origin.Trusted(), ""
 		if untrusted {
 			sender = item.origin.SenderLabel()
+		}
+		if startsPrompt {
+			// a follow-up opens a new prompt, so its situation note comes first (harness_situation_prompt.go)
+			self.deliverSituationNote(ctx, message, untrusted, sender, newMessages)
 		}
 		entry, err := self.journalMessage(ctx, message, untrusted, sender)
 		if err != nil {

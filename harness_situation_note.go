@@ -14,28 +14,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Limits on a single prompt's situation note. A caller can reduce each limit independently.
-type HarnessSituationSettings struct {
-	// Non-positive token or byte counts withhold the entire note.
-	TokenCount int64
-	ByteCount  int
-	// Non-positive omits the device label.
-	DeviceLabelByteCount int
-	// Non-positive omits history. Only the head's first-parent chain is eligible.
-	CommitCount int
-}
-
-// The largest note the Harness permits, including the history and the local device's single label.
-func DefaultHarnessSituationSettings() *HarnessSituationSettings {
-	return &HarnessSituationSettings{
-		TokenCount:           400,
-		ByteCount:            400,
-		DeviceLabelByteCount: 63,
-		CommitCount:          3,
-	}
-}
-
-// Copies the caller's tighter bounds. Raising a setting cannot relax the design's limits.
+// Copies the caller's tighter bounds (harness_settings.go). Raising a setting cannot relax the design's limits.
 func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
 	limits := *DefaultHarnessSituationSettings()
 	if self != nil {

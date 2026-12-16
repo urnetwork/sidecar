@@ -67,7 +67,8 @@ func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, se
 	if snapshot == nil || agent.run.PromptCount() != promptCount {
 		return ""
 	}
-	snapshot.worktreeLines = worktree.noteLines()
+	// A branch is free text a tainted run may have named; the note is trusted text, so it names none then.
+	snapshot.worktreeLines = worktree.noteLines(!agent.run.Tainted())
 	note := snapshot.render(agentId, runId, &limits, countTokens)
 	current, err := self.workAgent(agentId, runId)
 	if err != nil || current != agent || agent.run.PromptCount() != promptCount || ctx.Err() != nil {
@@ -76,8 +77,9 @@ func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, se
 	return note
 }
 
-// Formats only the bounded reader's Git facts. A long branch yields space to the status and commit ids.
-func (self *harnessSituationWorktree) noteLines() []string {
+// Formats only the bounded reader's Git facts. A long branch yields space to the status and commit ids. Without
+// withBranch a named branch is left out, a detached head still said.
+func (self *harnessSituationWorktree) noteLines(withBranch bool) []string {
 	if self == nil {
 		return nil
 	}
@@ -96,7 +98,7 @@ func (self *harnessSituationWorktree) noteLines() []string {
 	switch {
 	case self.detached:
 		lines = append(lines, "Worktree head detached")
-	case self.branch != "":
+	case self.branch != "" && withBranch:
 		lines = append(lines, fmt.Sprintf("Worktree branch %q", self.branch))
 	}
 	return lines
