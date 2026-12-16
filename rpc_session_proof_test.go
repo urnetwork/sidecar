@@ -185,11 +185,12 @@ func TestSessionProofRefusesEachCheckAlone(t *testing.T) {
 			},
 		},
 		{
-			name: "the identity key carried beside the proof",
+			// the whole key would take the Hello past HelloMaxBodyByteCount, which a HelloResult's reader drops unanswered,
+			// so its hash stands in: any public_key at all is refused
+			name: "a public key beside the proof",
 			edit: func(t testing.TB, s sides, signer *testRpcSide, peer *testRpcSide, sessionProof []byte) []byte {
-				return testEditSessionProofSigned(t, sessionProof, func(signed *bridge.Signed) {
-					signed.PublicKey = testRpcSigningKey(t, signer.identitySeed).PublicKey()
-				})
+				keyHash := bridge.SigningKeyHash(testRpcSigningKey(t, signer.identitySeed).PublicKey())
+				return testEditSessionProofSigned(t, sessionProof, func(signed *bridge.Signed) { signed.PublicKey = keyHash[:] })
 			},
 		},
 		{
