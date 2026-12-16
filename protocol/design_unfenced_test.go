@@ -623,6 +623,13 @@ enum TlsChargeBindStatus {
 enum AclVisitorPays {
   ACL_VISITOR_PAYS_UNSPECIFIED = 0; ACL_VISITOR_PAYS_OFF = 1; ACL_VISITOR_PAYS_ASK = 2; ACL_VISITOR_PAYS_REQUIRED = 3;
 }
+// DESIGN-COMPUTE.md §29.12's programs.share, which the design names as words alone: the numbers
+// compute-plan-prog-team-setting gives them (QD-1521; prog-m13-14), unspecified reading as anyone, until design-records
+// writes the enum into §16.4's fence beside AclComputeRows.programs_share.
+enum ProgramsShareMode {
+  PROGRAMS_SHARE_MODE_UNSPECIFIED = 0; PROGRAMS_SHARE_MODE_ANYONE = 1; PROGRAMS_SHARE_MODE_TEAM = 2;
+  PROGRAMS_SHARE_MODE_OFF = 3;
+}
 
 // sidecar/protocol/core.proto
 // plan-CORE-core-hint-body #1's CoreHint and its kinds, PushHint.hint's body on topic core, and QD-159's agent subkey
@@ -1204,6 +1211,8 @@ var testFenceAdditions = []struct {
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
+	// DESIGN-COMPUTE.md §29.12's programs.share, projected as the compute block's other checked fields are (PROG-M13-14)
+	{message: "AclComputeRows", field: testFenceField{name: "programs_share", number: 8, typeName: "ProgramsShareMode"}, question: "compute-plan-prog-team-setting (QD-1521)"},
 	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
 	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
 }
