@@ -325,15 +325,17 @@ func TestHarnessToolsLoadRefusesTheWholeCall(t *testing.T) {
 	}
 	script.push(calls, "Nothing loaded.")
 	world.prompt(t, agent, "Load.")
+	// arguments that don't fit tools_load's declaration are answered before it runs (§31.5), the rest by tools_load
 	reasons := map[string]string{
 		"unknown":  errHarnessToolOutsideCeiling.Error(),
 		"ceiling":  errHarnessToolOutsideCeiling.Error(),
 		"feature":  errHarnessToolUnavailable.Error(),
 		"budget":   ErrHarnessToolBudget.Error(),
-		"empty":    errHarnessToolsLoadArgs.Error(),
-		"extra":    errHarnessToolsLoadArgs.Error(),
-		"trailing": errHarnessToolsLoadArgs.Error(),
-		"long":     errHarnessToolsLoadArgs.Error(),
+		"empty":    `Arguments member "names" must have at least 1 item.`,
+		"extra":    `Arguments accepts only "names".`,
+		"trailing": "Provide one JSON object as the tool arguments.",
+		"long": fmt.Sprintf(`Arguments member "names" item must have at most %d characters.`,
+			DefaultHarnessSettings().ToolsLoadNameByteCount),
 	}
 	for id := range refused {
 		if result := harnessToolsLoadResult(t, world, agent, id); !result.IsError() || !strings.Contains(result.Text(), reasons[id]) {

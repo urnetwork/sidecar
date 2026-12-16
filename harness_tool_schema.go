@@ -460,13 +460,20 @@ func (self harnessToolSchemaChoice) matches(value any) bool {
 	return ok && number.compare(*self.number) == 0
 }
 
-// Why length is outside the declared bounds, counted in units, or empty where it is within.
+// Why length is outside the declared bounds, counted in units (a plural, made singular for a bound of 1), or empty
+// where it is within.
 func harnessToolSchemaLength(length int, minimum, maximum *int, subject, units string) string {
+	count := func(bound int) string {
+		if bound == 1 {
+			return "1 " + strings.TrimSuffix(units, "s")
+		}
+		return strconv.Itoa(bound) + " " + units
+	}
 	if minimum != nil && length < *minimum {
-		return subject + " must have at least " + strconv.Itoa(*minimum) + " " + units + "."
+		return subject + " must have at least " + count(*minimum) + "."
 	}
 	if maximum != nil && length > *maximum {
-		return subject + " must have at most " + strconv.Itoa(*maximum) + " " + units + "."
+		return subject + " must have at most " + count(*maximum) + "."
 	}
 	return ""
 }
