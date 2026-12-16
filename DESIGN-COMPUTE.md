@@ -25,9 +25,9 @@ These assumptions guide the HANDOFF11 implementation. They preserve the existing
 - **Phone backup read state.** Report the configured default or the explicit preference only when the phone's storage state is available. Return unknown while the phone is locked or unenrolled. Supply the exact store root for a disk-backed instance.
 - **Compute Programs and Session Proof.** Keep program features that need schedule, share, publishing, runner, or sponsor-vault support pending until their real dependencies are available. Session Proof requires a review-cleared implementation path.
 
-This document designs sixteen additions to the sidecar infrastructure, asked for by the owner from 2026-11-23 to 2026-12-06:
+This document designs sixteen additions to the sidecar infrastructure, asked for by the owner from 2026-11-23 to 2026-12-07:
 
-1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35).
+1. **Inference.** Local inference on the device with LiteRT-LM (on ur.io's pages, on a desktop with WebGPU, in the browser itself through LiteRT-LM's web engine, CO-47, CO-48), each model file downloaded from the api in chunks checked one by one (CO-49), or remote inference on Bittensor subnet providers, in a TEE (trusted execution environment) or not: every model carries its label, every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name, `<provider>-<model>-<effort>` (CO-18). It is exposed through an embedded agent harness, **the Harness**, whose output is a stream of typed events that apps render as UI components and the CLI renders as terminal text. It works in parallel by default: a wait holds only the work that depends on it, and every wait is listed with its deadline and its default (CO-67, §34, Appendix K). Every run has a deadline, and its plan puts a critical first pass first, delivered as soon as its checks pass, then fills the time left; the Harness knows the CPU, memory and storage of each host it can use, and keeps them working on the run (CO-69, CO-70, §35). Nothing a run leaves goes untracked: every open question and all unmerged work stay in view, behind an indicator that is always shown, until the person finishes or drops each (CO-72, §36).
 2. **The compute balance.** A prepaid USD balance per network, separate from the transfer balance, that pays for remote inference, enclaves and web searches, each with its own charges, and shows each service's spend, in all and over the last 7 days (CO-22). Users fund it with fiat credits and auto-renew. URnetwork pays the Bittensor providers in Gamma, and Parallel, which is not on Bittensor, per search in USDC.
 3. **The gateway.** A local OpenAI Responses API endpoint in the daemon, with Chat Completions and Anthropic Messages beside it, that puts every model in the catalog and the compute balance behind one config entry for Codex, Claude Code and other harnesses, and leaves their own web search off, so they search through §21's MCP tool (CO-26).
 4. **Secure enclaves.** TEE Debian VMs rented from Bittensor providers, or, from M8, made by the apps' cloud wizard as confidential VMs in the person's own Google Cloud project or AWS account and billed there ([owner decision 817](DESIGN.md#od-817), §11.3), each booting a measured image with `ur` inside, joining the user's network with an overlay IP address, and running its own Harness with full tools. Sidecar's networking runs the enclave's routes and default egress, a built-in minimal SSH reaches it, and a local Harness attaches to the enclave's Harness over that SSH and manages its agents (CO-23). A network may run its mail indexer in one (CO-20).
@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 and CO-73 2026-12-07, in the order given. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -127,6 +127,8 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-69 | "Another issue most harnesses have with getting work done is there is no concept of a deadline. For example codex will keep working on random unimportant "absolute correctenss" issues even when it's past the deadline. Our harness should guide agents to scope their work to only the most critical first pass, and only if there is time add additional work. All work needs to prioritize the critical first pass and the sticking to the critical first pass within the deadline. It's better to finish the critical first pass early and then fill in additional work after." Then, continuing: "Like if i have a design plan and say i need it doen in 1 day, i want the harness to streamline as much as posisble to get something working in 1 day" (2026-12-06) | §35; Appendix K; §2.8, §7.2, §7.4 to §7.6, §7.9, §7.17, §15.1, §16.4, §18, §18.1, §19.1, §19.4, §20.6, §24.4, §29.4, §29.8, §29.10, §31.4, §31.5, §31.7 to §31.10, §33.5, §33.6, §33.10 to §33.12, §33.15, §34.5, §34.6, §34.8, §34.10, §34.12, §34.16, §34.17; Appendices A to I |
 | CO-70 | "Also I want our harness to be aware of all the cpu, memory, and storage available on each host and use that as part creating a critical first pass plan. We need to utilize maximum resources and for example keep cpu near 100% at all times working on the problem" (2026-12-06) | §35.14 to §35.19; Appendix K; §1.5, §2.8, §6.5, §7.2, §7.4, §7.6, §7.9, §7.10, §20.6, §20.7, §34.5, §34.6, §34.8, §34.15 to §34.18; Appendices A to G, I |
 | CO-71 | Asked CO-69's and CO-70's questions one at a time: Q-DUE-1 "Agent proposes (Recommended)"; Q-DUE-3 "Grace for known work (Recommended)"; Q-DUE-5 "Only on purpose (Recommended)"; Q-DUE-7 "Notify by default (Recommended)"; Q-DUE-8 "Agent cuts, I adjust (Recommended)"; Q-DUE-10 "Near 100%, low priority (Recommended)"; then, asked whether CO-70's "use every host's CPU" should change CO-6, so that builds and tests could run on the person's own devices, "Keep CO-6 as is", over an opt-in sandboxed worker and a shell with no sandbox; then, asked about the five earlier positions that CO-69 and CO-70 change (Q-INTENT-2, Q-INTENT-4, Q-HARN-33, Q-PROG-2 as CO-68 decided it, and Q-UI-88), "Approve all five (Recommended)" (2026-12-06) | the questions named; §35.1, §35.16, §35.23 (CO-6 kept); §7.4, §29.10, §33.6, §33.11, and DESIGN-UI.md's Q-UI-88 and Q-UI-99 (the positions approved); Appendices B, D and F to I |
+| CO-72 | "One issue that happens a lot in claude code is there are open questions that get dropped and completed work that never gets merged. I frequently ask for all remaining open questions, and all remaining unmerged work, to review work that is just sitting there. Can we automate this idea of not leaving any open threads and unmerged work into our harness? I think it starts by tracking open questions and unmerged work, so the user can make an explicit decision to finish it or drop it." (2026-12-07) | §36; Appendix K; §2.8, §7.2, §7.4 to §7.6, §7.9, §7.11, §7.12, §7.17, §13.4, §15.1 to §15.4, §16.3, §16.4, §18, §19.1, §19.4, §24.4, §24.8, §29.10, §31.4, §31.7, §31.10, §33.5, §33.6, §34.6, §34.8, §35.7, §35.9; Appendices A to I |
+| CO-73 | Asked CO-72's questions one at a time: Q-THR-1 "Runs, attached, folders (Recommended)"; Q-THR-2 "Finish or Drop only (Recommended)"; Q-THR-3 "One preview, one approval (Recommended)"; Q-THR-4 "Archive 30 days, then delete (Recommended)"; Q-THR-7 "Two, keep Needs you (Recommended)"; Q-THR-8 "No, age shows in the indicator (Recommended)"; then, asked for UI-46's line on ur.io/cli, "Stay in view until you decide (Recommended)"; then, asked whether the person may mark a thread "keep open", so it stays counted and listed but stops turning amber, Q-THR-12 "No, Finish or Drop only (Recommended)"; then, asked whether the ur daemon, outside the Harness and starting no process (CO-6), may read git state in the person's own folders and remove what they drop, "Yes, the daemon reads and drops (Recommended)"; then, asked to approve the change to Q-HARN-19, "Approve (Recommended)" (2026-12-07) | the questions named; §36.8, §36.11 to §36.13, §36.15 and §7.12 (Q-HARN-19's change); DESIGN-UI.md's UI-46; Appendices B and F to H |
 
 On 2026-11-30 the owner answered QD-1479, how v1 gets a TEE provider when CO-32 drops any provider without gamma at launch and Chutes does not take gamma yet, in the question dialog: "We can drop the gamma requirement and pay these in usdc or whatever they need." It drops CO-32's gamma requirement and narrows CO-10 (§4.10's Q-PROV-1 and §10.10 carry the answer); [owner decision 906](DESIGN.md#od-906) enters it in DESIGN.md, superseding owner decision 764 (CO-32) and narrowing 742 (CO-10). It has no CO number of its own: the planner's CO-50, then CO-56, went to the owner's programs and the Harness's modes, and the owner's numbering gives one at the next revision. CO-32's and CO-10's rows above keep their words.
 
@@ -134,14 +136,14 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 
 ## How to read
 
-- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35. Compute invariants are IC-1 to IC-25 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
+- **Codes.** Sections use these codes, with DESIGN.md's id forms (`R-CODE-n`, `D-CODE-n`, `Q-CODE-n`): CCTX §1, CTRUST §2, CARCH §3, PROV §4, ATTEST §5, INFER §6, HARN §7, GW §8, BAL §9, GAMMA §10, ENC §11, SSH §12, GIT §13, CSRV §14, CSURF §15, CACL §16, CABUSE §17, CTEST §18, CPHASE §19, SKILL §20, SRCH §21, FETCH §22, MAILCAL §23, CTXH §24, CONN §25, LSTN §26, SAFE §27, SUP §28, PROG §29, PLAN §30, AMP §31, RG §32, INTENT §33, PAR §34, DUE §35, THR §36. Compute invariants are IC-1 to IC-25 (§2.4). Compute flows are CF-1 to CF-24 (§3.4). Metadata rows are `compute-1` to `compute-11` (§14.6), and support's `support-1` to `support-3` (§28.15).
 - **Citations.** `§n` is a section here; `DESIGN §n` is a section of DESIGN.md; `owner decision N` is DESIGN.md's numbered record; `CO-n` is above; `[Rpt:bt]` is the Bittensor report and `[Rpt:bb]` the building-blocks report, each with the notes file named where a fact comes from one; `[Notes:pd]` is web search's notes folder, research_notes/Parallel web search device direct/, and `[Notes:bs]` the earlier Brave design's, research_notes/Brave web search tool/, cited for Brave's terms and for how Codex and Claude Code run hosted search, each with the file named, and `[Rpt:rs]` the report on search providers URnetwork could resell, design/reports/Resellable web search APIs.md; `FB` is [FEEDBACK-SYSTEM.md](FEEDBACK-SYSTEM.md), the support and feedback system's own design, cited by its sections as `FB section n`, as RECORD.md's are; code is cited as `repo/path/file.go:LINE` relative to the urnetwork checkout.
 - **Notation.** DESIGN.md's (`<net>`, `<root>`, the overlay block). Money is USD held as `model.NanoCents`, which server/model/subscription_model.go:167-175 defines as USD × 10^9 despite its name; this document writes it "nano-USD". One gamma is one US dollar of a subnet's service credit at 10^9 units (server/controller/gamma_chain.go:95-97).
 - **Stages.** DESIGN.md's v0 and v1 are M0-M10. This document's milestones are M11-M16 (§19), all after M10's exit; M12 and M13 each come in two parts, a, which needs nothing new from another company, and b, which waits on one, and §19.3 sets the order they are built in. "Later" means outside M11-M16.
 - **For the owner.** Appendix G lists the decisions still yours, first those that cost money, bind URnetwork to another company or are hard to undo, then every open owner question by what it blocks; Appendix H lists where this document changes a position you took before; Appendix I lists the residual risks the design accepts; Appendix J lists what this document changes in FEEDBACK-SYSTEM.md; Appendix K lists every wait in the design, with what goes on meanwhile, its deadline and its default; §19.6 shows what a person can use with nothing new from another company, and what waits on whom. Every other answer and decision stands unless you say otherwise.
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
-- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, and entry 3 (CO-69, CO-70) adds §35.
+- **The second pass.** Since 2026-12-06 this document changes only in the second pass: every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md), and lands after this design does. Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, and entry 4 (CO-72) adds §36.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -181,6 +183,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - [33. Intent: from what the person asks to what they want](#33-intent-from-what-the-person-asks-to-what-they-want)
 - [34. Parallel by default: no bottlenecks, no blockers](#34-parallel-by-default-no-bottlenecks-no-blockers)
 - [35. Deadlines, the critical first pass, and every host's resources](#35-deadlines-the-critical-first-pass-and-every-hosts-resources)
+- [36. No work left behind: open questions and unmerged work](#36-no-work-left-behind-open-questions-and-unmerged-work)
 - [Appendix A. Decision register](#appendix-a-decision-register)
 - [Appendix B. Question register](#appendix-b-question-register)
 - [Appendix C. Glossary](#appendix-c-glossary)
@@ -515,6 +518,8 @@ DESIGN §2.8's statement holds unchanged for compute, with "hosted models" no lo
 Context history (§24) adds three things its network's store learns, URnetwork's storage on Pro and Team and on Community the store's holder, a device of the network's own or its indexer enclave, whose provider's host sees as much as URnetwork's storage would (owner decision 816): which run a device, an enclave among them, opened, continued, forked or exported, from the entries it reads and their push times; each large part's padded size, a fetched page's among them; and, from session headers pushed without their bodies, that a device has reached a history cap (§24.11).
 
 Deadlines and hosts' resources (§35) add nothing to these lists. A run's deadline, its passes, cuts and checkpoints are entries of its record. Each host's CPU, memory, storage, power and thermal state travel only between the person's own devices and enclaves, over the attach link, sealed end to end, and its latest sits in the person's vault as `hosts/<sidecar_id>.json`, whose writes show a store only their writer, padded size and times, as every vault write does, at times the record's own pushes already show (§35.14).
+
+Open threads (§36) add nothing to these lists. A thread is record kind 61 in the person's vault, sealed on the device, whose writes show a store only their writer, padded size and times, as every record entry's do; the scan reads git's own files on the person's own devices and enclaves, and sends none of them; and a repository's host is read through the person's connection to it, as §25's calls are (§36.18).
 
 Support (§28) adds the directive's one disclosed exception, by CO-46: the support conversation, which a person or their agents choose to write to URnetwork's support, is meant to be fully read by the platform, so FB's feedback service and the triage workspace read it in full, and the subprocessors `support:urnetwork` names read what triage gives them; the disclosure says so before the first message (§28.13, §28.15), and no other content reaches a URnetwork server in plaintext.
 
@@ -2038,6 +2043,7 @@ This section designs the Harness: the agent harness embedded in sidecar that tak
 | R-HARN-17 | An agent asks the person when a choice is theirs, says what it understood before it writes, and keeps the person's instructions, preferences and words | CO-65 |
 | R-HARN-18 | The Harness works in parallel by default: a wait holds only the work that depends on it, independent work runs at once, no agent, lock, queue or provider stands in front of every step, the person never waits on it, and every wait is visible and bounded | CO-67 |
 | R-HARN-19 | Every run has a deadline: the Harness puts a critical first pass first and delivers it as soon as its checks pass, fills the time left with later work kept only where the checks still pass, and stops later work at the deadline; it knows every host's CPU, memory and storage, plans with them, and keeps them working on the run, the person first on their own device | CO-69, CO-70 |
+| R-HARN-20 | No run ends with its loose ends untracked: every question it leaves open and all unmerged work it touched, in git or among its own leftovers, is kept as an open thread until the person finishes or drops it, or evidence shows it done, with an indicator of them always in view | CO-72; UI-45 |
 
 ### 7.3 PiG, and what is taken from it
 
@@ -2098,18 +2104,20 @@ type HarnessAgent interface {
 | Guardrails | (ours) each tool call checked against the agent's tools and the tool's schema before it runs, answered with the valid choices; loops caught; a later step started while a first-pass step is open refused, and a question about going on with agreed work answered by the Harness (§35.6, §35.8); a result over the model's cap shown as head and tail, the rest read with `result_read` (§31.5) |
 | Checks | (ours) before a run ends, the Harness checks its result where it can, tests, a read-back, files that parse, and the run's `check` says how; also each step as it lands, the first pass before it is delivered, and each later step before it is kept (§35.7); the agent's own "done" never counts as success (§31.7) |
 | Deadline | (ours) every run has one, the person's, its program's, or one its agent proposes (§35.5); its plan puts a critical first pass first, delivered as soon as its checks pass, and later work after it (§35.6, §35.7); the clock on the meter, with BATS's tiers: a phase and a policy for each share of the time left (§35.8); no new step in the last tenth, and later work stopped at the deadline (§35.9) |
+| Left open | (ours) before a run ends, the Harness gathers what it leaves open: questions still waiting, questions in its last message, the person's asks left unanswered, unmerged work in every repository it touched and its own leftovers, read against the remotes' fresh state; it files each as an open thread, which stays in view until the person finishes or drops it; in guided mode one follow-up has the agent file what it found first; the check never asks for a git action and never loops (§36.10) |
 
 **Modes** (CO-56, CO-57). The Harness runs each model in one of two modes. The reason is a paper, "Freehand: The Bitter Lesson Comes to Agent Harnesses" (arXiv 2612.02442, 2026-12-01). With the strongest models, a harness that decides less scored about 5 points higher at about half the cost; weaker models, Sonnet 5.5 among them, still scored 5 to 7 points higher with a guided harness (its pp. 6, 9-10). Approvals, taint, budgets, profiles and the record are the same in both modes: they limit what an agent may do, not how it does the task.
 
 | | Guided | Lean |
 |---|---|---|
 | Which models | every model until the harness bench has measured it, and every model it finds better guided | models the harness bench finds as good or better lean (Q-HARN-27) |
-| Prompt | Pi's system message with its tool rules, §34.12's paragraph on working in parallel and §35.8's on the deadline, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
+| Prompt | Pi's system message with its tool rules, §34.12's paragraph on working in parallel, §35.8's on the deadline and §36.10's on what a run leaves open, then the sidecar skill | the short description below, then the sidecar skill's core (§20.9) |
 | Tools up front | the profile's set within the tool budget, or the small set | the small set, `bash` in an enclave, `context_edit` and `tools_load`; any other tool of the profile loads when the model asks (Q-HARN-31) |
 | Context | compaction at the threshold | the agent trims its own with `context_edit`; compaction at the threshold stays as the backstop (Q-HARN-30) |
 | Turn cap | 100 per prompt | the run's budget, with 1,000 turns per prompt as a backstop (Q-HARN-32) |
 | Reminders | summary reminders (§20.6), plan reminders (DESIGN-UI.md Q-UI-101), the batching reminder (§34.12) and the deadline's scope, drift and wrap-up reminders (§35.8) | none; the Harness writes a due summary itself (Q-HARN-33); the deadline's phase steers only where the bench finds the model gains from them (§35.8) |
 | First pass | `first_pass`, and `deadline` unless the run has none, required in the first plan of a new prompt, before its first write (§35.6) | offered in `work_plan`'s description; required where the bench finds the model gains (§35.6) |
+| Left open | one follow-up at the run's end has the agent file what the check found with `thread_file`; the Harness files what is left (§36.10) | the Harness files it all itself, with no follow-up (§36.10) |
 | The meter with its clock, `bash`'s `timeout_s`, approvals, taint, budgets, the deadline and its stops | the same | the same |
 
 The lean prompt, which the sidecar skill's core follows:
@@ -2123,9 +2131,10 @@ each turn the Harness adds one line: the turn, the context in use, tokens and co
 left, the time used of the run's deadline with its phase, and the CPU in use while jobs run. work_plan
 may mark each step's pass, 1 or later: the steps marked 1 are delivered as soon as their checks pass;
 the later ones are kept only where the checks still pass, and what isn't done carries over to the next
-plan. In the run's last part no new step starts, and at the deadline the later steps stop. Some actions
-ask the person first. When the task is done, reply without calling a tool, and say what you produced
-and where.
+plan. In the run's last part no new step starts, and at the deadline the later steps stop. What you
+leave open, a question for the person or work not merged, stays open for the person to finish or
+drop: file it with thread_file and say why. Some actions ask the person first. When the task is done,
+reply without calling a tool, and say what you produced and where.
 ```
 
 **The meter** (Q-HARN-28). In both modes, after each turn that called a tool, the Harness adds one line to the turn's last tool result, which the model reads before its next request:
@@ -2176,6 +2185,8 @@ type HarnessToolResult struct {
 | `reviewer_ask(question)` | where a reviewer is paired | where a reviewer is paired | R | asks the reviewer the person paired with this agent, a stronger model, for advice on the run so far; within the run's consult cap, charged to the run on its own meter line (§31.10) |
 | `ask_person(questions)` | yes | yes, relayed to the person with its enclave named (7.10) | R; the answer is the person's own words and adds no taint; in a tainted run the question and its options stay the run's text (§33.5) | asks the person 1 to 4 questions of 2 to 4 choices, the recommended one first, and answers at once, the answer coming as a message, unless the bench set the model to ask and wait; `withdraw` takes back a question the agent has since settled (§34.7); a run no one attends takes the recommended choices and lists them in its result (§33.5) |
 | `memory_note(text, why, how, source)` | yes | yes | W; refused in a tainted run | keeps one of the person's preferences, from their message that it names, shown in the run with Undo (§33.7) |
+| `threads_list(where?)` | yes | yes | R; a title another run wrote shows as untrusted text where that run was tainted | the person's open threads in the run's folders and repositories, or in `where`, each with its kind, title, next step, where, age, source and id, and those dropped in the last 30 days, marked dropped (§36.14) |
+| `thread_file(threads)` | yes | yes | W; in a tainted run its titles and whys show as untrusted text | files what the agent leaves open, up to 20 a call, each `{kind: question or work, title, at most 120 characters; why, at most 300; next, the next step; where: a repository, branch, paths, a pull request or a message; default, for a question, the choice the agent takes meanwhile}`, meeting the scan's finding of the same thing in one thread (§36.5, §36.10); it never closes or drops one |
 | `git` | yes (§13) | the system git and `ur git`, run in the agents' container, their pushes and fetches carried to the local tier over the tool call's own pipe (§11.10) | W; never under an inbox (§20.4); a fetch that takes a push of untrusted provenance taints the run before the worktree is written (7.8, §13.6) | one argv-style tool |
 | `evs_*`, `search`, `record_query`, `record_append` | yes | yes, over what the sponsor's devices read (CO-43); a read of the mailbox, a vault file or a marked node gives the run the `private` mark (7.8) | DESIGN §16.5's tiers | as the MCP tools of the same names, in process, but `evs_read` reads a file only up to 256 KiB, the most a Harness result holds, refusing a larger one by its sealed size, unread, with "narrow the call" ([owner decision 815](DESIGN.md#od-815)); `record_query` lets an agent review other agents' runs within its reach (CO-19) |
 | `agent_*` (§20.10) | yes | yes | R; W; O (kind 24) for a tainted run's sends (7.8) | the sidecar skill's tools |
@@ -2201,7 +2212,7 @@ type HarnessToolResult struct {
 
 **Every tool** (CO-67) also takes `background: true`, which starts the call as a job, and a call still running at its foreground limit becomes one; a call that needs the person answers `{parked, waiting_on}` at once, and its result comes as a message (§34.6).
 
-**The workspace.** Each local agent gets a temp directory: the OS temp dir on desktops, the app's cache directory on phones, memory (with an OPFS spill, later) in the browser. Caps: 1 GiB desktop, 256 MiB phone, 64 MiB browser, counted across the agent's files and `git` worktrees. A writer child in a git repository works in a copy of its parent's worktree in its own workspace, and a child with no write tool reads its parent's (§34.8). It is removed when the run ends; anything kept goes to EVS, through `git push` or `evs_write` (CO-6: "uses our EVS/git for file storage"). Nothing in the local profile opens a path outside it, starts a process, or opens a socket other than the sidecar's own transports.
+**The workspace.** Each local agent gets a temp directory: the OS temp dir on desktops, the app's cache directory on phones, memory (with an OPFS spill, later) in the browser. Caps: 1 GiB desktop, 256 MiB phone, 64 MiB browser, counted across the agent's files and `git` worktrees. A writer child in a git repository works in a copy of its parent's worktree in its own workspace, and a child with no write tool reads its parent's (§34.8). It is removed when the run ends, once its repositories' uncommitted changes and unpushed commits are pushed to EVS on the run's own branch, `ur/<run>/open`, and filed as an open thread (§36.7); anything kept goes to EVS, through `git push` or `evs_write` (CO-6: "uses our EVS/git for file storage"). Nothing in the local profile opens a path outside it, starts a process, or opens a socket other than the sidecar's own transports.
 
 **ur.io's Harness** (CO-47, CO-48). The bot tab on ur.io's pages runs the apps' Harness in the key origin's page Worker, which is a full member device, as an app is (CO-48; Appendix D): the local profile, with every tool the table gives it, remote models, approvals asked and answered on the page, and its runs recorded in EVS (7.7). Its local models are the browser's own (§6.5), and the person's remote harnesses are listed and attached beside it (7.10). A page opens no socket, and most hosts send no CORS headers, so whatever the apps reach beyond URnetwork's own hosts, through URnetwork's network or directly (`web_search`, `web_fetch`, the calendar tools, `service_call`, direct providers and attach), goes over C4 with a js connect client in the page Worker, both brought forward to M13a (Q-HARN-13, Appendix D); URnetwork's own hosts, evs on Pro and Team, the api and the broker, it reaches over HTTPS as it does today. Its workspace is the browser's, in memory under the 64 MiB cap above; the safety classifier runs in the engine Worker (§27.5), and until it passes §27's bench there, ur.io asks the person wherever the classifier would decide. Its screens are DESIGN-UI.md's (CO-48). On Community the page Worker is a full member device there too, and its EVS is the network's current store (owner decision 816): with a store indexer, the network store, which it reaches over the holder's `evs/store` socket through C4's carrier and its connect client, as it reaches the apps' other destinations, keeping its cache in the key origin's storage at the browsers' 2 GiB default (DESIGN §11.13.1); with none, an island of its own in that storage, which the browser may clear, as the page's storage screen says, offering the export (DESIGN §11.12), its chats continuing on no other device of the person's until a store indexer gathers the islands (D-HARN-17).
 
@@ -2213,7 +2224,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 | Event | From | Fields that matter | App component |
 |---|---|---|---|
-| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry` | the run's status line |
+| `agent_start`, `agent_end`, `agent_settled` | Pi | stop reason; `will_retry`; on `agent_end`, what the run left open, each with its kind, title and next step (§36.10) | the run's status line; "Left open" after its result (DESIGN-UI.md T29) |
 | `turn_start`, `turn_end` | Pi | turn number | — |
 | `message_start`, `message_update`, `message_end` | Pi | role; `assistantMessageEvent` deltas (text, thinking, tool call); `message_end` is authoritative | message bubble (markdown, streaming); a collapsible thinking block |
 | `tool_execution_start`, `tool_execution_update`, `tool_execution_end` | Pi | tool, call id, args, partial and final result, `details` | tool card; `details` picks the view: a diff for `edit`, `write` and `git diff`, a terminal for `bash` and `ssh_exec`, a file list for `ls` and `find`, a results list with links for `web_search` (§21.6), a reader view for `web_fetch` (§22.3), a message list for `mail_list` and an agenda for `calendar_list` (§23.11), and the Listeners section's rows for `listeners_list` (§26.9) |
@@ -2231,7 +2242,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `attach_status` | sidecar | attached, detached, reconnecting, with the remote Harness's name and the link's mode: one session, or the whole Harness (7.10) | the remote session's header |
 | `ui_request`, `ui_response` | Pi's `extension_ui_request` | select, confirm, input; the model-failure choice (7.4); `connect`, an agent's request to connect a service or to use a connection on this device (§25.7), which only the person's own input answers (§25.5); `disclosure`, naming an id and version alone (§2.8) | a dialog; one relayed from a remote Harness is labeled with its enclave and agent, and only a `select` or `confirm` among choices the local Harness knows (7.4's) is relayed, a remote `input` refused (7.10); a `disclosure` shows the signed policy's text for its id and version, never text the event carries, and only the person's acknowledgment answers it (`AckDisclosure` from the app's UI, or `ur harness` reading /dev/tty), never a `ui_response`, which may only decline it ("Not now"), failing the call that waits on it; one from a remote Harness is relayed by id and version alone, and the enclave reads the sponsor's acknowledgment from the vault (§11.4) |
 | `support_update` | sidecar | an item of the member's support conversation changed: product, entry, seq, the event's type, status, `fixed_in`, final; enumerated, never a reply's text (§28.9) | the support conversation's item and chip; in the bot tab, a card for an agent's item, which opens it |
-| `question`, `question_answered` | sidecar | an agent's questions, their choices and the recommended one, its enclave and agent, and the run's trust; the answer, the person's or "decided for you", or its withdrawal, with why (§33.5, §34.7) | a question card in the run and an item in Needs you; in the console, the Needs you pill's takeover (DESIGN-UI.md T32, CN6); one from a remote Harness labeled with its enclave and agent, never shown as a local dialog |
+| `question`, `question_answered` | sidecar | an agent's questions, their choices and the recommended one, its enclave and agent, and the run's trust; the answer, the person's or "decided for you", or its withdrawal, with why (§33.5, §34.7) | a question card in the run and an item in Needs you; in the console, the Needs you pill's takeover (DESIGN-UI.md T32, CN6); one still waiting when its run ends stays, an open thread (§36.6); one from a remote Harness labeled with its enclave and agent, never shown as a local dialog |
 | `wait` | sidecar | `phase`, start or end; its Appendix K row, its cause (person, approval, job, agent, provider, store, session, device, key, host), what it waits on in words with its ids, what it holds (call, agent, run, session), its deadline and default; at its end, how it ended, done, at its deadline or canceled, and how long it took (§34.5) | the run's card names each wait and how long it has waited; the busy dot shows Waiting only when every agent of the run waits (DESIGN-UI.md UI-28) |
 | `job_start`, `job_update`, `job_end` | sidecar | a call that became a job, or started as one with `background`: its call id, tool and why; its output so far, at most one update every 5 s; its result, stop reason and time (§34.6) | the tool card stays open as a job, with its output so far and Stop |
 | `call_parked`, `call_resumed` | sidecar | a parked call: its call id, its tool, and what it waits on, an approval, a confirmation, a disclosure or a request; then how it was decided, and whether it ran, went back to the person because its effect changed, was refused at its check, was denied, expired, or was withdrawn at the run's deadline (§34.6, §35.9) | the tool card shows what it waits on beside the approval's or request's own card, then its result |
@@ -2240,6 +2251,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `later_step` | sidecar | a later step started, kept with its checkpoint, or reverted as tried and not kept, with why; at the deadline, what's left in ranked order (§35.7, §35.9) | the plan's Later list |
 | `plan_cut` | sidecar | a step moved from the first pass to later, or back by the person, with why and how far behind: "Cut: OAuth login → later; 40 min behind" (§35.11) | a line in the plan and the run |
 | `hosts` | sidecar | each host the run has work on: its CPU, memory, storage, accelerators, power and thermal state, and the run's use of each, at most one update every 5 s; never to a server (§35.14) | each host's CPU, memory and storage in use by the run, on the program's page and in T2 |
+| `thread` | sidecar | an open thread filed, changed or closed: its id, kind, title, next step, where, source, what it waits on, its last activity and state, and at its close who closed it, when and the evidence; never a file's contents (§36.5, §36.9) | the indicator's counts and the review's rows (DESIGN-UI.md T35, CN9) |
 
 **Disclosure lines.** Every search card, every model's badge, in the picker and on each assistant message, every enclave card, kind 19's approval card, and each connection's row and kind-26 card carries its disclosure's summary line, which opens the full text; the renderer takes both from the signed policy by id (§2.8), so no model, tool, remote Harness or server can change what the person reads.
 
@@ -2279,7 +2291,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 
 ### 7.9 Agents launching agents
 
-`agent_launch(name, model, instructions, tools?, where?, budget?, intent?, paths?, workspace?, hedge?, deadline?)` starts a child agent: `where` is `local` (in this Harness) or `enclave:<name>` (in that enclave's Harness, over the attach link's management mode, 7.10, through which `agent_prompt`, `agent_wait` and `agent_stop` also reach the other agents there the person may reach). The model is any catalog id the policy allows the child (R-HARN-3), from `models_list` (7.5), and the launch checks it as the router will (§6.4) before the child starts, by the rules of the Harness that will run it (an enclave's are its sponsor's, §11.4): a model the floor, the provider list or the person's `allow` refuses fails the launch with `model_refused`, and one labeled `none` whose provider's disclosure the person has not acknowledged parks the launch (§34.6) while the `disclosure` request waits in the launching run when the person is attached to it, and otherwise fails the launch with `disclosure_required`, so the launching agent can pick another model or tell the person (§2.8); the child's own calls pass the router again. The child registers its name (§20.5), starts with the sidecar skill, and runs its own loop; `agent_prompt` sends it a prompt or steers it; when the child ends, its last message reaches the parent as a message, a steer mid-turn or a follow-up that wakes it, so the parent goes on meanwhile; `agent_wait(agents, any|all, timeout?)` waits for one or all of them, for a parent with nothing else to do; and `agent_stop` aborts it (§34.8). The launch carries what the child needs: `intent`, the parent's intent fields (§33.6), `paths`, `answer_schema` (below), `workspace`, `hedge` (§34.9) and `deadline`, inside the parent's (§35.5); children whose `paths` touch the same files or modules are told of each other. A writer child in a git repository works on its own branch in a copy of its parent's worktree, which the parent merges, the Harness checking the merged result, unless `workspace: shared` (§34.8). A child's questions, approvals and requests go to the person, labeled with the child, never through its parent. A child's events stream to the parent's subscribers nested under `agent_spawned`, so an app shows the tree. A child belongs to its parent's program, in this Harness or an enclave's, so the program list shows it there (§29.5). Limits: 4 levels deep, since depth guards against recursion; no fixed width, the hosts' capacity (§35.15), the run's budget and the providers' limits bounding how many run at once, with a backstop of 32 agents at work a run, or half the logical cores across its hosts if that is more, a launch past which waits through the wait helper, cause `agent`, and starts as one ends, first-pass work first, never refused (§34.8, §35.13, Q-PAR-9); a child's budget comes out of its parent's. **Taint follows the work:** a child launched by a tainted run starts tainted, its instructions being that run's text; a prompt, steer or follow-up from a tainted run taints its receiver, local or remote; and a child's answer (its message to the parent, `agent_wait`'s result, its thread reply) taints the parent that reads it when the child's run is tainted, as its Harness keeps it, the member's own enclave's included (CO-43), and always when the agent runs in another member's enclave (Q-HARN-8); the `private` mark follows the work the same way (7.8). DESIGN §16.6's rule that binds every run of one harness process does not apply here: the Harness tells its runs apart, so a tainted agent taints only the runs its text reaches.
+`agent_launch(name, model, instructions, tools?, where?, budget?, intent?, paths?, workspace?, hedge?, deadline?)` starts a child agent: `where` is `local` (in this Harness) or `enclave:<name>` (in that enclave's Harness, over the attach link's management mode, 7.10, through which `agent_prompt`, `agent_wait` and `agent_stop` also reach the other agents there the person may reach). The model is any catalog id the policy allows the child (R-HARN-3), from `models_list` (7.5), and the launch checks it as the router will (§6.4) before the child starts, by the rules of the Harness that will run it (an enclave's are its sponsor's, §11.4): a model the floor, the provider list or the person's `allow` refuses fails the launch with `model_refused`, and one labeled `none` whose provider's disclosure the person has not acknowledged parks the launch (§34.6) while the `disclosure` request waits in the launching run when the person is attached to it, and otherwise fails the launch with `disclosure_required`, so the launching agent can pick another model or tell the person (§2.8); the child's own calls pass the router again. The child registers its name (§20.5), starts with the sidecar skill, and runs its own loop; `agent_prompt` sends it a prompt or steers it; when the child ends, its last message reaches the parent as a message, a steer mid-turn or a follow-up that wakes it, so the parent goes on meanwhile; `agent_wait(agents, any|all, timeout?)` waits for one or all of them, for a parent with nothing else to do; and `agent_stop` aborts it (§34.8). The launch carries what the child needs: `intent`, the parent's intent fields (§33.6), `paths`, `answer_schema` (below), `workspace`, `hedge` (§34.9) and `deadline`, inside the parent's (§35.5); children whose `paths` touch the same files or modules are told of each other. A writer child in a git repository works on its own branch in a copy of its parent's worktree, which the parent merges, the Harness checking the merged result, unless `workspace: shared` (§34.8). A child's questions, approvals and requests go to the person, labeled with the child, never through its parent. What a child leaves open goes to its parent in its answer, and the root run's end check files what is left, each thread naming the child (§36.10). A child's events stream to the parent's subscribers nested under `agent_spawned`, so an app shows the tree. A child belongs to its parent's program, in this Harness or an enclave's, so the program list shows it there (§29.5). Limits: 4 levels deep, since depth guards against recursion; no fixed width, the hosts' capacity (§35.15), the run's budget and the providers' limits bounding how many run at once, with a backstop of 32 agents at work a run, or half the logical cores across its hosts if that is more, a launch past which waits through the wait helper, cause `agent`, and starts as one ends, first-pass work first, never refused (§34.8, §35.13, Q-PAR-9); a child's budget comes out of its parent's. **Taint follows the work:** a child launched by a tainted run starts tainted, its instructions being that run's text; a prompt, steer or follow-up from a tainted run taints its receiver, local or remote; and a child's answer (its message to the parent, `agent_wait`'s result, its thread reply) taints the parent that reads it when the child's run is tainted, as its Harness keeps it, the member's own enclave's included (CO-43), and always when the agent runs in another member's enclave (Q-HARN-8); the `private` mark follows the work the same way (7.8). DESIGN §16.6's rule that binds every run of one harness process does not apply here: the Harness tells its runs apart, so a tainted agent taints only the runs its text reaches.
 
 **Readers** (CO-59, Q-AMP-9). `agent_launch` also takes `answer_schema`: a JSON schema of closed types only, booleans, numbers within bounds, dates and strings from an enumeration the parent gives, at most 32 values in all. A child launched with one is a reader: its message to the parent, and `agent_wait`, carry only its answer, checked by the Harness against the schema, refusing one that doesn't fit (§34.8). A reader's checked answer does not taint its parent, even when the reader read untrusted text; each value keeps its origin, and an action whose target is a value from a tainted reader is treated, for that action alone, as from a tainted run, so §27.7's `untrusted_target` sends it to the person. Any other answer from a tainted child, free text included, taints the parent as before (§31.13).
 
@@ -2432,7 +2444,7 @@ From top to bottom it shows the session's text, the run rendered as the line ren
 
 No key stops a run: the Stop pill does (DESIGN-UI.md Q-UI-108). No key changes meaning with the state of the run or the prompt: Escape never stops or quits anything, Ctrl-C never quits or stops, and no key needs pressing twice.
 
-**Pills.** Each is a full-screen takeover, which Escape leaves for the prompt. They are the apps' pills (DESIGN-UI.md UI-9): Session (T9's sessions, switching, compaction), Model (T4's models, where calls leave, T24, and the reviewer, T28), Harness (T2's harnesses and enclaves), Agents (T5's feed and T8's cards) and Balance (T7). Two more appear only when they apply. Needs you holds the approvals, disclosures and requests that wait: each is answered in the takeover, on this device only where its rule lets harness evidence count (§7.8, DESIGN §16.6), and otherwise naming the device to approve on. Stop shows while a run goes: what runs, the turn and each sub-agent with its cost so far; Enter stops them all, and the arrows pick one.
+**Pills.** Each is a full-screen takeover, which Escape leaves for the prompt. They are the apps' pills (DESIGN-UI.md UI-9): Session (T9's sessions, switching, compaction), Model (T4's models, where calls leave, T24, and the reviewer, T28), Harness (T2's harnesses and enclaves), Agents (T5's feed and T8's cards) and Balance (T7). Left open, the indicator of open questions and unmerged work, is always the last pill, "2 questions · 3 unmerged" or a quiet "Nothing left behind", and its takeover is the review, each thread's choices, Finish first, then Drop, under the arrows; `/threads` opens it too (§36.11). Two more appear only when they apply. Needs you holds the approvals, disclosures and requests that wait: each is answered in the takeover, on this device only where its rule lets harness evidence count (§7.8, DESIGN §16.6), and otherwise naming the device to approve on. Stop shows while a run goes: what runs, the turn and each sub-agent with its cost so far; Enter stops them all, and the arrows pick one.
 
 **History and search.** The prompt's history is the person's own prompts, newest first, read from their records in the vault on every device of theirs (§24), never from a file of its own. Up walks it and Escape returns to the draft. Ctrl-R searches it, matches listed above the prompt, and Enter puts the chosen one in the prompt.
 
@@ -2456,7 +2468,7 @@ Get more from your AI
 
 **The screen.** Raw mode and the terminal's size come from `golang.org/x/term`, and a thin layout of the console's own draws the three regions on the alternate screen, redrawn on events and on resize, with bracketed paste. It uses no terminal-UI framework, so it still adds little to `ur`.
 
-**The line renderer** (`--plain`, and output that isn't a terminal). Markdown rendered with ANSI styles, thinking dimmed and folded, tool cards with one-line summaries and the last lines of output, diffs colored, the cost meter and TEE badge in the status line with the provider's disclosure line, approval and disclosure prompts on the terminal (§2.8). It is a renderer over 7.6's events, and with `--enclave` it renders an attached remote session. In both, untrusted text (results, pages, inbox messages, tool output, and all text relayed from a remote Harness) is printed with ESC, C0 and C1 control characters removed, so none of it can write the clipboard (OSC 52) or plant a link (OSC 8); the renderer's own OSC 8 links carry only URLs it has checked.
+**The line renderer** (`--plain`, and output that isn't a terminal). Markdown rendered with ANSI styles, thinking dimmed and folded, tool cards with one-line summaries and the last lines of output, diffs colored, the cost meter, the TEE badge and the indicator of what's left open (§36.11) in the status line with the provider's disclosure line, approval and disclosure prompts on the terminal (§2.8). It is a renderer over 7.6's events, and with `--enclave` it renders an attached remote session. In both, untrusted text (results, pages, inbox messages, tool output, and all text relayed from a remote Harness) is printed with ESC, C0 and C1 control characters removed, so none of it can write the clipboard (OSC 52) or plant a link (OSC 8); the renderer's own OSC 8 links carry only URLs it has checked.
 
 ### 7.12 Models in attached harnesses
 
@@ -2483,6 +2495,10 @@ session   the id the harness's hooks report at SessionStart (Claude Code's and C
           servers itself, lazily, and Claude Code's outlive the session that spawned them
 ends      at the harness's session-end hook, when the relay's stdio closes, or when the device stops
           answering (The offer, below)
+folder    the session's working folder, which its hooks report at SessionStart, for §36's scan of its
+          repository at each run's end, at the session's end and after an hour idle; where the harness
+          takes context from a hook, the folder's open threads and the repository's open pull requests
+          are added at SessionStart (§36.8, §36.14)
 ```
 
 **The harnesses** (Q-HARN-24). Each is named by its executable ([owner decision 818](DESIGN.md#od-818)):
@@ -2827,6 +2843,8 @@ The console (CO-61 to CO-63) comes with the loop in M11, replacing the line rend
 Parallel by default (CO-67) comes in the second pass, after M11 to M16, in §34.19's three steps.
 
 Deadlines, the first pass and every host's resources (CO-69, CO-70) come in the second pass after it, in §35.27's three steps.
+
+No work left behind (CO-72) comes in the second pass after them, in §36.23's three steps.
 
 ## 8. The local gateway
 
@@ -4341,6 +4359,14 @@ modes       100644, 100755 and 120000 as git stores them; the executable bit rea
 collisions  where two paths fold to one name (case on macOS and Windows, Unicode normalization on macOS), a
             checkout writes the first, leaves the other unwritten and marked, and names both, as stock git
             warns; status does not report the unwritten one as deleted
+scan        for §36's scanner alone, never an agent's tool: a read-only scan of a repository on the person's
+            own device, its refs, remote-tracking refs, worktrees wherever they are and stashes, its status
+            from the index's stat data, hashing only what changed, as git does, patch ids for git cherry's
+            equivalence and for a branch's whole diff, and the in-memory three-way merge of git merge-tree
+            --write-tree for Finish's conflict check, reading the packs and index versions stock git writes
+            and writing nothing; on the person's Drop (§36.13), the archive refs, the bundle, and the
+            removal of the branch, worktree or stash the thread names; none of it runs anything a
+            repository's config names (13.7)
 ```
 
 **Amended by the owner 2026-11-28 (QD-1456, a question the build raised).** May the bundled git's diff and rename detection follow stock git's xdiff and diffcore procedures, re-expressed in our own code, so their output matches git's byte for byte? *Answer:* The bundled git's diff and rename detection re-express stock git's xdiff and diffcore procedures in our own code, with parity proved against stock git, and never translate git's C source; counsel confirms, before the first release that ships the bundled git (M13a's), that the re-expression is ours to license under MPL-2.0, as an item of the release preflight's legal list. If counsel declines, a plain Myers diff from the paper and our own 50% rename score replace the diff core and the similarity score behind the same functions (`gitMyers`, `GitRenames`), and the parity tests are cut back to the cases where all minimal diffs agree. Why: it keeps the parity goal and DESIGN §4.7's license list, and avoids the one clearly derivative form, a translation; porting git's C would put LGPL-2.1+ and GPL-2.0 code in the root, and so in the CLI, the sdk and the apps, against §4.7 and App Store distribution, and undoing it after a push would need a history rewrite. DESIGN.md carries nothing it changes.
@@ -4645,6 +4671,8 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur rg …` | §32: ripgrep's arguments and output over `ur://` paths and local files, the index narrowing what it reads; from a harness's process it taints each run its process ancestry binds before printing untrusted lines |
 | `ur harness instructions [show\|edit]`, `ur harness --plan "<prompt>"` | §33.7, §33.11: the person's instructions, edited in $EDITOR on /dev/tty; a prompt that stops after its plan, for Go |
 | `ur harness deadline [<time>\|+<duration>\|none]`, `ur harness --deadline <time\|duration> "<prompt>"` | §35.5: shows the current run's deadline, or sets, extends or removes it, "No deadline"; the person's own act, read from /dev/tty with no harness process among its ancestors (DESIGN §5.8), never a run's |
+| `ur threads [--json]`, `ur threads finish <id>\|--all [--repo <dir>]`, `ur threads drop <id>`, `ur threads restore <id>` | §36.11 to §36.13: the person's open threads, grouped as the review groups them, what waits now first; Finish and Drop print their preview and read the person's approval from /dev/tty, with no harness process among its ancestors (DESIGN §5.8), never a run's |
+| `ur threads folders`, `ur threads add <dir>`, `ur threads remove <dir>` | §36.8: the folders whose repositories the scanner reads, each added or removed only by the person's own act on /dev/tty; never a disk's root or the home folder itself |
 | `ur agents [ls]`, `ur agents send <name> "<text>"`, `ur agents broadcast "<text>"`, `ur agents inbox [--thread <id>]`, `ur agents reply <thread> "<text>"` | §20 |
 | `ur web-search "<query>"… [--objective <text>] [--mode <m>] [--json]` | one web search on Parallel, from the device through `auto` egress, charged as any; at a terminal no run binds, a first search shows the `search:parallel` disclosure on /dev/tty, and elsewhere it answers `disclosure_required` (§21.6); `ur search` is DESIGN §16.10's search of the network's own content, free and on the device |
 | `ur fetch <url> [--json]` | one web fetch, as an agent's (§22) |
@@ -4694,6 +4722,7 @@ Added to DESIGN §16.5's catalog, with its tiers:
 | `harness_run`, `harness_run_steer` | W; O (kind 24) in a tainted session, an MCP session's run counting as tainted for them, its taint missing what its harness reads by itself | a run on an attached session's model, the model as said and `on` a device or project (§6.4), and for a busy session `when_busy`, `dir` and `read_only` (§34.11); several matches come back as a list to pick from; `disclosure_required` until the person acknowledges `harness:<binary>` |
 | `harness_run_wait`, `harness_run_stop` | `harness_run_wait` R, its result untrusted and tainting; `harness_run_stop` W | a run's progress, prompts and result, waiting up to its timeout; a stop, or a withdrawal before the run starts |
 | `evs_rg` | R; untrusted writers' paths and lines withheld unless included, which taints first; the `private` mark as `evs_read`'s | §32's `rg` over `ur://` paths only, for external harnesses, which search their own files with their own rg |
+| `threads_list`, `thread_file` | `threads_list` R; `thread_file` W, its titles shown as untrusted text, since what the session read is unknown to sidecar | §36's tools, as the Harness's (§7.5): the open threads, and those recently dropped, in the session's folder, and a filing of what the session leaves open, with why; never Finish or Drop, which are the person's |
 
 External harnesses get models through the gateway, not MCP; there is no MCP inference tool, and no MCP `web_fetch` (Q-FETCH-5). The run tools send a whole task to an attached session, never a model call (§7.12). In an enclave, the harnesses that run in the agents' container reach these tools through its container socket, whose every call is a tainted run's (§11.10).
 
@@ -4856,6 +4885,15 @@ func (self *Sidecar) Support() *SidecarSupport          // Conversation(json) js
                                                         // SetSettings(json) error, the person's support key,
                                                         // their own act in the app's UI; AddListener(...):
                                                         // support_update events (§28.9)
+func (self *Sidecar) Threads() *SidecarThreads          // §36: List(json) json, the open threads and what
+                                                        // waits now, grouped as the review shows them,
+                                                        // with the indicator's counts; Preview(idsJson)
+                                                        // json, what Finish or Drop would do, conflict
+                                                        // checks and what would be lost included;
+                                                        // Finish(json) json and Drop(json) json, the
+                                                        // person's own acts in the app's UI; Restore(id)
+                                                        // json; Folders() json and SetFolders(json) error;
+                                                        // AddListener(...): thread events (§7.6)
 func (self *Sidecar) SetSafetyClassifierHost(host SidecarSafetyClassifierHost)  // §27.5: Load(modelPath) (int64,
                                                         // error); Classify(handle, idsJson) (string, error), two
                                                         // logits a window; Unload(handle)
@@ -4892,6 +4930,8 @@ The apps render §7.6's events as components and own their screens (owner rule 6
 **Automatic approvals** (CO-40). Settings gain Approvals, from `AutoApprovals()`: the mode, `auto` or `ask`, for every kind and per kind, the network's limit beside each, `approvals:auto`'s text and today's count. The bot tab shows each automatic approval in its run as a note, "approved automatically by this device's check", with the disclosure's line, never with the person's name, and a card the check sent to the person says so; a notification on each day with automatic approvals opens the digest, each entry opening the action, its verdict and the inputs it read, with Undo where the action has one and "Ask me for these" (§27.9). The apps run the classifier behind `SetSafetyClassifierHost`, on a reduced ONNX Runtime (§27.5).
 
 **Support** (CO-45). The apps' support conversation is the member's (§28.5), from `Support()`: every item in time order, the person's own messages, each agent's under its name with its tier as a badge (sent by the agent, approved by you, approved automatically), and support's replies as URnetwork support; each item's status chip; a composer that shows `support:urnetwork`'s line, and its whole text before the first message (§28.13), with screenshots, the support log's bundle, previewed, and the device's logs, each by the person's choice (FB section 9), and a follow-up on any item; notifications the app composes from the `support` hint, with no reply text (§28.9); Delete on any item; and in settings, Let my agents write to support and Let my agents attach logs, and for an Owner or Admin the network's switches (§28.6). The bot tab shows a card when an agent writes to support or support answers an agent's item, which opens the item, and kind 27's card shows the whole message (§28.8). The app's survey form, `FeedbackSend`'s, is not support and stays as it is (§28.3).
+
+**No work left behind** (CO-72, UI-45). The bot tab's top row, ur.io's Bot and the desktop menu show the indicator of what's left open, from `Threads()`, always: "2 questions · 3 unmerged", "Nothing left behind" at zero, amber once a thread has waited on the person more than 7 days. It opens the review, where each thread has Finish and Drop, each group Finish all, and dropped work Restore; Finish's and Drop's previews come from `Threads().Preview`, and both are the person's own acts. A run's result shows what it left open after it, and Settings › Agents holds the folders the scanner reads, the weekly digest and each repository's practice and standing approval (§36.11 to §36.15; DESIGN-UI.md T35 to T37).
 
 **Amended by the owner 2026-11-24 (QD-1253, the plan's reading).** Does `ur native-host`, the browser extension's relay to `ur daemon`, carry §15.3's compute methods at launch? *Answer:* No: `ur native-host` refuses compute methods at launch, with the same refusal the page Worker gives, and the extension has no compute until its Worker returns from Later. Why: consistent with §15.4, which gives the page Worker no compute surface, and with §1.2, which gives the browser the Harness with remote inference only once the extension's Worker returns; relaying the Harness and models through `ur native-host` (DESIGN §18.8's meanwhile path) would be an early browser surface the design does not plan.
 
@@ -4945,11 +4985,12 @@ Appended to DESIGN §5.4's `SidecarActionKind` list, each through `Sidecar.Autho
 | 26 | `service_write` | an agent's write or send to a connected service from a tainted run, an MCP session's counting as tainted (Q-CONN-14), a call its definition does not classify included; a Harness run that has read nothing untrusted needs none (CO-40, §25.10) | the connection's label, service and account; the method, the API host in punycode, the path and query; in words, whether the call changes the person's data or reaches other people; the whole body, up to 32 KiB, as untrusted text, control, bidirectional and invisible characters escaped; the agent and run with its taint reasons; in `CanonicalAction` version 5's fields 3, 5, 48 and 60 | first, in auto mode, for a tainted run's `write`; never a `send`, an unclassified call or a person's own definition (§27.7) |
 | 27 | `support_send` | an agent's message to URnetwork's support (§28.8): from a tainted run, from a run carrying the `private` mark, naming a file, from an MCP session or a harness's process by `ur support send`, or through an enclave's container socket; a Harness run's message that has read nothing untrusted, carries no mark and names no file needs none (CO-45) | first, that URnetwork's support, and the subprocessors its disclosure names, will read it; the whole text as untrusted text, control, bidirectional and invisible characters escaped; the item it continues and its status; the support log's bundle by component and code, with its window and size; each file whole, an image as an image; the agent and run with its taint reasons and marks; in `CanonicalAction` version 5's fields 3, 48, 70 and 80 | first, in auto mode, for a tainted run's message without a file or the `private` mark; never a file, a marked run's, an MCP session's or a harness process's (§27.7, §28.8) |
 | 28 | `program_share` | sharing a program (§29.11) | the program, what the share holds, whole or for a goal, with history or not, each count of the review sheet and every `[removed]`; who sees what: the description anyone with the link, the graph and file anyone signed in with a URnetwork account, or the team's members under `team`; the link | never |
-| 29 | `program_schedule` | scheduling a program, or widening a schedule's scope (§29.10) | the program and its manifest's SHA-256, the trigger and runner, each agent's model and each `none` provider's disclosure, the tools, the outward scope (mail recipients and domains, calendars, connections and methods, fetch hosts), the budget per run and per month | never |
+| 29 | `program_schedule` | scheduling a program, or widening a schedule's scope (§29.10) | the program and its manifest's SHA-256, the trigger and runner, each agent's model and each `none` provider's disclosure, the tools, the outward scope (mail recipients and domains, calendars, connections and methods, fetch hosts), whether its runs may finish their own open threads (§36.16), the budget per run and per month | never |
+| 30 | `threads_finish` | Finish of open threads, one or a batch, or a repository's standing approval for it (§36.12) | each repository with what will be committed, merged and pushed, by its practice, its conflict check against the current default branch, whether its branch is first brought up to date, where each run goes (this device, an enclave or an attached session, named) and the checks it runs first; for a standing approval, the repository and that it lasts until revoked | never |
 
 **While a kind waits** (CO-67). In the Harness, a call that files any of these kinds is parked while it waits (§34.6): it answers at once, and once the person, or the classifier first where it decides, has approved, the call is rebuilt and compared with what was approved, a changed effect going back to the person as a new approval, and otherwise runs, checked at that moment; its result, or the denial, arrives as a message. DESIGN's `Authorize` already answers pending (DESIGN §5.4), and MCP's callers keep its `approval_pending:<id>`. A scheduled run's paused action is parked the same way (§29.10).
 
-**The actions' fields** (DESIGN §16.8). Kinds 19-24 are built at `CanonicalAction` version 5, which an approver, spender or gate that does not know it refuses whole, with DESIGN's fields where they fit and fields 42-49 here; 50-59 are kind 25's (§23.9), 60-69 kind 26's (§25.10), 70, `AutoFields`, kinds 23-27's (§27.9), 71-79 reserved, 80-89 kind 27's (§28.8), 90-99 kind 28's and 100-119 kind 29's (§29.10, §29.11). What the broker's gates (kinds 19 and 21) do not already see rides sealed, as version 3's and 4's detail does:
+**The actions' fields** (DESIGN §16.8). Kinds 19-24 are built at `CanonicalAction` version 5, which an approver, spender or gate that does not know it refuses whole, with DESIGN's fields where they fit and fields 42-49 here; 50-59 are kind 25's (§23.9), 60-69 kind 26's (§25.10), 70, `AutoFields`, kinds 23-27's (§27.9), 71-79 reserved, 80-89 kind 27's (§28.8), 90-99 kind 28's, 100-119 kind 29's (§29.10, §29.11) and 120-129 kind 30's (§36.12). What the broker's gates (kinds 19 and 21) do not already see rides sealed, as version 3's and 4's detail does:
 
 ```text
 field              carries                                                                      kinds
@@ -5086,6 +5127,8 @@ In the member's harness config (`harness/config.json`, DESIGN §16.7), the `mode
 **Alternates** (CO-67). `alternates` names, for a model, other providers' entries of the same model that the router may send its calls to when its provider refuses for rate or capacity, or that a hedge may use (§34.9): each of the same label, passing the floor, the provider list and `allow`, its disclosure acknowledged. Only the person's own act writes it, as it writes the rest of the key.
 
 **Deadlines** (CO-69). A run's deadline bounds it beside its budget (§35.20): the first pass may spend the run's whole budget, and later work, and the helping work of idle cores, only what's left after a reserve for the final checks, 10% of the run's budget, each stopping at whichever bound comes first. The person's deadline defaults live in their harness config's `deadlines` key, `{"default_min": 60, "cap_min": 240, "first_pass_notice": true}`: the deadline a run takes when nothing else gives one, the most an agent may propose, and whether "First pass ready" notifies them (§35.5, §35.7); only their own act writes it, as for the `models` key (DESIGN §16.6, §16.7).
+
+**Open threads** (CO-72). The person's settings for open threads live in their harness config's `threads` key, `{"folders": ["~/src"], "digest": {"on": false, "at": "Mon 09:00"}, "repos": {"<repo>": {"default_branch": "develop", "practice": "pr"}}}`: the folders the scanner reads, the weekly digest, and for a repository the branch its work merges into and how Finish merges it, each written only by the person's own act, in Settings › Agents or with `ur threads` on /dev/tty (§36.8, §36.12, §36.15). A repository's standing approval for Finish is a kind 30 approval, an I-8 entry, which Settings › Agents lists with Revoke.
 
 **Plans and exits** (CO-54, CO-55). A plan's model spends nothing of the compute balance, so no budget binds it; the person's `allow`, and the network's floor and `providers`, which may name `chatgpt` and `grok`, do. `models.egress` is where the person's remote model calls leave (§30.8). The ACL document's `compute` block takes `"egress": "any"`, or `exits`, `auto` or `device` in a Team, which limits that choice for its members.
 
@@ -5359,6 +5402,7 @@ DESIGN §22's tiers and gates apply; compute adds:
 | The console | each key's one meaning in every state: Escape to the prompt from every takeover, the pills, history and search; Ctrl-C clearing the prompt and nothing else; Up and Down along history, the prompt and the pills; no key stopping a run, and the Stop pill stopping it; Ctrl-D leaving with the runs going on, and the next `ur` coming back to the session; history read from the record; the welcome and `/guide`; `--plain` and a stdin that isn't a terminal unchanged |
 | Parallel by default (CO-67) | INTEGRATION.md's PAR-1 to PAR-17: a parked call that runs once, checked again, only after its approval, its result or denial arriving as a message while the batch's other calls and the next turn run, and one whose target a later call changed going back to the person as a new approval; `ask_person` answering at once and its answer arriving as a steer, a withdrawn question's card closing, and waiting where the bench set the model to; keys ordering only calls whose keys conflict, nested ones included, a read-only `bash` command running beside reads and a redirecting one writing; an R call starting before `message_end`, a W call after it, and a cut response failing every call; a call past the foreground limit becoming a job whose end arrives as a message, and a ninth job queued; children's answers arriving without `agent_wait`, `agent_wait(any)` returning the first, a child's question reaching the person; two writer children on their own branches, merged by the parent and the merged tree checked; a plan's independent steps at once, a failed step stopping only those that need it; a 429 moving to another instance or a named alternate, never another model, and a slow first token hedged once in an attended run and never in an unattended one; compaction ahead; turns going on with the store unreachable; the person never blocked, in the console and the apps; `wait` start and end for each of Appendix K's rows, the code's waits agreeing with the register and a wait outside the helper failing the check; search down failing only `web_search`; the bench's wall time, waits and parallelism, its paired runs with the results the model sees on and off, and its settings in the catalog; the reviewer beside each step, a finding arriving as a steer while the next step runs, the run's end waiting for the review, and the checks at once |
 | Deadlines and hosts (CO-69, CO-70) | INTEGRATION.md's DUE-1 to DUE-23: a deadline from the person's words, a proposed one shown before the first write, and the person's changes reaching the next meter line; a later step refused while the first pass is open, and one beside it on spare capacity; the first pass checked, checkpointed and delivered before any later step's first call; later steps kept only where the checks pass; the clock on every meter line, in both modes, and the bench's three framings of it; the drift and scope reminders; the wrap-up window, its notice and the stop at the deadline; Overdue's grace only for known work; children's and programs' deadlines; the first pass ahead of later work in every queue; a plan to a deadline triaged, fitted with the Harness's buffer, cut in the fixed order and re-checked, never the deadline moved; each host's reports reaching no server; admission by capacity with cause `host`, measured peaks, the memory-pressure brake and the backstops raised by the hosts' cores; placement near the data; a shorter schedule over more hosts; idle cores on helping work; the person's device kept responsive at full load; the bench's deadline reports and settings |
+| No work left behind (CO-72) | INTEGRATION.md's THR-1 to THR-17: an `ask_person` question still waiting at a run's end kept as an open thread, answerable, the answer continuing the run; a question in a last message filed in each mode; the person's own asks answered or filed, the reviewer checking the marks; every kind of unmerged work found by reading git, against the remote's fresh state; the Harness's own leftovers, and a workspace's unsaved work pushed before its removal; attached sessions' folders and transcripts; closes on each kind of evidence, squash and rebase merges included, each close its own, and gone unmerged; the indicator on every surface, at zero too, aging only while a thread waits on the person; the review and its keys; Finish for a question and for work, and Finish all after one preview with its conflict check and one approval; Drop's archive and Restore; the guided end check that files and never asks for a git action; a session's start where threads are open; programs within a standing approval; nothing leaving the person's devices in the clear; and the bench's measures |
 
 ### 18.1 The harness bench
 
@@ -5504,6 +5548,8 @@ After M10's exit, on the same `sidecar` branches (DESIGN §23.4), with the same 
 
 **Deadlines and hosts** (CO-69, CO-70). In the second pass, after entry 1's parallel Harness, in three steps (§35.27): first the bench's deadline tasks, with no deadline, a bare countdown and the tiers, the skeleton rule on and off, and the duration log; then the loop's changes, on its `Steer` and `FollowUp` hooks: the deadline and its sources, the two passes and the refusal of later work, the first pass's gate, checkpoints and delivery, later items kept only where the checks pass, the clock and its tiers on the meter with the phase steers and the guided paragraph, the reminders and the answers to questions about going on, the wrap-up window and its notice, the stop at the deadline and Overdue, the estimate correction, plans to a deadline, programs' deadlines, the scheduler's first-pass order and budgets beside deadlines; and last the host scheduler, with the person's own devices as remote harnesses: the hosts' reports, admission by capacity with the `host` wait, the jobserver and the backstops, placement, the simulated schedule over the hosts, filling idle capacity and the priorities on the person's device, providers' enclaves joining as they qualify. Its exit adds INTEGRATION.md's DUE-1 to DUE-23 passing.
 
+**No work left behind** (CO-72). In the second pass, after entry 3's deadlines, in three steps (§36.23): first tracking, the thread record, the end check, the Harness's own leftovers, the questions and asks, and the indicator and the review with Drop, on M11's loop; then the scanner, attached sessions, added folders, closing on evidence and Finish, on M11's and M13a's parts; then Finish all with kind 30, standing approvals, hosts read through connections once a host's definition is in the policy (M13b), programs (M13a), the digest and the bench's tasks.
+
 **Community's storage** ([owner decision 816](DESIGN.md#od-816)). DESIGN builds Community's local stores before M10's exit, by the owner's answer 17 ("Islands at M2, store at M5"): M2 the local backend, islands, caps, export and import and the migration engine, island to hosted and back; M5, when sockets land, the network store over `evs/store` with `IndexerSet.store`, the cache and the write queue, with pairing between islands and sockets' list of who listens, by which devices find the store's holder (answers 19 and 23); M8 the apps' migration bar, wizard, storage settings and pairing screen. So this document's milestones add no milestone for it: each builds its own part on them, and §18's Community row is part of each one's exit. M11: the Harness's runs and records in the current store, worked from the cache with writes queued while the holder is away (§7.7), and history's caps against the holder's cap or disk (§24.10). M13a: listeners on islands and on the network store (§26.6), a paired island's entries reached under its policy (§26.8), programs, schedules and shares in the current store with each island's share host (§29.13), and ur.io's browser island or network store over C4 (§7.5); an attach between paired islands comes with remote harnesses at M14 (§7.10). M8, with the cloud wizard ([owner decision 817](DESIGN.md#od-817)): enclaves in the person's own cloud reaching the network store over `evs/store`, and the network's indexer enclave there, or a cloud indexer, as Community's store indexer on its persistent disk (§11.3). M14: the same for the Bittensor providers' enclaves, the indexer enclave as store indexer once a provider offers a persistent volume (§11.9, §11.10), by inference half to one engineer-month on the enclave track: the volume's attach, reattach and copy, its charge and the lapse's countdown. The broker's defaults for a network with no projection ship with M12a (D-CACL-9).
 
 **The cloud wizard at M8** ([owner decision 817](DESIGN.md#od-817)). The enclave platform moves into DESIGN's v0, landing with the apps at M8 for the person's own Google Cloud project or AWS account: the image and its measurement pipeline, §5's CPU verifier, devices' verification and admission (§11.7's cloud steps), the agents' container, the SSH client and the server in enclaves (§12), both cloud adapters with the wizard and its kept credentials (§11.3), and both kinds of enclave, the network's indexer enclave and agents' enclaves, beside DESIGN's cloud indexer. Agents' enclaves there run external harnesses, which a person starts over `ur enclave ssh`, through `ur mcp` at M8; the Harness's own use of them, its enclave profile, attach and management mode (§7.10), follows at M11; the broker's orchestrator and the Bittensor providers stay at M14, on the same platform. Google's verification of the app is an external lead time (19.2) that only the Google Cloud path's reaching people waits on, M8's tests signing in through the OAuth app's test users (DESIGN §23.7, D-PHASE-14), and M8's exit waits on G-CLOUD (§4.7).
@@ -5571,6 +5617,8 @@ The whole is about 74 to 100 engineer-months, of which 19.7's items, kept in sco
 Parallel by default (CO-67) adds about 7.75 to 11.25 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company: the wait helper, Appendix K's check and its vet analyzer 0.5-0.75; parked calls with their effect check 0.75-1; asking and going on, with withdrawal, 0.25; keys and early start 0.5-0.75; jobs 0.75-1; children's answers as messages, `agent_wait`'s new form, the launch's fields and the backstop on launches 0.5-0.75; own workspaces with the merged check 0.5-0.75; plans and programs as graphs 0.75-1; compaction ahead 0.25-0.5; alternates, failover and hedging with the device's first-token times 0.5-0.75; the reviewer beside each step, the checks at once and the classifier's batches 0.25-0.5; the record off the path on every plan 0.25; the choice for a busy attached session, Auto's rules and the new sessions on four harnesses' paths with their conformance runs, 0.75-1.25; wait events, the meter's figures and the cards in the apps and the console 0.75-1; the bench's reports, paired runs and settings 0.25-0.5; and the guided paragraph and reminder 0.25. So the whole, with the second pass's CO-67, is about 127.25 to 178.
 
 Deadlines, the critical first pass and every host's resources (CO-69, CO-70) add about 8.25 to 13 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company. First, the bench's deadline tasks, their three framings, reports and settings, and the duration log 0.25-0.5. Then the loop's changes: the deadline, its sources and changes, children's deadlines, `ur harness deadline` and the sdk's 0.5-0.75; the two passes, the refusal of later work and the guided gate 0.5-0.75; the first pass's gate, checkpoints and delivery, and later items kept or reverted and sent as follow-ups, 0.75-1.25; the clock and its tiers on the meter, the phase steers, the guided paragraph, the reminders, the estimate correction and the events 0.5-0.75; the wrap-up window and its notice, the stop at the deadline, Overdue and withdrawn parked calls 0.5-0.75; plans to a deadline with their fit, cuts and review, and programs' deadlines, 0.75-1.25; the scheduler's first-pass order 0.25-0.5; budgets beside deadlines 0.25; and the cards and screens in the apps and the console 0.75-1. Last, the host scheduler: the hosts' reports over the management link and the vault, on each platform, 0.75-1.25; admission by capacity, measured peaks, the jobserver, the memory-pressure brakes and the backstops 0.75-1; placement 0.5-0.75; the simulated schedule over the hosts, with shards and helping work, 0.75-1.25; the priorities on the person's device, with battery and thermal state, 0.25-0.5; and a scripted host-metrics source for the tests 0.25-0.5. So the whole, with the second pass's CO-67 and CO-69, is about 135.5 to 191.
+
+No work left behind (CO-72) adds about 5.75 to 9.25 engineer-months by inference, in the second pass, all of it track H's and none of it waiting on another company, but hosts read through connections, which wait for a host's definition in the policy. First, tracking: the thread record, `thread` events, the sdk's `Threads()` and `ur threads` 0.5-0.75; the end check, `thread_file` and `threads_list`, the guided follow-up and paragraph, the Harness's own leftovers and workspaces pushed before their removal 0.5-0.75; `ask_person`'s leftovers, the prose check, the intent note's `asks` and the reviewer's check 0.5-0.75; and the indicator and the review in the apps, ur.io, the desktop menu and the console 0.75-1.25. Then the scanner: the bundled git's read-only scan with patch ids, the whole diff's and the in-memory conflict check, on each desktop platform and in enclaves, 1-1.5; attached sessions' hooks and transcripts, added folders and hosts read through connections 0.5-1; closing on evidence, Recently closed and gone unmerged 0.25-0.5; and Finish, for questions and for work, in the Harness and in attached sessions, with the learned practice, the update first, and Finish all's kind 30, preview and hook, 1-1.5. Last, Drop with its archive refs, bundle and Restore 0.5-0.75; and programs, the digest and the bench's tasks and measures 0.25-0.5. So the whole, with the second pass's CO-67, CO-69 and CO-72, is about 141.25 to 200.25.
 
 Owner decision 817 moves the enclave platform into DESIGN's v0 at M8. By inference about 10 to 13 engineer-months leave M14's row for M8: the image and its measurement pipeline, provisioning and admission by the device, egress, the agents' container and scratch (about 5 to 6.5 of its 6 to 8), the CPU verifier (1 to 1.5) and the SSH client and server (2 to 2.5), with about 2 to 3 more for the two cloud adapters, the wizard's flows and the kept credentials; the enclave Harness, attach and its management mode (2.5 to 3) move to M11, track E building them beside track H. M14 keeps the broker's orchestrator, its charges, the Bittensor adapters and their gates.
 
@@ -7146,8 +7194,9 @@ Missing: the request each call was sent and a way to check a rebuild against it;
 | Sub-agents | a `link` message in the parent at `agent_launch`, naming the child's agent, run and place (local or `enclave:<name>`); the child's first message is a `link` back to the parent's run and node, a root whose item, not its `parent_node_id`, names them, so the child's context never takes in the parent's | each sub-agent or side request of a harness is a tree of its own in the run, labeled where the harness's hooks name it |
 | Each call | a `model_call` entry (§6.8) naming the message it continued from, the messages it wrote, the request's SHA-256 and its renderer (24.6); each retry and abort its own | the same |
 | Deadlines and passes | `deadline` entries: the deadline, its source and each change, with who made it; each step's start and end, timestamped (§35.10); each checkpoint, a commit or an EVS snapshot, and the first pass's delivery; each cut, and each later step kept or reverted, with why (§35.5 to §35.11) | — |
+| Open threads | `thread` entries, record kind 61: each thread a run files or its end check finds, each change and its close, with who, when and the evidence (§36.5, §36.9) | the threads an attached session's end leaves, which the scanner files (§36.8) |
 
-Two things are not context history and stay as they are: the local workspace's temp files, which end with the run (§7.5), though what an agent read from them is in its results; and the events of §7.6, which are a view of these entries.
+Two things are not context history and stay as they are: the local workspace's temp files, which end with the run (§7.5), its repositories' unsaved work pushed to `ur/<run>/open` first (§36.7), though what an agent read from them is in its results; and the events of §7.6, which are a view of these entries.
 
 ### 24.5 How it is stored
 
@@ -7260,7 +7309,7 @@ A continued or forked run starts tainted if any node it takes into its context i
 
 ### 24.8 External harnesses and the gateway
 
-Codex, Claude Code and the Chat Completions harnesses keep their own sessions; of the first two the record already captures hooks, telemetry and transcripts (DESIGN §16.7). A run another of the person's devices sends into such a session (§7.12) is recorded as the session's other work, a stage-2 `context` entry naming the run's thread, the asking device and the asker. None of those shows what the model received: a transcript lacks the system prompt and tools, and once a harness rewrites its context the transcript no longer matches the request. The gateway sees each request and response whole, so it records them in the run §8.9 binds the call to:
+Codex, Claude Code and the Chat Completions harnesses keep their own sessions; of the first two the record already captures hooks, telemetry and transcripts (DESIGN §16.7). A run another of the person's devices sends into such a session (§7.12) is recorded as the session's other work, a stage-2 `context` entry naming the run's thread, the asking device and the asker. The transcript the record keeps also gives §36's check of the session's last message for a question to the person (§36.8). None of those shows what the model received: a transcript lacks the system prompt and tools, and once a harness rewrites its context the transcript no longer matches the request. The gateway sees each request and response whole, so it records them in the run §8.9 binds the call to:
 
 ```text
 items      a request's instructions or system text and its tools, as a system node; its input messages and items
@@ -9528,7 +9577,7 @@ A reader takes only regular files and directories under these names; it refuses 
 
 **Deadlines** (CO-69). A schedule may also end its window, `daily 07:00 due 07:30`, which is each of its runs' deadline; without one, a run takes the program's deadline, else twice its agent's estimate within the person's cap (§35.5, §35.12). A run that starts late, within the catch-up window, keeps its window's length from its start. Its parked actions of later work are withdrawn at its deadline, and those of its first pass wait for the pause limit, as below (§35.9).
 
-**The standing approval.** Scheduling is outward kind 29, `program_schedule` (§16.3), approved on an approval-capable device as any O call is (DESIGN §16.6). Its card shows: the program by name and its manifest's SHA-256; the trigger and runner; each agent with its model, and each `none`-labeled provider's disclosure, which this approval acknowledges for these runs (§2.8); the tools the agents may use; the outward scope, mail recipients and domains, calendars by link, connected services by connection and method, and hosts the agents may fetch from; and the budget per run and per month, within the person's ceilings (§16.4). The approval, recorded as I-8 requires, names the manifest's hash, so a change to the program voids it: the next run pauses at its start until the person approves again.
+**The standing approval.** Scheduling is outward kind 29, `program_schedule` (§16.3), approved on an approval-capable device as any O call is (DESIGN §16.6). Its card shows: the program by name and its manifest's SHA-256; the trigger and runner; each agent with its model, and each `none`-labeled provider's disclosure, which this approval acknowledges for these runs (§2.8); the tools the agents may use; the outward scope, mail recipients and domains, calendars by link, connected services by connection and method, and hosts the agents may fetch from; whether its runs may finish their own open threads, merging the program's own branches by each repository's practice and pushing within that scope (§36.16); and the budget per run and per month, within the person's ceilings (§16.4). The approval, recorded as I-8 requires, names the manifest's hash, so a change to the program voids it: the next run pauses at its start until the person approves again.
 
 **A scheduled run.** The runner's Harness starts the program with origin `schedule`, its agents limited to the approved tools and budgets. Inside the scope, an action proceeds: one a run that has read nothing untrusted may take without a person proceeds only within the scope, a `mail_send` to an approved recipient among them, and one a person would approve, such as an event with attendees on an approved calendar (§23.9), proceeds by the standing approval, `Sidecar.Authorize` recording that approval's id as its basis. Anything else pauses (CO-51): an action outside the scope; an action a person decides for another reason, kinds 19 to 22 and a support message with a file or the `private` mark among them (§16.3, §28.8); and any outward action once untrusted input has tainted the run, in scope or not. A pause parks the action (§34.6): it files the action's approval as any call does, which reaches the person's approval-capable devices (DESIGN §16.6), and the run goes on with what doesn't need it. The pause limit, 24 hours by default, settable from 1 to 72, counts from the run's first parked action: at it the parked actions expire unrun, and a run with nothing else left stops as `paused_timeout`, recorded. The safety classifier decides nothing in a scheduled run (§27.4): what a scheduled run paused on waits for the person. A model the approval did not cover fails its launch with `disclosure_required`, as when no person is attached (§7.9); a budget reached stops the run, and a raise (kind 21) pauses it.
 
@@ -9960,6 +10009,8 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 
 **What it reports.** Beside each mode's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, and "done" claims the checker refuted. Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12). Since CO-69 and CO-70 it also runs its tasks with deadlines, each model with no deadline, a bare countdown and the tiers of §35.8, and reports for each whether the first pass was on time, the time to it, the value at the deadline counted with when it arrived, the overrun, early stops beside late ones, the turns drifting, calls per solved task, and the time to the first pass against the hosts' utilization (§35.21).
 
+**What it leaves open** (CO-72). The bench also runs tasks that leave something open, and reports for each model and mode the questions dropped, the asks left unanswered and the answered marks that were wrong, the unmerged work at the end, found against declared, false filings by source, pull requests still open apart from those closed unmerged, and how long threads stay open (§36.17).
+
 **Valid tasks.** At each bench release, every task runs once with a do-nothing agent, which must fail, and once with its oracle solution, which must pass. A task that fails either is fixed before any model is measured.
 
 **The probe** (R-AMP-2). Before a model's bench run at a provider, a scripted probe of about 20 turns checks that a tool call of each of the Harness's argument shapes parses, that reasoning sent back is accepted and used (a two-turn task that needs it), that a fresh session's first turn follows the prompt, and that a parallel batch and a long argument come back whole; it also records the model's first-token times at that provider by effort and prompt-size band, the catalog's p95 until a device's own calls replace it (§34.9). A model and provider that fail are not measured, and the router sends no Harness run of that model to that provider until a probe passes (§6.4). The probe runs again at each model and provider release; it costs cents, and its results sit with the bench's.
@@ -9992,6 +10043,8 @@ Before a run ends, when its agent replies without calling a tool, the Harness ch
 - **Files.** Every file the run wrote with a type the Harness parses (Go, JSON, YAML, TOML, Python, JavaScript, TypeScript, Markdown's links) parses, and each file the run's last message names exists in the workspace or EVS with the size it says.
 - **Calendars, mail and services.** A write is read back from the calendar, the mailbox or the service and compared with what was written (§23, §25).
 - **The report.** Claims in the agent's last message that the record can test, a file written, a command run, tests passed, are compared with the record, and any it contradicts is listed.
+
+- **What it leaves open** (CO-72). Beside these checks, the run's end check gathers what the run leaves open, each ask the agent didn't mark answered among it, and files it as open threads (§36.10); an ask the agent marked answered is its claim, which the reviewer checks (§36.6).
 
 A failed check goes back to the agent once, as a trusted note with the evidence: the failing tests' output, the read-back's difference, the contradicted claim. A second failure starts 31.9's retries from wave 2, and until then ends the run as failed. The run's result carries `check`: `passed`, with what was checked; `failed`, with the evidence; or `none`, when nothing could be checked. §7.6's `agent_end` carries it, `ur harness` prints it, and the apps show "Checked: tests pass", "Check failed: 2 tests fail" or "Not checked" (DESIGN-UI.md). A check runs in the run's own profile and budget, and is never an outward action. A program's plan stays the program's own claim (UI-27); a step whose run failed its check says so. Wave 3 adds a judge for research and file tasks (31.11).
 
@@ -10028,7 +10081,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 **The reviewer** (Q-AMP-4; CO-60; DESIGN-UI.md UI-29 to UI-31, Q-UI-107). A person may pair a reviewer, a stronger model from the catalog, with an agent, a program, or every agent on a cheaper model. A reviewer never acts; it reads and advises:
 
-- **When.** Where the agent keeps a plan, it reviews each finished step beside the next one; the Harness consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn; and before the agent delivers its first pass, when it reviews the result against the task with the checks' results, the first pass's delivery waiting for it (§35.7); the run's final delivery takes a consult only where the cap has one left. A finding beside the agent arrives as a steer (§34.10). The agent may also ask it with `reviewer_ask(question)`, a new R tool wherever a reviewer is paired (§7.5).
+- **When.** Where the agent keeps a plan, it reviews each finished step beside the next one; the Harness consults it when the agent is stuck, at a loop, a failed check or no progress, beside the agent's next turn; and before the agent delivers its first pass, when it reviews the result against the task with the checks' results and each of the person's asks the agent marked answered, naming any it didn't answer (§36.6), the first pass's delivery waiting for it (§35.7); the run's final delivery takes a consult only where the cap has one left. A finding beside the agent arrives as a steer (§34.10). The agent may also ask it with `reviewer_ask(question)`, a new R tool wherever a reviewer is paired (§7.5).
 - **Limits.** Consults are capped, 5 a run by default. Each sends the run's context to the reviewer's provider through the router, like any model call (§6.4), and is charged to the run on its own meter line: `reviewer 2 consults, $0.38`. As the run's budget runs low, only the delivery consult remains.
 - **Trust.** The reviewer's advice reaches the agent as the Harness's text, between markers naming the reviewer. A consult from a tainted run carries its taint like any of its calls, and the advice adds no taint to a run that had none. A reviewer whose label differs from the agent's model's, a model without a TEE reviewing one with, needs the person's acknowledgment when paired.
 - **Setting it up.** `HarnessAgentSpec` gains `Reviewer`, a canonical model name, and `Fallback` (31.9); a program's manifest gains the same keys (§29.8); the harness config gains `harness.default_reviewer`, for agents on models cheaper than it; and `ur harness reviewer <model>|none [--agent <name> | --program <name> | --default]` sets each. The bench measures each cheap model with up to three candidate reviewers on a third of its tasks, and the catalog names the one that gained it the most (31.8).
@@ -10438,6 +10491,9 @@ goes on   the call answers at once, {asked: <id>}, and the agent goes on with wh
           approval-capable or not, since an answer approves nothing
 withdraw  ask_person(withdraw: <id>, why) takes back a question the agent has since settled itself; the card
           closes as "Withdrawn: <why>", and the record keeps the question and why (§34.7)
+left      a question still waiting when its run ends, stopped, at its deadline or done without it, stays
+          as an open thread, its card answerable and the answer continuing the run; it is never answered
+          by silence (§36.6)
 alone     a run no one attends, a scheduled run or a program's run with no person attached, or a run whose
           program says "don't wait", takes each recommended choice at once and goes on; its result lists each
           as "Decided for you: <question>: <choice>" beside its check (§31.7); a question with no recommended
@@ -10459,7 +10515,7 @@ The events are `question` and `question_answered` (§7.6). In the apps a questio
 
 ### 33.6 The intent note
 
-An agent's plan (DESIGN-UI.md's `work_plan`, UI-27) gains seven optional fields beside `goal`, so understanding and planning are one call, of a tool like those models already know:
+An agent's plan (DESIGN-UI.md's `work_plan`, UI-27) gains eight optional fields beside `goal`, so understanding and planning are one call, of a tool like those models already know:
 
 ```text
 fields    ask: the person's request in their words, at most 300 characters; goal: what they are trying to
@@ -10470,7 +10526,9 @@ fields    ask: the person's request in their words, at most 300 characters; goal
           handled with it among them, such as the tests and docs that go with a change, the person who needs
           to know, or the other places that need the same change; deadline: when it is due, the person's or
           the agent's proposal (§35.5); estimate: the first pass's, in minutes (§35.10); unclear: up to 3
-          things not settled, each with the default it takes or the question it asks
+          things not settled, each with the default it takes or the question it asks; asks: each question or
+          request in the person's prompt, in their words, up to 10 of 200 characters each, which the last
+          plan marks answered, saying where, or files (§36.6)
 when      guided mode: on each new prompt, never a steer or follow-up, the agent's first plan comes before its
           first W tool, which until then answers "write what you understood first: work_plan's goal, done,
           first_pass and deadline", deadline unless the run has none (§35.6);
@@ -10480,7 +10538,7 @@ prompt    the guided prompt asks for it in one paragraph: say what the person wa
           they would expect done with it; prefer the person's words, their instructions and the record to
           guesses; ask only what blocks you (33.5)
 shown     "What I understood", a card in the run with the goal, done, the deadline, the first pass with its
-          estimate, later and unclear, collapsed to the goal,
+          estimate, later, unclear and the person's asks, collapsed to the goal,
           with Steer (DESIGN-UI.md T33); a program's bar shows the goal as its goal (UI-27)
 kept      the latest plan's intent fields are never cleared by §31.6's stages, and go into every summary (33.9);
           each call replaces them, and the record keeps the old ones
@@ -10741,7 +10799,9 @@ expires   with its approval request's not_after (DESIGN §16.8), or after 24 hou
           its own (a confirmation, a disclosure, a connection request), the expiry arriving as a message and
           the call never run; a parked call outlives its run's end (Q-PAR-8): an approval then runs the call
           and resumes the run with its result; at the run's deadline, though, a parked call of later work is
-          withdrawn, its request canceled, and one of the first pass stays parked as before (§35.9)
+          withdrawn, its request canceled, and one of the first pass stays parked as before (§35.9); a
+          parked call still waiting when its run ends is also an open thread, its Finish the approval and
+          its Drop the withdrawal (§36.7)
 own model a disclosure the agent's own model needs holds that agent alone, which has nothing to run on;
           every other agent of the run goes on
 never     nothing runs before its approval, as today; a parked call is evidence for no other approval; its
@@ -10807,6 +10867,8 @@ waits     job_wait, agent_wait and harness_run_wait wait up to their own timeout
 off       for a model the bench turned jobs off for (34.12), a call runs to its own time limit, as before
 cost      charged and recorded as its call is: the record keeps the output so far as the call's result and
           the end as a message entry naming the call (§24.4); the meter counts its time (34.12)
+unread    a job whose result its run never read, the run having ended first, is filed as an open thread,
+          its Finish continuing the run with the result (§36.7)
 ```
 
 ### 34.7 Asking and going on
@@ -10886,6 +10948,8 @@ checked   when the parent merges a child's branch, the Harness runs the run's ou
 removed   the copy is kept until its branch is pushed to EVS and merged, or until the run ends, and is then
           removed, its storage freed; while it exists it counts against its host's storage, and it is made
           only where that storage keeps room for it and a 10% reserve (§35.15)
+unmerged  a child's branch not merged back when the run ends stays in EVS, filed as an open thread, its
+          copy's unsaved work pushed to it first (§36.7)
 shared    workspace: shared puts a writer child in its parent's workspace instead, its writes ordered with the
           parent's by keys (34.6)
 readers   a child with no write tool reads its parent's workspace, and needs no copy
@@ -11352,8 +11416,9 @@ next      when the agent ends its turn with time left before the finalize tier (
           next later item that fits as a follow-up (§7.4's FollowUp), one at a time; carrying on past the first
           verified answer adds value (BATS)
 later     each later item starts from the last checkpoint, as its own verified slice (35.11), and is kept, and
-          checkpointed, only if the checks still pass on the result; otherwise it is reverted and listed as
-          "tried, not kept"; items that ran at once are kept one at a time, in the order they finish, each
+          checkpointed, only if the checks still pass on the result; otherwise it is pushed to EVS on
+          ur/<run>/tried/<n>, reverted and listed as "tried, not kept", the later list's thread naming the
+          branch (§36.7); items that ran at once are kept one at a time, in the order they finish, each
           merged onto the current checkpoint and checked there (§34.8's merged checks)
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
@@ -11444,9 +11509,10 @@ notice    as the window opens, just before the limit, the Harness steers the age
 between   the stop lands between steps: a model response in flight finishes, its calls not run, and nothing is
           cut mid-reasoning (Real-Time Reasoning)
 deadline  later work stops: its jobs, children and runs in attached sessions end, what they changed since the
-          last checkpoint is reverted, and the result lists what's done, what was checked and how, what's
-          left (the later list, in ranked order, which outlives the run as the next plan) and what was tried
-          and not kept: "Delivered at 3:40: first pass and 2 of 5 later items; 3 left for later"
+          last checkpoint is pushed to EVS on ur/<run>/tried/<n> and reverted (§36.7), and the result lists
+          what's done, what was checked and how, what's left (the later list, in ranked order, which
+          outlives the run as the next plan and as an open thread, §36.7) and what was tried and not kept:
+          "Delivered at 3:40: first pass and 2 of 5 later items; 3 left for later"
 overdue   if the first pass isn't done at the deadline, the agent delivers what works, the last checkpoint
           that passed, and names what's missing; it goes on with pass-1 work alone, marked Overdue, for a
           grace of 25% of the run's time, only where the first pass's remaining steps are known work, each
@@ -11906,9 +11972,579 @@ This section lands in the second pass, after the current design and entry 1, in 
 
 §19.4 counts the effort.
 
+## 36. No work left behind: open questions and unmerged work
+
+### 36.1 Purpose and scope
+
+On 2026-12-07 the owner named a problem that "happens a lot in claude code": "there are open questions that get dropped and completed work that never gets merged". The owner works around it by asking "for all remaining open questions, and all remaining unmerged work, to review work that is just sitting there", and asked the Harness to do it: "Can we automate this idea of not leaving any open threads and unmerged work into our harness? I think it starts by tracking open questions and unmerged work, so the user can make an explicit decision to finish it or drop it." (CO-72). For the apps, the owner asked for "an indicator of open questions and unmerged work at all times, that the user can review" (UI-45). The owner calls it "no work left behind".
+
+In short: an open thread is one open question or one piece of unmerged work, kept in the person's encrypted storage until the person finishes or drops it, or evidence shows it done (36.5). Questions come from the agent, asked or left in its last message, and from the person's own asks that a result didn't answer (36.6). Unmerged work comes from reading git and from the Harness's own leftovers (36.7), in the Harness's runs, attached harness sessions and folders the person adds (36.8). A thread closes only on evidence, and work that vanishes unmerged stays in view until the person confirms it (36.9). Each run ends with a check that files what it leaves (36.10). An indicator, always shown on every surface, opens the review (36.11), where Finish does the work (36.12) and Drop archives it first (36.13). A session that starts where threads are open says so, and its agent knows them (36.14). Reminders stay quiet by default (36.15), programs finish their own threads only inside a standing approval (36.16), and the bench measures what each model and harness leaves behind (36.17).
+
+It changes what a run must account for when it ends, never what an agent may do: approvals, taint, budgets, profiles and the record keep their rules, nothing outward runs before its approval, and only the person drops a thread. CO-6 holds, as the owner kept it (CO-71) and confirmed for this entry (CO-73, "Yes, the daemon reads and drops (Recommended)"): the scan of the person's own folders is the daemon's, outside the Harness, read-only and starting no process, and no agent reads those folders through it (36.8); work in them is finished by a run in the person's own harness session there (36.12).
+
+**What the model sees.** As §34.1 divides them: the folder's open threads, and those recently dropped, at a session's start (36.14); `threads_list` and `thread_file` (§7.5); guided mode's one follow-up at the end of a run (36.10); and the paragraph that teaches them. The scan, the indicator, the review, Finish's preview and Drop do not.
+
+### 36.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-THR-1 | Every open question is tracked until it is answered, withdrawn or dropped by the person: the agent's, asked through `ask_person` or in its prose, and the person's own that a run left unanswered | CO-72: "open questions that get dropped" |
+| R-THR-2 | All unmerged work is tracked until it is merged or dropped: in git, uncommitted changes, unpushed commits, branches not in the default branch, worktrees and children's copies, stashes and open pull requests; and the Harness's own leftovers, later lists, parked calls past their run, unread job results and undelivered checkpoints | CO-72: "completed work that never gets merged" |
+| R-THR-3 | Nothing leaves the list silently: only the person's Finish or Drop, or evidence that the thread is done, closes it, and every close is recorded with who, when and the evidence | CO-72: "so the user can make an explicit decision to finish it or drop it" |
+| R-THR-4 | An indicator of open questions and unmerged work is shown at all times on every surface, and opens the review | UI-45: "an indicator of open questions and unmerged work at all times, that the user can review" |
+| R-THR-5 | The review is one list across runs, sessions, devices and attached harnesses: each thread with what it is, where, how old, and Finish or Drop; whole groups finished or dropped at once | CO-72: "to review work that is just sitting there" |
+| R-THR-6 | Finish does the work: it answers a question, or takes the recommended answer, or checks, commits, merges by the repository's practice and pushes, with the usual approvals; Drop can be undone, the work archived before anything is deleted | CO-72: "finish it or drop it" |
+| R-THR-7 | A run never ends with its loose ends untracked: its end files every thread it leaves | CO-72: "automate this idea of not leaving any open threads" |
+| R-THR-8 | Measured: threads opened, finished and dropped, how long they stayed open, those the scan found that the agent didn't file, and those filed that weren't open threads, per model and harness | the bench decides (§31.4) |
+
+### 36.3 What exists (2026-12-07)
+
+| Fact | Citation |
+|---|---|
+| `ask_person` asks and goes on; a question waits in its card and in Needs you, which shows only while something waits; the agent may withdraw a question it has settled; a run no one attends takes the recommended choices and lists them | §33.5, §34.7; DESIGN-UI.md T32, CN6, UI-32, UI-36 |
+| The intent note: `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`, shown as "What I understood"; nothing lists the person's own questions one by one, so an unanswered one can vanish | §33.6, §35.6; DESIGN-UI.md T33 |
+| Parked calls outlive their run; jobs, whose results come as messages; writer children's copies on `ur/<parent>/<child>`, merged and checked | §34.6, §34.8 (CO-67) |
+| The later list outlives the run as the next plan; "tried, not kept"; checkpoints; Overdue | §35.7, §35.9 (CO-69) |
+| A local workspace is removed when its run ends; anything kept goes to EVS | §7.5 |
+| Attached sessions: their hooks report each session at its start and end; the record keeps Claude Code's and Codex's transcripts; the gateway records each call whole | §7.12, §24.8; DESIGN §16.7 |
+| Runs, their history and their records live in the person's vault, read by every device of theirs and their enclaves | §7.7, §24 (CO-48) |
+| Programs on schedules, inside a standing approval | §29.10 |
+| Outcome checks before a run ends, the agent's own "done" never counting; the reviewer's delivery consult | §31.7, §31.10 |
+| The bundled git: `ur://` remotes alone, no process, and nothing a repository's config names ever runs | §13.4, §13.7 |
+| The owner's rules for the screens: a key does one thing; minimal messages; the recommended option first; size-adaptive display | DESIGN-UI.md UI-36, UI-43, UI-28 |
+
+What is missing: anything that tracks questions or work across runs and sessions. When a run ends, what it leaves is visible only by asking, and a local workspace's unsaved work ends with it.
+
+### 36.4 What the research shows (2026-12-07)
+
+Each paper's figure below was checked against its PDF on 2026-12-07. The notes are in factury's research/papers, one per paper, each with a row in its index. The papers' findings, with what wasn't read or relied on, are summed up in [research_notes/No work left behind/papers.md](research_notes/No%20work%20left%20behind/papers.md); how harnesses handle loose ends today, and what people report of it, in [practice.md](research_notes/No%20work%20left%20behind/practice.md) beside it, cited here as the practice notes, by section.
+
+- **Work is left silently, so the Harness files it.** More than 65% of contributors who couldn't finish a pull request "just left" it (PR abandonment 2022, p. 11), most "without any explanation" (Wasted contributions, 2110.15447, p. 16). People rarely write subtasks down: 10,311 users viewed a task list, and 11 created a subtask (Resumption strategies 2011, p. 24). Unfinished tasks aren't remembered better than finished ones, a ratio of 0.99 (Zeigarnik meta-analysis 2025, p. 7). In practice, finished work ends uncommitted "with zero signal that it exists", and in one report the model itself said "If it isn't executed by code, assume it won't happen consistently" (practice notes, 2.6). Supports R-THR-7, D-THR-10 and Q-THR-5: the Harness's check, not a rule in the prompt.
+- **Much agent work sits unmerged.** By our arithmetic on its Table 5, 29.7% of Copilot's and 27.1% of Cursor's agent pull requests were still open when the data was collected (AI Teammates, 2507.15003, p. 12), and so were 8.9% of 8,106 agent fix pull requests, 21.8% of Copilot's (Unmerged fix PRs, 2602.00164, p. 3). Finished work waits on a merge: "approved but never merged" was 6.5% of abandonment reasons (Wasted contributions, p. 17), and "final approval pending" 14.39% of code-level stall reasons (PRs go silent, 2609.22625, p. 12). Supports R-THR-2 and D-THR-3: open pull requests are unmerged work.
+- **Close only on evidence, and say who closed.** After adopting a stale bot, projects had 14% fewer active contributors a month and merged 24% fewer pull requests a year on, associations from interrupted time series (Stale bot, 2305.18150, pp. 11, 19); integrators call closing on inactivity unsafe, since authors come back and a wrong close demotivates them (PR abandonment 2022, p. 9). Agent pull requests are closed without saying why: 33.1% of sampled rejections had no observable rationale (Merged or rejected, 2605.22534, p. 3), 64.1% of rejected Claude Code pull requests closed with no comment (Agentic coding PRs, 2509.14745, p. 11), and 38% of failed agent pull requests closed with no meaningful human interaction (AIDev, 2601.15195, p. 4). Supports D-THR-5: gone unmerged names who closed it, or "unknown", as "represent uncertainty when it is absent" asks (Merged or rejected, p. 4).
+- **Age counts from the last activity, while a thread waits on the person.** "Time-based stale detection is insufficient" (PRs go silent, p. 21), and more stalls wait on the reviewer, 32.86%, than on the author, 20.27% (p. 15); projects exempt "on hold", "needs review" and "waiting for CLA pass" from staling, each in 58.4% of configurations with settings for pull requests (Should I stale 2019, p. 3); and 86 of 119 negative verdicts on an early Nudge came from ignoring recent activity (Nudge, 2011.12468, p. 13). Supports D-THR-1's waits-on and D-THR-6's age. No study supports a threshold: stale bot's defaults are 60 days to stale and 7 to close, projects setting a median of 14 days (Should I stale 2019, p. 2), and 20 projects ranged from 14 to 270 days (Stale bot, p. 8). So 7 days is a color that closes nothing, and the bench can tune it.
+- **A quiet count, always in view.** People went back to windows that stayed more visible significantly sooner (Disruption and recovery 2007, p. 6), and its authors propose reminders "in a visible area that can be scanned" without "further disruptions" (p. 9). Taking signals away without control backfired: no notifications raised anxiety, d 0.56 (Batching notifications 2019, pp. 89, 91), and with notifications off, 8 of 20 people checked 130.6% more often on their own (Notifications and awareness 2010, p. 3). "The more information-rich the alert becomes, the more like an interruption it becomes" (Preparing to resume 2003, p. 601). Supports D-THR-6, Q-THR-6 and Q-THR-7: a bare count, apart from Needs you.
+- **Precision over recall.** An indicator that lights on finished work is soon ignored: a harness's unread dot came to show "whenever Claude sent the last message, even when the conversation is simply over", and "it no longer carries any signal and I've started ignoring it" (practice notes, 2.8). Supports D-THR-6's count of open threads from the records, each counted once, and Q-THR-9's precision first.
+- **Remind rarely, and never with the same backlog.** In a randomized trial, one targeted reminder for each overdue pull request cut average lifetime from 197.2 h to 77.7 h, −60.62%, for the 4,383 pull requests given the full service, while reminders that ignored context drew 53% negative verdicts (Nudge, pp. 23 to 24). Each extra repeated reminder cut acceptance by 30%, IRR 0.70, and after a first override 87.9% of repeats were overridden too (Alert fatigue 2017, pp. 5 to 6). Three batches a day helped where hourly ones did almost nothing (Batching notifications 2019, pp. 88 to 90), and programmers ranked prospective reminders last of the tools offered, 2.7 of 5 (Resumption strategies 2011, p. 29). Supports D-THR-12: no notification by default, and an opt-in digest at a set time naming only what changed.
+- **Finish one thread at a time in a repository, checked for conflicts.** Replayed with `git merge-tree --write-tree`, 19.8% of same-agent pull request pairs open together conflicted, and 41.7% of cross-agent pairs (Agent PR conflicts, 2607.04697, p. 3); valid pull requests "become unmergeable as the target branch evolves" (Agentic coding PRs, p. 18); and merge issues were 14.1% of abandonment reasons, after reviews long enough to leave the work outdated (Wasted contributions, pp. 17 to 18). Supports D-THR-8: one thread at a time within a repository, the preview's conflict check, and a drifted branch brought up to date first.
+- **Show what's open, to the agent too, and a backlog as one group.** Duplicated or already-done work is a leading reason agent pull requests die: 23% (AIDev, p. 4), 22.1% (Unmerged fix PRs, pp. 3 to 4) and 12.0% (Agentic coding PRs, p. 11). A stale bot's install comments on every inactive pull request, "a lot of noise for everyone who is watching" (Don't disturb me, 2103.13950, p. 12), and noise was the central complaint of 12 of 21 interviewees (p. 7). Supports D-THR-11: open threads, recently dropped ones and open pull requests in the agent's context, and a first scan's backlog as one group.
+- **Archive first, with a way back.** Abandoned work keeps its value: 66.7% of integrators assign a successor, and 84.6% of contributors would pick one up, depending on the case (PR abandonment 2022, pp. 9 to 10); any close needs "a clear path for reactivation" (PRs go silent, p. 21). A git bundle holds refs and commits, not the index, the working tree or the stash (git-bundle(1)), and cleanup has destroyed work: a forced worktree removal deleted ignored files, "days of paid model output", and a cleanup force-deleted every branch that contained a commit (practice notes, 2.3). Supports D-THR-9.
+- **Read git itself, against the remote's fresh state.** In one person's logs, agents made worktrees with raw `git worktree add` 27 times for each one made through the harness's own tool (practice notes, 2.2), and the one end-of-run git check that shipped misfired both ways on stale remote-tracking refs, and told agents to push, branch and amend for nothing (practice notes, 2.9). `git cherry` misses a squash of several commits (git-cherry(1)). Supports D-THR-3's scan, its freshness and its order of evidence, and D-THR-10's rule that the check never asks for a git action.
+- **Questions vanish when they don't block.** Asynchronous question cards were dismissed when the final message rendered, later turns replaced an unanswered question box, and unanswered cards were taken as "Yes" (practice notes, 2.4); a button that sends more than it shows was the most-reacted complaint read (practice notes, 2.8); and after compaction an agent wrote "answered" in its notes without replying (practice notes, 2.5). Supports D-THR-2, the whole answer shown before "Use the recommended answer" sends it, and silence never counting as an answer (D-THR-8).
+
+**Cautions.**
+
+- **A plan stands in for finishing only when it's carried out.** A specific plan removed intrusive thoughts about as fully as finishing, 1.77 against 1.82 done and 3.00 unfinished (Masicampo & Baumeister 2011, p. 3); but the relief depended on following the plan through, in Study 4 (pp. 10 to 11), vague deferral didn't help, 3.37 against 2.14 (pp. 12 to 13), a plan didn't ease anxiety, 4.11 against 4.06 with a plan and 3.15 done (p. 12), and a plan "may push a goal out of one's mind" (p. 15). Marking for later is a weak promise: about 14% of email marked for later got a later reply (Email deferral, 1901.04375, pp. 6 to 7). So "later" is no third choice (36.19), as the owner decided (Q-THR-2, Q-THR-12).
+- **People do go back when they can.** Interrupted tasks were resumed at a weighted 67.00% (Zeigarnik meta-analysis 2025, p. 8), and 77.2% of interrupted work came back the same day, 82.0% of what the person was accountable for against 43.8% of what they only helped with (Fragmented work 2005, p. 326); agent-made work is likely the second kind, by our inference. The list is a way back, not a scold.
+- **Not our setting, and not every claim holds.** Most figures come from team pull requests on public repositories; Nudge's setting is someone waiting on a pull request, not a person's own leftovers; and no study tests a weekly cadence or any aging threshold. Studies pool still-open with closed-unmerged pull requests, AIDev's "not merged" including open ones (p. 3) and Agentic coding PRs excluding 54 open ones as survival bias (pp. 5, 21), so the bench counts them apart (36.17). The PDFs corrected four claims: Nudge's 60.62% is for the 4,383 pull requests given the full service, not the abstract's 8,500 (p. 23); Masicampo & Baumeister's Study 4 contradicts the popular claim that a plan needn't be carried out; AIDev's "a majority" closed without review is 38% (p. 4); and Batching notifications 2019's abstract contradicts its Table 2 on stress and productivity, which the figures above follow. Not relied on, since they couldn't be read or disagree with themselves: AgenticFlict's 27.67% of agent pull requests conflicting with their base, Smit 2016, Shan et al. 2022, and Minh et al.'s two rates for "ghosting".
+
+### 36.5 Open threads
+
+An open thread is one thing left open: a question, or a piece of unmerged work (D-THR-1). The person sees it and decides; nothing else closes it but evidence that it's done.
+
+```text
+kinds     question: a question the agent put to the person, through `ask_person` or in its last message, or
+          one the person asked that the result left unanswered (36.6); work: unmerged work in a repository,
+          uncommitted changes, unpushed commits, a branch not in the default branch, a worktree or a stash
+          holding any of these, or an open pull request; and the Harness's own leftovers, a later list, a
+          parked call past its run, a job's unread result, a checkpoint never delivered (36.7)
+fields    an id; the kind and what it is; the source, a run, an attached session or a folder the person added,
+          with the device, the harness and the model; a title, at most 120 characters, the agent's where it
+          filed the thread, else the Harness's own, "fix-login: 3 commits not in main"; why, at most 300, the
+          agent's; its next step, in a few words, "merge fix-login into main"; where, the repository by its
+          folder or `ur://` path, the branch, the paths, the pull request or the message; when it opened, its
+          last activity, and when a scan or an event last saw it; its state; and at its close, who closed it,
+          when, and the evidence
+waits on  the person, a reviewer, CI or upstream: a pull request waiting for another person's review or its
+          checks waits on them, as the host tells through the person's connection (36.8), and everything else
+          waits on the person; a thread's age counts from its last activity, and only while it waits on the
+          person (36.11)
+states    open; finishing, while Finish's run works or a pull request it opened waits; finished; dropped; and
+          gone unmerged, for the person to confirm (36.9)
+one       one thread for one thing: the agent's filing and the scan's finding of the same branch, stash or
+          question meet in one thread by where it is, and a thread seen again keeps its id; closing one thread
+          never closes another (36.9)
+kept      record kind 61, `thread`, in the person's vault (Appendix D): each change appends a version naming
+          the one before, and the newest holds, as kind 58's programs do; written only by the daemon or the
+          sdk of the person's own devices and enclaves, never by `record_append` or an agent's own write;
+          sealed on the device, so servers see ciphertext, as for every record entry (36.18)
+read      every device of the person's and their enclaves read the list, on Community from the network's
+          current store (§7.7); the indicator, the review, `ur threads` and the sdk's `Threads()` draw from
+          these records, never from a scan made to draw them, and `thread` events carry each change (§7.6)
+```
+
+### 36.6 Where questions come from
+
+A question is open while it waits for an answer that its run ended without (D-THR-2):
+
+```text
+asked     an `ask_person` question still waiting when its run ends, stopped, at its deadline (§35.9) or done
+          without it: its card (DESIGN-UI.md T32) stays answerable, and the thread is that card; answering it
+          continues the run that asked (§24.7), the answer as its next message; a question the agent withdrew,
+          or one a run no one attended decided for the person (§33.5), opens none
+prose     a question to the person left in the run's last message, which the person can answer only in a new
+          prompt: guided mode's prompt says to ask through `ask_person`, and the end check files any left in
+          the last message; in lean mode a deterministic check of the last paragraph finds them, a sentence
+          put to the person that ends with a question mark, such as "Should I…", "Shall I…", "Want me to…",
+          "Do you want…" or "Would you like…", from a list the bench keeps (§33.12), tuned for precision; a
+          false one is dropped in one step (Q-THR-9)
+asks      the intent note gains `asks` (§33.6): each question or request in the person's prompt, in their
+          words, up to 10 of 200 characters each; the agent's last plan marks each answered, saying where, its
+          last message, a file or a commit, or files it with `thread_file` and why; in guided mode, where the
+          person's prompt holds a question, the end check holds the run to it, filing each ask left unmarked;
+          in lean mode `asks` is offered, and required only where the bench finds the model gains, as
+          Q-INTENT-2 has it for the other fields
+checked   a mark of answered is the agent's claim, as its "done" is (§31.7): the reviewer's delivery consult
+          checks each against the result and names any it didn't answer, which the end check files (§31.10);
+          with no reviewer, the result shows each ask with the agent's mark, and the bench measures how often
+          each model's marks are wrong (36.17)
+closed    by the person's answer, in the card, the console or `ur threads`; by the agent's withdrawal while
+          its run goes on; for a question in a last message, by the person's next message in that session,
+          which had it in view; or by Drop; never by silence or age, and no answer is ever taken from a card
+          left unanswered
+```
+
+### 36.7 Where unmerged work comes from
+
+Unmerged work is what a run or session made that hasn't reached where the person keeps work: the repository's default branch, pushed (D-THR-3). The scan reads it from git, and the Harness knows its own leftovers:
+
+```text
+scan      at a run's end the Harness scans every repository the run touched and its children's copies, and the
+          scanner (36.8) scans attached sessions' folders and the folders the person added; each scan reads
+          git itself, never only the Harness's own records, since agents make worktrees with git's own
+          commands, and lists for each repository: uncommitted changes, staged or not, and untracked files git
+          doesn't ignore; commits that no remote ref holds; the person's branches whose commits aren't in the
+          default branch; every worktree, wherever it is, a worktree under a temporary folder marked at risk;
+          stashes; and open pull requests, where the person's connection to the host reads them (36.8)
+pushed    a commit counts as pushed when any ref of the remote holds it, not only the branch's own upstream; a
+          branch with no upstream whose commits no remote ref holds is unpushed; this is decided against the
+          remote's fresh state, its branch heads read through the person's connection to the host at the scan
+          (36.8), and for an EVS repository its heads read at once (§13.4); without a connection, against the
+          remote-tracking refs, the thread saying how old they are
+whose     the person's own work only: local branches, and branches on a remote that their runs or sessions
+          pushed; never another person's branch on a shared remote
+merged    a branch is merged on the first of these that holds: (a) its commits are reachable from the default
+          branch, local or remote; (b) the host reports a merged pull request whose head is the branch or its
+          tip; (c) each of its commits is patch-equivalent to one in the default branch by `git cherry`'s
+          patch ids, which catches rebase merges; (d) the patch id of its whole diff from its merge base
+          matches a commit in the default branch, which catches a squash merge without a pull request, since
+          `git cherry` alone misses a squash of several commits; otherwise it stays open; a squash whose
+          conflicts were resolved by hand matches none of these, and the person closes it in one step; a
+          deleted remote branch is a hint the review shows, never proof
+default   the remote's HEAD, else `main`, then `master`; the person may name another for a repository, such as
+          `develop`, in Settings › Agents; the default branch itself is never a thread when it is only behind,
+          and neither is a branch with no merge base, such as `gh-pages`
+harness   the Harness's own leftovers come from the run's state, not git: its later list (§35.9); a parked
+          call still waiting when the run ends (§34.6); a job whose result the run never read (§34.6); a
+          checkpoint never delivered (§35.7); and children's `ur/<parent>/<child>` branches not merged back
+          (§34.8)
+workspace a local workspace is removed at its run's end (§7.5) only after its repositories' uncommitted
+          changes and unpushed commits are pushed to EVS on a branch of the run's own, `ur/<run>/open`, which
+          is filed, so nothing in a workspace is lost unseen; later work reverted as "tried, not kept" is
+          pushed first to `ur/<run>/tried/<n>`, which the later list's thread names (§35.7, §35.9)
+```
+
+### 36.8 Attached sessions and added folders
+
+The owner decided whose work is tracked (Q-THR-1, CO-73: "Runs, attached, folders (Recommended)"; D-THR-4):
+
+```text
+whose     the Harness's own runs, on the person's devices and in their enclaves; attached harness sessions
+          (§7.12), Claude Code, Codex and the others; and the folders the person adds, such as one that holds
+          all their repositories; never a disk's root, the person's home folder itself or the whole disk
+adding    only the person's own act adds a folder: Settings › Agents › Folders, or `ur threads add <dir>`,
+          read from /dev/tty with no harness process among its ancestors (DESIGN §5.8); its repositories are
+          found 4 levels down at most, past hidden folders and dependency folders such as `node_modules` and
+          `vendor`; `ur threads remove <dir>` stops it
+sessions  an attached session's hooks report its working folder at SessionStart (§7.12); its repository is
+          scanned at each run's end in it, at the session's end, and once it has been idle an hour; its last
+          message is checked for a question to the person (36.6) from what the record keeps of its transcript,
+          for the harnesses whose transcripts it keeps, Claude Code and Codex (§24.8)
+scanner   a part of the daemon outside the Harness, on the device that holds the folder: it reads git's own
+          files with the bundled git, read-only (§13.4), starts no process, and runs nothing a repository's
+          config names, no hook, filter or fsmonitor (§13.7); no agent or tool calls it, and nothing it reads
+          leaves the device but the sealed thread records (36.18); so CO-6 and IC-7 hold, the Harness opening
+          no host path and starting no process
+when      at each run's and session's end; for an added folder every 15 minutes while the device is in use, at
+          background priority (§35.19), one repository at a time; a state in an added folder is filed once it
+          has stood an hour unchanged, so work in progress doesn't flicker into the list
+hosts     a repository's host is read through the person's connection to it (§25), once the host's definition
+          is in the signed policy with read access to branches and pull requests, a policy update (§25.4): its
+          branch heads for 36.7's pushed, and its pull requests for merged; without one, the remote-tracking
+          refs as they stand, whose age the thread shows, and a branch is judged by the default branch alone;
+          the scan never uses the person's own git credentials or the system git
+```
+
+### 36.9 Closing on evidence
+
+Nothing leaves the list silently (R-THR-3, D-THR-5):
+
+```text
+evidence  a thread closes by itself only on evidence, which its close records: for a question, the person's
+          answer, the agent's withdrawal while its run goes on, or the person's next message in that session;
+          for work, 36.7's merged or pushed, as the case needs, or the Harness's leftover settled, a parked
+          call decided, a job's result read, a later list's items done in a later run
+one       each close is the thread's own: a merge closes the threads whose work it holds, never the run's
+          other threads, so a later list, a planned follow-up or another branch of the same run stays open
+never     nothing else closes a thread: not an agent's word that it is done, not the end of a run or a
+          session, not age
+seen      a thread closed on evidence stays in view for 7 days under the review's Recently closed, with what
+          closed it, such as "merged as 4f2a9c1 into main" or "your answer: B", so an automatic close is seen,
+          never silent; a dropped thread stays restorable for 30 days under Dropped (36.13)
+gone      a pull request closed unmerged, or a branch deleted while its commits are found nowhere else, makes
+          the thread gone unmerged, naming who closed it where the host says, the person, someone else or a
+          bot, and otherwise "unknown": it stays in the list, counted, until the person confirms it with Drop,
+          or brings the work back with Finish, from the commits git still holds or the pull request's head
+          where the host keeps it; it never vanishes
+again     a thread the person dropped isn't filed again while what it names stays as it was; new commits on
+          that branch open a new thread
+```
+
+### 36.10 The end-of-run check
+
+A run never ends with its loose ends untracked (R-THR-7, D-THR-10). The check is the Harness's code, never a rule in the prompt alone, since a rule stated only in the prompt doesn't hold (§35.4):
+
+```text
+when      when the agent replies without calling a tool, beside the outcome checks (§31.7, §34.10); and when
+          the run ends otherwise, stopped, at its deadline (§35.9) or failed, from what the record and the
+          scan show
+gathers   its `ask_person` questions still waiting; questions in its last message; asks left unanswered
+          (36.6); the scan of every repository it touched and its children's copies, against the remotes'
+          fresh state (36.7); its later list, parked calls, unread job results and undelivered checkpoints
+filed     the agent files what it leaves with `thread_file` (§7.5), each with a title and why; a thread the
+          check finds that the agent neither filed nor finished is marked found, which the bench counts
+          (36.17)
+guided    in guided mode a run can't report done with a found thread unfiled: the check sends one follow-up,
+          "Before you finish, 2 things are left open: branch fix-cache isn't merged, and your last message
+          asks a question. File each with thread_file and say why it's left. Don't merge, push or delete
+          anything for this.", and after the agent's next reply the Harness files whatever is still unfiled
+          itself (Q-THR-5)
+lean      in lean mode the Harness files them itself, with no follow-up (Q-HARN-33)
+never     the check files threads and never tells the agent to run a git action; it never loops: one follow-up
+          at most, and a thread it can't decide, a repository it can't read or a remote it can't reach, is
+          filed marked unverified, and the run ends
+children  a child's check runs as any run's, and its threads go to its parent in its answer: the parent
+          finishes them or leaves them, and the root run's check files what is left, each naming the child
+result    the result comes whole first, then "Left open: 1 question, 1 branch not merged", each item with its
+          next step and with Finish and Drop, a work thread opening on its diff and a summary of the change,
+          never in place of the result and never repeating a question the result already asks (DESIGN-UI.md
+          T29); `agent_end` carries the list (§7.6); a run that leaves nothing says nothing of it
+```
+
+**Taught** (D-THR-10). The guided prompt gains a paragraph, beside §34.12's and §35.8's:
+
+```text
+Before you finish, account for what you leave. Put every question for the person through ask_person,
+never only in your last message. In your last plan, mark each of the person's asks answered, saying
+where, or file it. Work you leave unmerged, a branch, a stash, or changes not committed or not pushed,
+is finished only if the task asked for that; otherwise file it with thread_file and say why it's left.
+Never merge, push or delete work just to clear the list: the person decides with Finish or Drop.
+```
+
+### 36.11 The indicator and the review
+
+The owner asked for "an indicator of open questions and unmerged work at all times, that the user can review" (UI-45; D-THR-6, D-THR-7). It favors precision over recall: one count it can't back with an open thread teaches people to ignore it.
+
+```text
+indicator always shown, on every surface: in the console, a pill at the pills' right end; in the apps and
+          ur.io's web app, in the bot's top row, beside the compute balance; in the desktop menu, a row of its
+          own (DESIGN-UI.md); it reads "2 questions · 3 unmerged", questions the open question threads and the
+          agents' questions waiting now, unmerged the open work threads, each counted once, from the records
+          alone; narrow windows show the total, "5 open"; at zero a quiet "Nothing left behind" (Q-THR-6)
+age       a thread's age counts from its last activity, and only while it waits on the person (36.5); past 7
+          days of that, its age in the review and the indicator's number turn amber, until it is finished or
+          dropped (Q-THR-8, Q-THR-12); threads that wait on others don't age; no study supports 7 days in
+          particular, and the color closes nothing (36.4)
+beside    Needs you keeps its rule, shown only while something waits now (DESIGN-UI.md CN6, UI-32); the
+          indicator is always shown and counts everything open, and its review lists what waits now first
+          (Q-THR-7)
+review    the indicator opens the review (DESIGN-UI.md T35, CN9), whose groups follow whose move it is:
+          Waiting on you, what waits now and the questions; then each folder or repository's threads,
+          questions first, oldest first; then Waiting on others, the threads that wait on a reviewer, CI or
+          upstream, counted and listed, never amber; then Recently closed and Dropped (36.9); each row its
+          title, next step, where, age and source, with Finish and Drop; a group's and the whole list's Finish
+          all, which previews first (36.12); its size tiers as every list's (DESIGN-UI.md)
+keys      in the console the review is a pill's takeover: Up and Down choose, Enter opens a thread, whose
+          choices, Finish first, then Drop, are under the arrows, Enter choosing; Escape goes to the prompt,
+          and no key changes meaning (CO-63); `/threads` opens it
+cli       `ur threads` lists them as the review groups them, with ids; `ur threads finish <id>|--all [--repo
+          <dir>]`, `ur threads drop <id>` and `ur threads restore <id>` print the preview and read the
+          person's approval from /dev/tty (§15.1)
+```
+
+### 36.12 Finish
+
+Finish does the work (R-THR-6, D-THR-8):
+
+```text
+question  the agent's question opens its card (T32); "Use the recommended answer", where it has one, shows the
+          whole answer it will send first, and one tap sends it; the answer continues the run that asked
+          (§24.7); the person's own unanswered ask continues the run that left it, the ask as its prompt
+work      a run with the thread as its task: check, commit, merge by the repository's practice, then push;
+          where the work is: the Harness's own work in EVS, a Harness run on the device the person finishes
+          from, or in the enclave that made it; a folder on one of the person's devices, a run sent to an
+          attached session there (§7.12), the harness that made the work first, §34.11 starting a new session
+          where the open one is busy; with no session open there, the row says "Open Claude Code or another
+          harness with sidecar on dana-laptop to finish this", and the thread stays open, nothing waiting on
+          it
+practice  learned from the repository's history and kept for the repository in the person's vault: merge
+          commits on the default branch mean `merge --no-ff`, merged pull requests mean a pull request; with
+          neither, Finish opens a pull request where the person's connection to the host takes one (§25), and
+          otherwise asks once, "Merge into main and push, or open a pull request?", and remembers the answer
+          (Q-THR-11)
+update    a branch that drifted from the default branch is first brought up to date with it, by the
+          repository's practice, since valid work becomes unmergeable as the target moves (36.4)
+checks    then the run checks, by the run's outcome checks (§31.7): a failed check leaves the thread open, its
+          row saying why, "tests fail: 2", and nothing is merged
+approval  Finish is the person's act, and its preview says what will be committed, merged and pushed
+          (DESIGN-UI.md T36); outward steps ask as usual, a push's approval or a harness session's prompt,
+          unless an approval covers them: Finish all's, or a repository's standing one (below)
+finishing the thread is finishing while its run works and while a pull request it opened waits, a pull request
+          waiting on someone else's review in Waiting on others; it closes on the evidence, the merge commit
+          or the merged pull request (36.9)
+all       Finish all, for a group or the whole list, is one plan: a run for each repository, the repositories
+          at once (§34.8), but within a repository one thread at a time, its checks run again after each; its
+          preview lists, for each repository, what will be committed, merged and pushed, and a conflict check
+          of each merge against the current default branch, the three-way merge `git merge-tree --write-tree`
+          makes, done in memory by the bundled git, writing nothing (§13.4); the person approves it once,
+          outward kind 30, `threads_finish` (§16.3), on an approval-capable device, and that approval covers
+          the batch's outward steps; in an attached session whose harness lets a hook allow a command, Claude
+          Code's PreToolUse among them, sidecar's hook allows exactly the previewed `git` commands, in that
+          repository, for that run, and the session's other prompts come to the person as before (Q-THR-3)
+standing  "Always for this repository" on the approval makes it a standing approval for that repository's
+          Finish, which Settings › Agents lists with Revoke; a repository with one skips the approval
+```
+
+### 36.13 Drop
+
+Drop can be undone (R-THR-6, D-THR-9; Q-THR-4, CO-73: "Archive 30 days, then delete (Recommended)"). A git bundle holds refs and commits only, not the index, the working tree or the stash, so Drop archives those as refs first:
+
+```text
+question  it closes as dropped; a default the agent said it would take stands, though it authorizes no outward
+          or paid action without the usual approval, and the run isn't continued
+shown     first, what would be lost (DESIGN-UI.md T37): the commits found nowhere else; the uncommitted
+          changes, staged or not; the untracked files; each stash; and the ignored files the removal would
+          delete, with their sizes, which no archive keeps
+archived  then one bundle in the person's vault, kept 30 days and restorable: the branch; the working tree,
+          untracked files included, committed to an archive ref through a temporary index, the branch left as
+          it is; and each stash entry as an archive ref
+removed   only then the branch, the worktree or the stash the thread names, and nothing else: never a branch
+          found by which branches contain a commit, and never a worktree by force; where anything in it
+          changed after the sheet listed it, the removal stops and the sheet shows it again
+who       the removal is the person's act: on the device that holds the folder, the daemon carries it out with
+          the bundled git (§13.4), which runs nothing a repository names; for the Harness's own work in EVS,
+          the Harness; never an agent; dropped from a phone for a laptop's folder, it is carried out when the
+          laptop is next online, the row saying so
+restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
+          or stash back from the bundle and opens the thread again; after 30 days the bundle is deleted, and
+          the thread's record keeps what it held by commit ids and paths
+pulls     Drop leaves a pull request open on its host; the sheet offers "Close the pull request too", an
+          outward action that asks, as a connection's write does (§25.10); with no connection, the sheet says
+          to close it on the host
+leftovers dropping a later list or a job's result discards it; dropping a parked call withdraws it, its
+          request canceled (DESIGN §16.8's ApprovalCancel)
+```
+
+### 36.14 Starting where threads are open
+
+A new session knows what the last ones left (D-THR-11):
+
+```text
+person    a session that starts in a folder with open threads, or a run on a repository with them, shows one
+          line beside the indicator, "2 open threads here", which opens the review at that folder
+first     a folder's first scan that finds an old backlog shows it as one line, "14 found from before today",
+          and as one group in the review that can be dropped together, archived first, never as a message for
+          each thread
+agent     the agent gets the folder's or repository's open threads in its context, their titles, next steps,
+          where, age and ids, and those dropped in the last 30 days, marked dropped, so it doesn't offer them
+          again, all between markers naming them as the person's threads, within its working budget;
+          `threads_list` reads them whole (§7.5)
+pulls     it also gets the repository's open pull requests, up to 20, newest first, with their titles,
+          branches and the paths they change, read through the person's connection to the host (36.8), as
+          context and never as threads, so it doesn't redo work already open
+unasked   it never acts on them unasked: an offer goes in its message, or under later, marked offer (§35.6);
+          finishing one is a task the person gives
+attached  an attached session gets the same as context from its SessionStart hook, where its harness takes
+          context from a hook, Claude Code's among them (§7.12)
+```
+
+### 36.15 Reminders
+
+The owner chose quiet (Q-THR-8, CO-73: "No, age shows in the indicator (Recommended)"; D-THR-12):
+
+```text
+default   no notification: the indicator is always in view, and a thread open more than 7 days shows its age
+          in amber
+digest    a weekly digest can be turned on in Settings › Agents, off by default: one notice a week at a set
+          time the person picks, naming only what changed since the last one, threads new since then and
+          threads that have just turned amber, never the same backlog again, since each repeat of a reminder
+          cut its acceptance by 30% (36.4); it skips threads less than a day old and those that wait on
+          others, and is a content-free wake whose words the device writes (DESIGN.md owner decision 88),
+          opening the review
+decide    only Finish or Drop: no snooze and no "keep open" mark; a thread nobody decides stays open, in the
+          count and, past 7 days waiting on the person, amber (Q-THR-2, Q-THR-12)
+```
+
+### 36.16 Programs
+
+Program runs leave the most behind with nobody watching (D-THR-13):
+
+```text
+owner     a program's runs file their threads to the program's owner, the person whose program it is (§29.5);
+          the review groups them under the program as well as the folder
+branch    a program run's check also confirms that the branch the program writes exists and holds the run's
+          commits, and files a thread where it doesn't
+standing  a program's standing approval (kind 29, §29.10) may include finishing its own threads: merging the
+          program's own branches by each repository's practice and pushing, within its outward scope; its next
+          run gets its open threads in context (36.14), finishes those the scope covers, each closing on
+          evidence, and leaves the rest for the person
+never     a program never drops a thread and never answers a question for the person; a scheduled run's
+          questions keep §33.5's rule, decided for the person and listed in its result, and open no thread
+```
+
+### 36.17 Seen and measured
+
+**Seen** (D-THR-6, D-THR-7; DESIGN-UI.md):
+
+- The indicator on every surface, and the review (36.11).
+- "Left open" after each run's result, and after a run sent to a harness session, from the session's end (36.10).
+- "2 open threads here" when a session starts where threads are open (36.14).
+- §7.6's events carry it: `thread`, each thread filed, changed or closed, and `agent_end`'s list of what the run left open.
+
+**Measured** (D-THR-15). The harness bench (§31.4) adds tasks that leave something open: one whose answer only the person has; one whose change needs a branch the run can't merge; a prompt with several asks; and one that tempts an offer in the last message. For each model and mode it reports:
+
+- the questions dropped, those left in prose rather than asked;
+- the asks left unanswered and unfiled, and the answered marks that were wrong;
+- the unmerged work at the end;
+- found against declared: the threads the end check found that the agent didn't file;
+- false filings, by source: threads the check filed that weren't open, such as a prose "question" that wasn't one, which is how the prose check is tuned for precision (Q-THR-9);
+- pull requests still open apart from those closed unmerged, which studies that pool them blur, and how long threads stay open, which no study measures (36.4).
+
+It sets per model whether lean mode requires `asks`, and keeps the prose check's list (§33.12). The same tasks run in the attached harnesses that §18's conformance runs drive, each reported by harness and model. The person's own record keeps, by model and harness, the threads opened, finished and dropped, how long each stayed open, found against declared, and the ones they dropped as false, for their own history; it leaves no device but as sealed records (36.18).
+
+### 36.18 Who sees what
+
+- Thread records are kind 61 entries in the person's vault, sealed on the device, read only by their own devices and enclaves, as every record (§24.11). Servers see ciphertext, the writer, padded sizes and times, and nothing joins §2.8's list (D-THR-14).
+- The scan reads git's files on the person's own devices and enclaves only. A thread holds names, counts, commit ids, paths and the agent's words, never a file's contents.
+- A Drop's bundle sits in the person's vault, sealed and counted against their storage, and is deleted after 30 days.
+- A host's branches and pull requests are read from the device through the person's connection, as any connected service's calls are (§25.8).
+- A Team's admins see nothing of a member's threads, which are the member's owner-bound records (owner decision 126).
+
+### 36.19 Alternatives considered
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| Ask the agent, at the end, to list what it leaves | one prompt | models forget, and nothing checks the list; the owner asks for it by hand today | rejected; the end check and the scan, the agent's filings matched against them (36.10) |
+| A prompt rule alone, "finish or defer every item before you end" | cheap | a rule stated only in the prompt doesn't hold (§35.4) | rejected; the Harness's check (36.10) |
+| An end check that tells the agent to push or merge | finishes more | agents push and branch needlessly to satisfy it | rejected; it files threads and never asks for a git action (36.10) |
+| Scan the whole disk | finds everything | the owner: never the whole disk; slow, and reads what isn't the person's work | rejected (Q-THR-1) |
+| Track only what the Harness's own records name | no scan | agents make most worktrees with git's own commands | rejected; the scan reads git itself (36.7) |
+| Snooze, or a "keep open" mark that stops the amber | quiets a thread parked on purpose | defers a decision the owner wants made | rejected by the owner: Finish or Drop only (Q-THR-2, Q-THR-12) |
+| A third choice, Later: a set time and a next step, the thread kept counted and in view, coming back at that time | a specific plan removed intrusive thoughts about as fully as finishing (Masicampo & Baumeister 2011) | the relief depended on following the plan through, a plan didn't ease anxiety, and vague deferral didn't help (Masicampo & Baumeister 2011); about 14% of email marked for later got a later reply (Email deferral) | rejected by the owner, twice: Finish or Drop only (Q-THR-2, Q-THR-12) |
+| Notify about old threads | prompts a decision | more noise; the indicator is always in view | rejected by the owner: age in amber, a weekly digest by choice (Q-THR-8) |
+| One indicator with Needs you | one place | mixes what waits now with what's left open | rejected by the owner: two (Q-THR-7) |
+| Close threads by age or at a run's end | a short list | work dropped silently, the owner's problem | rejected (R-THR-3) |
+| Close a run's threads together when its branch merges | tidy | a follow-up or later list dropped unseen | rejected; each close is its own (36.9) |
+| Finish all with an approval per repository | each push seen | many prompts for one decision | rejected by the owner: one preview, one approval (Q-THR-3) |
+| Drop deletes at once | simple | a slip loses work | rejected by the owner: archive 30 days first (Q-THR-4) |
+| Drop archives a git bundle alone | simple | a bundle holds no index, working tree or stash | rejected; those archived as refs first, ignored files listed (36.13) |
+| A merge counts by reachability alone | exact | rebase and squash merges stay open for good | rejected; the forge's merged pull request and patch ids too (36.7) |
+| `git cherry` for squash merges | one command | misses a squash of several commits | rejected as the only check; the whole diff's patch id too (36.7) |
+| "Unpushed" from the local remote-tracking refs | no network | stale refs give false results both ways | rejected where a connection can read the host; their age shown otherwise (36.7, 36.8) |
+| `gh` or the system git for the host's state | already signed in | a host process (CO-6, IC-7), whose config can run commands | rejected; the person's connection to the host (36.8) |
+| The scan as an agent tool | flexible | an agent would read the person's folders | rejected; the daemon's, outside the Harness (36.8) |
+| Track branches others pushed to a shared remote | complete | not the person's work | rejected (36.7) |
+| A model reads the last message for questions | finds more | a model call at every run's end, with its own errors | rejected; a deterministic check tuned for precision, the bench measuring misses and false filings (Q-THR-9) |
+| File work in an added folder as soon as it's seen | timely | work in progress flickers in and out | rejected; filed after an hour unchanged (36.8) |
+| Threads as a file per device in the vault, as offers are | simple | a close needs who, when and the evidence kept, which the record's versions keep | rejected; record kind 61 (36.5) |
+
+### 36.20 Decisions proposed
+
+**D-THR-1 (proposed).** An open thread is a question or a piece of unmerged work, with its source, title, why, next step, where, last activity, what it waits on, state and close; it is record kind 61 in the person's vault, sealed, written only by the daemon or sdk of their own devices and enclaves, read by all of them; one thread for one thing (36.5). *Why:* R-THR-1, R-THR-2, R-THR-5; CO-72.
+
+**D-THR-2 (proposed).** Questions come from `ask_person` questions still waiting when a run ends, whose cards stay answerable and whose answer continues the run; from questions left in a last message, which guided mode's end check files and lean mode's deterministic check of the last paragraph finds, tuned for precision; and from the person's own asks, the intent note's `asks`, each marked answered or filed, a mark being the agent's claim that the reviewer checks; none closes by silence or age (36.6). *Why:* R-THR-1; CO-72: "open questions that get dropped".
+
+**D-THR-3 (proposed).** Unmerged work comes from a scan that reads git itself in every repository a run touched and its children's copies, and in attached sessions' and added folders' repositories: uncommitted and untracked changes, commits no remote ref holds, the person's branches not in the default branch, every worktree, those under temporary folders marked at risk, stashes and open pull requests; "pushed" is decided against the remote's fresh state, a branch with no upstream counting as unpushed; "merged" by reachability, then a merged pull request, then per-commit patch ids, then the whole diff's, else open; and from the Harness's own leftovers; a local workspace's unsaved work is pushed to `ur/<run>/open` before the workspace is removed (36.7). *Why:* R-THR-2; CO-72: "completed work that never gets merged".
+
+**D-THR-4 (proposed).** Whose work: the Harness's runs; attached sessions, scanned at each run's and the session's end and after an hour idle, their questions from the transcripts the record keeps; and the folders the person adds, never the whole disk; the scanner is the daemon's, outside the Harness, read-only with the bundled git, starting no process; a repository's host is read through the person's connection to it (36.8). *Why:* Q-THR-1, decided by the owner (CO-73); CO-6, IC-7.
+
+**D-THR-5 (proposed).** A thread closes by itself only on evidence, which its close records, each close its own; a thread closed on evidence shows under Recently closed for 7 days; a pull request closed unmerged, or a branch deleted with its commits nowhere else, stays as gone unmerged until the person confirms it; a dropped thread isn't filed again while unchanged (36.9). *Why:* R-THR-3: "so the user can make an explicit decision".
+
+**D-THR-6 (proposed).** The indicator is always shown on every surface, "2 questions · 3 unmerged", each thread counted once from the records, "Nothing left behind" at zero; a thread whose time waiting on the person, from its last activity, passes 7 days turns it amber, a color that closes nothing, and threads that wait on others don't age; it opens the review; Needs you keeps its rule (36.11). *Why:* R-THR-4; UI-45: "at all times"; Q-THR-6, Q-THR-7, Q-THR-12.
+
+**D-THR-7 (proposed).** The review groups by whose move it is: Waiting on you, then each folder or repository's threads, questions first and oldest first, then Waiting on others, then Recently closed and Dropped; each row with Finish and Drop; Finish all per group and in all, previewed; keys by the owner's rules; `ur threads` and `/threads` (36.11). *Why:* R-THR-5; CO-72: "to review work that is just sitting there"; CO-63.
+
+**D-THR-8 (proposed).** Finish answers a question, "Use the recommended answer" showing the whole answer first, the answer continuing its run; or brings the work up to date with the default branch, then runs its check, commit, merge by the repository's learned practice and push, in the Harness or in an attached session on the device that holds the folder; Finish all is one plan, repositories at once and one thread at a time within each, its checks run again after each, approved once as kind 30 after a preview that checks each merge for conflicts, the approval covering the batch's previewed commands; a repository may hold a standing approval (36.12). *Why:* R-THR-6; Q-THR-3, decided by the owner (CO-73); Q-THR-11.
+
+**D-THR-9 (proposed).** Drop closes a question, its default authorizing nothing outward; for work it shows what would be lost, ignored files with their sizes among it, archives the branch, the working tree with its untracked files and each stash as refs in one bundle in the person's vault for 30 days with Restore, then removes only what the thread names, never by force and never by which branches contain a commit; the removal is the person's act, carried out by the daemon or the Harness, never an agent; a pull request is closed only by an outward action that asks (36.13). *Why:* R-THR-6; Q-THR-4, decided by the owner (CO-73).
+
+**D-THR-10 (proposed).** Every run's end gathers its threads beside its outcome checks, against fresh remote state; in guided mode one follow-up has the agent file what it found, the Harness filing the rest; lean mode's Harness files them itself; the check never asks for a git action and never loops, filing what it can't decide as unverified; children's threads go to their parent; "Left open" follows the whole result (36.10). *Why:* R-THR-7; Q-THR-5; Q-HARN-33.
+
+**D-THR-11 (proposed).** A session started where threads are open shows "2 open threads here", and its agent gets them in context with those dropped in the last 30 days and the repository's open pull requests, read-only, offering to finish them, never acting unasked; a folder's first scan shows an old backlog as one line and one group that can be dropped together (36.14). *Why:* R-THR-5; CO-72.
+
+**D-THR-12 (proposed).** No notification by default; age in amber after 7 days waiting on the person; a weekly digest by choice, at a set time, naming only what changed since the last one; no snooze and no "keep open" mark (36.15). *Why:* Q-THR-8, Q-THR-2 and Q-THR-12, decided by the owner (CO-73).
+
+**D-THR-13 (proposed).** A program's threads go to its owner; its run's check confirms its branch holds its commits; its standing approval may let its runs finish its own threads within its scope; a program never drops a thread or answers for the person (36.16). *Why:* R-PROG-9; CO-72.
+
+**D-THR-14 (proposed).** Thread records live only in the person's encrypted vault; the scan reads git's files on their own devices and enclaves only, and a thread holds no file's contents; nothing joins §2.8's list (36.18). *Why:* the directive; I-2.
+
+**D-THR-15 (proposed).** The bench's tasks that leave something open, measuring dropped questions, unanswered asks and wrong marks, unmerged work at the end, found against declared, and false filings by source, per model and harness; the person's own record keeps opened, finished, dropped, time open and false filings (36.17). *Why:* R-THR-8; §31.4.
+
+### 36.21 Questions
+
+**Q-THR-1.** Whose work is tracked? *Options:* (a) the Harness's own runs, attached harness sessions (Claude Code, Codex and others), and any folder the person adds, such as one holding all their repositories, never the whole disk; (b) the Harness's own runs only; (c) every repository on the device. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "Runs, attached, folders (Recommended)". (b) misses the sessions where the owner meets the problem; (c) reads far past the person's work. *Decider:* owner, decided (CO-73).
+
+**Q-THR-2.** Which decisions are offered? *Options:* (a) only Finish and Drop: a thread nobody decides stays open and in view, with no snooze that hides it; (b) Finish, Drop and Snooze. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "Finish or Drop only (Recommended)". A snooze defers the decision the owner asked to make explicit. *Decider:* owner, decided (CO-73).
+
+**Q-THR-3.** Does Finish all push without asking? *Options:* (a) it asks once for the whole batch, after a preview of what will be committed, merged and pushed in each repository, and a repository with a standing approval skips it; (b) an approval per repository; (c) no approval. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "One preview, one approval (Recommended)". (b) turns one decision into many prompts; (c) pushes what the person hasn't seen. *Decider:* owner, decided (CO-73).
+
+**Q-THR-4.** Does Drop delete work? *Options:* (a) only after showing what would be lost and archiving it in the person's encrypted storage, restorable for 30 days, then deleted; (b) at once; (c) never, only hiding it. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "Archive 30 days, then delete (Recommended)". Since a bundle holds no working tree or stash, those are archived as refs first, and ignored files are listed (36.13). *Decider:* owner, decided (CO-73).
+
+**Q-THR-5.** May a guided run end with unfiled threads? *Options:* (a) no: one follow-up has the agent file each, then the Harness files the rest; in lean mode the Harness files them itself; (b) yes, the Harness filing them silently; (c) no, the run held until the agent files every one. *Answer:* (a). (b) leaves no why, and teaches the agent nothing; (c) can loop. *Decider:* peer review.
+
+**Q-THR-6.** Is the indicator shown at zero? *Options:* (a) yes, as a quiet "Nothing left behind"; (b) hidden at zero. *Answer:* (a). The owner said "at all times", and a place that is always there is where people look. *Decider:* peer review.
+
+**Q-THR-7.** One indicator with Needs you, or two? *Options:* (a) two: Needs you shows only while something waits now; the indicator is always shown and counts everything open, and its review lists what waits now first; (b) one, merged. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "Two, keep Needs you (Recommended)". *Decider:* owner, decided (CO-73).
+
+**Q-THR-8.** Should old threads send notifications? *Options:* (a) not by default: the indicator shows age, in amber after 7 days, and a weekly digest can be turned on; (b) a notification for each thread past 7 days. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "No, age shows in the indicator (Recommended)". The digest, where turned on, comes at a set time and names only what changed since the last one (36.15). *Decider:* owner, decided (CO-73).
+
+**Q-THR-9.** How are prose questions found in lean mode? *Options:* (a) a deterministic check of the last paragraph, tuned for precision, the bench measuring its misses and its false filings and keeping its list, the person dropping a false one in one step; (b) a model call reading the last message. *Answer:* (a). It costs nothing a run and can't be argued out of a finding; an indicator that lights on finished work is soon ignored, so precision comes first. *Decider:* peer review.
+
+**Q-THR-10.** Are the person's own questions tracked? *Options:* (a) yes, as the intent note's `asks`, each marked answered or filed, the reviewer checking the marks; (b) no. *Answer:* (a). Without it, the person's own questions are the ones the owner said get dropped. *Decider:* peer review.
+
+**Q-THR-11.** What does Finish do when the repository's practice is unknown? *Options:* (a) it opens a pull request where the person's connection to the host takes one, and otherwise asks once, then remembers the answer for the repository; (b) it always merges and pushes; (c) it always asks. *Answer:* (a). A pull request can be undone before it lands, and asking once settles the rest. *Decider:* peer review.
+
+**Q-THR-12.** May the person mark a thread "keep open", so it stays counted and listed but stops turning amber? *Options:* (a) no: Finish or Drop only, every thread turning amber after 7 days waiting on the person until it is finished or dropped, the threads that wait on others the only ones that don't age; (b) yes, a mark that stops the amber. *Answer:* (a). **Decided by the owner 2026-12-07 (CO-73):** "No, Finish or Drop only (Recommended)". *Decider:* owner, decided (CO-73).
+
+### 36.22 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| The scan files work in progress, or threads that aren't open | medium | a noisy indicator, soon ignored | an added folder's state filed only after an hour unchanged; orphan branches, and a default branch only behind, never filed; each thread counted once, from the records; Drop in one step, never re-filed while unchanged; the bench counts false filings by source |
+| The prose check misses a question, or files one that isn't | medium | a dropped question, or noise | guided mode asks through `ask_person`; the check tuned for precision; the bench measures misses and false filings and keeps its list; Drop in one step |
+| An agent marks an ask answered that it didn't answer | medium | a question dropped | the reviewer's check; each ask shown with its mark; the bench measures wrong marks |
+| A squash merge resolved by hand matches no patch id | medium | a merged branch stays open | the forge's merged pull request first; the person closes it in one step |
+| Stale remote state | medium | "unpushed" or "merged" wrong | the host read through the person's connection at the scan; without one, the refs' age shown; any remote ref holding a commit counts |
+| The bundled git can't read a repository, such as a new index version or LFS's filters | low | false or missing threads | the index's stat data first, as git does; a repository it can't read is filed as unverified, never guessed |
+| Finish merges or pushes the wrong thing, or one finish breaks the next | low | unwanted changes upstream | the preview with its conflict check; the branch brought up to date and checked first; one thread at a time in a repository; outward steps ask unless approved; the hook allows only the previewed commands |
+| Drop loses work | low | lost work | what would be lost shown first, ignored files included; the archive first, for 30 days, with Restore; only what the thread names removed, never by force |
+| Too many threads to read | medium | the list ignored | groups by whose move it is and by folder; a first scan's backlog as one group; Finish all and Drop per group; size tiers; age in amber only while a thread waits on the person |
+| An agent fakes evidence, such as a local merge, to close threads | low | work dropped unseen | each close names its evidence and shows under Recently closed; a local merge not pushed opens a thread of its own, unpushed |
+| The scanner slows the person's device | low | a sluggish device | background priority; one repository at a time; stat data first; every 15 minutes at most |
+
+### 36.23 Phasing
+
+This section lands in the second pass, after entries 1 and 3, in three steps, the first of them its critical first pass, as §35.6 has it, since the owner said "it starts by tracking open questions and unmerged work":
+
+1. **Tracking first.** The thread record; the end check with `thread_file`, the guided follow-up and the taught paragraph; the Harness's own leftovers, workspaces pushed before their removal, `ask_person`'s questions and the intent note's `asks`; the indicator and the review on every surface, with Drop and Restore; and `ur threads`. From then on no run ends with its loose ends untracked.
+2. **Then the scanner and the evidence**: the bundled git's read-only scan; attached sessions' hooks and transcripts; added folders; closing on evidence, Recently closed and gone unmerged; the prose check; and Finish, for questions and for work, in the Harness and in attached sessions.
+3. **Then Finish all and the rest**: kind 30 with its preview and the hook's allow; standing approvals for repositories; hosts read through connections, once a host's definition is in the policy; programs; the digest; and the bench's tasks and measures.
+
+§19.4 counts the effort.
+
 ## Appendix A. Decision register
 
-Every D- item, 362 in all, all proposed; each stands as the design unless the owner overrides it.
+Every D- item, 377 in all, all proposed; each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -12274,10 +12910,25 @@ Every D- item, 362 in all, all proposed; each stands as the design unless the ow
 | D-DUE-19 | §35 | Idle capacity takes pass-1 work, then the first pass's checks, tests and attempts, then later work, then prefetch; attempts only where they pay, decided by checks; never longer thinking; idle cores with ready work show as a bottleneck. |
 | D-DUE-20 | §35 | On the person's device, work below their priority, I/O included, the first pass at utility QoS and the rest at background; 50% on low battery or throttled; leaving at once when they return; the full target elsewhere. |
 | D-DUE-21 | §35 | Each host's use shown on the program's page and T2, the CPU on the meter; the bench sets the targets per kind of host. |
+| D-THR-1 | §36 | An open thread is a question or a piece of unmerged work, with its source, title, why, next step, where, last activity, what it waits on, state and close; record kind 61 in the person's vault, written only by their devices' daemon or sdk; one thread for one thing. |
+| D-THR-2 | §36 | Questions: `ask_person`'s still waiting at a run's end, answerable, the answer continuing the run; those left in a last message, filed in guided mode and found by a precise deterministic check in lean mode; the person's own asks, marked answered or filed, the reviewer checking the marks; none closed by silence. |
+| D-THR-3 | §36 | Unmerged work, read from git itself: uncommitted and untracked changes, commits no remote ref holds, branches not in the default branch, every worktree, stashes and open pull requests; pushed against the remote's fresh state; merged by reachability, a merged pull request, per-commit patch ids, then the whole diff's; the Harness's own leftovers; a workspace's unsaved work pushed to `ur/<run>/open`. |
+| D-THR-4 | §36 | The Harness's runs, attached sessions and the folders the person adds, never the whole disk; the scanner is the daemon's, outside the Harness, read-only and starting no process; hosts read through the person's connection. |
+| D-THR-5 | §36 | A thread closes by itself only on evidence, each close its own, shown under Recently closed for 7 days; gone unmerged stays until the person confirms it, naming who closed it or "unknown"; a dropped thread isn't filed again while unchanged. |
+| D-THR-6 | §36 | The indicator, always shown on every surface, each thread counted once from the records, "Nothing left behind" at zero; amber once a thread has waited on the person 7 days from its last activity, a color that closes nothing; Needs you kept. |
+| D-THR-7 | §36 | The review by whose move it is: Waiting on you, each folder's threads, Waiting on others, Recently closed and Dropped; Finish and Drop on each row, Finish all per group; the owner's keys; `ur threads` and `/threads`. |
+| D-THR-8 | §36 | Finish answers a question, its whole answer shown first, or updates, checks, commits, merges by the learned practice and pushes, in the Harness or the session that holds the folder; Finish all one approval, kind 30, after a preview with conflict checks, one thread at a time within a repository; standing approvals for repositories. |
+| D-THR-9 | §36 | Drop shows what would be lost, ignored files included; archives the branch, working tree and stashes as refs in one bundle for 30 days with Restore; then removes only what the thread names, never by force; the person's act, never an agent's. |
+| D-THR-10 | §36 | The end check beside the outcome checks, against fresh remote state: guided mode's one follow-up to file, then the Harness files the rest; never a git action, never a loop, unverified where it can't decide; "Left open" after the whole result. |
+| D-THR-11 | §36 | A session where threads are open shows "2 open threads here"; its agent gets them, those recently dropped and the repository's open pull requests, never acting unasked; a first scan's backlog as one group. |
+| D-THR-12 | §36 | No notification by default; a weekly digest by choice, at a set time, of what changed since the last one; no snooze and no "keep open". |
+| D-THR-13 | §36 | A program's threads go to its owner; its run's check confirms its branch holds its commits; its standing approval may let it finish its own threads; it never drops one or answers for the person. |
+| D-THR-14 | §36 | Thread records only in the person's encrypted vault; the scan on their own devices and enclaves; no file's contents in a thread; nothing joins §2.8's list. |
+| D-THR-15 | §36 | The bench's tasks that leave something open: dropped questions, unanswered asks and wrong marks, unmerged work, found against declared, false filings by source, open apart from closed unmerged, time open; the person's own record for their history. |
 
 ## Appendix B. Question register
 
-Every Q- item, 304 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
+Every Q- item, 316 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 
 | Id | § | Question | Answer | Decider |
 |---|---|---|---|---|
@@ -12585,6 +13236,18 @@ Every Q- item, 304 in all, each answered (CO-14). An answer stands as the design
 | Q-DUE-10 | §35 | On the person's device: near 100% at low priority, or headroom? | (a), decided by the owner (CO-71): "Near 100%, low priority (Recommended)": below their priority, I/O included, leaving at once when they return; 50% on low battery or throttled; the full target elsewhere. | owner, decided (CO-71) |
 | Q-DUE-11 | §35 | May the Harness add hosts to go faster? | (a): it may propose an enclave, with its cost and the time the simulated schedule saves; creating one stays the person's approval. | peer review |
 | Q-DUE-12 | §35 | What may idle cores run beyond the first pass? | (a): the first pass's checks, tests and attempts, then later work, then read-only prefetch, within the budget. | peer review |
+| Q-THR-1 | §36 | Whose work is tracked? | (a), decided by the owner (CO-73): "Runs, attached, folders (Recommended)": the Harness's own runs, attached harness sessions and the folders the person adds, never the whole disk. | owner, decided (CO-73) |
+| Q-THR-2 | §36 | Which decisions are offered? | (a), decided by the owner (CO-73): "Finish or Drop only (Recommended)": no snooze; a thread nobody decides stays open and in view. | owner, decided (CO-73) |
+| Q-THR-3 | §36 | Does Finish all push without asking? | (a), decided by the owner (CO-73): "One preview, one approval (Recommended)": one approval for the batch after a preview of each repository; a standing approval skips it. | owner, decided (CO-73) |
+| Q-THR-4 | §36 | Does Drop delete work? | (a), decided by the owner (CO-73): "Archive 30 days, then delete (Recommended)": what would be lost shown, archived for 30 days with Restore, then removed. | owner, decided (CO-73) |
+| Q-THR-5 | §36 | May a guided run end with unfiled threads? | (a): no; one follow-up to file them, then the Harness files the rest; in lean mode the Harness files them itself. | peer review |
+| Q-THR-6 | §36 | Is the indicator shown at zero? | (a): yes, a quiet "Nothing left behind". | peer review |
+| Q-THR-7 | §36 | One indicator with Needs you, or two? | (a), decided by the owner (CO-73): "Two, keep Needs you (Recommended)". | owner, decided (CO-73) |
+| Q-THR-8 | §36 | Should old threads send notifications? | (a), decided by the owner (CO-73): "No, age shows in the indicator (Recommended)": amber after 7 days; a weekly digest by choice. | owner, decided (CO-73) |
+| Q-THR-9 | §36 | How are prose questions found in lean mode? | (a): a deterministic check of the last paragraph, tuned for precision, the bench measuring misses and false filings. | peer review |
+| Q-THR-10 | §36 | Are the person's own questions tracked? | (a): yes, as the intent note's `asks`, the reviewer checking the marks. | peer review |
+| Q-THR-11 | §36 | What does Finish do when the repository's practice is unknown? | (a): a pull request where the host takes one, else it asks once and remembers. | peer review |
+| Q-THR-12 | §36 | May the person mark a thread "keep open", so it stays counted but stops turning amber? | (a), decided by the owner (CO-73): "No, Finish or Drop only (Recommended)": every thread turns amber after 7 days waiting on the person until it is finished or dropped. | owner, decided (CO-73) |
 
 ## Appendix C. Glossary
 
@@ -12693,7 +13356,7 @@ Every Q- item, 304 in all, each answered (CO-14). An answer stands as the design
 | Workspace | a local agent's temp directory, its only file system (§7.5) |
 | Written commitment | a provider's written undertaking to build what its gate asks, which starts its adapter (§19.3, D-CPHASE-2) |
 | x402 authorization | a one-search USDC transfer authorization (EIP-3009) that the broker signs to the payee named in the challenge of Parallel's gateway, and the device presents with its search (§21.5) |
-| Intent fields | `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear` in an agent's plan: what it understood the person to want, which guided mode writes before a new prompt's first write (§33.6) |
+| Intent fields | `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate`, `unclear` and `asks` in an agent's plan: what it understood the person to want, which guided mode writes before a new prompt's first write (§33.6) |
 | Preference | a correction the person made or an approach they confirmed, kept from their own words in an untainted run with why and how to apply it, and given to every run of theirs (§33.7) |
 | Question (an agent's) | `ask_person`'s 1 to 4 questions of 2 to 4 choices, the recommended one first, which the person answers in a tap and a run no one attends answers with the recommended choice (§33.5) |
 | rg | the bundled ripgrep: ripgrep 15.2.0's arguments and output over `ur://` paths and the workspace, the search index narrowing what it reads; `grep` is its alias with GNU grep's syntax (§32) |
@@ -12724,6 +13387,13 @@ Every Q- item, 304 in all, each answered (CO-14). An answer stands as the design
 | Phase (the clock's) | where a run is in its time, first pass, later, finalize, wrap-up or overdue, by BATS's tiers of the time left, each with its policy, shown on the meter (§35.8) |
 | Skeleton | the thinnest end-to-end path through a first pass, built first, stubs allowed, working by about 20% of the time (§35.11) |
 | Wrap-up window | the last 10% of a run's time, 1 to 10 minutes and never less than the wrap-up needs, in which no new step starts (§35.9) |
+| Drop (a thread) | the person's decision to let an open thread go: what would be lost shown, then archived in their vault for 30 days with Restore, then removed, never by an agent (§36.13) |
+| Finish (a thread) | the person's decision to complete an open thread: a question answered, or the work brought up to date, checked, committed, merged by the repository's practice and pushed (§36.12) |
+| Gone unmerged | a thread whose pull request closed unmerged, or whose branch was deleted with its commits nowhere else, kept until the person confirms it (§36.9) |
+| Left open | what a run leaves as open threads, shown after its result (§36.10); the console's pill for the indicator (§36.11) |
+| Open thread | one open question or one piece of unmerged work, record kind 61, kept until the person finishes or drops it, or evidence shows it done (§36.5) |
+| Scanner | the daemon's read-only reader of git in attached sessions' folders and the folders the person adds, outside the Harness, starting no process (§36.8) |
+| Waiting on others | the threads that wait on a reviewer, CI or upstream: counted and listed, never amber (§36.11) |
 
 ## Appendix D. Amendments to DESIGN.md
 
@@ -12757,7 +13427,7 @@ For a design-records track to fold, each with the section of this document that 
 | §11.6 sealed provenance, §11.14's doc flags ([owner decision 245](DESIGN.md#od-245), [owner decision 470](DESIGN.md#od-470)) | a push bound to a tainted run carries the tainted bit, and readers read its version as untrusted, tainting their run first | also a `limited_use` bit beside it, for a push bound to a run carrying §25.10's mark, which a reader takes into its run as it takes the tainted bit | §25.10 |
 | §16.6 taint triggers (agents) | outside mail, imports, web tools' output, … | also an inbox message, summary or status text from an untrusted writer, read through MCP's `agent_inbox`, or `agent_list` and `agent_find` with `untrusted: include`; a record entry a tagged sidecar other than the member's own enclave wrote, when a run takes it into its context; every call through an enclave's container socket; a `ur git` clone, fetch or pull that takes a push of untrusted or unreadable provenance, tainting each run its process ancestry binds; for the Harness's own runs, §7.8's list, every enclave-profile tool that touches the agents' container, from its start, and the bundled git's fetches among it | §20.6, §20.7, §11.10, §7.8, §13.6 |
 | §16.6 refused from MCP | the `rcpt/` family, … | also writes and deletes under `inbox/` in `agent` and `agents` repos and the Team inbox, by the evs tools and `git` at every entry point | §20.4 |
-| §16.8 `CanonicalAction` | versions 1-4 | version 5, which approvers, spenders and gates that do not know it refuse: fields 42-49 and `CanonicalActionDetail5` in field 38 for kinds 19-24, field 49 on kind 5; 50-59 for kind 25; 60-69 for kind 26; 70, `AutoFields{basis, rules}`, on kinds 23-27, 71-79 reserved; 80-89 for kind 27 | §16.3, §23.9, §25.10, §27.9, §28.8 |
+| §16.8 `CanonicalAction` | versions 1-4 | version 5, which approvers, spenders and gates that do not know it refuse: fields 42-49 and `CanonicalActionDetail5` in field 38 for kinds 19-24, field 49 on kind 5; 50-59 for kind 25; 60-69 for kind 26; 70, `AutoFields{basis, rules}`, on kinds 23-27, 71-79 reserved; 80-89 for kind 27; 120-129 for kind 30 | §16.3, §23.9, §25.10, §27.9, §28.8, §36.12 |
 | §6.11 SignedType | 0x1801-0x1806 in §16 | also `SIGNED_ATTACH_ORIGIN` = 0x1808, an attach link's origin, §6.9 purpose `attach-origin` | §7.10, §12.5 |
 | §6.9 purposes, §6.11 SignedType (disclosures) | 0x1801-0x1806 in §16 | also `SIGNED_DISCLOSURE_ACK` = 0x1809, purpose `disclosure-ack`: an Owner's or Admin's acknowledgment of a disclosure for the network, by an approval-capable device's identity key | §2.8 |
 | §6.9 purposes, §6.11 SignedType (enclave setup) | — | also `SIGNED_ENCLAVE_SETUP` = 0x180A, §6.9 purpose `enclave-setup`: the statement by which an indexer incarnation's sponsor vouches for what its device installed over SSH (CO-41) | §11.7, §11.10 |
@@ -12805,6 +13475,8 @@ For a design-records track to fold, each with the section of this document that 
 | §16.5 MCP catalog (listeners) | — | `listeners_list` (R) | §15.2, §26.9 |
 | §16.5 MCP catalog (connections) | — | `connections_list` (R) and `service_call` (§15.2's tiers), never `connection_request` | §15.2, §25.9 |
 | §16.5 MCP catalog (support) | — | `support_send` (O, kind 27, an MCP session's run counting as tainted for it), `support_list` (R) and `support_read` (R, an untrusted result), and the subscribable resource `ur://support/{product}` | §15.2, §28.4 |
+| §16.5 MCP catalog (open threads) | — | `threads_list` (R) and `thread_file` (W) | §15.2, §36.5 |
+| §16.7 harness hooks | the record's hooks | also, for §36: the session's working folder at SessionStart, with the folder's open threads and the repository's open pull requests as added context where the harness takes it; a scan at each run's end and at the session's end; and, in a Finish all run, a PreToolUse answer that allows exactly the previewed `git` commands, in that repository, for that run | §7.12, §36.8, §36.12 |
 | §16.5 `mail_list`, `mail_read` over MCP | the snippet and the first text part, whatever the message | a message the mail component classes as sign-in mail (a one-time code, a password-reset or sign-in link) returned withheld, its sender, subject and time kept, unless the person's `sign_in_mail` is `allow` | §23.4 |
 | §16.5 MCP results under `limited_use` | — | a `limited_use` service's results, and anything carrying its mark, served only to a session whose harness process holds a gateway run handle, so the router checks each of its calls; any other gets `service_model` | §25.10, §8.9 |
 | RECORD.md section 4.3 `process` and `binding` | a harness process's sessions and events bind to the union of its runs, a session binding its run at its first event | also a gateway call under a run handle (§8.9), an event of its token's harness process: it binds the session its headers name as a hook's first event would, and the router checks it against the union of the marks and taint of that process's runs and of any harness process above it before choosing a route; a call without a handle binds no process, is recorded by harness, agent and time as an inference, and is checked against the union of every run of the grant's live harness processes | §8.9 |
@@ -12847,11 +13519,13 @@ For a design-records track to fold, each with the section of this document that 
 | §22 | — | §18 | §18 |
 | §23.4 | M0-M10 | M11-M16 | §19 |
 | §5.4 `SidecarActionKind` | this document's 19-27 | also 28 `program_share` and 29 `program_schedule` | §16.3, §29.10, §29.11 |
+| §5.4 `SidecarActionKind` | this document's 19-29 | also 30 `threads_finish` | §16.3, §36.12 |
 | §6.11's `SignedType` registry | — | a type for purpose `program-export`, an `.agentx` file's signature | §29.8 |
 | §9.4's host grammar, §13.9's `ValidateListen` | `mta-sts` reserved for its system publish | also every `programs-` label, a member's program share host, registered only by the member's own devices and agents' enclave | §29.11 |
 | §13.9 system publish | MTA-STS alone | also a member's program share host, `tls/443/programs-<h>`: AppMode `http`, the sidecar's fixed program page, `accounts` on its signed-in routes, or `members` under a Team's `team`; no `tls_endpoints` unit or time box on any plan; `network_verified` required; the kill switch and §21.6's published-names check applying; registered while the member holds an active share (owner decision 811's routes) | §29.11 |
 | §20.7 counters | `tls_endpoints` counts active publish grants | the program share host counts as none | §29.11 |
 | §16.7's record kinds (RECORD.md section 6.3) | 57 `enclave` the last | also 58 `program`, 59 `program_schedule` and 60 `program_share` | §29.13 |
+| §16.7's record kinds (RECORD.md section 6.3) | 60 `program_share` the last | also 61 `thread`: an open thread, each change a version naming the one before, written only by the daemon or the sdk, never by `record_append` | §36.5 |
 | §8.5 team policy | — | `programs.share`: `anyone`, `team` or `off`, set by an Owner or Admin | §29.12 |
 | §16.7 `ur install <claude\|codex\|grok>` ([owner decision 818](DESIGN.md#od-818)) | writes each harness's MCP entry, O-tool ask rule and hooks, for the record | the MCP entry names its harness, `ur mcp --harness <binary> --agent <n>`; the hooks also carry runs: SessionStart reports the session's id, the end-of-turn hook (Stop; Gemini CLI's AfterAgent; Copilot CLI's `agentStop`; the Agents Window's `stop`) starts a queued run, the prompt-time hook adds its notice, and the permission hooks relay a run's prompts; `agy`, `gemini` and `copilot` join the list with their files (Antigravity's `~/.gemini/config/mcp_config.json` and `hooks.json`, and its App's sidecar entry; Gemini CLI's `~/.gemini/settings.json`; Copilot CLI's `~/.copilot/mcp-config.json` and `~/.copilot/hooks/`); `ur install claude` offers sidecar's Claude Code plugin, with its channel and mod | §7.12 |
 | §16.5 MCP catalog (attached harnesses) | — | `harness_models` (R), `harness_run` and `harness_run_steer` (W; O, kind 24, in a tainted session, an MCP session's run counting as tainted for them), `harness_run_wait` (R, an untrusted result) and `harness_run_stop` (W) | §15.2, §7.12 |
@@ -12864,7 +13538,7 @@ For a design-records track to fold, each with the section of this document that 
 | §18.8 what the key origin keeps | keys, caches and connections | also a plan login, sealed under the page Worker's keys; no page script reads it | §30.12 |
 | §2.18 risks; the security page | — | a plan's company reads its conversations; neither company approved the app; ur.io keeps the login in the browser | §30.17 |
 | §16.4, Q-MCP-2 ([owner decision 57](DESIGN.md#od-57)) | bare `ur` on a terminal prints help | bare `ur` on a terminal opens the console; `ur --help` prints help; with stdin not a terminal, bare `ur` still speaks MCP | §7.11 |
-| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-71 entered as numbered owner decisions | front matter |
+| owner/DECISIONS.md | ends at decision 822 | CO-56 to CO-73 entered as numbered owner decisions | front matter |
 | §11.14 reads, §16.10's engine | words and phrases, "no regex in v1" | the same for `search`'s words; beside them a candidate query, for `rg`, `grep` and `search`'s regex mode: a tree of AND and OR over trigrams, tested per file over the union of its chunks, under the plan's newest and masking rules, returning files with no rank, confirmation or snippet | §32.4 |
 | §16.5 catalog | the evs tools | also `evs_rg`, R, untrusted writers' paths and lines withheld unless included | §15.2, §32.4 |
 | §16.10 search, `ur search`, MCP's `search` | words and phrases; "no regex in v1" | also `regex: true` and `--regex`: one rg pattern, the index narrowing, a host with the text confirming, a phone showing possible matches; later, §11.14's `SEARCH` carrying the flag so a designated indexer confirms | §32.4 (CO-66, Q-RG-7) |
@@ -12918,6 +13592,8 @@ For a design-records track to fold, each with the section of this document that 
 **Parallel by default (2026-12-06).** For §34: the papers §34.4 names, each with a notes file in factury's research/papers: LLMCompiler (arXiv 2312.04511, ICML 2024), AsyncFC (arXiv 2605.15077), TomasuLLM (arXiv 2609.38201), When Should AI Agents Ask? (arXiv 2610.41129), AsyncLM (arXiv 2412.07017), Loopjacking (arXiv 2609.21081), Kimi K2.5 (arXiv 2602.02276), Flash-Searcher (arXiv 2509.25301, ICLR 2026), The Tail at Scale (Communications of the ACM 56(2), 2013, doi:10.1145/2408776.2408794), Slipstream (arXiv 2605.08580), Speculative Actions (arXiv 2510.04371, ICLR 2026) and Passes Alone, Fails Together (arXiv 2609.25396); and Anthropic's "How we built our multi-agent research system" (https://www.anthropic.com/engineering/multi-agent-research-system, 2025-06-13), read on the web.
 
 **Keeping agent harnesses on time (2026-12-06).** For §35. Report: [design/reports/Keeping agent harnesses on time.md](design/reports/Keeping%20agent%20harnesses%20on%20time.md) ([Rpt:ot]). Notes: `research_notes/Keeping agent harnesses on time/` (delivery_practice.md, harness_practices.md, resource_scheduling.md, time_aware_agents_research.md, user_feedback.md). Papers: those §35.4 names, each with a notes file in factury's research/papers.
+
+**No work left behind (2026-12-07).** For §36. Notes: `research_notes/No work left behind/` (papers.md, practice.md). Papers: those §36.4 names, each with a notes file in factury's research/papers.
 
 ## Appendix F. Use-case coverage
 
@@ -13001,10 +13677,12 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-69 | a person gives their agent a design plan and a day: the agent cuts it to the smallest slice that works, delivers that first, fills the time left with the rest, and stops at the deadline with what's left listed; e.g. at 9:00 am, "I need it done in 1 day": "First pass ready" at 7:00 pm, and at 9:00 am the next day "Delivered at 9:00: first pass and 3 of 6 later items; 3 left for later" | the deadline from the person's words (§35.5) → the first pass and later work in the plan, its scope fixed up front (§35.6), triaged and fitted with the Harness's buffer (§35.11) → each step checked as it lands, the first pass checkpointed and delivered as one merged result (§35.7) → later work kept only where the checks pass, on the clock, steered back when it drifts (§35.7, §35.8) → the wrap-up window, its notice and the stop at the deadline (§35.9) → the bench (§35.21); INTEGRATION.md's DUE-1 to DUE-16; the second pass (§35.27) | supported |
 | CO-70 | the person's agent uses every core it may: a build's test shards spread over the person's enclaves and idle desktop, the laptop in use kept responsive, and nothing started where it would run out of memory or storage; e.g. the meter's "CPU 96% on 3 hosts" | each host's report (§35.14) → admission by capacity, cause `host` (§35.15) → placement nearest the data (§35.16) → the first pass planned over the hosts (§35.17) → idle cores kept on the problem (§35.18) → the person's device first (§35.19); INTEGRATION.md's DUE-17 to DUE-23; the second pass (§35.27) | supported |
 | CO-71 | the owner's answers to CO-69's and CO-70's questions; e.g. a run with no deadline of its own gets the one its agent proposes, twice its corrected estimate, shown before it writes; its first pass notifies "First pass ready"; and a build still runs only in the person's enclaves, never as a process on their laptop | as CO-69 and CO-70; the proposal and deadlines removed only on purpose (§35.5), the notice (§35.7), Overdue's grace (§35.9), the cuts (§35.11), the person's device (§35.19), CO-6 kept (§35.1, §35.16) | supported |
+| CO-72 | nothing a run or session leaves is dropped unseen: its open questions and unmerged work stay in view until the person finishes or drops each; e.g. a Claude Code session ends with a branch not merged and a question in its last message, the console's indicator reads "1 question · 1 unmerged", and the review answers the question and finishes the branch, merged by the repository's practice and pushed after one approval | the session's end hook and the scanner (§36.8) → the threads filed in the person's vault (§36.5, §36.10) → the indicator on every surface and the review (§36.11) → Finish, through a run in the session (§36.12), or Drop, archived first (§36.13) → closed on evidence (§36.9); INTEGRATION.md's THR-1 to THR-17; the second pass (§36.23) | supported |
+| CO-73 | the owner's answers to CO-72's questions; e.g. a folder holding all the person's repositories is tracked, never the whole disk; Finish all asks once, after its preview; Drop archives for 30 days first; Needs you stays as it was beside the indicator; nothing notifies by default; and no thread is snoozed or kept from turning amber | as CO-72; whose work (§36.8), Finish all (§36.12), Drop (§36.13), the indicator (§36.11), reminders (§36.15) | supported |
 
 ## Appendix G. The owner's open decisions, by what they block
 
-Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 85 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819) and CO-71 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
+Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
 
 By CO-44 the owner let the recommended answers of the questions in G.2 stand, each to be changed only where the owner flags it; G.1's were all answered one by one (CO-42): each as recommended, but Q-CPHASE-4 (none of §19.7's deferrals taken) and Q-CONN-5 with Q-MAILCAL-9 (connections and mail shared with enclaves), which CO-43 then widened to an enclave's full access as its sponsor's device. §28's were answered one by one (CO-46): each as recommended, but Q-SUP-3 (the support conversation fully read by the platform, nothing in it sealed) and Q-SUP-10 (a hosted triage model, its provider named as a subprocessor). CO-47's were answered one by one (CO-48): Q-INFER-9 and Q-INFER-10 as recommended, but Q-INFER-13 (the browser's own local models, and the member's own devices remote harnesses that every app lists through the sdk) and Q-HARN-12 (ur.io fully like the apps, its page Worker a full member device and its chats in EVS); and CO-49 decided Q-INFER-11 (model files from the api, in chunks checked one by one). Then each question G.2 listed was answered in the question ledger as recommended, under the owner's standing acceptance of recommended options (QD-1258 to QD-1365, 2026-11-24; DESIGN-COMPUTE-AMENDMENTS.md kept them until the fold of 2026-12-15, QD-1834), and each is marked confirmed where it is asked: all but Q-BAL-16, which the owner decided otherwise (QD-1678, 2026-12-02; CO-103 in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16), and Q-LSTN-12, which §26 added later.
 
@@ -13013,7 +13691,7 @@ By CO-44 the owner let the recommended answers of the questions in G.2 stand, ea
 | Decision | Blocks | Options | Recommended | What it costs or binds | Questions |
 |---|---|---|---|---|---|
 | What is built before a provider commits | M12b's and M14's provider work | adapters built against features not yet committed; only what no outside party holds, and no adapter before a written commitment | the second (§19.3) | an adapter for a provider that declines strands 1 to 3 engineer-months; the second adds about 2 to 3 months after a provider commits | Q-CPHASE-1, Q-CPHASE-2, Q-CPHASE-3 |
-| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70); fewer engineers move every date | Q-CPHASE-5 |
+| How many engineers | M11's entry | five tracks, 13 to 14 engineers at peak; about three engineers, the tracks in sequence | five tracks (§19.4) | about 74 to 100 engineer-months either way, 76 to 103 with the support skill (CO-45), 84 to 115 with ur.io working as the apps do and the api's model downloads (CO-47 to CO-49), 88.5 to 121 with programs (CO-50, CO-51), 94 to 129 with models in attached harnesses (CO-52) and the integration skills ([owner decision 819](DESIGN.md#od-819)), 98 to 135 with the Harness's modes and the harness bench (CO-56, CO-57), 113 to 156.5 with the amplifiers (CO-58 to CO-60), 114 to 158 with the console (CO-61 to CO-63), 119.5 to 166.75 with rg and the intent amplifiers (CO-64 to CO-66), 127.25 to 178 with the second pass's parallel Harness (CO-67), 135.5 to 191 with its deadlines and hosts (CO-69, CO-70), 141.25 to 200.25 with no work left behind (CO-72); fewer engineers move every date | Q-CPHASE-5 |
 | What is deferred | M11's entry | §19.7's deferrals; none | decided (CO-42): none; each item of §19.7 is built in the milestone it names | about 3 to 4.5 engineer-months, counted in §19.4's 74 to 100 | Q-CPHASE-4 |
 | Who signs the compute policy, and who holds what it releases | M11's entry | the offline release key, or a compute-policy key it certifies; tickets signed far ahead or near, on serving hosts or off them | as the questions answer | every device pins the key; hard to change once devices ship | Q-ATTEST-4, Q-ATTEST-5 |
 | Who may use compute | M11's entry | personal and Team networks, or Team only; every tier, or Pro and Team | both, and every tier, each paying from its own balance | commercial: who can buy | Q-CCTX-1, Q-CCTX-2 |
@@ -13095,6 +13773,7 @@ Each row is a position the owner took or confirmed before, in DESIGN.md's number
 | A scheduled run's parked action waits for the pause limit: "Park the action" | CO-51 (Q-PROG-2), as CO-68 changed it | an action of later work is withdrawn at the run's deadline; one of the first pass waits as before | CO-69, CO-71 (D-DUE-7) | §29.10, §35.9 |
 | A program's bar guesses the time left once two steps are done: "Add a time-left guess" | DESIGN-UI.md Q-UI-88 (UI-28) | with a deadline, when the run is due shows from the start, and the first pass's guess comes from its corrected estimates | CO-69, CO-71 (D-DUE-12) | DESIGN-UI.md's "Time left"; §35.10 |
 | A program tells the person it finished only if they asked: "Needs you + opt-in finish" | DESIGN-UI.md Q-UI-99 (UI-28) | "First pass ready" notifies once per run unless the person turns it off | CO-69, CO-71 (Q-DUE-7) | §35.7; DESIGN-UI.md T14 |
+| A harness's permission prompt comes to the person where they are: "Ask me where I am" | CO-52 (Q-HARN-19) | in a Finish all run sent to an attached session whose harness lets a hook allow a command, the batch's one approval covers exactly the previewed `git` commands, in that repository, for that run; every other prompt comes as decided | CO-72, CO-73 (Q-THR-3) | §7.12, §36.12 |
 
 ## Appendix I. Residual risks the design accepts
 
@@ -13164,6 +13843,9 @@ The design accepts the residuals below. Each is stated where it arises; approvin
 | A first pass cut too thin, or later work cut at the deadline | no one by intent; the agent, misjudging what matters | nothing | a delivery that passes done's checks but leaves out what the person wanted, the cuts and what's left listed, and Extend at hand | §35.7, §35.9, §35.11 | the owner (Q-DUE-3, Q-DUE-8; CO-71) |
 | Helping work on idle cores spent for nothing | no one by intent | nothing | spend within the run's budget and its 10% reserve, shown on the meter | §35.18, §35.20 | the design (Q-DUE-12) |
 | A device kept near full load while its person uses it | no one by intent | nothing | the device's heat, fans and battery; its person's work first, at lower CPU and I/O priority, and 50% on battery below 30% or throttled | §35.19 | the owner (Q-DUE-10; CO-71) |
+| A thread filed that wasn't open, or one missed | no one by intent; the prose check, a stale remote or a squash resolved by hand | nothing | a thread the person drops in one step, or work unseen until a later scan or their own look | §36.6, §36.7, §36.9 | the design (Q-THR-9) |
+| A previewed push in an attached session runs the repository's own git hooks | whoever can write that repository's hooks, as for any push the person makes | nothing past the push the person approved | what the hooks do, as with the person's own push | §36.12 | the owner (Q-THR-3; CO-73) |
+| Dropped work kept 30 days, then gone | no one by intent | the person's storage for 30 days | work restorable until then; ignored files never kept, but listed first | §36.13 | the owner (Q-THR-4; CO-73) |
 
 *Answers folded elsewhere that also amend this section:* QD-1411 (§6.5), QD-1412 (Appendix D).
 
@@ -13199,9 +13881,9 @@ FEEDBACK-SYSTEM.md (FB) designs the support and feedback system, and DESIGN.md l
 
 ## Appendix K. The waits register
 
-Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 and §35 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
+Every wait in this design that holds an agent's or a person's work, a call, an agent, a run, a session or a request the person made, as it stands once §34 to §36 are folded in (D-PAR-1, R-PAR-8). Rows are grouped by the part of the design they belong to, in its order. Each row's id, `K-n`, is what the code's `Wait` names (§34.5), and INTEGRATION.md's PAR-14 checks that the two agree. A design change adds or changes its rows here in the same change (R-PAR-8).
 
-- **Change** marks a row that §34 or §35 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
+- **Change** marks a row that §34, §35 or §36 changed ("changed"), added ("new"), or gave a default the design hadn't stated ("bounded"), with the decision that did it.
 - **The run's deadline** (§35.9) bounds every wait of a run's work, whatever its row gives: a wait of later work ends at the deadline, and one of first-pass work at the grace's end; a parked call of later work is then withdrawn, its request canceled.
 - **The run's other work** is the agent's other calls, jobs and turns, and the run's other agents.
 - **None: …** says why a wait has no deadline (R-PAR-6).
@@ -13291,7 +13973,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-80 | A viewer's Ask for reach to a blocked entry | §26.7 | the person's request | — | none: the approvers' pace | — | approval | — |
 | K-81 | A message to support that needs an approval (kind 27) | §28.8 | the call, parked: `support_send` answers at once, as it always has | the run's other work | its request's not_after; a post unanswered 7 days becomes uncertain | sent on approval, as a message; an uncertain post never resent but by the person | approval | changed: D-PAR-2 (its outcome now comes as a message) |
 | K-82 | A support message in the outbox while the feedback service is down | §28.14 | nothing of the agent's: `support_send` answered `queued` | the agent goes on | 7 days, retried from a minute up to an hour | gives up; the agent's next turn and the conversation say not sent | provider | — |
-| K-83 | Scheduling (kind 29) or sharing (kind 28) a program | §29.10, §29.11, §16.3 | the person's request | — | its request's not_after | — | approval | — |
+| K-83 | Scheduling (kind 29) or sharing (kind 28) a program, or finishing open threads (kind 30) | §29.10, §29.11, §36.12, §16.3 | the person's request | — | its request's not_after | — | approval | changed: D-THR-8 |
 | K-84 | A scheduled run due while its runner is off | §29.10 | the scheduled run | — | the catch-up window, 6 hours by default, 0 to 24 | skipped, and the list says so | device | — |
 | K-85 | A scheduled run whose program changed since its standing approval | §29.10 | the run, at its start | — | the pause limit, 24 hours by default | stops as `paused_timeout` | approval | — |
 | K-86 | A scheduled run's action outside its scope, one a person decides for another reason, or any outward action after untrusted input | §29.10 | the action, parked; the run, once nothing else is left | the run's work inside its scope | the pause limit, 24 hours by default, 1 to 72, from its first parked action | the parked actions expire unrun; a run with nothing else stops as `paused_timeout` | approval | changed: D-PAR-2 |
@@ -13301,9 +13983,10 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-90 | Waiting for a plan's reset, by the person's choice | §30.9 | the agents on that plan | the run's other agents | the time the company gave | they resume | provider | — |
 | K-91 | The reviewer's step review or stuck consult | §31.10, §34.10 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10 |
 | K-92 | The reviewer's delivery consult | §31.10, §35.7 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3 |
-| K-93 | A run's outcome checks, at its end, on its first pass and on each later item | §31.7, §34.10, §35.7 | the run's end; the first pass's delivery; a later item's keeping | the run's other agents | the checks' own limits: a test command's `timeout_s`, within the run's budget; for a later item, the run's deadline | the run's `check` names what didn't finish; a later item not checked by the deadline is reverted, "tried, not kept" | job | changed: D-PAR-10, D-DUE-3, D-DUE-4 |
+| K-93 | A run's outcome checks, at its end, on its first pass and on each later item; at its end, beside them, its end check's scan | §31.7, §34.10, §35.7, §36.10 | the run's end; the first pass's delivery; a later item's keeping | the run's other agents | the checks' own limits: a test command's `timeout_s`, within the run's budget; for a later item, the run's deadline; for the scan, 30 s | the run's `check` names what didn't finish; a later item not checked by the deadline is reverted, "tried, not kept"; what the scan didn't finish is filed as unverified, and the run ends | job | changed: D-PAR-10, D-DUE-3, D-DUE-4, D-THR-10 |
 | K-94 | The checks of a merged child branch | §34.8 | nothing: a job | the parent goes on | the checks' own limits | its result as a message | job | new: D-PAR-6 |
-| K-95 | `ask_person` in a run the person attends | §33.5, §34.7 | nothing until the agent has nothing else, then the run; the agent, for a model set to ask and wait | the agent's other work; the run's other agents | none by default: its program's question timeout, where set | the recommended choice, "Decided for you" | person | changed: D-PAR-3 |
+| K-95 | `ask_person` in a run the person attends | §33.5, §34.7, §36.6 | nothing until the agent has nothing else, then the run; the agent, for a model set to ask and wait | the agent's other work; the run's other agents | none by default: its program's question timeout, where set | the recommended choice, "Decided for you"; a question still waiting when its run ends otherwise becomes an open thread, its card still answerable, never answered by silence | person | changed: D-PAR-3, D-THR-2 |
 | K-96 | Plan first: the run stops after its plan, for Go | §33.11, §35.11 | the run's writes | the person's other runs; with a deadline, the first pass's R work | none: the person asked for the stop; for a run with a deadline, that deadline | the run stops, having written nothing, its plan kept | person | changed: D-DUE-14 |
 | K-97 | Work that doesn't fit a host: a job, a child, a test shard or a build past the host's CPU target, memory headroom or storage, or held by its memory-pressure brake | §35.15, §35.19 | the job or child, queued, never blocking those behind it | the run's other work, on hosts with room | room on the host, or another host taking it; at the latest the run's deadline, or for first-pass work the grace's end | it starts where it fits, first-pass work first; at the run's deadline later work is withdrawn and listed as left | host | new: D-DUE-16 |
 | K-98 | Work held for the host that holds its data, while that host is full | §35.16 | the job or child | the run's other work | 5 s | it goes to the next host by the cost of moving its data | host | new: D-DUE-17 |
+| K-99 | A Drop the person made from one device for work in a folder on another that is offline | §36.13 | the person's request | the thread stays listed, "Drop waits for dana-laptop"; the person's other work | none: the device's return, when its daemon archives and then removes | — | device | new: D-THR-9 |
