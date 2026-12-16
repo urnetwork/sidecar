@@ -23,22 +23,10 @@ import (
 	"time"
 )
 
-// One kept event: its seq and its JSON as emitted, or a stub where it was too large.
-type harnessViewEvent struct {
-	seq  uint64
-	json []byte
-}
-
 // One agent's kept events.
 type harnessViewRing struct {
-	// the seq before the first event this ring could hold: an agent's seq when the ring began
-	base uint64
-	// oldest first
-	events    []*harnessViewEvent
-	byteCount int64
-	// the newest seq taken, kept or dropped
-	seq    uint64
-	closed bool
+	journal harnessEventJournal
+	closed  bool
 	// when the agent closed, among the closed agents, for dropping the oldest
 	closedOrder uint64
 }
@@ -101,7 +89,7 @@ func (self *harnessViewLog) notifyWithLock() {
 func (self *harnessViewLog) ringWithLock(agentId Id, seq uint64) *harnessViewRing {
 	ring, ok := self.agentRings[agentId]
 	if !ok {
-		ring = &harnessViewRing{base: seq, seq: seq}
+		ring = &harnessViewRing{journal: harnessEventJournal{base: seq, seq: seq}}
 		self.agentRings[agentId] = ring
 	}
 	return ring
@@ -140,19 +128,9 @@ func (self *harnessViewLog) add(agentId Id, event *HarnessEvent) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	ring := self.ringWithLock(agentId, event.Seq-1)
-	if event.Seq <= ring.seq {
-		// an event the ring already passed: none, since Emit stamps in order, but never kept twice
-		return
+	if ring.journal.add(event.Seq, encoded, self.settings.DaemonViewEventCount, self.settings.DaemonViewEventByteCount) {
+		self.notifyWithLock()
 	}
-	ring.seq = event.Seq
-	ring.events = append(ring.events, &harnessViewEvent{seq: event.Seq, json: encoded})
-	ring.byteCount += int64(len(encoded))
-	for 0 < len(ring.events) && (self.settings.DaemonViewEventCount < len(ring.events) ||
-		self.settings.DaemonViewEventByteCount < ring.byteCount) {
-		ring.byteCount -= int64(len(ring.events[0].json))
-		ring.events = ring.events[1:]
-	}
-	self.notifyWithLock()
 }
 
 // Marks the agent closed, dropping the oldest closed agents past DaemonViewClosedAgentCount, and wakes every waiter.
@@ -213,28 +191,10 @@ func (self *harnessViewLog) read(agentId Id, after uint64, eventCount int, byteC
 		return read
 	}
 	read.known = true
-	oldest := ring.seq + 1
-	if 0 < len(ring.events) {
-		oldest = ring.events[0].seq
-	}
-	if after+1 < oldest || after < ring.base {
-		read.gap = true
-	}
-	total := 0
-	for _, event := range ring.events {
-		if event.seq <= after {
-			continue
-		}
-		if 0 < len(read.events) && (eventCount <= len(read.events) || byteCount < total+len(event.json)) {
-			break
-		}
-		read.events = append(read.events, json.RawMessage(event.json))
-		total += len(event.json)
-		read.next = event.seq
-	}
-	read.closed = ring.closed && ring.seq <= read.next
+	read.events, read.next, read.gap = ring.journal.read(after, eventCount, byteCount)
+	read.closed = ring.closed && ring.journal.seq <= read.next
 	if read.gap && len(read.events) == 0 {
-		read.resumeAfter, read.resumeClosed = ring.seq, ring.closed
+		read.resumeAfter, read.resumeClosed = ring.journal.seq, ring.closed
 	}
 	return read
 }

@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -19,11 +21,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// GW-M12-06's tests: the gateway's calls recorded (DESIGN-COMPUTE §8.9, §24.8, §6.8; R-GW-6, D-GW-2, IC-19). Each runs
-// the Responses front (gateway_responses_test.go's world) with the gateway's own recorder over CTXH's session recorder
-// and a real session journal on a test record (harness_record_test.go's log), so what a call journals and the
-// model_call it writes are read back from the drafts the record took. Requests are shaped from what Codex sends; every
-// model name, id and text is synthetic.
+// GW-M12-06 and GW-M13-02's tests: the gateway's calls recorded (DESIGN-COMPUTE §8.9, §24.8, §6.8; R-GW-6, D-GW-2,
+// IC-19). The Responses and Messages fronts use the gateway's own recorder over CTXH's session recorder and a real
+// session journal. The tests read the session entries and model_call from the drafts the test record took. Requests
+// are shaped from what Codex and Claude Code send, and the router plays synthetic turns.
 
 // The world's network as the gateway's recorder reads it: the front's network, with CTXH's session recorder and the
 // test record's writer.
@@ -71,11 +72,9 @@ type testGatewayRecordWorld struct {
 	network  *testGatewayRecordNetwork
 }
 
-func newTestGatewayRecordWorld(t *testing.T) *testGatewayRecordWorld {
+func newTestGatewayRecordNetwork(t *testing.T, front *testGatewayFrontNetwork, clock Clock) *testGatewayRecordNetwork {
 	t.Helper()
-	world := newTestGatewayFrontWorld(t, nil)
-	ctx := context.Background()
-	store := world.network.instance.Store(&testNetworkId)
+	store := front.instance.Store(&testNetworkId)
 	journalStore, err := store.Directory(sessionComponentName, sessionComponentName)
 	if err != nil {
 		t.Fatal(err)
@@ -90,16 +89,16 @@ func newTestGatewayRecordWorld(t *testing.T) *testGatewayRecordWorld {
 	}
 	record := newHarnessTestRecordLog()
 	journal, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: journalStore, Redactor: redactor,
-		Settings: DefaultSessionSettings(), Ingest: DefaultSidecarSettings().Ingest, Clock: world.clock})
+		Settings: DefaultSessionSettings(), Ingest: DefaultSidecarSettings().Ingest, Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runs := world.network.runs
+	runs := front.runs
 	sessions, err := NewSessionGatewayRecorder(&SessionGatewayRecorderArgs{
 		Journal: journal,
 		Runs:    sessionGatewayRunStore{runs: runs},
 		Store:   indexStore,
-		Clock:   world.clock,
+		Clock:   clock,
 		Gap: func(runId Id, code string) {
 			runs.AddGap(context.Background(), runId, code)
 		},
@@ -107,16 +106,22 @@ func newTestGatewayRecordWorld(t *testing.T) *testGatewayRecordWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	network := &testGatewayRecordNetwork{testGatewayFrontNetwork: world.front, record: record, sessions: sessions}
+	return &testGatewayRecordNetwork{testGatewayFrontNetwork: front, record: record, sessions: sessions}
+}
+
+func newTestGatewayRecordWorld(t *testing.T) *testGatewayRecordWorld {
+	t.Helper()
+	world := newTestGatewayFrontWorld(t, nil)
+	network := newTestGatewayRecordNetwork(t, world.front, world.clock)
 	world.hosts.networks[0].Network = network
 	world.caller.Network = network
 	// the binder's run is a run of the store, so its taint and gaps write
-	if err := runs.Create(ctx, &RunFile{RunId: world.binder.runId, Harness: "codex"}); err != nil {
+	if err := network.runs.Create(context.Background(), &RunFile{RunId: world.binder.runId, Harness: "codex"}); err != nil {
 		t.Fatal(err)
 	}
 	recorder := NewGatewayCallRecorder(&GatewayCallRecorderArgs{Hosts: world.hosts, Clock: world.clock})
 	world.fronts.SetRecorder(recorder)
-	return &testGatewayRecordWorld{testGatewayFrontWorld: world, record: record, sessions: sessions, recorder: recorder, network: network}
+	return &testGatewayRecordWorld{testGatewayFrontWorld: world, record: network.record, sessions: network.sessions, recorder: recorder, network: network}
 }
 
 // The drafts of kind the record took so far.
@@ -302,6 +307,117 @@ func TestLongSessionRecordedIncrementally(t *testing.T) {
 	}
 	if file, err := world.network.runs.Get(world.binder.runId); err != nil || 0 < len(file.Gaps) {
 		t.Errorf("the run's gaps: %v, %v", file, err)
+	}
+}
+
+func TestMessagesRecordedWithoutCacheControl(t *testing.T) {
+	ctx := context.Background()
+	settings := DefaultGatewaySettings()
+	clock := newTestGatewayFrontClock()
+	router := newTestGatewayRouter(t)
+	network := newTestGatewayRecordNetwork(t, &testGatewayFrontNetwork{
+		testGatewayNetwork: newTestGatewayNetwork(t, settings, clock),
+		router:             router,
+		key:                bytes.Repeat([]byte{0x5a}, gatewayKeyByteCount),
+	}, clock)
+	// Provision a grant in the memory-backed store for the in-process HTTP exchange.
+	grant, _, err := network.grants.Make(ctx, &GatewayGrantArgs{
+		Harness:    "claude-code",
+		AgentLabel: "claude-code",
+		AgentId:    NewId(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := &GatewayRunHandle{Process: ProcessIdentity{Pid: 4343, StartMillis: 9}}
+	token, _, err := network.grants.Mint(ctx, grant.GrantId, handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := NewId()
+	if err := network.runs.Create(ctx, &RunFile{RunId: runId, Harness: grant.Harness}); err != nil {
+		t.Fatal(err)
+	}
+	hosts := &testGatewayHosts{networks: []GatewayHostedNetwork{{NetworkId: testNetworkId, Network: network}}}
+	server := NewGatewayServer(&GatewayServerArgs{
+		StateDirectory: t.TempDir(),
+		Settings:       settings,
+		Clock:          clock,
+		Processes:      &testGatewayProcessTable{},
+		Listen: func(transport string, address string) (net.Listener, error) {
+			t.Errorf("in-process gateway tried to listen on %s %s", transport, address)
+			return nil, errors.New("in-process gateway has no listener")
+		},
+	})
+	t.Cleanup(server.Close)
+	server.SetHosts(hosts)
+	server.SetRunBinder(&testGatewayBinder{runId: runId, union: &GatewayRunUnion{}})
+	server.MountFronts(&GatewayFrontsArgs{
+		Recorder: NewGatewayCallRecorder(&GatewayCallRecorderArgs{Hosts: hosts, Clock: clock}),
+		Random:   &testGatewayCounter{},
+	})
+	router.script(&testGatewayTurn{
+		text:   []string{"The synthetic answer."},
+		usage:  &InferUsage{InputTokens: 10, OutputTokens: 4},
+		attest: testInferAttestation(),
+	})
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/v1/messages?beta=true", strings.NewReader(testGatewayClaudeBody(true)))
+	request.Header.Set("Anthropic-Version", "2023-06-01")
+	request.Header.Set("X-Api-Key", token)
+	request.Header.Set("X-Claude-Code-Session-Id", "claude-session-1")
+	response := httptest.NewRecorder()
+	server.mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("messages: %d %s", response.Code, response.Body.String())
+	}
+	events := testGatewayEvents(t, response.Body.String())
+	if len(events) == 0 || events[0].name != "message_start" || events[len(events)-1].name != "message_stop" {
+		t.Fatalf("incomplete Messages stream: %s", response.Body.String())
+	}
+	message, _ := events[0].data["message"].(map[string]any)
+	requestId, _ := message["id"].(string)
+
+	drafts, _ := network.record.ofKind(RecordKindModelCall)
+	if len(drafts) != 1 {
+		t.Fatalf("wrote %d model_call entries, want 1", len(drafts))
+	}
+	call := harnessRecordBody(t, drafts[0], &protocol.ModelCallBody{})
+	if requestId == "" || call.GetRequestId() != requestId || drafts[0].RunId == nil || *drafts[0].RunId != runId {
+		t.Errorf("model_call request %q in run %v, want %q in run %s", call.GetRequestId(), drafts[0].RunId, requestId, runId)
+	}
+	callContext := call.GetContext()
+	if callContext.GetRenderer() != GatewayRendererMessages || len(callContext.GetSystemNodeId()) != 16 {
+		t.Fatalf("model_call context: %v", callContext)
+	}
+
+	var systemItem, inputItem []byte
+	entries, _ := network.record.ofKind(RecordKindSessionEntry)
+	for _, draft := range entries {
+		entry := harnessRecordBody(t, draft, &protocol.SessionEntryBody{})
+		item := entry.GetItem()
+		if bytes.Contains(item, []byte(`"cache_control"`)) {
+			t.Errorf("cache_control in recorded item: %s", item)
+		}
+		switch {
+		case bytes.Equal(entry.GetNodeId(), callContext.GetSystemNodeId()):
+			systemItem = item
+		case bytes.Equal(entry.GetNodeId(), callContext.GetInputNodeId()):
+			inputItem = item
+		}
+	}
+	wantSystem, err := CanonicalJson([]byte(`{
+		"system": [{"type": "text", "text": "You are a synthetic coding agent."}],
+		"tools": [{"name": "Bash", "description": "runs a command", "strict": true, "defer_loading": false,
+			"input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(systemItem, wantSystem) {
+		t.Errorf("system node: got %s, want %s", systemItem, wantSystem)
+	}
+	if !bytes.Contains(inputItem, []byte(`"text":"list the files"`)) {
+		t.Errorf("input node: got %s, want the recorded user prompt", inputItem)
 	}
 }
 

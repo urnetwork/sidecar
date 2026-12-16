@@ -32,6 +32,11 @@
 //	          session_entry of the node it continues (RECORD.md section 4.3 as Appendix D amends it), so an erasure
 //	          finds the continuation
 //	enclave   continuing into an enclave is CTXH-M14-01's, refused here
+//	store     a run is read from this device's vault in the network's current store, and continues or forks only where
+//	          that store is read (D-CTXH-5, D-HARN-17): on Community the network store or this device's island, so a run
+//	          of a store this device does not read is not found here. A read of what this device's cache lacks while
+//	          the store's holder is away answers EVS_HOLDER_OFFLINE naming the holder by its quoted device name and
+//	          sidecar_id, as the Harness's evs and record tools do; nothing is planned or started from a partial read
 //
 // A continued run gets the context, not the workspace: temp files end with their run, and a web search's results stay
 // stubs, so a continued run that needs them searches again (§24.7, §24.9). The run's bodies are fetched only now, as it
@@ -225,7 +230,7 @@ func (self *SessionContinue) readWork(ctx context.Context, runId Id, goalRevisio
 	}
 	view, err := self.reader.Open(ctx, vaultId, runId)
 	if err != nil {
-		return nil, time.Time{}, nil, err
+		return nil, time.Time{}, nil, sessionContinueReadError(err)
 	}
 	nodes := make([]*HarnessJournalNode, 0, len(view.Nodes))
 	for _, read := range view.Nodes {
@@ -260,6 +265,15 @@ func (self *SessionContinue) readWork(ctx context.Context, runId Id, goalRevisio
 		closedAt = clock.Now()
 	}
 	return run, closedAt, settings, nil
+}
+
+// A read of a run for its work or a continuation, as the caller gets it: the store's holder away answers its offline
+// error naming the holder (the file header's store row; D-HARN-17), any other error as it is.
+func sessionContinueReadError(err error) error {
+	if answer, ok := harnessHolderOfflineOf(err); ok {
+		return answer
+	}
+	return err
 }
 
 // One node of a continuation's path, as it is adopted into the Harness's journal.
@@ -624,7 +638,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		}
 		view, err := self.reader.Open(ctx, vaultId, runId)
 		if err != nil {
-			return nil, err
+			return nil, sessionContinueReadError(err)
 		}
 		views[runId] = view
 		return view, nil

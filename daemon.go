@@ -191,10 +191,11 @@ func (self *Daemon) RegisterMethod(method *DaemonMethod) error {
 	return nil
 }
 
-// Adds the handler of a mode the daemon does not speak itself, mcp or git. control and hook are the daemon's own.
+// Adds the handler of a mode the daemon does not speak itself, mcp, git, git-hook or harness-rpc. control and hook are
+// the daemon's own.
 func (self *Daemon) RegisterMode(mode string, handler DaemonModeHandler) error {
-	if (mode != DaemonModeMcp && mode != DaemonModeGit && mode != DaemonModeGitHook) || handler == nil {
-		return fmt.Errorf("%w: only mcp, git and git-hook take a handler", ErrDaemonRegistration)
+	if !daemonRegisteredMode(mode) || handler == nil {
+		return fmt.Errorf("%w: only mcp, git, git-hook and harness-rpc take a handler", ErrDaemonRegistration)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -203,6 +204,15 @@ func (self *Daemon) RegisterMode(mode string, handler DaemonModeHandler) error {
 	}
 	self.modes[mode] = handler
 	return nil
+}
+
+// Whether mode is one an area serves through RegisterMode.
+func daemonRegisteredMode(mode string) bool {
+	switch mode {
+	case DaemonModeMcp, DaemonModeGit, DaemonModeGitHook, DaemonModeHarnessRpc:
+		return true
+	}
+	return false
 }
 
 // Replaces the peer check, for a test standing for another uid.
@@ -414,7 +424,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
 	var handler DaemonModeHandler
-	if err == nil && (hello.Mode == DaemonModeMcp || hello.Mode == DaemonModeGit || hello.Mode == DaemonModeGitHook) {
+	if err == nil && daemonRegisteredMode(hello.Mode) {
 		var ok bool
 		handler, ok = self.mode(hello.Mode)
 		if !ok {

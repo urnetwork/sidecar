@@ -60,6 +60,12 @@ type ProgramSettings struct {
 	ShareIdByteCount int
 	// Base32 characters in the share host's member hash. The format requires a positive count.
 	HostHashCharCount int
+	// Declared steps a frozen share's page lists in one plain list. A longer declaration gets the compact layout.
+	// Zero gives every declaration with steps the compact layout.
+	ShareStepListMaxCount int
+	// To-do steps the compact layout shows beside the doing and blocked ones, in declaration order, before the rest
+	// fold into their state groups. Zero folds every to-do step.
+	ShareCompactTodoCount int
 	// Proposals per editor review. Zero allows none.
 	EditorProposalMaxCount int
 	// Lifetime of a review. Zero expires it at once.
@@ -119,6 +125,8 @@ func DefaultProgramSettings() *ProgramSettings {
 		PauseLimitMax:             72 * time.Hour,
 		ShareIdByteCount:          16,
 		HostHashCharCount:         8,
+		ShareStepListMaxCount:     12,
+		ShareCompactTodoCount:     3,
 		EditorProposalMaxCount:    3,
 		ReviewTtl:                 30 * time.Minute,
 		StatusStaleAfter:          15 * time.Minute,

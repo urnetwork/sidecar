@@ -50,12 +50,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
-	"syscall"
 	"weak"
 )
 
@@ -371,26 +369,11 @@ func (self *daemonStorageJobs) wait() {
 
 // The refusal for err from a storage act, nil for an error that is the rpc's.
 func daemonStorageActRefusal(err error) *DaemonStorageRefusal {
-	if reply := daemonStorageRefusal(err); reply != nil {
-		return reply.Refusal
-	}
-	code := ""
-	switch {
-	case errors.Is(err, ErrStorageClashOpen):
-		code = StorageRefusalClashOpen
-	case errors.Is(err, ErrStorageExportInvalid):
-		code = StorageRefusalExportInvalid
-	case errors.Is(err, ErrStorageExportIncomplete):
-		code = StorageRefusalNotDriver
-	case errors.Is(err, ErrStorageFolderName), errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.ENOSPC):
-		code = StorageRefusalFolder
-	case errors.Is(err, ErrStorageMigrationUnknown), errors.Is(err, ErrStorageMigrationState),
-		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused):
-		code = StorageRefusalRefused
-	default:
+	refusal := StorageActRefusal(err)
+	if refusal == nil {
 		return nil
 	}
-	return &DaemonStorageRefusal{Code: code, Message: err.Error()}
+	return &DaemonStorageRefusal{Code: refusal.Code, Message: refusal.Message}
 }
 
 // A store as the methods name it.

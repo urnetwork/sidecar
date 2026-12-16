@@ -297,68 +297,68 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [TEEP-1](DESIGN-SECOND-PASS.md#teep-1) | A second TEE provider's models answer in verified hardware | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) |
-| [TEEP-2](DESIGN-SECOND-PASS.md#teep-2) | Every refusal of the checks, on the provider's vectors | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEEP-3](DESIGN-SECOND-PASS.md#teep-3) | The binding scheme ties the key to the device's own nonce | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEEP-4](DESIGN-SECOND-PASS.md#teep-4) | The E2E envelope round trips, streaming included | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its answers) |
-| [TEEP-5](DESIGN-SECOND-PASS.md#teep-5) | The usage inside the ciphertext checks the charge | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-6](DESIGN-SECOND-PASS.md#teep-6) | Paying the provider directly, checked request by request | P1 | M12b | stack (FakeInferenceProvider's TEE half, a fake provider account) |
-| [TEEP-7](DESIGN-SECOND-PASS.md#teep-7) | The disclosure: shown, never asked, and honest about the audit | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-8](DESIGN-SECOND-PASS.md#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEEP-9](DESIGN-SECOND-PASS.md#teep-9) | A TEE request never reaches a route outside the TEE | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
-| [TEEP-10](DESIGN-SECOND-PASS.md#teep-10) | No codename reaches a person | **P0** | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-11](DESIGN-SECOND-PASS.md#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
+| [TEEP-1](INTEGRATION.md#teep-1) | A second TEE provider's models answer in verified hardware | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) |
+| [TEEP-2](INTEGRATION.md#teep-2) | Every refusal of the checks, on the provider's vectors | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-3](INTEGRATION.md#teep-3) | The binding scheme ties the key to the device's own nonce | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-4](INTEGRATION.md#teep-4) | The E2E envelope round trips, streaming included | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its answers) |
+| [TEEP-5](INTEGRATION.md#teep-5) | The usage inside the ciphertext checks the charge | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-6](INTEGRATION.md#teep-6) | Paying the provider directly, checked request by request | P1 | M12b | stack (FakeInferenceProvider's TEE half, a fake provider account) |
+| [TEEP-7](INTEGRATION.md#teep-7) | The disclosure: shown, never asked, and honest about the audit | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-8](INTEGRATION.md#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-9](INTEGRATION.md#teep-9) | A TEE request never reaches a route outside the TEE | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
+| [TEEP-10](INTEGRATION.md#teep-10) | No codename reaches a person | **P0** | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-11](INTEGRATION.md#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
 
 ### Entry 11: Mail records checked, with tap to fix (CO-86, UI-49, CO-88)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [MAILDNS-1](DESIGN-SECOND-PASS.md#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
-| [MAILDNS-2](DESIGN-SECOND-PASS.md#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | **P0** | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
-| [MAILDNS-3](DESIGN-SECOND-PASS.md#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | **P0** | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
-| [MAILDNS-4](DESIGN-SECOND-PASS.md#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
-| [MAILDNS-5](DESIGN-SECOND-PASS.md#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
-| [MAILDNS-6](DESIGN-SECOND-PASS.md#maildns-6) | Drift is found, and nothing prompts while records propagate | **P0** | second pass, on M8 | stack (hosted, store) |
-| [MAILDNS-7](DESIGN-SECOND-PASS.md#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
-| [MAILDNS-8](DESIGN-SECOND-PASS.md#maildns-8) | The prompt's states in Burner settings | **P0** | second pass, on M8 | stack (hosted, store) |
-| [MAILDNS-9](DESIGN-SECOND-PASS.md#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | **P0** | second pass, on M9 | stack (hosted, store) |
-| [MAILDNS-10](DESIGN-SECOND-PASS.md#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | **P0** | second pass, on M9 | stack (hosted) |
-| [MAILDNS-11](DESIGN-SECOND-PASS.md#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
-| [MAILDNS-12](DESIGN-SECOND-PASS.md#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
-| [MAILDNS-13](DESIGN-SECOND-PASS.md#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-14](DESIGN-SECOND-PASS.md#maildns-14) | A Team's DMARC is never weakened | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-15](DESIGN-SECOND-PASS.md#maildns-15) | No fix points a name at another network | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-16](DESIGN-SECOND-PASS.md#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-17](DESIGN-SECOND-PASS.md#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
-| [MAILDNS-18](DESIGN-SECOND-PASS.md#maildns-18) | Nothing reads mail, and no burner label reaches a third party | **P0** | second pass, on M9 | stack (hosted, store) |
-| [MAILDNS-19](DESIGN-SECOND-PASS.md#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-20](DESIGN-SECOND-PASS.md#maildns-20) | Clean reports step a managed policy up on schedule, with no input | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-21](DESIGN-SECOND-PASS.md#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-22](DESIGN-SECOND-PASS.md#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
-| [MAILDNS-23](DESIGN-SECOND-PASS.md#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-1](INTEGRATION.md#maildns-1) | A new label's zone holds its mail-off set from its draw | P1 | second pass, on M5 | stack (hosted, store) |
+| [MAILDNS-2](INTEGRATION.md#maildns-2) | Turning mail on writes the whole set, and the check reads it as a sender would | **P0** | second pass, on M7; MTA-STS on M8 | stack (hosted, store) |
+| [MAILDNS-3](INTEGRATION.md#maildns-3) | Burner names: the wildcard's records, a replying burner's own, and one strict policy | **P0** | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-4](INTEGRATION.md#maildns-4) | Aliases, Team scopes and Community: each zone's own set | P1 | second pass, on M8; aliases and scopes on M6 | stack (hosted, store) |
+| [MAILDNS-5](INTEGRATION.md#maildns-5) | The shared names are the operators', checked hourly, never a person's prompt | P1 | second pass, on M9 | stack (hosted) |
+| [MAILDNS-6](INTEGRATION.md#maildns-6) | Drift is found, and nothing prompts while records propagate | **P0** | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-7](INTEGRATION.md#maildns-7) | URnetwork repairs its own records, and the breaker stops a repair at scale | P1 | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-8](INTEGRATION.md#maildns-8) | The prompt's states in Burner settings | **P0** | second pass, on M8 | stack (hosted, store) |
+| [MAILDNS-9](INTEGRATION.md#maildns-9) | Tap to fix a burner: a key posted again by the device that holds it, and a key replaced only with approval | **P0** | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-10](INTEGRATION.md#maildns-10) | After a Postgres restore, selectors posted after the dump return before any mail fails | **P0** | second pass, on M9 | stack (hosted) |
+| [MAILDNS-11](INTEGRATION.md#maildns-11) | Reports, bounces and the canary trigger a check, never a prompt, and nothing reads mail | P1 | second pass, on M9 | stack (hosted, store); live (Gmail, Outlook, Yahoo test accounts) |
+| [MAILDNS-12](INTEGRATION.md#maildns-12) | A Team domain set up once through Domain Connect, then kept by URnetwork | P1 | second pass, on M9 | stack (hosted, the fake DNS host); live (a test domain at a Domain Connect host, after K-114) |
+| [MAILDNS-13](INTEGRATION.md#maildns-13) | A Team domain set up by records to copy, at a host without Domain Connect | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-14](INTEGRATION.md#maildns-14) | A Team's DMARC is never weakened | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-15](INTEGRATION.md#maildns-15) | No fix points a name at another network | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-16](INTEGRATION.md#maildns-16) | A custom domain leaves cleanly | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-17](INTEGRATION.md#maildns-17) | `ur mail records` at a terminal, and phones that only show | P1 | second pass, on M8 | stack (hosted, store, a pseudo-terminal) |
+| [MAILDNS-18](INTEGRATION.md#maildns-18) | Nothing reads mail, and no burner label reaches a third party | **P0** | second pass, on M9 | stack (hosted, store) |
+| [MAILDNS-19](INTEGRATION.md#maildns-19) | "Manage for me" takes a Team's DMARC once, through Domain Connect or by copy | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-20](INTEGRATION.md#maildns-20) | Clean reports step a managed policy up on schedule, with no input | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-21](INTEGRATION.md#maildns-21) | A failing source holds the ramp, and a managed policy never falls below where it started | **P0** | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-22](INTEGRATION.md#maildns-22) | Leaving "Manage for me" keeps the policy the ramp reached | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
+| [MAILDNS-23](INTEGRATION.md#maildns-23) | A managed CNAME removed without leaving | P1 | second pass, on M9 | stack (hosted, the fake DNS host) |
 
 ### Entry 12: Model picker and N× tags (CO-89, UI-50, CO-90 to CO-92)
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [PICK-1](DESIGN-SECOND-PASS.md#pick-1) | One picker lists every model and combination for a task type, open-weight first | **P0** | second pass, on M12a; TEE rows on M12b | stack (hosted) |
-| [PICK-2](DESIGN-SECOND-PASS.md#pick-2) | A projected tag, labeled, beside each recommended combination | **P0** | second pass, on M12a | stack (hosted) |
-| [PICK-3](DESIGN-SECOND-PASS.md#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
-| [PICK-4](DESIGN-SECOND-PASS.md#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | **P0** | second pass, on M11; remote rows on M12a | stack (hosted) |
-| [PICK-5](DESIGN-SECOND-PASS.md#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
-| [PICK-6](DESIGN-SECOND-PASS.md#pick-6) | The privacy floor narrows the list and what it recommends | **P0** | second pass, on M12b | stack (hosted) |
-| [PICK-7](DESIGN-SECOND-PASS.md#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | **P0** | second pass, on M11; plans on M12a | stack (hosted) |
-| [PICK-8](DESIGN-SECOND-PASS.md#pick-8) | The bench measures a combination, and its tag replaces the projection | **P0** | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-9](DESIGN-SECOND-PASS.md#pick-9) | A worse measurement is shown as it is | **P0** | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-10](DESIGN-SECOND-PASS.md#pick-10) | The detail says what the multiple is made of, and when it's mostly price | **P0** | second pass, on M11 | stack (hosted) |
-| [PICK-11](DESIGN-SECOND-PASS.md#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-12](DESIGN-SECOND-PASS.md#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
-| [PICK-13](DESIGN-SECOND-PASS.md#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
-| [PICK-14](DESIGN-SECOND-PASS.md#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | **P0** | second pass, on M11 | stack (hosted) |
-| [PICK-15](DESIGN-SECOND-PASS.md#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [PICK-16](DESIGN-SECOND-PASS.md#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
-| [PICK-17](DESIGN-SECOND-PASS.md#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
-| [PICK-18](DESIGN-SECOND-PASS.md#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | **P0** | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |
+| [PICK-1](INTEGRATION.md#pick-1) | One picker lists every model and combination for a task type, open-weight first | **P0** | second pass, on M12a; TEE rows on M12b | stack (hosted) |
+| [PICK-2](INTEGRATION.md#pick-2) | A projected tag, labeled, beside each recommended combination | **P0** | second pass, on M12a | stack (hosted) |
+| [PICK-3](INTEGRATION.md#pick-3) | Tags per task type: the For row, a program's own type, and nothing guessed | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-4](INTEGRATION.md#pick-4) | A combination that can't do the work is hidden, and one below the gate shows no number | **P0** | second pass, on M11; remote rows on M12a | stack (hosted) |
+| [PICK-5](INTEGRATION.md#pick-5) | Routes the person can't reach stay hidden until Show all | P1 | second pass, on M12a | stack (hosted) |
+| [PICK-6](INTEGRATION.md#pick-6) | The privacy floor narrows the list and what it recommends | **P0** | second pass, on M12b | stack (hosted) |
+| [PICK-7](INTEGRATION.md#pick-7) | A pick sticks per task type and per program, and a run with none takes the free model or asks | **P0** | second pass, on M11; plans on M12a | stack (hosted) |
+| [PICK-8](INTEGRATION.md#pick-8) | The bench measures a combination, and its tag replaces the projection | **P0** | second pass, on M11; pairs on M12a | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-9](INTEGRATION.md#pick-9) | A worse measurement is shown as it is | **P0** | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-10](INTEGRATION.md#pick-10) | The detail says what the multiple is made of, and when it's mostly price | **P0** | second pass, on M11 | stack (hosted) |
+| [PICK-11](INTEGRATION.md#pick-11) | Weights frozen with the release | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-12](INTEGRATION.md#pick-12) | A subscription mentor, on the person's own plan | P1 | second pass, on M12a | stack (hosted); live (ChatGPT and Grok test accounts) |
+| [PICK-13](INTEGRATION.md#pick-13) | The console and the CLI pick the same way | P1 | second pass, on M11; plans on M12a | stack (hosted, a pseudo-terminal) |
+| [PICK-14](INTEGRATION.md#pick-14) | Tags come only from the bench and the release, and nothing about picks leaves the device | **P0** | second pass, on M11 | stack (hosted) |
+| [PICK-15](INTEGRATION.md#pick-15) | Published results anyone can recompute | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [PICK-16](INTEGRATION.md#pick-16) | The suggested reviewer: projected until measured, and never paired without a tap | P1 | second pass, on M12a | stack (ScriptedModel as agent and as reviewer, hosted) |
+| [PICK-17](INTEGRATION.md#pick-17) | Every surface: ur.io, a program's settings, a remote Harness and the agents' own list | P1 | second pass, on M13a; a remote Harness on M14 | stack (hosted, Node, the enclave fakes) |
+| [PICK-18](INTEGRATION.md#pick-18) | The device's own local model: in every listing, "Local · free", and recommended wherever it passes the gate | **P0** | second pass, on M11; TEE rows on M12b | stack (hosted, a pseudo-terminal) |
 
 ### Entry 13: Program templates (CO-93, CO-94)
 
