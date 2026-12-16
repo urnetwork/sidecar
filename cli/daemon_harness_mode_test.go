@@ -284,6 +284,9 @@ func newDaemonHarnessModeWorldWith(t *testing.T, change func(harness *sidecar.Ha
 // that its next request declares and runs, and that a call in the same batch does not find. A signed same-name repin
 // landing while a new lean agent's first call is admitted reaches no provider: the call is sent once, on the new pin,
 // in the mode the new policy gives, guided, with the guided prompt.
+// Every call is checked against the tools its turn offered and their schemas first (DESIGN-COMPUTE §31.5): the lean
+// agent's call to find before the load is told to load it, and a guided agent's write with no content and call to no
+// tool never run, each answered with what was wrong and the valid choices in at most 1 KiB.
 func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	if sidecar.DefaultHarnessSettings().MaxTurnCount != 100 {
 		t.Fatalf("the default turn cap is %d, not the 100 guided keeps", sidecar.DefaultHarnessSettings().MaxTurnCount)
@@ -633,8 +636,9 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded find") {
 		t.Fatalf("tools_load answered %q", loaded)
 	}
-	// the daemon's results end with the run's status line
-	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, "Tool find not found\n") {
+	// the batch was admitted against the tools its turn offered, which did not hold find yet (§31.5); the daemon's
+	// results end with the run's status line
+	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, `Use tools_load to load "find" before calling it.`+"\n") {
 		t.Fatalf("the same batch's find answered %q", early)
 	}
 	for i, call := range loads[1:] {
@@ -682,5 +686,48 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	}
 	if !slices.Equal(sentTools, tools) {
 		t.Fatalf("the repinned call's tools: %v, want %v", sentTools, tools)
+	}
+
+	// a guided agent's calls that don't fit are answered before they run (DESIGN-COMPUTE §31.5): a write with no
+	// content and a call to a tool the agent lacks, then a listing that shows the write never ran
+	const admissionPrompt = "Write the notes."
+	refusalByteCount := sidecar.DefaultHarnessSettings().ToolRefusalByteCount
+	admissionFrom := script(
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeGuidedName, UserText: admissionPrompt},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "write-1", Name: "write", Arguments: `{"path":"notes.txt"}`},
+				{Id: "unknown-1", Name: "notes_tool", Arguments: `{}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeGuidedName},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "ls-2", Name: "ls", Arguments: "{}"}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeGuidedName}, Text: []string{"Nothing was written."}, Usage: usage()})
+	dispatchedBefore = len(path.dispatched())
+	if printed := view("admission-agent", testHarnessModeGuidedName, "--plain", admissionPrompt); !strings.Contains(printed, "Nothing was written.") {
+		t.Fatalf("the view did not show the answer:\n%s", printed)
+	}
+	admissions := played(admissionFrom, 3)
+	// each refusal, then the run's status line
+	refusal := func(call *computetest.ScriptedCall, callId string) string {
+		t.Helper()
+		text, _, _ := strings.Cut(resultOf(call, callId), "\n")
+		if refusalByteCount < len(text) {
+			t.Fatalf("the refusal of %s is %d bytes: %q", callId, len(text), text)
+		}
+		return text
+	}
+	if text := refusal(admissions[1], "write-1"); text != `Arguments needs the required member "content".` {
+		t.Fatalf("the write with no content was answered %q", text)
+	}
+	unknown := refusal(admissions[1], "unknown-1")
+	if !strings.HasPrefix(unknown, "That tool is unavailable. Available tools: ") || !strings.Contains(unknown, `"ls"`) ||
+		strings.Contains(unknown, "notes_tool") {
+		t.Fatalf("the call to no tool was answered %q", unknown)
+	}
+	// ls's own answer on the new agent's empty workspace: the refused write left nothing
+	if listing := resultOf(admissions[2], "ls-2"); !strings.HasPrefix(listing, "(empty directory)\n") {
+		t.Fatalf("the listing after the refused write answered %q", listing)
+	}
+	for _, call := range path.dispatched()[dispatchedBefore:] {
+		if call != (testHarnessModeDispatch{name: testHarnessModeGuidedName, pin: testHarnessModeGuidedPin, mode: sidecar.HarnessModeGuided}) {
+			t.Fatalf("an admission call was dispatched as %+v", call)
+		}
 	}
 }
