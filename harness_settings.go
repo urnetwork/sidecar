@@ -57,6 +57,15 @@ type HarnessSettings struct {
 	// after the last (entry 25 §50.4 rule 7, D-CACHE-6): a quarter. Not negative; 0 merges at every compaction.
 	CompactionSummaryMergeFraction float64
 
+	// §31.5's result cap (D-AMP-7, entry 25 §50.4 rule 6, D-CACHE-28): a tool result past the lesser of
+	// ResultCapByteCount and ResultCapFraction of the model's working budget (in bytes at TokenEstimateByteCount a
+	// token) reaches the model as its head, its tail and a notice, result_read reading the rest; an eighth of the budget
+	// and at most 256 KiB. ResultCapHeadFraction of the cap goes to the head and the rest to the tail: a half. 0 for
+	// either cap leaves the other alone; both 0 cap nothing.
+	ResultCapByteCount    int
+	ResultCapFraction     float64
+	ResultCapHeadFraction float64
+
 	// §7.4's tool budget: a request's tool schemas and the skill take at most this fraction of the model's window,
 	// where the catalog gives no tool budget of its own: a quarter, §6.3's. An agent whose spec names no tools gets
 	// its profile's whole set where it fits, else SmallToolNames. Non-positive gives no room, so every agent gets the
@@ -252,10 +261,15 @@ func DefaultHarnessSettings() *HarnessSettings {
 		CompactionKeepFraction:         0.25,
 		CompactionSummaryMergeFraction: 0.25,
 
+		ResultCapByteCount:    256 * 1024,
+		ResultCapFraction:     0.125,
+		ResultCapHeadFraction: 0.5,
+
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
+			HarnessToolResultRead,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,

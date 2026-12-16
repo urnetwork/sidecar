@@ -520,7 +520,17 @@ func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 	if err != nil {
 		return 0
 	}
-	return harnessEstimateTokens(self.harness.settings, len(encoded)+meterBytes)
+	// a result past the model's cap takes its view's bytes, not its whole text's (harness_tool_result.go)
+	viewBytes := 0
+	if message := entry.Message(); message != nil {
+		if cut := harnessResultCapRead(message); cut != nil {
+			text := message.Text()
+			if shown, notice, ok := cut.view(text, entry.Id()); ok {
+				viewBytes = len(shown) + 1 + len(notice) - len(text)
+			}
+		}
+	}
+	return harnessEstimateTokens(self.harness.settings, max(len(encoded)+meterBytes+viewBytes, 0))
 }
 
 // Journals entry as the run's next node, hanging from the leaf (its parent set at its build), and makes it the leaf.
