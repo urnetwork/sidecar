@@ -582,7 +582,7 @@ func TestSshKeyRegistryWaitsForConfigRead(t *testing.T) {
 			return err == nil && host != nil && bytes.Equal(host.Marshal(), key.Marshal())
 		}},
 	} {
-		t.Run(lookup.name, func(t *testing.T) {
+		func() {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			result := make(chan bool, 1)
@@ -597,12 +597,12 @@ func TestSshKeyRegistryWaitsForConfigRead(t *testing.T) {
 			select {
 			case found := <-result:
 				if !found {
-					t.Fatal("the verified key was unavailable after the state lock was released")
+					t.Fatalf("%s: the verified key was unavailable after the state lock was released", lookup.name)
 				}
 			case <-ctx.Done():
-				t.Fatal(ctx.Err())
+				t.Fatalf("%s: %v", lookup.name, ctx.Err())
 			}
-		})
+		}()
 	}
 }
 
