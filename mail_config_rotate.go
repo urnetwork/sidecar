@@ -47,7 +47,7 @@ type MailRotateBurnerArgs struct {
 	// The local part the category's address keeps: the action's alias, which an approver sees.
 	Name string
 	// How long the old label keeps receiving; 0 stops it now, burning it in the rotation's own push.
-	Keep time.Duration
+	Keep   time.Duration
 	Action MailConfigActionArgs
 }
 
