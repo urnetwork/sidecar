@@ -222,8 +222,10 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 }
 
 // The child's budget out of the parent's (§7.9): each period at most the parent's, a period the child leaves unset
-// taking the parent's, and the run's at most what the parent's run has left; the parent's budget's id carried, so the
-// child's spending counts against it. A parent with no budget leaves the child's as asked.
+// taking the parent's, and the run's at most what the parent's run has left: its cap less its own charges, or the
+// device's ledger's room for it where that is less, since the ledger also counts what the runs it launched spent and
+// hold (harness_run_budget.go); the parent's budget's id carried, so the child's spending counts against it. A parent
+// with no budget leaves the child's as asked.
 func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBudget, error) {
 	parentBudget := parent.spec.Budget
 	if parentBudget == nil {
@@ -234,11 +236,13 @@ func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBud
 	}
 	runCap := uint64(0)
 	if 0 < parentBudget.RunNanoUsd {
-		spent := parent.runCharge()
-		if parentBudget.RunNanoUsd <= spent {
+		runCap = parentBudget.RunNanoUsd - min(parentBudget.RunNanoUsd, parent.runCharge())
+		if room, observed := parent.observedRunBudgetRoom(); observed {
+			runCap = min(runCap, room)
+		}
+		if runCap == 0 {
 			return nil, &HarnessLaunchError{Code: HarnessLaunchBudgetLimit, Message: "the parent's run budget is spent"}
 		}
-		runCap = parentBudget.RunNanoUsd - spent
 	}
 	// a period's budget out of the parent's cap on it, 0 meaning none
 	out := func(askedNanoUsd uint64, capNanoUsd uint64) (uint64, bool) {

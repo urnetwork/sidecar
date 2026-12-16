@@ -290,6 +290,14 @@ type MailBurnerInfo struct {
 	CreatorSidecarId Id
 	// Whether policy still grants its creator the label's listen.
 	Granted bool
+	// §15.9's Rotation (MAIL-FORMAT.md's mailcfg): the local part its category's address keeps, "" for none kept;
+	// the label it replaced in its category and the one that replaced it, each "" for none; and, once rotated, when,
+	// and when it stops receiving and burns, ms since the epoch, 0 before.
+	Name          string
+	Predecessor   string
+	Successor     string
+	RotatedMillis uint64
+	EndsMillis    uint64
 }
 
 // One path as the table holds it: evs's newest version of it, and the record a reader honors there, if any.

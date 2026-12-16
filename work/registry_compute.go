@@ -11,10 +11,7 @@
 //	compute_enclave_meter     ENC    MG-C3  every 10 minutes
 //	compute_provider_prices   INFER  MG-C2  hourly
 //	compute_model_mirror      CSRV          when a manifest adds a file, once-keyed by its SHA-256 (CO-49)
-//	compute_canary            PROV   MG-C2  hourly
-//	compute_gamma_mint        GAMMA  MG-C2  every 5 minutes
-//	compute_gamma_spend       GAMMA  MG-C2  every 5 minutes
-//	compute_gamma_watch       GAMMA  MG-C2  each finalized block, read by a loop polling the finalized head
+//	compute_provider_balance  GAMMA  MG-C2  hourly once installed (CA-152)
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
 //	compute_search_tickets    SRCH   MG-C1  every minute
 //	compute_search_purge      SRCH   MG-C1  every 5 minutes
@@ -22,6 +19,9 @@
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
+//
+// Three old chains may have pending, argument-free requests when CA-152 takes effect. The table keeps
+// their names bound as queued-only retirements. The old watch was a process loop with no queued runs.
 //
 // Each area registers its jobs' logic from its own file through RegisterJob, by the name above; a design job no area
 // has registered stays listed in computeJobUnbuilt, and taskworker runs it as a run that fails and waits on
@@ -60,6 +60,8 @@ const (
 	ComputeJobEnclaveMeter    = "compute_enclave_meter"
 	ComputeJobProviderPrices  = "compute_provider_prices"
 	ComputeJobModelMirror     = "compute_model_mirror"
+	ComputeJobProviderBalance = "compute_provider_balance"
+	// Retired by CA-152. Reserve the old task names so no later job inherits a queued request.
 	ComputeJobCanary          = "compute_canary"
 	ComputeJobGammaMint       = "compute_gamma_mint"
 	ComputeJobGammaSpend      = "compute_gamma_spend"
@@ -97,7 +99,7 @@ const (
 	// A loop a shard on goroutines of its own, every interval, never a chain through pending_task, which at 2 s would
 	// write Postgres tens of thousands of times a day a shard for nothing.
 	ComputeJobCadenceShardLoop ComputeJobCadence = 3
-	// One loop on a goroutine of its own, every interval: compute_gamma_watch's poll of the finalized head.
+	// One loop on a goroutine of its own, every interval.
 	ComputeJobCadenceLoop ComputeJobCadence = 4
 	// No schedule: queued when its trigger comes, once-keyed by its subject.
 	ComputeJobCadenceQueued ComputeJobCadence = 5
@@ -132,15 +134,14 @@ type ComputeJobSettings struct {
 	ModelMirror *model.ComputeModelMirrorSettings
 	// compute_enclave_meter: every 10 minutes (§9.6, §14.5).
 	EnclaveMeterInterval time.Duration
-	// compute_provider_prices and compute_canary: hourly.
-	ProviderPricesInterval time.Duration
+	// The provider price and balance reads run hourly (§14.5 and CA-152). Non-positive balance
+	// intervals take the default, including settings written before the balance job was added.
+	ProviderPricesInterval  time.Duration
+	ProviderBalanceInterval time.Duration
+	// Retained for callers that still set the retired jobs' intervals. They schedule nothing.
 	CanaryInterval         time.Duration
-	// compute_gamma_mint and compute_gamma_spend: every 5 minutes (§10.4).
-	GammaMintInterval  time.Duration
-	GammaSpendInterval time.Duration
-	// compute_gamma_watch reads each finalized block by polling the chain's finalized head this often: 12 s, the
-	// chain's block time, so no finalized block waits more than one poll. A reading: §14.5 says "each finalized
-	// block" and the chain pushes nothing to taskworker.
+	GammaMintInterval      time.Duration
+	GammaSpendInterval     time.Duration
 	GammaWatchPollInterval time.Duration
 	// compute_reconcile: daily, at 04:00 UTC, the time §14.5 gives web search's part, the day before's whole
 	// reconciliation running then too (a reading).
@@ -159,27 +160,34 @@ type ComputeJobSettings struct {
 // The defaults, the only place one is set.
 func DefaultComputeJobSettings() *ComputeJobSettings {
 	return &ComputeJobSettings{
-		Ledger:                 model.DefaultComputeLedgerSettings(),
-		ModelMirror:            model.DefaultComputeModelMirrorSettings(),
-		EnclaveMeterInterval:   10 * time.Minute,
-		ProviderPricesInterval: 1 * time.Hour,
-		CanaryInterval:         1 * time.Hour,
-		GammaMintInterval:      5 * time.Minute,
-		GammaSpendInterval:     5 * time.Minute,
-		GammaWatchPollInterval: 12 * time.Second,
-		ReconcileTimeOfDay:     4 * time.Hour,
-		SearchTicketsInterval:  1 * time.Minute,
-		DirectSettleInterval:   1 * time.Minute,
-		SearchPurgeInterval:    5 * time.Minute,
-		SearchOutcomesInterval: 1 * time.Hour,
-		ContinueRetryAfter:     1 * time.Minute,
+		Ledger:                  model.DefaultComputeLedgerSettings(),
+		ModelMirror:             model.DefaultComputeModelMirrorSettings(),
+		EnclaveMeterInterval:    10 * time.Minute,
+		ProviderPricesInterval:  1 * time.Hour,
+		ProviderBalanceInterval: time.Hour,
+		CanaryInterval:          1 * time.Hour,
+		GammaMintInterval:       5 * time.Minute,
+		GammaSpendInterval:      5 * time.Minute,
+		GammaWatchPollInterval:  12 * time.Second,
+		ReconcileTimeOfDay:      4 * time.Hour,
+		SearchTicketsInterval:   1 * time.Minute,
+		DirectSettleInterval:    1 * time.Minute,
+		SearchPurgeInterval:     5 * time.Minute,
+		SearchOutcomesInterval:  1 * time.Hour,
+		ContinueRetryAfter:      1 * time.Minute,
 	}
 }
 
-// §14.5's table under settings, nil taking the defaults, a fresh copy each call.
+// §14.5's table under settings, nil taking the defaults, a fresh copy each call. The host installs
+// dependencies before binding tasks and keeps that installation for the worker's lifetime. An
+// unconfigured worker binds the balance task but starts no chain and enqueues no successors.
 func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	if settings == nil {
 		settings = DefaultComputeJobSettings()
+	}
+	balanceInterval := settings.ProviderBalanceInterval
+	if balanceInterval <= 0 {
+		balanceInterval = DefaultComputeJobSettings().ProviderBalanceInterval
 	}
 	ledger := settings.Ledger
 	if ledger == nil {
@@ -195,6 +203,10 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	daily := func(name string, owner string, group string, timeOfDay time.Duration) *ComputeJob {
 		return &ComputeJob{Name: name, Owner: owner, Group: group, Cadence: ComputeJobCadenceDaily, TimeOfDay: timeOfDay}
 	}
+	balance := every(ComputeJobProviderBalance, computeJobOwnerGamma, ComputeJobGroupProviders, balanceInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
+		balance.Cadence = ComputeJobCadenceQueued
+	}
 	return []*ComputeJob{
 		{Name: ComputeJobSettle, Owner: computeJobOwnerBal, Group: ComputeJobGroupLedger, Cadence: ComputeJobCadenceShardLoop, Interval: ledger.SettleInterval, ShardCount: ledger.SettleShardCount},
 		every(ComputeJobOpRecover, computeJobOwnerBal, ComputeJobGroupLedger, ledger.RecoverInterval),
@@ -203,10 +215,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobEnclaveMeter, computeJobOwnerEnc, ComputeJobGroupEnclaves, settings.EnclaveMeterInterval),
 		every(ComputeJobProviderPrices, computeJobOwnerInfer, ComputeJobGroupProviders, settings.ProviderPricesInterval),
 		{Name: ComputeJobModelMirror, Owner: computeJobOwnerCsrv, Cadence: ComputeJobCadenceQueued, MaxTime: mirror.CopyTimeout},
-		every(ComputeJobCanary, computeJobOwnerProv, ComputeJobGroupProviders, settings.CanaryInterval),
-		every(ComputeJobGammaMint, computeJobOwnerGamma, ComputeJobGroupProviders, settings.GammaMintInterval),
-		every(ComputeJobGammaSpend, computeJobOwnerGamma, ComputeJobGroupProviders, settings.GammaSpendInterval),
-		{Name: ComputeJobGammaWatch, Owner: computeJobOwnerGamma, Group: ComputeJobGroupProviders, Cadence: ComputeJobCadenceLoop, Interval: settings.GammaWatchPollInterval},
+		balance,
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
@@ -214,6 +223,10 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
+		// A retirement touches no table, so every binary can acknowledge an old request.
+		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
+		{Name: ComputeJobGammaMint, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
+		{Name: ComputeJobGammaSpend, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
 	}
 }
 
@@ -221,10 +234,6 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 // it.
 var computeJobUnbuilt = []string{
 	ComputeJobEnclaveMeter,
-	ComputeJobCanary,
-	ComputeJobGammaMint,
-	ComputeJobGammaSpend,
-	ComputeJobGammaWatch,
 	ComputeJobReconcile,
 }
 
@@ -285,6 +294,8 @@ type ComputeJobDeps struct {
 	ModelMirrorStore model.ComputeModelMirrorStore
 	// The hub compute_model_mirror copies from; nil for Hugging Face's, through model.NewComputeModelHubFetcher.
 	ModelMirrorFetcher model.ComputeModelFetcher
+	// The hourly provider balance check and delivery. The host owns the providers and monitoring sink.
+	ProviderBalanceRun func(ctx context.Context) error
 	// Where a job logs what it found, never content; nil logs nothing.
 	Log sidecar.Logger
 }

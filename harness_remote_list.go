@@ -1,0 +1,114 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The device candidates for the native remote Harness list (§7.10, QD-1415 and QD-1416), and the views the sdk's
+// RemoteHarnesses() answers for them.
+// A registration alone says nothing about an answering daemon or permission to attach.
+package sidecar
+
+import (
+	"context"
+	"crypto/ed25519"
+	"maps"
+	"slices"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// RemoteHarnessView.Reach's only value while CACL-M14-02's own-device ssh rule is unbuilt: an app offers no attach.
+const RemoteHarnessReachUnknown = "unknown"
+
+// One remote Harness the member's apps list (§7.10, §15.3's RemoteHarnesses()), as the sdk answers it.
+type RemoteHarnessView struct {
+	// The sdk's harness parameter, device:<sidecar id> (QD-1415). The only identifier of the target.
+	Id string `json:"id"`
+	// Untrusted display text from the signed config's names. Empty while those names are not verified.
+	Name string `json:"name"`
+	// device. Enclaves join the list with ENC-M14-28's SidecarEnclaves.List.
+	Kind string `json:"kind"`
+	// unknown until a probe answers (QD-1416). No probe is built, so every row reads unknown.
+	State string `json:"state"`
+	// Whether this device may attach (§16.2's ssh). RemoteHarnessReachUnknown on every row for now.
+	Reach string `json:"reach"`
+}
+
+// The expected member's other devices with a live SSH key, from one verified config, in sidecar id order. It
+// probes nothing. A changed enrollment or signed head during the read refuses the whole list
+// (ErrMemberTeamScopeRefused), as does a member other than this device's.
+func (self *Sidecar) RemoteHarnessesForMember(ctx context.Context, expectedMemberId Id) ([]*RemoteHarnessView, error) {
+	devices, err := self.remoteHarnessDevices(ctx, expectedMemberId)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]*RemoteHarnessView, 0, len(devices))
+	for _, device := range devices {
+		views = append(views, &RemoteHarnessView{
+			Id: device.Id, Name: device.Name, Kind: device.Kind, State: device.State, Reach: RemoteHarnessReachUnknown,
+		})
+	}
+	return views, nil
+}
+
+// Only the id identifies a target. The optional name is untrusted display text.
+type remoteHarnessDevice struct {
+	Id    string
+	Name  string
+	Kind  string
+	State string
+}
+
+// Reads the enrolled member's other devices from one verified config, without probing.
+// A changed enrollment or signed head invalidates the entire result, including an empty list.
+func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId Id) ([]remoteHarnessDevice, error) {
+	scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+	if err != nil {
+		return nil, err
+	}
+	state := scope.state
+	var names map[Id]string
+	if named, head, ok := self.computeConfigHead(); ok && named == state {
+		table, err := head.Names()
+		if err != nil {
+			return nil, err
+		}
+		// Duplicate labels take their suffix in admission order across the whole network.
+		names, err = ConfigNames(table, slices.Collect(maps.Values(state.sidecars)), state.TeamScopeLabels())
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Registration expiry advances between entries, even while the replica is offline.
+	nowMs := max(state.TimeMs(), self.clock.Now().UnixMilli())
+	devices := map[Id]bool{}
+	for _, key := range state.MemberKeys(expectedMemberId) {
+		if key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_SSH || key.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519 ||
+			len(key.GetPublicKey()) != ed25519.PublicKeySize || key.GetRevokedAt() != 0 || key.GetNotAfter() <= nowMs ||
+			state.CascadeVoids(key.GetSigner(), key.GetAt()) {
+			continue
+		}
+		sidecarId, err := IdFromBytes(key.GetSigner())
+		if err != nil || sidecarId == scope.owner.identity.SidecarId || devices[sidecarId] {
+			continue
+		}
+		row, standing := state.standingSidecar(sidecarId, nowMs)
+		memberId, untagged := configRowMember(row)
+		if !standing || !untagged || memberId != expectedMemberId || state.Suspended(sidecarId) {
+			continue
+		}
+		devices[sidecarId] = true
+	}
+
+	rows := make([]remoteHarnessDevice, 0, len(devices))
+	for _, id := range slices.SortedFunc(maps.Keys(devices), Id.Cmp) {
+		rows = append(rows, remoteHarnessDevice{
+			Id: "device:" + id.String(), Name: names[id], Kind: "device", State: "unknown",
+		})
+	}
+	if !scope.Current() {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}

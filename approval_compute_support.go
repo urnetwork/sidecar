@@ -71,8 +71,9 @@ const (
 // The product every agent's message goes to (§28.5, Q-SUP-1).
 const SupportProductUrnetwork = "urnetwork"
 
-// FB section 5's other product, recURd's dock thread, which kind 30 may name though this client writes only urnetwork's.
-const supportProductRecurd = "recurd"
+// FB section 5's other product, the sidecar product's dock thread (owner decision 818), which kind 30 may name though
+// this client writes only urnetwork's.
+const supportProductSidecar = "sidecar"
 
 // FB section 3's entry id on the wire: six digits from 100001, room left for the counter to grow.
 var supportEntryPattern = regexp.MustCompile(`^[1-9][0-9]{5,11}$`)

@@ -308,6 +308,8 @@ type MailClient struct {
 	// the send watch, which raises mail_send from the member's or/, on the legs that run a component
 	// (mail_send_result.go)
 	sendWatch any
+	// one-click unsubscribe's effect keys and Lookup registration, on the legs that send one (mail_unsubscribe.go)
+	unsubscribe any
 }
 
 // A client over args, bound to nothing yet.

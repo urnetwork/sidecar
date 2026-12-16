@@ -1,6 +1,31 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// Read-only status for installed Harness skill files (DESIGN §16.7, T23, QD-1643).
+// Status for installed Harness skill files, and the daemon's refresh of them (DESIGN §16.7: "`ur` rewrites the set ...
+// when it updates and when a feature turns on or off"; DESIGN-COMPUTE §20.9; T23, QD-1643).
+//
+// The refresh (RefreshHarnessSkills) takes each user install this ur wrote under the daemon's person's home, and the
+// release's set now (sidecar.SkillSet) against the install's plain skill record (harness_install_skill.go). Skills are
+// plain files (QD-1643), so it never touches a seal or config_sha256.
+//
+//	rewritten  a file whose bytes are the ones the record says ur last wrote, where the set now renders it otherwise
+//	written    a skill the set holds now and the record does not, where nothing is at its path
+//	removed    a skill the set no longer holds, where its bytes are still ur's and no other install of the directory
+//	           names it (otherSkillRecords)
+//	left       a file edited or removed since ur wrote it, and one ur did not write: never written over, so an edit is
+//	           never overwritten, and its record entry is carried as it was, so it still reads as changed; ur install
+//	           shows it in its diff and replaces it once the person confirms. A mirror's copy of a retired skill stays,
+//	           as ur install leaves it
+//	project    a project's install is committed files: never rewritten here (harness-plan-skill-rewrite-project); ur
+//	           status names what the project's record lacks until ur install --project runs again
+//	refused    an install by another ur or under another home, one with no skill record (an install before the
+//	           release's set), a path that is a link or not a regular file, a record that does not read: nothing
+//	           written for that harness, and the reason returned for the caller to log once
+//	held       ur install writing at the same time (the skill lock): nothing written, ErrStorageHeld returned, and the
+//	           next refresh tries again
+//
+// The files are written first and the record after them, under ur install's skill lock, each new file staged as ur
+// install stages it (writeSkill), so a refresh stopped between a file and the record settles at the next one
+// (recoverSkill).
 
 package mcp
 
@@ -10,6 +35,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -93,6 +120,7 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			}
 			status.Project = relative
 		}
+		record := readHarnessSkillStatusRecord(stateDirectory, seal, ingest.HarnessConfigByteCount)
 		directories := harnessSkillDirectories(adapter, home, seal.ProjectDirectory)
 		for _, directory := range directories {
 			row := status
@@ -107,7 +135,7 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			if status.Project == "" {
 				knownHome[directory] = true
 			}
-			result = append(result, inspectHarnessSkillDirectory(root, home, directory, row, seal, ingest.HarnessConfigByteCount))
+			result = append(result, inspectHarnessSkillDirectory(root, home, directory, row, seal, record, ingest.HarnessConfigByteCount))
 		}
 	}
 
@@ -138,12 +166,41 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			}
 			status.Copy = copyDirectory
 		}
-		status = inspectHarnessSkillDirectory(root, home, directory, status, nil, ingest.HarnessConfigByteCount)
+		status = inspectHarnessSkillDirectory(root, home, directory, status, nil, nil, ingest.HarnessConfigByteCount)
 		if len(status.Installed)+len(status.Different) != 0 {
 			result = append(result, status)
 		}
 	}
 	return result
+}
+
+// The plain skill record ur install wrote beside seal (harness_install_skill.go), read as the seals are, through the
+// state directory without following a link and bounded: nil where there is none or it is not exactly the writer's, and
+// the row then reads as an install of the former sidecar and support layout.
+func readHarnessSkillStatusRecord(stateDirectory string, seal *HarnessSeal, maxByteCount int64) *harnessSkillRecord {
+	if !filepath.IsAbs(stateDirectory) {
+		return nil
+	}
+	stateDirectory = filepath.Clean(stateDirectory)
+	stateRoot, err := openHarnessSkillStatusRoot(stateDirectory)
+	if err != nil {
+		return nil
+	}
+	defer stateRoot.Close()
+	path := harnessSkillRecordPath(seal, stateDirectory)
+	relative, err := filepath.Rel(stateDirectory, path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return nil
+	}
+	content, readable := harnessSkillStatusRead(stateRoot, relative, maxByteCount)
+	if !readable {
+		return nil
+	}
+	record, err := parseHarnessSkillRecord(content, seal, path)
+	if err != nil {
+		return nil
+	}
+	return record
 }
 
 // Only canonical names can supply scope metadata for skill status. The old warning reader accepts other names.
@@ -206,10 +263,19 @@ func readHarnessSkillStatusSeals(ctx context.Context, stateDirectory string, max
 	return seals
 }
 
-func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, status HarnessSkillStatus, seal *HarnessSeal, maxByteCount int64) HarnessSkillStatus {
+func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, status HarnessSkillStatus, seal *HarnessSeal, record *harnessSkillRecord, maxByteCount int64) HarnessSkillStatus {
 	template := &harnessTemplate{supportSkill: true}
 	if seal != nil {
 		template.skillEnclave = seal.SkillEnclave
+	}
+	if record != nil {
+		// an install of the release's set (HarnessInstallArgs.SetSkills): the skills its record names, each rendered
+		// as that set renders it, the core listing the others
+		names := []string{}
+		for _, entry := range record.Skills {
+			names = append(names, entry.Name)
+		}
+		template = &harnessTemplate{skills: append([]*sidecar.SidecarSkill{}, sidecar.SkillsNamed(names)...), skillEnclave: record.Enclave}
 	}
 	legacy := harnessSkillStatusLegacyHashes(seal)
 	for _, file := range harnessSkillFiles(directory, status.Project, template) {
@@ -248,7 +314,7 @@ func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, 
 			status.Installed = append(status.Installed, skill.skill)
 		case readable:
 			status.Different = append(status.Different, skill.skill)
-		case seal != nil && (skill.skill == sidecar.SkillName || seal.SupportSkill):
+		case seal != nil && (record != nil || skill.skill == sidecar.SkillName || seal.SupportSkill):
 			status.Missing = append(status.Missing, skill.skill)
 		}
 	}
@@ -341,4 +407,225 @@ func readCheckedHarnessSkillFile(root *os.Root, relative string, before os.FileI
 		return nil, false
 	}
 	return content, true
+}
+
+// What RefreshHarnessSkills runs on.
+type HarnessSkillRefreshArgs struct {
+	// The instance's <state>, where the seals and the skill records are.
+	StateDirectory string
+	// The daemon's person's home, absolute: an install under another home is left as it is.
+	Home string
+	// ur's absolute path: an install another ur wrote is left as it is.
+	UrPath string
+	// The release's set now (sidecar.SkillSet), in its order, read by the caller before the refresh. Nil or empty is a
+	// set of none, so every skill ur wrote leaves.
+	Skills []*sidecar.SidecarSkill
+	Ingest *sidecar.SidecarIngestSettings
+}
+
+// What a refresh did to one harness's user install.
+type HarnessSkillRefresh struct {
+	Harness string
+	// The skills written new or rewritten to the set's rendering, in the set's order.
+	Written []string
+	// The skills the set no longer holds whose files were removed, in the record's order.
+	Removed []string
+	// The skills whose files stand as they are, though the set renders them otherwise or no longer holds them: edited or
+	// removed since ur wrote them, never written by ur, or still named by another install of the same directory.
+	Left []string
+	// Why nothing was written for the harness, nil where the refresh ran. sidecar.ErrStorageHeld while ur install
+	// writes.
+	Refused error
+}
+
+// Whether the refresh wrote or removed a file.
+func (self *HarnessSkillRefresh) Wrote() bool {
+	return 0 < len(self.Written)+len(self.Removed)
+}
+
+// Brings the skills of each user install this ur wrote under args.Home to args.Skills, a row per such install, and a
+// row naming the reason for each install it leaves (see the file header). Project installs have no row.
+func RefreshHarnessSkills(ctx context.Context, args *HarnessSkillRefreshArgs) []*HarnessSkillRefresh {
+	if ctx.Err() != nil || args.Ingest == nil || args.Ingest.HarnessConfigByteCount <= 0 ||
+		!filepath.IsAbs(args.StateDirectory) || !filepath.IsAbs(args.Home) || !filepath.IsAbs(args.UrPath) {
+		return nil
+	}
+	refreshes := []*HarnessSkillRefresh{}
+	for _, seal := range readHarnessSkillStatusSeals(ctx, args.StateDirectory, args.Ingest.HarnessConfigByteCount) {
+		if ctx.Err() != nil {
+			break
+		}
+		if seal.ProjectDirectory != "" {
+			// committed files, never rewritten by the daemon (harness-plan-skill-rewrite-project)
+			continue
+		}
+		refresh := &HarnessSkillRefresh{Harness: seal.Harness}
+		switch {
+		case !filepath.IsAbs(seal.UrPath) || filepath.Clean(seal.UrPath) != filepath.Clean(args.UrPath):
+			refresh.Refused = errors.New("installed by another ur")
+		case !filepath.IsAbs(seal.Home) || filepath.Clean(seal.Home) != filepath.Clean(args.Home):
+			refresh.Refused = errors.New("installed under another home")
+		default:
+			refresh.Refused = refreshHarnessSkillsOf(args, seal, refresh)
+		}
+		if refresh.Refused != nil {
+			// nothing written for a refused install, whatever was planned before the reason was found
+			refresh.Written, refresh.Removed, refresh.Left = nil, nil, nil
+		}
+		refreshes = append(refreshes, refresh)
+	}
+	return refreshes
+}
+
+// One user install's refresh under the skill lock: its files planned against its record, then written, then the
+// record. Returns why nothing was written, nil where the refresh ran.
+func refreshHarnessSkillsOf(args *HarnessSkillRefreshArgs, seal *HarnessSeal, refresh *HarnessSkillRefresh) error {
+	adapter, ok := harnessInstallAdapters[seal.Harness]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrHarnessUnknown, seal.Harness)
+	}
+	if err := HarnessReleased(seal.Harness, args.Ingest); err != nil {
+		return err
+	}
+	installArgs := &HarnessInstallArgs{
+		Harness:        seal.Harness,
+		Home:           seal.Home,
+		UrPath:         seal.UrPath,
+		StateDirectory: args.StateDirectory,
+		Ingest:         args.Ingest,
+	}
+	recordPath := harnessSkillRecordPath(seal, args.StateDirectory)
+	plan := &HarnessInstallPlan{args: installArgs, Seal: seal, skillRecord: &harnessSkillRecordPlan{path: recordPath}}
+	lock, err := plan.lockSkillInstall()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	record, before, err := readHarnessSkillRecord(installArgs, seal)
+	if err != nil {
+		return err
+	}
+	if record == nil {
+		return errors.New("its skills were installed before the release's set, with no record of them: ur install writes one")
+	}
+	installArgs.Enclave = record.Enclave
+	if err := plan.recoverSkill(record); err != nil {
+		return err
+	}
+	skills := append([]*sidecar.SidecarSkill{}, args.Skills...)
+	installArgs.Skills, installArgs.selectedSkills = harnessSkillNames(skills), skills
+	plan.template = &harnessTemplate{harness: seal.Harness, urPath: seal.UrPath, skills: skills, skillEnclave: record.Enclave}
+	others, ownershipErr := plan.otherSkillRecords()
+
+	next := &harnessSkillRecord{Harness: seal.Harness, Home: seal.Home, UrPath: seal.UrPath, Enclave: record.Enclave,
+		Skills: []harnessSkillEntry{}}
+	note := func(names *[]string, name string) {
+		if !slices.Contains(*names, name) {
+			*names = append(*names, name)
+		}
+	}
+	for _, file := range harnessInstallSkillFiles(adapter, seal.Home, "", plan.template) {
+		skill := file.kind.(*harnessSkillFile)
+		if err := plan.checkSkillPath(file.path); err != nil {
+			return err
+		}
+		filePlan, err := planHarnessFileWithRead(file, plan.template, args.Ingest, harnessReadFile)
+		if err != nil {
+			return err
+		}
+		prior, recorded := record.find(skill.skill)
+		// the bytes ur last wrote, which a mirror's copy holds too where nobody edited it
+		ours := recorded && prior.WrittenSha256 != "" && filePlan.Existed && harnessWrittenSkill(filePlan.Before) == prior.WrittenSha256
+		written := filePlan.Changed() && (ours || !recorded && !filePlan.Existed)
+		switch {
+		case written:
+			plan.Files = append(plan.Files, filePlan)
+			note(&refresh.Written, skill.skill)
+		case filePlan.Changed():
+			note(&refresh.Left, skill.skill)
+		}
+		if skill.mirror {
+			continue
+		}
+		digest := harnessWrittenSkill(filePlan.After)
+		entry := harnessSkillEntry{Name: skill.skill}
+		switch {
+		case written:
+			entry.WrittenSha256 = digest
+		case filePlan.Changed():
+			if !recorded {
+				// a file ur did not write where the set now puts a skill: neither installed nor claimed
+				continue
+			}
+			// carried as it was, so an edit still reads as changed and is never blessed
+			entry = prior
+		case prior.WrittenSha256 == digest:
+			entry.WrittenSha256 = digest
+		default:
+			// the rendering's bytes already there: claimed only where another install of the directory wrote them
+			for _, other := range others {
+				if shared, ok := other.find(entry.Name); ok && shared.WrittenSha256 == digest {
+					entry.WrittenSha256 = digest
+					break
+				}
+			}
+		}
+		next.Skills = append(next.Skills, entry)
+	}
+
+	// the skills the set no longer holds, as ur install retires them (planSkillRecord)
+	directories := harnessSkillDirectories(adapter, seal.Home, "")
+	directory, mirrors := directories[0], directories[1:]
+	for _, entry := range record.Skills {
+		if _, remains := next.find(entry.Name); remains || entry.WrittenSha256 == "" {
+			continue
+		}
+		for _, mirror := range mirrors {
+			path := filepath.Join(mirror, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				note(&refresh.Left, entry.Name)
+			}
+		}
+		path := filepath.Join(directory, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
+		content, mode, exists, err := plan.readSkillFile(path)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if harnessWrittenSkill(content) != entry.WrittenSha256 || harnessSkillShared(others, entry.Name) {
+			note(&refresh.Left, entry.Name)
+			continue
+		}
+		if ownershipErr != nil {
+			return ownershipErr
+		}
+		plan.Files = append(plan.Files, &HarnessFilePlan{Path: path, Existed: true, Before: content, Mode: mode, Remove: true,
+			file: &harnessFile{path: path, kind: &harnessSkillFile{skill: entry.Name}}})
+		note(&refresh.Removed, entry.Name)
+	}
+
+	after, err := json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return err
+	}
+	plan.skillRecord = &harnessSkillRecordPlan{current: record, path: recordPath, before: before, after: append(after, '\n')}
+	if len(plan.Files) == 0 && bytes.Equal(before, plan.skillRecord.after) && record.unconsumed == "" {
+		return nil
+	}
+	// the record and every file as planned, an unconsumed stage cancelled, then the files and the record after them
+	if err := plan.checkSkillPreview(); err != nil {
+		return err
+	}
+	for _, file := range plan.Files {
+		if err := plan.writeFile(file); err != nil {
+			return err
+		}
+	}
+	if plan.skillRecord.staged || !bytes.Equal(before, plan.skillRecord.after) {
+		return harnessWriteFileIn(nil, recordPath, plan.skillRecord.after, 0o600, true, nil)
+	}
+	return nil
 }

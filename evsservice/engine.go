@@ -860,7 +860,7 @@ func (self *EvsRequest) ReadBody(maxByteCount int64) ([]byte, bool) {
 		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, false
 	}
-	body, err := io.ReadAll(io.LimitReader(self.Http.Body, maxByteCount+1))
+	body, err, beforeReply := sidecar.StorageBodyReadBounded(self.Http, maxByteCount)
 	self.requestByteCount += int64(len(body))
 	if err != nil {
 		self.Unavailable(nil)
@@ -869,6 +869,9 @@ func (self *EvsRequest) ReadBody(maxByteCount int64) ([]byte, bool) {
 	if maxByteCount < int64(len(body)) {
 		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, false
+	}
+	if beforeReply != nil && !self.answered {
+		beforeReply()
 	}
 	return body, true
 }

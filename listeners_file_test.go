@@ -365,9 +365,13 @@ func TestDefaultListenersSettings(t *testing.T) {
 		AskMinInterval:                10 * time.Second,
 		ViewLeaseWait:                 30 * time.Second,
 		ViewReadTimeout:               time.Minute,
+		ViewSubnetMaxCount:            512,
 		AskTimeout:                    15 * time.Second,
 		MapTimeout:                    11 * time.Minute,
 		DaemonWatchWait:               25 * time.Second,
+		RulePlanTimeout:               10 * time.Minute,
+		RulePlanMaxCount:              16,
+		RulePlanDeviceMaxCount:        4096,
 		ModelTokenMaxCharCount:        32,
 		ModelDescriptionMaxByteCount:  2048,
 	}

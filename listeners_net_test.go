@@ -8,7 +8,8 @@
 //   - no document: the person's other device reaches a socket by DESIGN's allow-all, at rule 3's 127.0.0.1, listed or
 //     not;
 //   - the implicit document: a tagged server reaches a listed socket only once the network's acknowledgment of
-//     listeners:publish stands, the feature's upgrade alone opening nothing, and its badge says which;
+//     listeners:publish stands, the feature's upgrade alone opening nothing, and its badge says which, its tag's owner
+//     the stand-in's; on ACL's own compile the same server's tag has no owner, and its admission is refused;
 //   - Team's starting document: another member's device reaches a listed socket only once the host's write lists it,
 //     its connection dialed at the host's non-loopback address, never 127.0.0.1; a hide takes it out of the file and
 //     the hook at once and refuses the next flow, as a closed socket does before the next publish;
@@ -27,6 +28,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -36,11 +38,14 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/device"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -76,15 +81,9 @@ type testListenersNetWorld struct {
 
 func newTestListenersNetWorld(t *testing.T) (*testListenersNetWorld, *sidecartest.BridgeNetDevice) {
 	t.Helper()
-	return newTestListenersNetWorldWith(t, nil)
-}
-
-// The world over a BridgeNet of settings, nil for its defaults.
-func newTestListenersNetWorldWith(t *testing.T, settings *sidecartest.BridgeNetSettings) (*testListenersNetWorld, *sidecartest.BridgeNetDevice) {
-	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
 	t.Cleanup(net.Close)
-	bridgeNet := sidecartest.NewBridgeNet(t, net, settings)
+	bridgeNet := sidecartest.NewBridgeNet(t, net, nil)
 	t.Cleanup(bridgeNet.Close)
 	hostDevice := bridgeNet.AddDevice("host")
 	return &testListenersNetWorld{t: t, bridgeNet: bridgeNet, listeners: sidecartest.NewListenersNet(bridgeNet), sourcePort: 41000}, hostDevice
@@ -242,17 +241,37 @@ func TestListenersNetNoDocumentReachesByAllowAll(t *testing.T) {
 // to the acknowledgment, so it opens nothing, and the server's own viewer shows the entry blocked for that
 // acknowledgment; once the Owner acknowledges for the network, the server's flow is admitted by the listeners rule, its
 // connection dialed at the host's non-loopback address, and its badge reads reachable by the rule. The person's other
-// device reaches it by DESIGN's allow-all throughout. The server's tag takes its owner from the world's stand-in
-// (sidecartest.ListenersNetAclCompile), since no network with no document gives a tag one today (question
-// lstn-m13-12-no-document-tag-owners).
+// device reaches it by DESIGN's allow-all throughout. All on ACL's own compile (QD-1587, QD-1754, QD-1801): the head's
+// tags file, the canonical table a writer saves, names the server's tag, the Owner activates implicit_tag_owners with
+// that inventory, so the base's rows list the tag, and the Owner's own tagged SidecarAdmit is admitted directly, the
+// tag taking no owner. The case beside this one has no activation and is refused.
 func TestListenersNetImplicitDocumentReachesATaggedServerOnceTheNetworkAcknowledges(t *testing.T) {
-	settings := sidecartest.DefaultBridgeNetSettings()
-	settings.AclCompile = sidecartest.ListenersNetAclCompile
-	world, hostDevice := newTestListenersNetWorldWith(t, settings)
+	world, hostDevice := newTestListenersNetWorld(t)
 	admission := world.bridgeNet.Admission()
 	tagId := admission.Id("listeners server tag")
-	admission.SetTagOwners(map[sidecar.Id]sidecar.Id{tagId: admission.Owner().MemberId})
+	tags, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: "server", AtomId: tagId.Bytes()},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		return head.WithFile(sidecar.ConfigHeadTagsPath, tags)
+	})
+	admission.ActivateImplicitTagOwners()
+	if state := admission.State(); !state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) {
+		t.Fatal("the activation did not turn implicit_tag_owners on")
+	}
 	server := world.listeners.AddTaggedDevice("server", tagId)
+	aclRows := &protocol.AclRows{}
+	if err := proto.Unmarshal(admission.State().Rows().GetAcl(), aclRows); err != nil {
+		t.Fatal(err)
+	}
+	listed := func(id []byte) bool { return bytes.Equal(id, tagId.Bytes()) }
+	if !slices.ContainsFunc(aclRows.GetImplicitAdmissionTagIds(), listed) ||
+		slices.ContainsFunc(aclRows.GetAtoms(), func(atom *protocol.AclAtom) bool { return len(atom.GetTagOwnerMemberIds()) != 0 }) {
+		t.Fatal("the rows do not list the reviewed tag, or a tag took an owner")
+	}
 	phone := world.bridgeNet.AddDevice("phone")
 	listenersHost := world.start(hostDevice)
 	port := world.host.Upstream.TcpPort()
@@ -263,6 +282,9 @@ func TestListenersNetImplicitDocumentReachesATaggedServerOnceTheNetworkAcknowled
 	// it creates, and the implicit rule in every reader's rows, the server among its sources, with no acknowledgment
 	world.listeners.TurnOnListeners()
 	world.host.WaitAdopted(admission.Tip().GetVersion())
+	if state := admission.State(); !state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) {
+		t.Fatal("turning listeners on turned implicit_tag_owners off")
+	}
 	acl, err := admission.State().Acl()
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +316,56 @@ func TestListenersNetImplicitDocumentReachesATaggedServerOnceTheNetworkAcknowled
 	}
 
 	decision = world.decide(world.window(phone, world.host), port)
+	if !decision.Opens() || decision.Target.Addr() != netip.MustParseAddr("127.0.0.1") {
+		t.Fatalf("the person's other device's flow: %+v", decision)
+	}
+}
+
+// The implicit document on ACL's own compile (QD-1587, QD-1754): a head with no document whose tags file, the canonical
+// table a writer saves, names the server's tag gives that tag no owner and lists it nowhere, since implicit_tag_owners
+// stays off without the reviewed activation. The Owner's tagged SidecarAdmit is refused at api and by every reader, and with listeners on the
+// server is no source the implicit listeners rule names, while the person's other device still reaches the host's
+// socket by DESIGN's allow-all.
+func TestListenersNetImplicitDocumentRefusesATagNobodyOwns(t *testing.T) {
+	world, hostDevice := newTestListenersNetWorld(t)
+	admission := world.bridgeNet.Admission()
+	tagId := admission.Id("listeners unowned server tag")
+	tags, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: "server", AtomId: tagId.Bytes()},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		return head.WithFile(sidecar.ConfigHeadTagsPath, tags)
+	})
+	world.listeners.TurnOnListeners()
+	if state := admission.State(); state.AuthFeatureOn(sidecar.AuthFeatureImplicitTagOwners) {
+		t.Fatal("the network turned implicit_tag_owners on without its activation")
+	}
+
+	server := admission.Device("listeners unowned server", sidecar.Id{})
+	notAfter := admission.Clock().Now().Add(world.listeners.NetSettings.TaggedLifetime).UnixMilli()
+	admit := admission.Sign(admission.Owner(), bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		admission.Admission(server, []sidecar.Id{tagId}, false, notAfter, 0))
+	admission.MustRefuse(admit, sidecar.ErrConfigAuthority)
+	if admission.Admitted(server) {
+		t.Fatal("a sidecar tagged with a tag nobody owns was admitted")
+	}
+	acl, err := admission.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reach := acl.ListenerReach(sidecar.AclSubject{Kind: sidecar.AclSubjectSidecar, Id: server.SidecarId},
+		sidecar.AclSubject{Kind: sidecar.AclSubjectSidecar, Id: hostDevice.SidecarId()}, admission.Clock().Now()); len(reach) != 0 {
+		t.Fatalf("the implicit listeners rule names the refused server: %v", reach)
+	}
+
+	phone := world.bridgeNet.AddDevice("phone")
+	listenersHost := world.start(hostDevice)
+	port := world.host.Upstream.TcpPort()
+	listenersHost.SetSockets(sidecartest.ListenersNetSocket(port, "postgres"))
+	decision := world.decide(world.window(phone, world.host), port)
 	if !decision.Opens() || decision.Target.Addr() != netip.MustParseAddr("127.0.0.1") {
 		t.Fatalf("the person's other device's flow: %+v", decision)
 	}

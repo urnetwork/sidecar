@@ -38,6 +38,7 @@ type ProgramBody struct {
 	Trusted        bool                   `protobuf:"varint,12,opt,name=trusted,proto3" json:"trusted,omitempty"`
 	Favorite       bool                   `protobuf:"varint,13,opt,name=favorite,proto3" json:"favorite,omitempty"`
 	ManifestSha256 []byte                 `protobuf:"bytes,14,opt,name=manifest_sha256,json=manifestSha256,proto3" json:"manifest_sha256,omitempty"`
+	WorkJson       []byte                 `protobuf:"bytes,15,opt,name=work_json,json=workJson,proto3" json:"work_json,omitempty"` // canonical RFC 8785 declaration of the entry plan, absent when undeclared
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -166,6 +167,13 @@ func (x *ProgramBody) GetFavorite() bool {
 func (x *ProgramBody) GetManifestSha256() []byte {
 	if x != nil {
 		return x.ManifestSha256
+	}
+	return nil
+}
+
+func (x *ProgramBody) GetWorkJson() []byte {
+	if x != nil {
+		return x.WorkJson
 	}
 	return nil
 }
@@ -359,6 +367,10 @@ type ProgramScheduleBody struct {
 	LastRunId         []byte                 `protobuf:"bytes,13,opt,name=last_run_id,json=lastRunId,proto3" json:"last_run_id,omitempty"`
 	LastOutcome       string                 `protobuf:"bytes,14,opt,name=last_outcome,json=lastOutcome,proto3" json:"last_outcome,omitempty"`
 	LastTimeMillis    int64                  `protobuf:"varint,15,opt,name=last_time_millis,json=lastTimeMillis,proto3" json:"last_time_millis,omitempty"`
+	// QD-1790: the narrower tools, outward scope and budgets, as RFC 8785 JSON in the standing approval body's own
+	// shape, written by the person's device with no approval; never wider than the approval approval_id names, which
+	// a run's start refuses. Empty reads as the approval's own scope.
+	NarrowedScopeJson []byte `protobuf:"bytes,16,opt,name=narrowed_scope_json,json=narrowedScopeJson,proto3" json:"narrowed_scope_json,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -496,6 +508,13 @@ func (x *ProgramScheduleBody) GetLastTimeMillis() int64 {
 		return x.LastTimeMillis
 	}
 	return 0
+}
+
+func (x *ProgramScheduleBody) GetNarrowedScopeJson() []byte {
+	if x != nil {
+		return x.NarrowedScopeJson
+	}
+	return nil
 }
 
 type ProgramShareBody struct {
@@ -727,7 +746,7 @@ var File_protocol_program_proto protoreflect.FileDescriptor
 
 const file_protocol_program_proto_rawDesc = "" +
 	"\n" +
-	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\xeb\x03\n" +
+	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\x88\x04\n" +
 	"\vProgramBody\x12\x1d\n" +
 	"\n" +
 	"program_id\x18\x01 \x01(\fR\tprogramId\x12\x1a\n" +
@@ -744,7 +763,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\x06inputs\x18\v \x03(\v2#.urnetwork.sidecar.ProgramInputBodyR\x06inputs\x12\x18\n" +
 	"\atrusted\x18\f \x01(\bR\atrusted\x12\x1a\n" +
 	"\bfavorite\x18\r \x01(\bR\bfavorite\x12'\n" +
-	"\x0fmanifest_sha256\x18\x0e \x01(\fR\x0emanifestSha256\"C\n" +
+	"\x0fmanifest_sha256\x18\x0e \x01(\fR\x0emanifestSha256\x12\x1b\n" +
+	"\twork_json\x18\x0f \x01(\fR\bworkJson\"C\n" +
 	"\x10ProgramAgentBody\x12\x1b\n" +
 	"\tspec_json\x18\x01 \x01(\fR\bspecJson\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\"I\n" +
@@ -755,7 +775,7 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\x10ProgramInputBody\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
-	"\x06prompt\x18\x03 \x01(\tR\x06prompt\"\x91\x04\n" +
+	"\x06prompt\x18\x03 \x01(\tR\x06prompt\"\xc1\x04\n" +
 	"\x13ProgramScheduleBody\x12\x1f\n" +
 	"\vschedule_id\x18\x01 \x01(\fR\n" +
 	"scheduleId\x12\x1d\n" +
@@ -776,7 +796,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	"off_reason\x18\f \x01(\tR\toffReason\x12\x1e\n" +
 	"\vlast_run_id\x18\r \x01(\fR\tlastRunId\x12!\n" +
 	"\flast_outcome\x18\x0e \x01(\tR\vlastOutcome\x12(\n" +
-	"\x10last_time_millis\x18\x0f \x01(\x03R\x0elastTimeMillis\"\x88\x03\n" +
+	"\x10last_time_millis\x18\x0f \x01(\x03R\x0elastTimeMillis\x12.\n" +
+	"\x13narrowed_scope_json\x18\x10 \x01(\fR\x11narrowedScopeJson\"\x88\x03\n" +
 	"\x10ProgramShareBody\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\fR\ashareId\x12\x1d\n" +
 	"\n" +

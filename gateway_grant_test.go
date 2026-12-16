@@ -201,7 +201,7 @@ func TestGrantAboveDefaultFilesKind21(t *testing.T) {
 	world.raiser.answer = func(args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
 		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaisePending, ApprovalId: &approvalId}, nil
 	}
-	above := world.make(&GatewayGrantsParams{Harness: "claude-code", DayNanoUsd: testGatewayAmount(20), MonthNanoUsd: testGatewayAmount(40)})
+	above := world.make(&GatewayGrantsParams{Harness: "claude", DayNanoUsd: testGatewayAmount(20), MonthNanoUsd: testGatewayAmount(40)})
 	grant := above.Grants[0].Grant
 	if grant.DayNanoUsd != nil || grant.MonthNanoUsd == nil || *grant.MonthNanoUsd != 40*testGatewayUsd {
 		t.Fatalf("a day above the default stands at it, a month under it as asked: %+v", grant)
@@ -221,7 +221,7 @@ func TestGrantAboveDefaultFilesKind21(t *testing.T) {
 	world.raiser.answer = func(args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
 		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
 	}
-	approved := world.make(&GatewayGrantsParams{Harness: "claude-code", DayNanoUsd: testGatewayAmount(20), MonthNanoUsd: testGatewayAmount(40)})
+	approved := world.make(&GatewayGrantsParams{Harness: "claude", DayNanoUsd: testGatewayAmount(20), MonthNanoUsd: testGatewayAmount(40)})
 	grant = approved.Grants[0].Grant
 	if grant.DayNanoUsd == nil || *grant.DayNanoUsd != 20*testGatewayUsd || len(grant.PendingRaises) != 0 {
 		t.Fatalf("the approved raise: %+v", grant)
@@ -319,7 +319,7 @@ func TestGrantStoreKeepsAndBounds(t *testing.T) {
 			t.Errorf("a token after a restart: %v", err)
 		}
 	}
-	if _, _, err := network.grants.Make(context.Background(), &GatewayGrantArgs{Harness: "claude-code", AgentLabel: "claude-code", AgentId: NewId()}); err != nil {
+	if _, _, err := network.grants.Make(context.Background(), &GatewayGrantArgs{Harness: "claude", AgentLabel: "claude", AgentId: NewId()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := network.grants.Make(context.Background(), &GatewayGrantArgs{Harness: "opencode", AgentLabel: "opencode", AgentId: NewId()}); !errors.Is(err, ErrGatewayGrantInvalid) {

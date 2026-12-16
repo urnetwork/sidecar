@@ -171,6 +171,45 @@ func (self *harnessSessionJournal) checkSystemItem(entry *HarnessPiEntry, contin
 
 // Journals node through the session journal, durable when it returns, and tells the recorder.
 func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
+	return self.journal(ctx, node, true)
+}
+
+// Journals a context_edit branch's node as Journal does, but as a copy (harness_context_edit.go): the recorder is not
+// told, since a copied prompt, response or tool result is no new prompt, call or tool execution, and no call's receipt
+// takes it. The copy is the run's own session entry, signed as any other, and the entry it copies stays as it was.
+func (self *harnessSessionJournal) journalCopy(ctx context.Context, node *HarnessJournalNode) error {
+	return self.journal(context.WithValue(ctx, harnessTurnAppendKey{}, (*harnessTurnReceipt)(nil)), node, false)
+}
+
+// The nodes of the path from key to its root, root first, as this journal holds them.
+func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJournalNode, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	path, err := self.pathWithLock(runId, key)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]*HarnessJournalNode, 0, len(path))
+	for _, node := range path {
+		nodes = append(nodes, node.node)
+	}
+	return nodes, nil
+}
+
+// Whether the run holds a node keyed key, on any of its branches.
+func (self *harnessSessionJournal) holdsKey(runId Id, key string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, ok := self.runs[runId]
+	if !ok {
+		return false
+	}
+	_, held := run.keyNodes[key]
+	return held
+}
+
+// Journals node, telling the recorder only where record.
+func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJournalNode, record bool) error {
 	if node == nil || node.Entry == nil {
 		return fmt.Errorf("%w: no entry", ErrSessionNodeRefused)
 	}
@@ -207,7 +246,7 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 			self.runs[node.RunId] = sessionRun
 		}
 		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
-		if self.recorder != nil {
+		if self.recorder != nil && record {
 			return harnessModelChangeAfterAppend(sessionRun, node.Entry)
 		}
 		return nil
@@ -215,7 +254,7 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 	if receipt != nil {
 		receipt.takeAppend(self, native, node, sessionNode, journaled[0])
 	}
-	if self.recorder != nil {
+	if self.recorder != nil && record {
 		self.recorder.journaled(ctx, node, journaled[0], committedModelChange)
 	}
 	return nil
@@ -1053,10 +1092,19 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
 	}
 	sessionRun := &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
+	checkQuestionStop, _ := ctx.Value(harnessQuestionReopenKey{}).(harnessQuestionReopenCheck)
 	for _, node := range nodes {
 		key := node.Entry.Id()
 		nodeId, chain, ok := store.Node(runId, key)
 		if !ok {
+			if checkQuestionStop != nil && harnessQuestionStoppedEntry(node.Entry) && !slices.ContainsFunc(nodes, func(candidate *HarnessJournalNode) bool {
+				parent, _ := candidate.Entry.ParentId()
+				return parent == key
+			}) && checkQuestionStop(node) {
+				// A detached question stop is checked in the signed record,
+				// even when its separate session index did not write.
+				continue
+			}
 			if node.recorded == nil {
 				return fmt.Errorf("%w: a node of the run is not in the journal's state", ErrHarnessReopenUnread)
 			}
@@ -1137,6 +1185,41 @@ type harnessSidecarRunReader struct {
 
 var _ HarnessRunReader = (*harnessSidecarRunReader)(nil)
 
+// Reads recorded content for the roles that interpret it as Pi blocks on reopen.
+func harnessRecordedBlocks(message *HarnessPiMessage) ([]*HarnessPiBlock, error) {
+	if message == nil {
+		return nil, nil
+	}
+	switch message.Role() {
+	case HarnessPiRoleUser, HarnessPiRoleAssistant, HarnessPiRoleToolResult:
+	default:
+		return nil, nil
+	}
+	blocks := message.Blocks()
+	if slices.Contains(blocks, nil) {
+		return nil, fmt.Errorf("%w: a recorded message contains a null block", ErrHarnessReopenUnread)
+	}
+	return blocks, nil
+}
+
+// Reads a recorded assistant's calls in their original order.
+func harnessRecordedToolCalls(message *HarnessPiMessage) ([]*HarnessPiToolCall, error) {
+	if message == nil || message.Role() != HarnessPiRoleAssistant {
+		return nil, nil
+	}
+	blocks, err := harnessRecordedBlocks(message)
+	if err != nil {
+		return nil, err
+	}
+	var calls []*HarnessPiToolCall
+	for _, block := range blocks {
+		if call := block.ToolCall(); call != nil {
+			calls = append(calls, call)
+		}
+	}
+	return calls, nil
+}
+
 // Carries the verified identity of an observed node. A Work call recorded
 // alongside large text needs its archived references on reopen as well.
 func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *HarnessPiEntry) *sessionRecordedNode {
@@ -1145,9 +1228,11 @@ func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *Ha
 		ChainSha256: [sha256.Size]byte(body.GetChainSha256()),
 	}
 	if 0 < len(held.GetParts()) {
-		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
-			slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return harnessWorkToolName(call.Name) }) {
-			node.workEntry = held
+		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
+			calls, err := harnessRecordedToolCalls(message)
+			if err == nil && slices.ContainsFunc(calls, func(call *HarnessPiToolCall) bool { return harnessWorkToolName(call.Name) }) {
+				node.workEntry = held
+			}
 		}
 	}
 	return node
@@ -1183,6 +1268,9 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 		}
 		node, err := harnessReopenReadNode(view.RunId, read, held)
 		if err != nil {
+			return nil, err
+		}
+		if _, err := harnessRecordedBlocks(node.Entry.Message()); err != nil {
 			return nil, err
 		}
 		archive := &SessionJournaled{

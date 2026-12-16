@@ -25,6 +25,11 @@
 //	ur support set [--agents=<on|off>] [--agent-logs=<on|off>] [--network=<net>]
 //	    the person's support key, set only on /dev/tty, refused to a caller under a harness (§28.6)
 //
+// support.resend and support.discard are the apps' (AN-41), Confirm methods and the person's alone, never a form of
+// ur's: a message not sent, by its client_ref, sent again under that client_ref or removed from this device, its
+// request withdrawn where no decision spent it (the root's support_outbox_acts.go); resend answers send's reply. For
+// the person, support.ls's reply also carries each message not yet posted whole, its text, files and bundle, so an
+// app's legacy read shows a waiting message's words after a restart; an agent's list carries none.
 // support.page and support.mark_read are the apps' (AN-46), never a form of ur's: a page of the person's own
 // conversation, newest first, from one read of the state, marking nothing read, each reply with its unread and each
 // message with what this device holds of what it carried (AN-47); and the person's read mark, which the app's screen
@@ -77,6 +82,8 @@ const (
 	urMethodSupportWatch       = "support.watch"
 	urMethodSupportReport      = "support.report"
 	urMethodSupportAgentReport = "support.agent_report"
+	urMethodSupportResend      = "support.resend"
+	urMethodSupportDiscard     = "support.discard"
 )
 
 // The person's acts, refused to a caller with a harness process among its ancestors (§28.6).
@@ -117,6 +124,8 @@ type urSupportParams struct {
 	Limit int    `json:"limit,omitempty"`
 	// mark_read: the seq the person read through
 	Seq uint32 `json:"seq,omitempty"`
+	// resend and discard: the message not sent, by its client_ref
+	ClientRef string `json:"client_ref,omitempty"`
 	// The screen's selected enrollment and its original person's open reading scope.
 	SidecarId    string     `json:"sidecar_id,omitempty"`
 	Generation   int64      `json:"generation,omitempty"`
@@ -186,6 +195,8 @@ type urSupportCallerReply struct {
 // support.ls's reply.
 type urSupportListReply struct {
 	Items []*sidecar.SupportItemStub `json:"items"`
+	// The person's list alone: each message not yet posted, whole (AN-41).
+	Outbox []*sidecar.SupportPageOutbox `json:"outbox,omitempty"`
 }
 
 // What a send or a report answers: the result, or the refusal, whose code and line ur reads so it can ask the person
@@ -362,7 +373,14 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 				if err != nil {
 					return nil, err
 				}
-				return &urSupportListReply{Items: items}, nil
+				reply := &urSupportListReply{Items: items}
+				if args.AgentName == "" {
+					// the person's outbox whole; a list without it still answers its stubs, as before it carried one
+					if outbox, err := client.Outbox(ctx); err == nil {
+						reply.Outbox = outbox
+					}
+				}
+				return reply, nil
 			},
 		},
 		{
@@ -538,6 +556,36 @@ func urSupportConversationMethods(target urDaemonTarget) []*sidecar.DaemonMethod
 					}
 				}
 				return reply, nil
+			},
+		},
+		{
+			Name:    urMethodSupportResend,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if underHarness(ctx, call) {
+					return nil, errUrSupportPersonOnly
+				}
+				params, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return answerOf(client, sidecar.SupportSurfacePerson)(client.Resend(ctx, params.ClientRef))
+			},
+		},
+		{
+			Name:    urMethodSupportDiscard,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if underHarness(ctx, call) {
+					return nil, errUrSupportPersonOnly
+				}
+				params, client, err := decode(call)
+				if err != nil {
+					return nil, err
+				}
+				return nil, client.Discard(ctx, params.ClientRef)
 			},
 		},
 		{

@@ -202,12 +202,18 @@ type SidecarIngestSettings struct {
 	// The file a truncation warning names: 100 B, so that with ": not listed" the warning stays within its 128 B.
 	ContextTruncationNameByteCount int64
 	// The agent-config files of a shared repo, which evs_write and evs_delete reach only as an outward action
-	// (§16.5's row; sidecar/design/pitch5.html:737): CLAUDE.md, AGENTS.md, .mcp.json and each harness's hook and
+	// (§16.5's row; sidecar/design/pitch5.html:737): instruction files, .mcp.json and each harness's hook and
 	// settings files. An entry with no / matches a path's last name, at any depth, as harnesses load nested
 	// CLAUDE.md and AGENTS.md files; one with a / matches the path itself or its tail after a /. Matched exactly, case
 	// and all.
 	AgentConfigPaths []string
-	// The largest harness config file `ur install-harness` and the config check read whole: 16 MiB, past the
+	// The harness directory names that can contain agent instructions in a project (§16.5).
+	AgentConfigDirectories []string
+	// Every file below one of these directory names anywhere beneath a harness directory instructs the harness.
+	AgentConfigContentDirectories []string
+	// In a shared repo, all files under these hook directories require approval, including in nested projects.
+	AgentConfigHookDirectories []string
+	// The largest harness config file `ur install` and the config check read whole: 16 MiB, past the
 	// counters and per-project state Claude Code keeps in ~/.claude.json. A larger one is refused, and its check reads
 	// changed.
 	HarnessConfigByteCount int64
@@ -216,14 +222,14 @@ type SidecarIngestSettings struct {
 	// The most exact edits one install makes in one file before it stops: 1,024, far past the entries ur writes (an
 	// MCP entry, an ask rule per outward tool, a hook per event) and any stale copies of them a file could hold.
 	HarnessConfigEditCount int
-	// The lines of context `ur install-harness` shows around each change of its diff: 3, unified diff's own.
+	// The lines of context `ur install` shows around each change of its diff: 3, unified diff's own.
 	HarnessDiffContextLineCount int
-	// The timeout `ur install-harness` writes on the hook entries that may wait on the daemon's presence prompt, Claude
+	// The timeout `ur install` writes on the hook entries that may wait on the daemon's presence prompt, Claude
 	// Code's and Codex's PermissionRequest and Cursor's beforeMCPExecution: 75 s, past Ingest.PresencePromptTimeout's
 	// 60 s, since Claude Code and Codex default to 600 s and Cursor states only a platform default
 	// (plan-MCP-presence-hook-timing). Written in whole seconds.
 	PermissionHookTimeout time.Duration
-	// How many times `ur install-harness` plans a file again when the harness rewrote it between the plan and the
+	// How many times `ur install` plans a file again when the harness rewrote it between the plan and the
 	// write: 3. Past that the install stops, naming the file.
 	HarnessInstallRetryCount int
 	// How old a hook event may be and still count as harness evidence, and how long a harness decision on it lasts:
@@ -255,7 +261,7 @@ type SidecarIngestSettings struct {
 	// A model_call entry's model, provider and request id each, in bytes: RECORD.md's ModelCallBody, 128 B, which a
 	// longer value is cut to, a truncation gap. The format's value, which every writer of the entry shares.
 	ModelCallFieldByteCount int64
-	// The random bytes of the telemetry token `ur install-harness` draws once for the instance, which each harness's
+	// The random bytes of the telemetry token `ur install` draws once for the instance, which each harness's
 	// exporter presents as its bearer and the daemon's telemetry listener checks (QD-822): 32, the owner's.
 	TelemetryTokenByteCount int
 	// The exports the telemetry listener takes from callers holding its token, a token bucket, past which it answers
@@ -417,12 +423,19 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		ContextTruncationCount:              16,
 		ContextTruncationNameByteCount:      100,
 		AgentConfigPaths: []string{
-			"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".cursorrules",
+			"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md",
+			".github/copilot-instructions.md", ".mcp.json", ".cursorrules",
 			".claude/settings.json", ".claude/settings.local.json",
 			".codex/config.toml", ".codex/hooks.json",
+			".copilot/mcp-config.json",
 			".cursor/mcp.json", ".cursor/hooks.json",
+			".gemini/settings.json", ".gemini/config/mcp_config.json", ".gemini/config/hooks.json",
 			".ur",
 		},
+		AgentConfigDirectories:        []string{".claude", ".agents", ".gemini", ".grok", ".cursor", ".github"},
+		AgentConfigContentDirectories: []string{"skills", "rules", "instructions"},
+		AgentConfigHookDirectories:    []string{".copilot/hooks", ".github/hooks"},
+
 		HarnessConfigByteCount:      16 * 1024 * 1024,
 		HarnessConfigDepthCount:     64,
 		HarnessConfigEditCount:      1024,

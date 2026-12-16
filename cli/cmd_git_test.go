@@ -7,6 +7,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +74,83 @@ func TestUrGitPassesArgvAndExitStatus(t *testing.T) {
 	// help and version flags are git's to answer, not ur's
 	if code := testUrRun(cli, "git", "-h"); code != 0 || strings.Join(fake.params[2].Args, "|") != "-h" {
 		t.Fatalf("ur git -h: %d, %+v", code, fake.params)
+	}
+}
+
+func TestUrGitRecordsAnUnavailableWorktreeNetworkInProcessRing(t *testing.T) {
+	directory := shortTestDirectory(t)
+	settings := sidecar.DefaultSidecarSettings()
+	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
+		t.Cleanup(daemon.Close)
+		stop, err := startUrSupportLog(daemon, directory, settings, false, true, sidecar.NewNoopLogger())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stop(sidecar.SupportLogStopReasonClosed) })
+		instance, err := sidecar.NewSidecarInstance(t.Context(), &sidecar.SidecarInstanceArgs{
+			Backend: sidecar.NewSidecarMemoryBackend(), Settings: settings,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(instance.Close)
+		for _, method := range urGitMethods(&urDaemonNetwork{daemon: daemon, instance: instance}) {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	dir := filepath.Join(t.TempDir(), "CANARY-retired-worktree")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fileSystem, closeFileSystem, err := sidecar.NewGitOsFileSystem(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFileSystem()
+	missingNetwork := sidecar.NewId().String()
+	repo := sidecar.NewId()
+	url := (&sidecar.GitRemoteUrl{Network: missingNetwork, RepoId: repo}).String()
+	if _, err := sidecar.InitGitRepository(t.Context(), &sidecar.GitInitArgs{FileSystem: fileSystem, Remote: url}); err != nil {
+		t.Fatal(err)
+	}
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.cwd = func() (string, error) { return dir, nil }
+	if code := testUrRun(cli, "git", "fetch", "origin", "CANARY-retired-ref"); code != 128 ||
+		stdout.Len() != 0 || !strings.Contains(stderr.String(), "no network: enroll one with ur login") {
+		t.Fatalf("the stale worktree answered %d, %q and %q", code, stdout.String(), stderr.String())
+	}
+	log, ok := settings.SupportLog.(*sidecar.SupportLog)
+	if !ok || log == nil {
+		t.Fatal("the daemon did not open its support log")
+	}
+	bundle, err := log.Bundle(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, event := range bundle.Document.Events {
+		if event.Component != "git" {
+			continue
+		}
+		count++
+		if event.Code != "transfer_failed" || event.Severity != "degraded" || len(event.Fields) != 2 ||
+			event.Fields["git_operation"] != "fetch" || event.Fields["git_failure"] != "other" {
+			t.Fatalf("the unresolved fetch event is %+v", event)
+		}
+	}
+	if count != 1 {
+		t.Fatalf("the process ring has %d Git events", count)
+	}
+	data, err := json.Marshal(bundle.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"CANARY", missingNetwork, repo.String()} {
+		if strings.Contains(string(data), private) {
+			t.Fatal("the process ring exposed stale-worktree data")
+		}
 	}
 }
 

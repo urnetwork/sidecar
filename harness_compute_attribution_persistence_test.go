@@ -107,7 +107,7 @@ func TestHarnessComputeBudgetUsesPeriodSubject(t *testing.T) {
 	computeBudgetRaiseEffectSource = func(*ComputeClient, *StoredCanonicalAction) SidecarEffect {
 		return &testComputeEffect{}
 	}
-	host := &testHarnessAttributionBudgetHost{testComputeToolHost: newTestComputeToolHost(t, ComputeAccountStateActive, NewId())}
+	host := &testHarnessAttributionBudgetHost{testComputeToolHost: newTestComputeToolHost(t, ComputeAccountStateActive)}
 	liveId, billingId := NewId(), NewId()
 	run := &HarnessRun{agentId: liveId, billingAgentId: &billingId}
 	call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal})
