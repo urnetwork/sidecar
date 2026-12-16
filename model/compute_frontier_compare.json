@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "notes": [
+    "The release's data for the products page's \"Compared with frontier models\" card (DESIGN-COMPUTE §48.12, D-TIER-36, UI-71): the labs' list prices in dollars a million tokens (input, cached input, output), Artificial Analysis' Terminal-Bench 4.1 score in percent and Intelligence Index v5.0.2 score, and the owner's chosen rows and caveat. model/compute_frontier_compare.go computes the card from it and the catalog; nothing here is shown as is but names, scores and prices.",
+    "Seeded 2026-12-16 from entry 23 §48.12 of DESIGN-SECOND-PASS.md and the Notes of design/mocks/ui-products-compute.html, \"Compared with frontier models\": prices from the labs' API pricing pages read 2026-12-15 (platform.claude.com/docs/en/about-claude/pricing; developers.openai.com/api/docs/pricing; aistudio.google.com/docs/pricing; docs.grok.com/docs/models), scores from artificialanalysis.ai/evaluations/terminalbench-4-1 and each model's page read 2026-12-15 and 2026-12-16. Terminal-Bench scores are for the one setting Artificial Analysis ran, each model's highest; for older models the 4.1 score is its regrading of their 4.0 runs.",
+    "Refresh at each release's cut: read the four pages and Artificial Analysis again (an outside read, the owner's), update every figure and both read dates, and confirm each private model's catalog name; TestComputeFrontierReleaseDataIsReadAtTheReleaseCut with SIDECAR_RELEASE_CUT set refuses a file read before the cut.",
+    "Private models are named as the catalog names them (§6.3): the provider's id lowercased without its organization. qwen3.8-27b-tee, gemma-4-31b-turbo-tee, qwen3.6-27b-tee, glm-5.1-tee, glm-5.2-tee and kimi-k3-tee follow ids read on 2026-11-23 (research_notes/Bittensor TEE inference and enclaves/chutes_sn64.md); the five models new on 2026-12-16 follow Chutes' -TEE naming from the names the design gives, unconfirmed until the next read. A name the catalog does not list gives no row, never a wrong one. Community builds have no score of their own and are not listed.",
+    "A lab model with no score or no price is never paired: Gemini 3.7 Flash has no list price; Gemini 4 Neon, Carbon and Argon, Gemini 3.1 Pro and GPT-6.2 and GPT-6.3 Astra have no Terminal-Bench 4.1 score here. Grok 4.6 is deprecated on Artificial Analysis but still on xAI's list."
+  ],
+  "prices_read": "2026-12-15",
+  "scores_read": ["2026-12-15", "2026-12-16"],
+  "private_models": [
+    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee", "name": "DeepSeek V4.1 Flash 1214", "score": "53.0", "index": 41, "note": "released 2026-12-14; its scores may move"},
+    {"provider": "chutes", "model": "amazon-ergo-tee", "name": "Amazon Ergo", "score": "49.0", "index": 38, "note": "released 2026-12-01"},
+    {"provider": "chutes", "model": "qwen4-35b-a3b-tee", "name": "Qwen4 35B A3B", "score": "21.2", "index": 25, "note": "released 2026-12-04"},
+    {"provider": "chutes", "model": "kimi-k3-tee", "name": "Kimi K3", "score": "12.6", "index": 17, "note": "at low effort"},
+    {"provider": "chutes", "model": "inkling-2-mini-tee", "name": "Inkling 2 Mini", "score": "5.6", "index": 20},
+    {"provider": "chutes", "model": "qwen3.8-27b-tee", "name": "Qwen3.8 27B", "score": "5.6", "index": 20},
+    {"provider": "chutes", "model": "glm-5.1-tee", "name": "GLM-5.1", "score": "2.0"},
+    {"provider": "chutes", "model": "glm-5.2-tee", "name": "GLM-5.2", "score": "1.0"},
+    {"provider": "chutes", "model": "gemma-4-26b-a4b-tee", "name": "Gemma 4 26B A4B", "score": "0.0", "index": 4},
+    {"provider": "chutes", "model": "gemma-4-31b-turbo-tee", "name": "Gemma 4 31B Turbo", "score": "0.0", "index": 4, "note": "Gemma 4 31B's scores; Turbo is its NVFP4 build"},
+    {"provider": "chutes", "model": "qwen3.6-27b-tee", "name": "Qwen3.6 27B", "score": "0.0"}
+  ],
+  "labs": [
+    {
+      "lab": "claude",
+      "note": "Anthropic: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-15; Claude Code offers every model",
+      "models": [
+        {"name": "Haiku 5.5", "harness": true, "score": "33.3", "index": 37, "prices": [{"input": "0.10", "cached": "0.01", "output": "0.50", "note": "prompts up to 100,000 tokens; $0.50 / $0.05 / $2.50 above"}]},
+        {"name": "Sonnet 5.5", "harness": true, "score": "65.2", "index": 55, "prices": [{"input": "2", "cached": "0.10", "output": "10"}]},
+        {"name": "Opus 5.5", "harness": true, "score": "59.1", "index": 59, "prices": [{"input": "4", "cached": "0.20", "output": "20"}]},
+        {"name": "Fable 5.2", "harness": true, "score": "61.6", "index": 65, "prices": [{"input": "8", "cached": "0.20", "output": "40"}]}
+      ]
+    },
+    {
+      "lab": "openai",
+      "note": "OpenAI: developers.openai.com/api/docs/pricing, read 2026-12-15; Codex offers all five (learn.chatgpt.com/docs/models)",
+      "models": [
+        {"name": "GPT-6 Luna", "harness": true, "score": "12.6", "index": 28, "prices": [{"input": "0.10", "cached": "0.01", "output": "0.50"}]},
+        {"name": "GPT-6.1 Terra", "harness": true, "score": "56.6", "index": 51, "prices": [{"input": "1", "cached": "0.05", "output": "5"}]},
+        {"name": "GPT-6.2 Sol", "harness": true, "score": "60.1", "index": 57, "prices": [{"input": "2", "cached": "0.10", "output": "10"}]},
+        {"name": "GPT-6.2", "harness": true, "prices": [{"input": "8", "cached": "0.40", "output": "40", "note": "up to 272,000 input tokens"}]},
+        {"name": "GPT-6.3 Astra", "harness": true, "prices": [{"input": "8", "cached": "0.40", "output": "40", "note": "up to 272,000 input tokens"}]}
+      ]
+    },
+    {
+      "lab": "google",
+      "note": "Google: aistudio.google.com/docs/pricing (ai.google.dev/gemini-api/docs/pricing redirects there), read 2026-12-15; Antigravity offers Gemini 4 Neon, Carbon, Hydrogen and Argon, Gemini 3.8, 3.7 and 3.6 Flash and Gemini 3.1 Pro (antigravity.google/docs/models), 3.8 Flash on Enterprise plans only",
+      "models": [
+        {"name": "Gemini 3.6 Flash", "harness": true, "score": "7.1", "prices": [{"input": "0.75", "cached": "0.075", "output": "3.75", "note": "through 2026-12-31"}, {"from": "2027-01-01", "input": "1.50", "cached": "0.15", "output": "7.50"}]},
+        {"name": "Gemini 3.7 Flash", "harness": true, "score": "12.6", "note": "no list price"},
+        {"name": "Gemini 3.8 Flash", "harness": true, "score": "18.2", "index": 31, "prices": [{"input": "0.75", "cached": "0.075", "output": "3.75", "note": "through 2026-12-31"}, {"from": "2027-01-01", "input": "1.50", "cached": "0.15", "output": "7.50"}]},
+        {"name": "Gemini 4 Hydrogen", "harness": true, "score": "55.1", "index": 54, "prices": [{"input": "1.50", "cached": "0.075", "output": "7.50"}]},
+        {"name": "Gemini 4 Neon", "harness": true, "prices": [{"input": "3", "cached": "0.15", "output": "15"}]},
+        {"name": "Gemini 4 Carbon", "harness": true, "prices": [{"input": "4", "cached": "0.20", "output": "20"}]},
+        {"name": "Gemini 4 Argon", "harness": true, "note": "no list price"},
+        {"name": "Gemini 3.1 Pro", "harness": true, "note": "no list price read"}
+      ]
+    },
+    {
+      "lab": "grok",
+      "note": "xAI: docs.grok.com/docs/models (docs.x.ai/docs/models), read 2026-12-15; xAI lists no mini or fast model",
+      "models": [
+        {"name": "Grok 4.3", "harness": true, "score": "0.0", "prices": [{"input": "1.25", "cached": "0.20", "output": "2.50"}]},
+        {"name": "Grok 4.6", "harness": true, "score": "17.2", "index": 31, "prices": [{"input": "2", "cached": "0.50", "output": "6", "note": "under 200,000 prompt tokens, twice that above"}]},
+        {"name": "Grok 4.7", "harness": true, "score": "24.2", "index": 35, "prices": [{"input": "2", "cached": "0.50", "output": "6", "note": "under 200,000 prompt tokens, twice that above"}]}
+      ]
+    }
+  ],
+  "shown": [
+    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee"},
+    {"provider": "chutes", "model": "qwen4-35b-a3b-tee"}
+  ],
+  "footnote_caveats": [
+    {"provider": "chutes", "model": "deepseek-v4.1-flash-1214-tee", "lab": "claude"}
+  ]
+}
