@@ -54,6 +54,10 @@ message ProgramScheduleBody {
   bytes last_run_id = 13;
   string last_outcome = 14;
   int64 last_time_millis = 15;
+  // QD-1790: the narrower tools, outward scope and budgets, as RFC 8785 JSON in the standing approval body's own
+  // shape, written by the person's device with no approval; never wider than the approval approval_id names, which
+  // a run's start refuses. Empty reads as the approval's own scope.
+  bytes narrowed_scope_json = 16;
 }
 
 message ProgramShareBody {

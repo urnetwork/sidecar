@@ -9,6 +9,9 @@
 //	lean    the skill section is the run's salt line, the §7.4 prompt verbatim, then the sidecar skill's core (§20.9);
 //	        the small set, bash where the profile serves it, context_edit and tools_load, within the tool budget
 //
+// In both modes the person's standing instructions (§33.7) follow the skills and precede the spec's instructions; they
+// are the person's text, not the skill, so the tool budget does not count them.
+//
 // Until the integration skills split the sidecar skill (owner decision 819), its core is the profile's whole text.
 // The turn cap and the summary and plan reminders follow the mode in harness_mode_dispatch.go and agents_summary.go.
 
@@ -95,12 +98,17 @@ func newHarnessModeToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 	return newHarnessToolSet(settings, registry, profile, ceiling, skillText, budget)
 }
 
-// The first system message's sections for mode: the skill section with its salt line, the skills the tools come with
-// and the instructions.
-func harnessModeSections(mode HarnessMode, saltLine string, skillText string, toolSet *harnessToolSet, instructions string) []*HarnessPiSection {
+// The first system message's sections for mode: the skill section with its salt line, the skills the tools come with,
+// the person's standing instructions (§33.7, in both modes) and the instructions. The person's section is written where
+// it holds text or where continued, since a continuation's system message patches the continued run's and an empty
+// section clears what that run started with.
+func harnessModeSections(mode HarnessMode, saltLine string, skillText string, toolSet *harnessToolSet, standingInstructions string, continued bool, instructions string) []*HarnessPiSection {
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
 	for _, skill := range toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
+	}
+	if standingInstructions != "" || continued {
+		sections = append(sections, &HarnessPiSection{Name: harnessPersonInstructionsSection, Text: standingInstructions})
 	}
 	if instructions != "" {
 		sections = append(sections, &HarnessPiSection{Name: sessionHarnessSectionLast, Text: instructions})

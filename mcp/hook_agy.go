@@ -46,7 +46,18 @@ func init() {
 		install:     &agyInstallAdapter{},
 		ownModels:   "the models Google serves it",
 		installNote: "Antigravity's CLI, App and IDE share ~/.gemini/config, so this one install covers all three\n",
+		// no evidence event until §16.6 names one (harness-plan-evidence-events)
+		toolInputOutput: agyToolInputOutput,
+		telemetryNone:   "§16.7 names no OpenTelemetry exporter setting of Antigravity's, so its model calls are not recorded",
+		gatewayRefusal:  "DESIGN-COMPUTE §8.3 names no API of Antigravity's for the gateway to serve, so Antigravity keeps its own models",
+		failClosedNote:  "fail-closed only while each hook runs: Antigravity documents no fail-closed setting",
 	})
+}
+
+// A tool event's input and output: Antigravity's toolInput and toolResponse, each as it stands.
+func agyToolInputOutput(payload []byte) ([]byte, []byte) {
+	raw := json.RawMessage(payload)
+	return hookObjectRaw(raw, "toolInput"), hookObjectRaw(raw, "toolResponse")
 }
 
 // Antigravity's adapter, version 1 (the design's reading).

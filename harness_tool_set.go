@@ -217,7 +217,8 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 		if !utf8.ValidString(captured.Name) || !utf8.ValidString(captured.Text) {
 			return fmt.Errorf("%w: tool skill %q", errHarnessToolTextInvalid, captured.Name)
 		}
-		if captured.Name == sessionHarnessSectionFirst || captured.Name == sessionHarnessSectionLast {
+		if captured.Name == sessionHarnessSectionFirst || captured.Name == sessionHarnessSectionLast ||
+			captured.Name == harnessPersonInstructionsSection {
 			return fmt.Errorf("%w: %q", errHarnessToolSkillReserved, captured.Name)
 		}
 		if text, seen := skills[captured.Name]; seen {
