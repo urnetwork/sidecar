@@ -71,7 +71,7 @@ func TestHarnessRgOptInRegistry(t *testing.T) {
 		t.Fatalf("rg registration is not a local R/parallel tool: %v %v", tool, spec)
 	}
 	call := &HarnessPiToolCall{Name: HarnessToolRg}
-	if agent.callWrites(call) || agent.batchSequential([]*HarnessPiToolCall{call}) {
+	if agent.callWrites(call) || agent.batchSequential([]*HarnessPiToolCall{call}, make([]*harnessCallResult, 1)) {
 		t.Fatal("the normal call scheduler classifies rg as a writer or sequential")
 	}
 	if _, err := newHarnessToolSet(agent.harness.settings, agent.harness.Tools(), HarnessProfileEnclave,

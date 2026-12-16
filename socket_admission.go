@@ -33,6 +33,14 @@
 // tls/443/mta-sts listener's own tls/ grants count for nothing, and the service holds its half (socketsservice's
 // system_publish.go).
 //
+// A program share host, tls/443/programs-<h> or tls/443/programs-<h>.<scope> (DESIGN-COMPUTE §29.11, §13.9's second
+// system publish; PROG-M13-16), is the other exception: a member's devices serve their active shares there with no
+// tls/ grant, the member's consent standing in, which the sockets service judges at registration and Find
+// (PROG-M13-17). On the listener step 6, and each live stream's re-check, ask the share server whether this device
+// still holds an active share naming the host under a programs.share that is not off (socketProgramShareListen's
+// held), so a revocation or off ends the streams. Its registration is Sidecar.ListenProgramSharePublish's alone: every
+// other listen refuses a programs- host label, reserved to that path (second pass entry 27 item 16).
+//
 // The store socket, evs/store (§9.9, §11.13.1's socket and caller rows; D-SOCK-17, D-PROTO-25), is the one namespace a
 // restricted Hello reaches: every other refuses a restricted peer at step 3, denied. Its step 6 reads no config and no
 // grant, since a Community holder's store judges its own callers: the listener asks the storage service's
@@ -55,6 +63,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,6 +138,9 @@ type socketAdmission struct {
 	maxStreams int
 	// evs/store alone: the storage service's word on each caller, which stands in for step 6; nil denies every open
 	classifier StorageCallerClassifier
+	// a program share host alone: whether this device still serves an active share naming the host at now, which
+	// stands in for step 6's tls/ grants; nil for every other name
+	programShareHeld func(now time.Time) bool
 
 	stateLock sync.Mutex
 	// ticket_id to its expiry in the service's milliseconds
@@ -299,6 +311,10 @@ func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissio
 	now := self.clock.Now()
 	switch self.namespace {
 	case SocketNamespaceTls:
+		if self.programShareHeld != nil {
+			// the member's active share naming the host stands in for the tls/ listen and publish grants
+			return self.programShareHeld(now)
+		}
 		if self.name == SocketSystemPublishName {
 			// the receiver's own smtp/25/mx listen stands in for the tls/ listen and publish grants
 			return socketSystemPublishHeld(policy, sidecarId, now)
@@ -354,6 +370,46 @@ func socketSystemPublishListenable(generation *socketGeneration, policy SocketPo
 		return &SocketCodeError{Err: ErrSocketDenied}
 	}
 	return nil
+}
+
+// A program share host's label prefix (DESIGN-COMPUTE §29.11): every host label it begins is reserved to the share
+// hosts' system publish (second pass entry 27 item 16). The same prefix program_community.go makes a host with.
+const socketProgramShareHostPrefix = "programs-"
+
+// Whether host, a tls/ name's host segment, is reserved to the share hosts' system publish: a first label beginning
+// programs-, well formed or not, so no ordinary listen takes one.
+func socketProgramShareHostReserved(host string) bool {
+	return strings.HasPrefix(host, socketProgramShareHostPrefix)
+}
+
+// Whether name is a share host's system publish: tls/443/programs-<h>, or tls/443/programs-<h>.<scope> for a member
+// holding a member scope (QD-1517), <h> lowercase unpadded base32 (QD-1514) and the scope one label.
+func socketProgramShareName(name string) bool {
+	canonical, namespace, err := ParseSocketName(name)
+	if err != nil || namespace != SocketNamespaceTls || canonical != name {
+		return false
+	}
+	segments, err := socketSegments(name)
+	if err != nil || len(segments) != 3 || segments[1] != "443" {
+		return false
+	}
+	label, scope, scoped := strings.Cut(segments[2], ".")
+	hash, ok := strings.CutPrefix(label, socketProgramShareHostPrefix)
+	if !ok || hash == "" || scoped && (scope == "" || strings.Contains(scope, ".")) {
+		return false
+	}
+	for _, c := range hash {
+		if !('a' <= c && c <= 'z' || '2' <= c && c <= '7') {
+			return false
+		}
+	}
+	return true
+}
+
+// What a share host's registration and its admission ask in place of a tls/ grant: the share server's word.
+type socketProgramShareListen struct {
+	// Whether this device serves an active share naming the host at now, under a programs.share that is not off.
+	held func(now time.Time) bool
 }
 
 // The host a tls/<port>/<host> name publishes: its last segment, as §13.9's dns:<host> names it.

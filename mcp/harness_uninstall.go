@@ -312,6 +312,10 @@ func (self harnessConfigOwner) undo(file *harnessFile, content []byte, template 
 	return rest, nil
 }
 
+// The whole uninstall's refusal of an install that holds the gateway, so `ur uninstall` can name the --gateway form
+// that takes the gateway out first.
+var ErrHarnessUninstallGateway = errors.New("whole uninstall of a harness gateway install is unavailable")
+
 // A whole harness uninstall, scoped to the caller's home and instance state.
 type HarnessUninstallArgs struct {
 	Harness        string
@@ -433,7 +437,7 @@ func planOwnedUninstall(args *HarnessUninstallArgs, state *os.Root) (*HarnessUni
 		return nil, harnessConfigError("harness install seal names another scope or executable")
 	}
 	if seal.Gateway != nil {
-		return nil, harnessConfigError("whole uninstall of a harness gateway install is unavailable")
+		return nil, fmt.Errorf("%w: %w", ErrHarnessConfig, ErrHarnessUninstallGateway)
 	}
 	if ownership == nil {
 		return nil, harnessConfigError("harness install has no first-write ownership record")

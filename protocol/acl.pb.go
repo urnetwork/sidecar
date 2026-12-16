@@ -901,9 +901,15 @@ type AclRows struct {
 	EvidenceDefault []uint32 `protobuf:"varint,10,rep,packed,name=evidence_default,json=evidenceDefault,proto3" json:"evidence_default,omitempty"`
 	// DESIGN-COMPUTE.md §16.4's compute block as the broker enforces it from the signed id-only projection
 	// (compute-6), once the network's compute_policy feature is on (§16.6); unset, the broker applies §16.5's defaults
-	ComputeRows   *AclComputeRows `protobuf:"bytes,11,opt,name=compute_rows,json=computeRows,proto3" json:"compute_rows,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ComputeRows *AclComputeRows `protobuf:"bytes,11,opt,name=compute_rows,json=computeRows,proto3" json:"compute_rows,omitempty"`
+	// QD-1587's direct-admission list (QD-1754, QD-1801): under the implicit_tag_owners feature (DESIGN-COMPUTE §16.6,
+	// bit 16) a head with no document projects its reviewed tags file's ordinary tag ids here, 16 bytes each, in byte
+	// order, apart from the atoms, so no tag atom gains an owner. Only a direct SidecarAdmit reads it, its sole signer a
+	// standing device of an Owner or Admin at the statement's position; a document suppresses it. A reader that predates
+	// the field holds at the base turning the feature on before any entry could use it
+	ImplicitAdmissionTagIds [][]byte `protobuf:"bytes,12,rep,name=implicit_admission_tag_ids,json=implicitAdmissionTagIds,proto3" json:"implicit_admission_tag_ids,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *AclRows) Reset() {
@@ -1009,6 +1015,13 @@ func (x *AclRows) GetEvidenceDefault() []uint32 {
 func (x *AclRows) GetComputeRows() *AclComputeRows {
 	if x != nil {
 		return x.ComputeRows
+	}
+	return nil
+}
+
+func (x *AclRows) GetImplicitAdmissionTagIds() [][]byte {
+	if x != nil {
+		return x.ImplicitAdmissionTagIds
 	}
 	return nil
 }
@@ -3485,7 +3498,7 @@ var File_protocol_acl_proto protoreflect.FileDescriptor
 
 const file_protocol_acl_proto_rawDesc = "" +
 	"\n" +
-	"\x12protocol/acl.proto\x12\x11urnetwork.sidecar\x1a\x1aprotocol/bridge/auth.proto\x1a\x1cprotocol/bridge/signed.proto\"\xc6\x04\n" +
+	"\x12protocol/acl.proto\x12\x11urnetwork.sidecar\x1a\x1aprotocol/bridge/auth.proto\x1a\x1cprotocol/bridge/signed.proto\"\x83\x05\n" +
 	"\aAclRows\x12!\n" +
 	"\fhas_document\x18\x01 \x01(\bR\vhasDocument\x120\n" +
 	"\x05atoms\x18\x02 \x03(\v2\x1a.urnetwork.sidecar.AclAtomR\x05atoms\x120\n" +
@@ -3498,7 +3511,8 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\fspent_grants\x18\t \x03(\v2 .urnetwork.sidecar.AclSpentGrantR\vspentGrants\x12)\n" +
 	"\x10evidence_default\x18\n" +
 	" \x03(\rR\x0fevidenceDefault\x12D\n" +
-	"\fcompute_rows\x18\v \x01(\v2!.urnetwork.sidecar.AclComputeRowsR\vcomputeRows\"\xdc\x03\n" +
+	"\fcompute_rows\x18\v \x01(\v2!.urnetwork.sidecar.AclComputeRowsR\vcomputeRows\x12;\n" +
+	"\x1aimplicit_admission_tag_ids\x18\f \x03(\fR\x17implicitAdmissionTagIds\"\xdc\x03\n" +
 	"\x0eAclComputeRows\x12L\n" +
 	"\x0fassurance_floor\x18\x01 \x01(\x0e2#.urnetwork.sidecar.ComputeAssuranceR\x0eassuranceFloor\x12[\n" +
 	"\x17enclave_assurance_floor\x18\x02 \x01(\x0e2#.urnetwork.sidecar.ComputeAssuranceR\x15enclaveAssuranceFloor\x12\x1c\n" +

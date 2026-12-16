@@ -68,6 +68,9 @@ type recordPushPlan struct {
 	Entries []*recordPlanEntry `json:"entries"`
 	// held bodies the push carries, whose headers went before (DESIGN-COMPUTE §24.5)
 	Bodies []*recordPlanBody `json:"bodies,omitempty"`
+	// Process-local charge for a dispatched plan. Never changes durable or signed bytes.
+	historyBytes   int64
+	historyCharged bool
 }
 
 // One entry's place in a plan.
@@ -540,7 +543,16 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		self.stateLock.Lock()
 		hold := self.holdBodies
 		self.stateLock.Unlock()
-		return hold != nil && hold(logId)
+		if hold != nil {
+			return hold(logId)
+		}
+		// A restored writer can build a plan before the session component opens.
+		for _, row := range candidates {
+			if row.own != nil && row.header.Kind().BodyApart() {
+				return self.historyBytesLeft(logId) == 0
+			}
+		}
+		return false
 	}()
 	for index, candidate := range candidates {
 		planEntry := &recordPlanEntry{}
@@ -588,7 +600,19 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 			self.restoreTaken(logId, taken, takenIngested)
 			return nil, err
 		}
+		// Only the oldest fitting prefix can join a new plan. The writer's own
+		// entries already count in the journal. These bodies no longer do.
+		var room int64
+		if len(held) != 0 {
+			room = plan.afterIngested(self.historyBytesLeft(logId))
+		}
 		for _, body := range held[:min(len(held), recordPushEntryCount(self.settings))] {
+			if room >= 0 {
+				if body.byteCount() >= room {
+					break
+				}
+				room -= body.byteCount()
+			}
 			path, err := RecordBodyPath(body.Counter)
 			if err != nil {
 				self.restoreTaken(logId, taken, takenIngested)

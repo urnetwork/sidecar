@@ -21,9 +21,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The method.
@@ -38,52 +35,31 @@ type DaemonStorageDesignateParams struct {
 	Enclave string `json:"enclave,omitempty"`
 }
 
-// A store designation the signer refused, as storage.designate's refusal.
-func daemonStorageDesignateRefusal(err error) *StorageRefusalError {
-	if !errors.Is(err, ErrIndexerStoreRefused) {
-		return nil
-	}
-	message := err.Error()
-	if prefix := ErrIndexerStoreRefused.Error() + ": "; len(prefix) < len(message) && message[:len(prefix)] == prefix {
-		message = message[len(prefix):]
-	}
-	return &StorageRefusalError{Code: StorageRefusalRefused, Message: message}
-}
-
-// Designates the store indexer for params as the person confirmed it (origin): storage.designate's act, its refusals
-// a *StorageRefusalError.
+// Designates the store indexer for params as the person confirmed it (origin): storage.designate's act
+// (DesignateStoreHolder), its refusals a *StorageRefusalError.
 func (self *Sidecar) DesignateStoreIndexer(ctx context.Context, params *DaemonStorageDesignateParams, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
 	}
-	designation := &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}
+	var subjectId, enclaveId *Id
 	if params.Subject != "" {
-		subjectId, err := ParseId(params.Subject)
+		id, err := ParseId(params.Subject)
 		if err != nil {
 			return errDaemonStorageParams
 		}
-		designation.SidecarId = subjectId
+		subjectId = &id
 	}
 	if params.Enclave != "" {
 		if params.Subject != "" {
 			return errDaemonStorageParams
 		}
-		enclaveId, err := ParseId(params.Enclave)
+		id, err := ParseId(params.Enclave)
 		if err != nil {
 			return errDaemonStorageParams
 		}
-		designation.EnclaveId = &enclaveId
+		enclaveId = &id
 	}
-	if follower := self.ConfigFollower(); follower != nil {
-		designation.ConfigKey = follower.CurrentConfigKey
-	}
-	if err := self.DesignateIndexerSidecar(ctx, designation, origin, nil); err != nil {
-		if refusal := daemonStorageDesignateRefusal(err); refusal != nil {
-			return refusal
-		}
-		return err
-	}
-	return nil
+	return self.DesignateStoreHolder(ctx, subjectId, enclaveId, origin, nil)
 }
 
 // storage.designate; the daemon's composition registers it with RegisterMethod beside DaemonStorageMethods.

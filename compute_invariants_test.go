@@ -14,10 +14,12 @@
 // read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
 // another area's package or runs its tests.
 //
-// §2.4 lists IC-1 to IC-28, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
+// §2.4 lists IC-1 to IC-34, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
-// DESIGN-SECOND-PASS.md's entry 6), and IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
-// its entry 8), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
+// DESIGN-SECOND-PASS.md's entry 6), IC-28 with getting started and `ur doctor` (CO-77, CO-81; §38, folded in from
+// its entry 8), IC-29 with files and `open` (CO-78, CO-80; §39, folded in from its entry 9), IC-30 with the model
+// picker (CO-89 to CO-92; §40, folded in from its entry 12), and IC-31 to IC-34 with program templates (CO-93, CO-94;
+// §41, folded in from its entry 13), while D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which
 // TestComputeInvariantsEachNamed reads. IC-25's rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12,
 // SKILL-M11-09 and CACL-M11-06), its tests to come with them. Where §2.4's text names support (IC-2,
 // IC-12, IC-24), SUP is among the areas, its rows owned by the support-skill track, since §28 has no plan tasks.
@@ -26,6 +28,17 @@
 // IC-28's rows are §38's, built in the second pass after entry 6's (§38.25), on the CLI beside track H (§19.4's
 // effort), the one track §19.4 names for that work, so H owns them; the plan has no tasks for §38, and their tests
 // come with them (INTEGRATION.md's INST).
+// IC-29's rows are §39's, built in the second pass after entry 8's (§39.27) by track H and the apps' engineers (§19.4's
+// effort), so H owns them, the names index and the links in the root package beside the Harness and the record, and
+// `open`'s editors and Share and Export in the cli and the sdk's Files; the plan has no tasks for §39, and their tests
+// come with them (INTEGRATION.md's FILE and OPEN).
+// IC-30's rows are §40's, built in the second pass after entry 11's (§40.22) by track H and the apps' engineers (§19.4's
+// effort), so H owns them, the tags, the picks and the run's model in the root package beside the catalog, the `models`
+// key and the router; the plan has no tasks for §40, and their tests come with them (INTEGRATION.md's PICK).
+// IC-31 to IC-34's rows are §41's, built in the second pass after entry 12's (§41.28) by track H and the apps' engineers
+// (§19.4's effort), so H owns them, the checks' readers, the guard, the program's own branches and pull requests and the
+// tools' pins in the root package beside the Harness and programs; the plan has no tasks for §41, and their tests come
+// with them (INTEGRATION.md's TMPL).
 
 package sidecar
 
@@ -107,19 +120,21 @@ const (
 )
 
 // DESIGN-COMPUTE's section codes ("How to read"), which name the areas: §1's to §28's, §37's SCRUB and HUMAN, which
-// IC-26 and IC-27 name, and §38's INST, which IC-28 names; no invariant names the sections between.
+// IC-26 and IC-27 name, §38's INST, which IC-28 names, §39's FILE and OPEN, which IC-29 names, §40's PICK, which
+// IC-30 names, and §41's TMPL, which IC-31 to IC-34 name; no invariant names the sections between.
 var computeInvariantAreaCodes = []string{
 	"CCTX", "CTRUST", "CARCH", "PROV", "ATTEST", "INFER", "HARN", "GW", "BAL", "GAMMA", "ENC", "SSH", "GIT", "CSRV",
 	"CSURF", "CACL", "CABUSE", "CTEST", "CPHASE", "SKILL", "SRCH", "FETCH", "MAILCAL", "CTXH", "CONN", "LSTN", "SAFE",
-	"SUP", "SCRUB", "HUMAN", "INST",
+	"SUP", "SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL",
 }
 
 // The tracks that own rows of an area with no plan tasks, with those areas: §28's support skill was built from the
 // design by its own track (support_skill_notes.md), §37's redaction and human-only input are §19.4's track H's, the
-// Harness's, in the second pass (§19.4's effort), and so is §38's getting started, built on the CLI beside it.
+// Harness's, in the second pass (§19.4's effort), and so are §38's getting started, built on the CLI beside it, and
+// §39's files and `open`, §40's model picker and §41's program templates, track H's and the apps' engineers'.
 var computeInvariantTrackAreas = map[string][]string{
 	"support-skill": {"SUP"},
-	"H":             {"SCRUB", "HUMAN", "INST"},
+	"H":             {"SCRUB", "HUMAN", "INST", "FILE", "OPEN", "PICK", "TMPL"},
 }
 
 // A plan task's id: its area, its milestone's number and its place.
@@ -1420,6 +1435,146 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "INST",
 				point:     "data kept unless the person says otherwise: --purge signs the device out first, <state> never deleted by path, a store held only on the device deleted only after owner decision 816's confirmation, which no flag skips; ur doctor deletes none",
 				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-29",
+		summary: "a file's name, path or link reaches only a reader of the file: a repo's names partition only as that repo's sealed index files, the daemon's own names index never off its device, links and turn documents only inside the author's vault, and a link resolves only by its reader's own access check; and only the person's own act opens an editor on a file or saves, shares or exports it through open, never an agent's",
+		areas:   []string{"FILE", "OPEN"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "FILE",
+				point:     "a repo's names partition leaves the device only as that repo's sealed index files, and the daemon's own names index of workspaces and folders never leaves its device",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "FILE",
+				point:     "file links and turn documents sit only inside the author's vault, in the entries that hold their text, and a link resolves only by its reader's own access check, a file the reader can't open never named",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "OPEN",
+				point:     "an editor opens on a file, and a save, Share or Export goes through, only at the person's own act in ur's UI or at their keypress in the console, never an agent's call; no agent has an open tool",
+				pkg:       "cli",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-30",
+		summary: "a tag the picker shows comes only from the release's signed projections or the signed policy's measurements, computed on the device at its release's prices; a person's picks, task types, filters and taps leave their devices only sealed in the vault; and no run's model or mentor changes but by the person's own act",
+		areas:   []string{"PICK"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "PICK",
+				point:     "each tag is computed on the device at its release's prices from the release's signed projections or the signed policy's measured counts alone, never from a person's own runs",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "PICK",
+				point:     "a person's picks, task types, filters and taps leave their devices only sealed in the vault, in the models key's picks, and no call names a task type, a pick or a tag",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "PICK",
+				point:     "a run's model and mentor change only by the person's own pick, never by a recommendation, a tag, an agent or a process with a harness ancestor; agent_launch takes no mentor",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-31",
+		summary: "a template's run is done only by its checks' machine output, which the Harness reads outside the agents' container with the base commit's copy of their config, rules, baselines and thresholds; never by an exit code alone or the agent's own word",
+		areas:   []string{"TMPL"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "TMPL",
+				point:     "each check's machine output is read by the Harness outside the agents' container, the base commit's copy of its config, rules, baselines, thresholds and quarantine laid over the run's tree before each check",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "TMPL",
+				point:     "an exit code is evidence only: exit 0 with findings fails, and the agent's own word that it is done decides nothing",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-32",
+		summary: "no template run pushes a change that weakens a check: a suppression added or widened; a check's config, a CI file or a lockfile changed beyond the fix; a threshold or budget lowered; a baseline, ignore list or quarantine grown; or a test removed, skipped or focused; only a \"Changes checks:\" pull request of its own proposes such a change, for the person to merge, besides a suppression the person allowed by name",
+		areas:   []string{"TMPL"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "TMPL",
+				point:     "the guard compares the run's branch with the base commit and refuses before the push a suppression added or widened, a check's config, CI file or lockfile changed beyond the fix, a threshold or budget lowered, a baseline, ignore list or quarantine grown, or a test removed, skipped or focused",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "TMPL",
+				point:     "a change to the checks goes only in a \"Changes checks:\" pull request of its own, apart from any fix, for the person to merge or close; a suppression passes only where the person allowed it by name",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-33",
+		summary: "a template's run pushes only branches under ur/<template>/, and opens or updates only its own pull requests, in the repositories its approval names; it never pushes to a default or protected branch, merges, or changes a repository's settings, branch protection or required checks",
+		areas:   []string{"TMPL"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "TMPL",
+				point:     "a run pushes only branches under ur/<template>/ in the repositories its kind 29 approval names, and opens or updates only its own pull requests, each from a run that read untrusted input waiting for the person's tap",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "TMPL",
+				point:     "no push to a default or protected branch, no merge, and no change to a repository's settings, branch protection or required checks, whatever a program's standing approval includes",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+		},
+	},
+	{
+		id:      "IC-34",
+		summary: "every tool a template installs or runs is pinned to an exact version and verified by its checksum or signature before it runs, with its telemetry off; and nothing of a template's checks, findings, marks, runs or evals reaches a URnetwork server",
+		areas:   []string{"TMPL"},
+		rows: []*computeInvariantRow{
+			{
+				area:      "TMPL",
+				point:     "each tool is pinned to an exact version and verified by its checksum or signature before it runs, a tampered one refused, with its telemetry off",
+				pkg:       ".",
+				milestone: computeMilestoneSecondPass,
+				task:      "H",
+			},
+			{
+				area:      "TMPL",
+				point:     "a template's previews, checks, findings, marks, runs and eval reports stay on the person's devices, their enclave and their vault, and no call to a URnetwork server carries them",
+				pkg:       ".",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},

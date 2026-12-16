@@ -1,7 +1,9 @@
 // A fake of a cloud's APIs for the wizard and its adapters (§22.4, owner decision 817, STORAGE-814 T65): its stacks in
 // memory on the Net's clock, an IAM that grants a credential one account's stack alone, and every call kept with the
 // credential it carried for FS-144's scope and privacy checks. Its VMs write their boot line to the serial console when
-// the test says they booted. It names no real project, account or endpoint.
+// the test says they booted, and an enclave's evidence lines when the test writes them (AppendConsole). An enclave
+// kind's VM keeps B and the nonce in its metadata beside the invite (EnclaveMetadata), and its VM alone can be deleted,
+// its data disk kept (DeleteVm, D-ENC-19). It names no real project, account or endpoint.
 
 package sidecartest
 
@@ -49,6 +51,11 @@ type fakeCloudStack struct {
 	state       string
 	identities  []*sidecar.CloudDeviceIdentity
 	inviteCount int
+	// an enclave kind's B and nonce, beside the invite in the VM's metadata
+	bootstrap []byte
+	nonce     []byte
+	// the VM was deleted alone: its data disk and the stack's identities stand
+	vmDeleted bool
 }
 
 // A cloud in memory (the file's comment). Its zero value is not usable: Net.AddCloud or NewFakeCloud makes one.
@@ -119,6 +126,69 @@ func (self *FakeCloud) Invite(stackId sidecar.Id) (string, bool) {
 		return "", false
 	}
 	return stack.invite, true
+}
+
+// The enclave kind's B and nonce the stack's metadata holds, for a guest fake to read; false where the cloud holds no
+// such stack or its VM holds none.
+func (self *FakeCloud) EnclaveMetadata(stackId sidecar.Id) ([]byte, []byte, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stack, ok := self.stacks[stackId]
+	if !ok || stack.state == FakeCloudGone || stack.vmDeleted || len(stack.bootstrap) == 0 {
+		return nil, nil, false
+	}
+	return slices.Clone(stack.bootstrap), slices.Clone(stack.nonce), true
+}
+
+// The stack's VM writes output to its serial console after what it holds, as an enclave's evidence lines.
+func (self *FakeCloud) AppendConsole(stackId sidecar.Id, output []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stack, ok := self.stacks[stackId]
+	if !ok || stack.state == FakeCloudGone || stack.vmDeleted {
+		return fmt.Errorf("fake cloud %s runs no VM for stack %s", self.cloud, stackId)
+	}
+	stack.console = append(stack.console, output...)
+	return nil
+}
+
+// One stack as the cloud holds it, for an oracle reading the cloud's own state (FI-35): its resources, the VM's state,
+// the identities its trust store holds by certificate fingerprint, and how many invites its metadata took.
+type FakeCloudStack struct {
+	Resources   *sidecar.CloudStackResources
+	MachineType string
+	DataDiskGiB int64
+	State       string
+	VmDeleted   bool
+	// the stack's trusted identities, by their certificates' SHA-256
+	Identities  []string
+	InviteCount int
+}
+
+// Every stack the cloud holds, a gone one included, in no order.
+func (self *FakeCloud) Stacks() []*FakeCloudStack {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stacks := make([]*FakeCloudStack, 0, len(self.stacks))
+	for _, stack := range self.stacks {
+		identities := []string{}
+		for _, identity := range stack.identities {
+			identities = append(identities, identity.CertificateSha256)
+		}
+		stacks = append(stacks, &FakeCloudStack{
+			Resources: cloneFakeCloudResources(stack.resources), MachineType: stack.plan.MachineType, DataDiskGiB: stack.plan.DataDiskGiB,
+			State: stack.state, VmDeleted: stack.vmDeleted, Identities: identities, InviteCount: stack.inviteCount,
+		})
+	}
+	return stacks
+}
+
+// Whether the stack's VM was deleted alone, its data disk standing.
+func (self *FakeCloud) VmDeleted(stackId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stack, ok := self.stacks[stackId]
+	return ok && stack.state != FakeCloudGone && stack.vmDeleted
 }
 
 // The adapter the wizard calls, reading each stack's credential from credentials, as a real adapter reads the
@@ -230,7 +300,10 @@ func (self *fakeCloudAdapter) CreateStack(ctx context.Context, args *sidecar.Clo
 		StackId: args.StackId, Cloud: self.cloud.cloud, Account: credential.Account, Region: args.Plan.Region,
 		Names: map[string]string{"instance": name, "disk": name + "-data"},
 	}
-	stack := &fakeCloudStack{resources: resources, plan: *args.Plan, invite: args.Invite, state: FakeCloudRunning, inviteCount: 1}
+	stack := &fakeCloudStack{
+		resources: resources, plan: *args.Plan, invite: args.Invite, state: FakeCloudRunning, inviteCount: 1,
+		bootstrap: slices.Clone(args.Bootstrap), nonce: slices.Clone(args.Nonce),
+	}
 	if args.Identity != nil {
 		stack.identities = append(stack.identities, args.Identity)
 	}
@@ -254,6 +327,9 @@ func (self *fakeCloudAdapter) FindStack(ctx context.Context, stackId sidecar.Id)
 func (self *fakeCloudAdapter) ReadConsole(ctx context.Context, resources *sidecar.CloudStackResources, maxByteCount int64) ([]byte, error) {
 	var output []byte
 	err := self.run("console", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.vmDeleted {
+			return errFakeCloudNoVm
+		}
 		output = stack.console[:min(int64(len(stack.console)), maxByteCount)]
 		output = append([]byte{}, output...)
 		return nil
@@ -264,6 +340,9 @@ func (self *fakeCloudAdapter) ReadConsole(ctx context.Context, resources *sideca
 // Starts the VM.
 func (self *fakeCloudAdapter) Start(ctx context.Context, resources *sidecar.CloudStackResources) error {
 	return self.run("start", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.vmDeleted {
+			return errFakeCloudNoVm
+		}
 		stack.state = FakeCloudRunning
 		return nil
 	})
@@ -272,6 +351,9 @@ func (self *fakeCloudAdapter) Start(ctx context.Context, resources *sidecar.Clou
 // Stops the VM.
 func (self *fakeCloudAdapter) Stop(ctx context.Context, resources *sidecar.CloudStackResources) error {
 	return self.run("stop", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.vmDeleted {
+			return errFakeCloudNoVm
+		}
 		stack.state = FakeCloudStopped
 		return nil
 	})
@@ -280,6 +362,9 @@ func (self *fakeCloudAdapter) Stop(ctx context.Context, resources *sidecar.Cloud
 // Changes a stopped VM's machine type and grows its disk.
 func (self *fakeCloudAdapter) Resize(ctx context.Context, resources *sidecar.CloudStackResources, machineType string, dataDiskGiB int64) error {
 	return self.run("resize", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.vmDeleted {
+			return errFakeCloudNoVm
+		}
 		if stack.state != FakeCloudStopped {
 			return &sidecar.CloudError{Code: sidecar.CloudCodeConflict, Reason: "the VM is running"}
 		}
@@ -297,6 +382,17 @@ func (self *fakeCloudAdapter) Delete(ctx context.Context, resources *sidecar.Clo
 		stack.state = FakeCloudGone
 		stack.console = nil
 		stack.invite = ""
+		return nil
+	})
+}
+
+// Deletes the VM alone, its data disk and identities kept; a VM already deleted is no error.
+func (self *fakeCloudAdapter) DeleteVm(ctx context.Context, resources *sidecar.CloudStackResources) error {
+	return self.run("delete_vm", resources.StackId, func(stack *fakeCloudStack) error {
+		stack.vmDeleted = true
+		stack.console = nil
+		stack.invite = ""
+		stack.bootstrap, stack.nonce = nil, nil
 		return nil
 	})
 }
@@ -324,6 +420,9 @@ func (self *fakeCloudAdapter) Status(ctx context.Context, resources *sidecar.Clo
 	status := &sidecar.CloudVmStatus{}
 	err := self.run("status", resources.StackId, func(stack *fakeCloudStack) error {
 		status.State = stack.state
+		if stack.vmDeleted {
+			status.State = FakeCloudGone
+		}
 		return nil
 	})
 	return status, err
@@ -337,6 +436,9 @@ func (self *fakeCloudAdapter) ReplaceInvite(ctx context.Context, resources *side
 		return nil
 	})
 }
+
+// A call on a stack whose VM was deleted alone.
+var errFakeCloudNoVm = &sidecar.CloudError{Code: sidecar.CloudCodeUnknownStack, Reason: "the cloud holds no such VM"}
 
 // A copy of resources.
 func cloneFakeCloudResources(resources *sidecar.CloudStackResources) *sidecar.CloudStackResources {

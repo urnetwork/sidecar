@@ -33,6 +33,9 @@ type harnessTestEvsRepo struct {
 	reads     []*EvsReadArgs
 	// the read's context, as the receipt gate would see it
 	readContexts []*EvsReadContext
+	// a Community store's holder away: a read or history of a path the repo does not hold answers it, as one of what
+	// the device's cache lacks does; nil for a reachable store
+	offline *EvsHolderOfflineError
 }
 
 func newHarnessTestEvsRepo(repoId Id) *harnessTestEvsRepo {
@@ -85,6 +88,9 @@ func (self *harnessTestEvsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	file, ok := self.files[args.Path]
+	if !ok && self.offline != nil {
+		return nil, self.offline
+	}
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}
@@ -98,7 +104,11 @@ func (self *harnessTestEvsRepo) ReadHead(ctx context.Context, args *EvsReadArgs,
 	self.reads = append(self.reads, args)
 	self.readContexts = append(self.readContexts, evsReadContextOf(ctx))
 	file, ok := self.files[args.Path]
+	offline := self.offline
 	self.stateLock.Unlock()
+	if !ok && offline != nil {
+		return nil, offline
+	}
 	if !ok {
 		return nil, ErrEvsPathAbsent
 	}

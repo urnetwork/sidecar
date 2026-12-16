@@ -555,7 +555,9 @@ func TestHarnessStandingInstructionsRunSnapshot(t *testing.T) {
 		request := world.router.made()[i]
 		_, got := InferCacheSaltCut(request.Messages[0].Text())
 		want := strings.Join([]string{world.skill.text, text, "Agent spec instruction."}, "\n\n")
-		if got != want || request.Messages[1].Text() != "my request" {
+		// the prompt's situation note, then its words (harness_situation_prompt.go)
+		if got != want || len(request.Messages) != 3 || !strings.HasPrefix(request.Messages[1].Text(), "Situation\n") ||
+			request.Messages[2].Text() != "my request" {
 			t.Fatalf("run %d's prompt: %q", i+1, got)
 		}
 	}

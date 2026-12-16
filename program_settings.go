@@ -60,6 +60,25 @@ type ProgramSettings struct {
 	ShareIdByteCount int
 	// Base32 characters in the share host's member hash. The format requires a positive count.
 	HostHashCharCount int
+	// Declared steps a frozen share's page lists in one plain list. A longer declaration gets the compact layout.
+	// Zero gives every declaration with steps the compact layout.
+	ShareStepListMaxCount int
+	// To-do steps the compact layout shows beside the doing and blocked ones, in declaration order, before the rest
+	// fold into their state groups. Zero folds every to-do step.
+	ShareCompactTodoCount int
+	// Pieces a share's frozen .agentx is held in, session_blob entries (QD-1516's eight). A share naming more is not
+	// served. Zero serves no share.
+	SharePieceMaxCount int
+	// Bytes of one of those pieces (QD-1516's 8 MiB), which a serving device reads one at a time. A larger piece is
+	// not served. Zero serves no share.
+	SharePieceMaxByteCount int64
+	// Shares one share host serves at once, each two of its front's built-in routes; past it the newest by creation
+	// are served and the rest answer 404. Zero serves none.
+	ShareServeMaxCount int
+	// How often a serving device reads its vault's active shares again, registering a share host that gained one and
+	// withdrawing one that has none (§29.11); a page reads them again at each request. Zero is refused, since the
+	// server would never look again.
+	ShareServeRefreshInterval time.Duration
 	// Proposals per editor review. Zero allows none.
 	EditorProposalMaxCount int
 	// Lifetime of a review. Zero expires it at once.
@@ -119,6 +138,12 @@ func DefaultProgramSettings() *ProgramSettings {
 		PauseLimitMax:             72 * time.Hour,
 		ShareIdByteCount:          16,
 		HostHashCharCount:         8,
+		ShareStepListMaxCount:     12,
+		ShareCompactTodoCount:     3,
+		SharePieceMaxCount:        8,
+		SharePieceMaxByteCount:    8 * 1024 * 1024,
+		ShareServeMaxCount:        256,
+		ShareServeRefreshInterval: time.Minute,
 		EditorProposalMaxCount:    3,
 		ReviewTtl:                 30 * time.Minute,
 		StatusStaleAfter:          15 * time.Minute,

@@ -43,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -646,6 +647,116 @@ func (self *recordWriter) backoff(logId Id) {
 	queue.nextAttemptMillis = nowMillis + delay.Milliseconds()
 }
 
+// A local hold is neither a server refusal nor a reason to replace a durable plan.
+var errRecordHistoryHeld = errors.New("record: history waits for available holder capacity")
+
+// The Community history bytes logId may still send before the stop threshold, 0 where history waits, and -1 where no
+// such limit applies (hosted stores, or no session component installed the gate).
+func (self *recordWriter) historyBytesLeft(logId Id) int64 {
+	self.stateLock.Lock()
+	room := self.historyRoom
+	self.stateLock.Unlock()
+	if room == nil {
+		return -1
+	}
+	return room(logId)
+}
+
+// An ingested session entry travels in the keeper's plan outside the writer's own journal.
+// Conservatively count the whole deposited entry, reading only its size.
+func (self *recordPushPlan) afterIngested(room int64) int64 {
+	if room <= 0 {
+		return room
+	}
+	for _, entry := range self.Entries {
+		ingested := entry.Ingested
+		if ingested == nil || entry.BodyPath == "" {
+			continue
+		}
+		size := int64(len(ingested.Entry))
+		if ingested.blob != nil {
+			size = ingested.blob.Size()
+		} else if ingested.EntryFile != "" {
+			size = ingested.EntryByteCount
+		}
+		if size <= 0 || size >= room {
+			return 0
+		}
+		room -= size
+	}
+	return room
+}
+
+// A deposit carries every body inline. On a stream a withheld header can always go,
+// but a plan carrying its body or a previously held payload must still fit at dispatch.
+func (self *recordWriter) planCarriesHistory(plan *recordPushPlan) bool {
+	if len(plan.Bodies) != 0 {
+		return true
+	}
+	if plan.Deposit {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		entries := self.queueWithLock(plan.LogId).planSeqEntries
+		for _, entry := range plan.Entries {
+			if sealed := entries[entry.Seq]; sealed == nil || sealed.BodyApart {
+				return true
+			}
+		}
+		return false
+	}
+	for _, entry := range plan.Entries {
+		if entry.BodyPath != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Recheck even saved plans. Reject the whole plan without changing its entries, queue
+// position, signed wire request, or attempt identity. Acknowledgement never calls this.
+func (self *recordWriter) checkHistoryPlan(plan *recordPushPlan) error {
+	if !self.planCarriesHistory(plan) {
+		return nil
+	}
+	available := self.historyBytesLeft(plan.LogId)
+	room := plan.afterIngested(available)
+	if room < 0 {
+		return nil
+	}
+	if room == 0 {
+		return errRecordHistoryHeld
+	}
+	for _, body := range plan.Bodies {
+		held, err := self.readHeldBody(plan.LogId, body.Counter)
+		if err != nil {
+			return err
+		}
+		if held.Seq != body.Seq || held.byteCount() <= 0 {
+			return ErrRecordChainCorrupt
+		}
+		if held.byteCount() >= room {
+			return errRecordHistoryHeld
+		}
+		room -= held.byteCount()
+	}
+	// Own bodies already occupy journal space at admission. Count their sealed bytes
+	// after commit too, until a new sample can include them. Held bodies are extra.
+	count := available - room
+	self.stateLock.Lock()
+	entries := self.queueWithLock(plan.LogId).planSeqEntries
+	for _, entry := range plan.Entries {
+		if own := entries[entry.Seq]; own != nil {
+			count += min(int64(len(own.Signed)), math.MaxInt64-count)
+			if !entry.BodyHeld {
+				count += min(own.sealedBodyByteCount(), math.MaxInt64-count)
+			}
+		}
+	}
+	self.stateLock.Unlock()
+	plan.historyBytes = count
+	return nil
+}
+
 // Sends a plan as its push or deposit, between record.push's barriers.
 func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*RecordStreamCommit, error) {
 	streams := self.boundStreams()
@@ -658,6 +769,9 @@ func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*Reco
 		// the batch holds its entries' keys and salts, and its bodies' blobs, until the deposit has gone
 		defer release()
 		testHookBarrier("record.push.before", hookKey)
+		if err := self.checkHistoryPlan(plan); err != nil {
+			return nil, err
+		}
 		commit, err := streams.Deposit(ctx, plan.LogId, deposit)
 		testHookBarrier("record.push.after", hookKey)
 		return commit, err
@@ -668,6 +782,9 @@ func (self *recordWriter) send(ctx context.Context, plan *recordPushPlan) (*Reco
 	}
 	defer release()
 	testHookBarrier("record.push.before", hookKey)
+	if err := self.checkHistoryPlan(plan); err != nil {
+		return nil, err
+	}
 	commit, err := streams.Append(ctx, plan.LogId, push)
 	testHookBarrier("record.push.after", hookKey)
 	return commit, err
@@ -854,6 +971,15 @@ func (self *recordWriter) refused(plan *recordPushPlan, err error) {
 
 // A plan committed: the chain's records acknowledged, the counter written, the plan dropped, then the hooks.
 func (self *recordWriter) committed(plan *recordPushPlan, commit *RecordStreamCommit) error {
+	if plan.historyBytes > 0 && !plan.historyCharged {
+		self.stateLock.Lock()
+		charge := self.historyCommit
+		self.stateLock.Unlock()
+		if charge != nil {
+			charge(plan.historyBytes)
+		}
+		plan.historyCharged = true
+	}
 	if plan.Deposit {
 		// kept before the plan is acknowledged, so a failure sends the plan again, to the same commit (D-MCP-10)
 		if err := self.keepDeposit(plan, commit); err != nil {

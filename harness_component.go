@@ -2,7 +2,7 @@
 
 // The Harness on a Sidecar (DESIGN-COMPUTE §3.3, §20.7, Appendix D's §5.8 row): one Harness per sidecar host, built as
 // a compute component (compute_sidecar.go) over the Sidecar's router, run store, gate and approvals, and the seams its
-// owners fill through RegisterHarnessSources: the recURd skill (SKILL), the context journal (CTXH, wired by
+// owners fill through RegisterHarnessSources: the sidecar skill (SKILL), the context journal (CTXH, wired by
 // HARN-M11-08), the acknowledgment store (CTRUST), the purchase rights, kind 21's builder and the run budgets' ledger
 // (BAL), SAFE's verdicts, and the host's foreground state (HARN-M11-10). A seam no owner fills leaves the Harness
 // failing closed where it is needed (harness.go).

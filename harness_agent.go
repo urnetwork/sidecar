@@ -412,17 +412,32 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 			self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 		}
 	}
+	// the child's first node: a root naming its parent's run and node in its item, never as its parent
+	var linkEntry *HarnessPiEntry
 	if link != nil && continuation == nil {
-		// the child's first node: a root naming its parent's run and node in its item, never as its parent
-		linkEntry := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), "", now, link)
-		if err := self.journalWith(ctx, linkEntry, nil, false, ""); err != nil {
-			return err
-		}
+		linkEntry = NewHarnessPiLinkEntry(NewHarnessPiEntryId(), "", now, link)
 		parentId = linkEntry.Id()
 	}
+	// the whole start is prepared and its system messages checked before even the link is written: a last declaration
+	// that cannot fit in a redacted item leaves no child root without its system
 	entries := harnessPiSystemEntries(parentId, sections, toolRuns, now)
 	if err := self.checkSystemEntries(entries, parentRunId != nil); err != nil {
 		return err
+	}
+	systemNodeId := entries[len(entries)-1].Id()
+	modelChange := &HarnessPiModelChange{Provider: resolution.Entry.Provider, ModelId: resolution.Name, ChangedBy: HarnessModelChangedByPerson}
+	if continuation != nil && continuation.PreviousModel != resolution.Name {
+		// a continuation on another model than the continued run's: the change names the old one (§24.7)
+		modelChange.PreviousModelId = continuation.PreviousModel
+	}
+	// the run's first model_change records the mode it starts in, hanging from the last system message; prepared at the
+	// start's instant, so no timestamp depends on an earlier append
+	change := newHarnessModeChangeEntry(systemNodeId, now, modelChange, self.mode)
+	// each append is still its own; only the first system message can name a node of another run
+	if linkEntry != nil {
+		if err := self.journalWith(ctx, linkEntry, nil, false, ""); err != nil {
+			return err
+		}
 	}
 	for _, entry := range entries {
 		if err := self.journalWith(ctx, entry, parentRunId, false, ""); err != nil {
@@ -430,14 +445,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 		}
 		parentRunId = nil
 	}
-	self.systemNodeId = self.leafNodeId
-	modelChange := &HarnessPiModelChange{Provider: resolution.Entry.Provider, ModelId: resolution.Name, ChangedBy: HarnessModelChangedByPerson}
-	if continuation != nil && continuation.PreviousModel != resolution.Name {
-		// a continuation on another model than the continued run's: the change names the old one (§24.7)
-		modelChange.PreviousModelId = continuation.PreviousModel
-	}
-	// the run's first model_change records the mode it starts in
-	change := newHarnessModeChangeEntry(self.leafNodeId, self.harness.clock.Now(), modelChange, self.mode)
+	self.systemNodeId = systemNodeId
 	return self.journalWith(ctx, change, nil, false, "")
 }
 
