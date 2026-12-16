@@ -130,6 +130,10 @@ type MailWorldSettings struct {
 	// What the router's Find and open answer before a stream opens, a *sidecar.SocketCodeError as the dialer answers
 	// one, as a lapsed receiver's missing registration does; nil, or a nil answer, opens.
 	DialRefusal func(request *mxedgeservice.MxEdgeDialRequest) error
+	// Where the router's open lands once DialRefusal lets it: the listener of the receiver sockets' Find picked, which
+	// must name EdgeNetworkId as urnetwork-edge, or a refusal as DialRefusal answers one, as Community's world finds its
+	// one receiver among the devices listening (community.go); nil lands every open at the world's own front.
+	Front func(world *MailWorld, request *mxedgeservice.MxEdgeDialRequest) (*sidecar.TlsFrontTestListener, error)
 	// The host whose Redis and blob clusters a service of the world runs on: MailWorldServiceEvs for evs's engine,
 	// MailWorldServiceMxedge for the router, and MailWorldServiceWorld for what the world writes itself in another's
 	// stead, the route as model's projection writes it and each repo's place and repo objects and the mailbox's
@@ -137,6 +141,10 @@ type MailWorldSettings struct {
 	// scenario gives its run's hosts, which are server's stores on T3. Every other part of a host stays the fake
 	// host's: its gates, quota, authenticator, push and metrics.
 	Stores func(service string) *sidecar.ServiceHost
+	// evs's check of a principal against its binding, as the store's admission judges a caller: nil admits every
+	// principal, as the world's own devices are; Community's world refuses a sidecar of another network, which the
+	// store's config names nowhere (community.go).
+	MatchBinding func(principal *sidecar.Principal) evsservice.EvsAuthAnswer
 	// A transport failure before a selected EVS read reaches the handler.
 	EvsReadError func(request *protocol.EvsReadRequest) error
 	// Told of each request a device's client sent evs and the answer it took, its status and body, on the device's
@@ -329,6 +337,9 @@ func (self *mailWorldEvsAuth) CheckRevocation(ctx context.Context, principal *si
 }
 
 func (self *mailWorldEvsAuth) MatchBinding(principal *sidecar.Principal) evsservice.EvsAuthAnswer {
+	if match := self.world.settings.MatchBinding; match != nil {
+		return match(principal)
+	}
 	return evsservice.EvsAuthAllowed
 }
 
@@ -447,6 +458,14 @@ func (self *mailWorldDialer) Dial(ctx context.Context, request *mxedgeservice.Mx
 			return nil, 0, err
 		}
 	}
+	front := world.front
+	if find := world.settings.Front; find != nil {
+		found, err := find(world, request)
+		if err != nil {
+			return nil, 0, err
+		}
+		front = found
+	}
 	metadata, err := request.Metadata(0)
 	if err != nil {
 		return nil, 0, err
@@ -466,7 +485,7 @@ func (self *mailWorldDialer) Dial(ctx context.Context, request *mxedgeservice.Mx
 	}
 	routerEnd := &mailWorldStream{reader: toRouterReader, closer: toRouterReader, writer: toReceiverWriter, open: open}
 	ticket := &protocol.SocketTicket{DialerNetworkId: world.EdgeNetworkId.Bytes(), Name: request.Name}
-	if !world.front.Deliver(receiverEnd, ticket, metadata) {
+	if !front.Deliver(receiverEnd, ticket, metadata) {
 		return nil, 0, &sidecar.SocketCodeError{Err: sidecar.ErrSocketUnavailable}
 	}
 	func() {
