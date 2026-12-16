@@ -1,0 +1,435 @@
+//go:build !ios_extension && !sidecar_http
+
+// The mail merge (§11.12's merge table's mail row, D-EVS-78, D-UI-6; FS-133's mail case; owner decision 816; question
+// storage-plan-mail-merge-label; STORAGE-814 T59): a mailbox's or a group inbox's clash answered merge writes the
+// union of both repos' messages and saved entries into the destination's, each once, through this device, which reads
+// the source and reads and writes the destination. The engine runs it after the source's cut-over
+// (storage_migrate_merge.go), for a mailbox's kind and, by storageMigrateMergeKind, for a group inbox.
+//
+//	messages  every row of the source's i/, each month's segments in order and the first row of an id kept, as a
+//	          list keeps it: one an erasure of the source's names, or whose m/ no longer stands, is passed over; one
+//	          whose m/ the destination holds already, by message id at its month's path, is skipped, as a rerun's
+//	          are; every other is deposited into the destination's repo on this device's own deposit ref, its
+//	          plaintext the source's m/ as stored, ingest headers and all, and a MailDeposit whose merged field
+//	          carries the source's row, and the destination's ingest writes it under that row's id and month, its
+//	          labels kept and the row marked merged (mail_ingest.go's merged row). Ingest takes such a row only from a
+//	          depositor that reads and writes the repo, so no deposit gains a label it could not write itself
+//	saved     the source's vault/ files, the member's saved entries and its reverse-alias key, each created in the
+//	          destination where its path stands absent, a path both hold keeping the destination's (MAIL-FORMAT.md's
+//	          create-only key); one that does not read, an entry the source erased, is passed over, so it stays erased
+//	judged    before anything is written every row is walked once and the merge refuses (ErrStorageMergeRefused,
+//	          which reopens the clash without merge): a device that does not read the source or does not read and
+//	          write the destination, past MessageMaxCount rows or VaultEntryMaxCount saved files, or a row past
+//	          DepositMaxByteCount. A row that does not parse, or whose time is not its segment's month, is passed over
+//	          as a list passes it over; one with no 16-byte id names no message
+//	rerun     every write is a deposit ingest takes once by its m/ path, or create-only, so a rerun after a kill
+//	          writes only what the last run had not: a message deposited and not yet ingested is deposited again, and
+//	          ingest finds the first one's m/ standing and only consumes the second
+//	memory    one segment of at most 1 MiB, one month's ids and the listings of the destination's m/ directories it
+//	          met that month are held at once; a message goes from the source's blob to the deposit's, never whole in
+//	          memory (R-EVS-14, owner decision 815)
+//
+// Readings (notes): evs has no merge-only ref kind, the vault merge's same gap (record_evs.go), so the merge's deposits
+// ride this device's own deposit ref, ingest holding a merged row to a depositor that reads and writes the repo at its
+// push's pin; question storage-mail-merge-grace-merge-ref records it. Incomplete: f/'s flags (seen, flagged, trash,
+// labels, the sent label of a sent copy among them) and r/'s group references are not carried, so a merged sent copy
+// lists in the Inbox and a merged message reads unseen; a group message's references follow from the group's own
+// reference sync. On the desktop and mobile legs.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Registers the mail merge in the process's registry: a mailbox's, and a group inbox's by storageMigrateMergeKind.
+func init() {
+	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_MAILBOX, storageMergeMail)
+}
+
+// The mail merge's limits (QD-702).
+type MailMergeSettings struct {
+	// 1,048,576: the most rows one merge carries, past which it refuses before it writes.
+	MessageMaxCount int
+	// 50 MiB + 64 KiB, ingest's DepositMaxByteCount: the most bytes of a carried message's deposit, its m/ and its
+	// trailer, past which ingest would leave it standing unread, so the merge refuses a row whose size passes it.
+	DepositMaxByteCount int64
+	// 65,536: the most saved files (vault/) one merge carries, past which it refuses before it writes.
+	VaultEntryMaxCount int
+	// 64 KiB, the vault's EntryMaxByteCount: the most bytes of one saved file the merge reads.
+	VaultEntryMaxByteCount int
+}
+
+// The mail merge's defaults.
+func DefaultMailMergeSettings() *MailMergeSettings {
+	return &MailMergeSettings{
+		MessageMaxCount:        1024 * 1024,
+		DepositMaxByteCount:    50*1024*1024 + 64*1024,
+		VaultEntryMaxCount:     64 * 1024,
+		VaultEntryMaxByteCount: 64 * 1024,
+	}
+}
+
+// What a mail merge reads of its source repo: its files and its erasure ref (mailEvsStore over the source's EvsRepo).
+// Implementations are safe for concurrent use.
+type MailMergeSource interface {
+	// The newest content of path, refused with ErrMailStoreTooLarge past maxByteCount and ErrEvsPathAbsent where none
+	// stands.
+	Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error)
+	// Read for a message, in a blob the caller closes.
+	ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error)
+	// The names of directory's children, ErrEvsPathAbsent where no directory stands.
+	List(ctx context.Context, directory string) ([]string, error)
+	// The committed ERASEs after afterVersion of the repo's erasure ref, oldest first.
+	Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)
+}
+
+// What a mail merge writes into its destination repo through this device. Implementations are safe for concurrent
+// use.
+type MailMergeDestination interface {
+	// The names of directory's children, ErrEvsPathAbsent where no directory stands.
+	List(ctx context.Context, directory string) ([]string, error)
+	// Deposits plaintext as this device's deposit into the repo (EvsRepo.Deposit): one a write queue keeps for an away
+	// holder is done as far as the merge goes.
+	Deposit(ctx context.Context, plaintext BlobSource) error
+	// Creates path holding content where it stands absent, answering false where a file stood there already.
+	Create(ctx context.Context, path string, content []byte) (bool, error)
+}
+
+// What MailMerge is given.
+type MailMergeArgs struct {
+	Source      MailMergeSource
+	Destination MailMergeDestination
+	// Nil takes DefaultMailMergeSettings.
+	Settings *MailMergeSettings
+}
+
+// The union of a mail repo's messages and saved entries into another's: see the file header. The result counts the
+// messages deposited and saved files created as Written and those the destination held already as Kept.
+func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, error) {
+	if args == nil || args.Source == nil || args.Destination == nil {
+		return nil, fmt.Errorf("%w: no source or destination", ErrStorageMergeRefused)
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultMailMergeSettings()
+	}
+	erased := newMailErasedView()
+	if _, err := erased.refresh(ctx, args.Source.Erasures); err != nil {
+		return nil, err
+	}
+	months, err := mailMergeMonths(ctx, args.Source)
+	if err != nil {
+		return nil, err
+	}
+	// judged first: every row once, so a merge that cannot take the repo whole writes nothing
+	rowCount := 0
+	for _, month := range months {
+		err := mailMergeRows(ctx, args.Source, month, func(entry *protocol.IndexEntry, id Id) error {
+			rowCount += 1
+			if settings.MessageMaxCount < rowCount {
+				return fmt.Errorf("%w: past %d messages", ErrStorageMergeRefused, settings.MessageMaxCount)
+			}
+			if uint64(settings.DepositMaxByteCount) < entry.GetSize() {
+				return fmt.Errorf("%w: a message past the deposit's bound", ErrStorageMergeRefused)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	savedPaths, err := mailMergeSavedPaths(ctx, args.Source, settings.VaultEntryMaxCount)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &StorageMergeResult{}
+	for _, month := range months {
+		if err := mailMergeMonth(ctx, args, settings, erased, month, result); err != nil {
+			return nil, err
+		}
+	}
+	for _, path := range savedPaths {
+		content, _, err := args.Source.Read(ctx, path, settings.VaultEntryMaxByteCount)
+		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) {
+			// gone since its listing, or erased: it stays so
+			continue
+		}
+		if errors.Is(err, ErrMailStoreTooLarge) {
+			return nil, fmt.Errorf("%w: a saved file past its bound", ErrStorageMergeRefused)
+		}
+		if err != nil {
+			return nil, err
+		}
+		created, err := args.Destination.Create(ctx, path, content)
+		if err != nil {
+			return nil, err
+		}
+		if created {
+			result.Written += 1
+		} else {
+			result.Kept += 1
+		}
+	}
+	return result, nil
+}
+
+// The source's months with i/ segments, oldest first.
+func mailMergeMonths(ctx context.Context, source MailMergeSource) ([]MailYearMonth, error) {
+	names, err := source.List(ctx, mailIndexFamily)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	months := []MailYearMonth{}
+	for _, name := range names {
+		if month, ok := ParseMailYearMonth(name); ok {
+			months = append(months, month)
+		}
+	}
+	slices.Sort(months)
+	return slices.Compact(months), nil
+}
+
+// Calls each with every row of month's i/ in segment order that names a message there, the first row of an id
+// alone: one that does not parse, has no 16-byte id or a time outside month is passed over, as a list passes it
+// over, and a segment past the readers' bound is closed and passed over, as the index build passes it.
+func mailMergeRows(ctx context.Context, source MailMergeSource, month MailYearMonth, each func(entry *protocol.IndexEntry, id Id) error) error {
+	names, err := source.List(ctx, MailIndexDirectory(month))
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	seen := map[Id]bool{}
+	for _, n := range mailSegmentNumbers(names) {
+		segment, _, err := source.Read(ctx, MailIndexPath(month, n), mailIndexSegmentReadMaxByteCount)
+		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		err = mailSegmentRecords(segment, func(index int, record []byte) error {
+			entry := &protocol.IndexEntry{}
+			if err := proto.Unmarshal(record, entry); err != nil {
+				return nil
+			}
+			id, err := IdFromBytes(entry.GetId())
+			if err != nil || entry.GetTime() == 0 || MailYearMonthOf(entry.GetTime()) != month || seen[id] {
+				return nil
+			}
+			seen[id] = true
+			return each(entry, id)
+		})
+		if errors.Is(err, ErrMailSegmentInvalid) {
+			// a segment no reader walks past: what it held before the break was given
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The source's saved files, vault/<h>/<name>, refused past maxCount.
+func mailMergeSavedPaths(ctx context.Context, source MailMergeSource, maxCount int) ([]string, error) {
+	const family = "vault"
+	directories, err := source.List(ctx, family)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{}
+	for _, directory := range directories {
+		names, err := source.List(ctx, family+"/"+directory)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			paths = append(paths, family+"/"+directory+"/"+name)
+			if maxCount < len(paths) {
+				return nil, fmt.Errorf("%w: past %d saved files", ErrStorageMergeRefused, maxCount)
+			}
+		}
+	}
+	return paths, nil
+}
+
+// One month's messages: see the file header's messages row.
+func mailMergeMonth(ctx context.Context, args *MailMergeArgs, settings *MailMergeSettings, erased *mailErasedView, month MailYearMonth, result *StorageMergeResult) error {
+	// the destination's m/ listings this month met, by directory
+	held := map[string]map[string]bool{}
+	holds := func(path string) (bool, error) {
+		at := strings.LastIndex(path, "/")
+		directory, name := path[:at], path[at+1:]
+		names, ok := held[directory]
+		if !ok {
+			listed, err := args.Destination.List(ctx, directory)
+			if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+				return false, err
+			}
+			names = map[string]bool{}
+			for _, listedName := range listed {
+				names[listedName] = true
+			}
+			held[directory] = names
+		}
+		return names[name], nil
+	}
+	return mailMergeRows(ctx, args.Source, month, func(entry *protocol.IndexEntry, id Id) error {
+		if _, gone := erased.erased(id); gone {
+			return nil
+		}
+		path := MailMessagePath(month, id)
+		present, err := holds(path)
+		if err != nil {
+			return err
+		}
+		if present {
+			result.Kept += 1
+			return nil
+		}
+		message, _, err := args.Source.ReadBlob(ctx, path, settings.DepositMaxByteCount)
+		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) {
+			// a row whose message is gone, an erasure's since the read: nothing to carry
+			return nil
+		}
+		if errors.Is(err, ErrMailStoreTooLarge) {
+			return fmt.Errorf("%w: a message past the deposit's bound", ErrStorageMergeRefused)
+		}
+		if err != nil {
+			return err
+		}
+		defer message.Close()
+		tail, err := mailMergeTrailer(entry)
+		if err != nil {
+			return err
+		}
+		if settings.DepositMaxByteCount < message.Size()+int64(len(tail)) {
+			return fmt.Errorf("%w: a message past the deposit's bound", ErrStorageMergeRefused)
+		}
+		if err := args.Destination.Deposit(ctx, BlobConcat(message, bytes.NewReader(tail))); err != nil {
+			return err
+		}
+		result.Written += 1
+		return nil
+	})
+}
+
+// A carried message's trailer and its length (MAIL-FORMAT.md's MailDeposit): the source's row in merged, and its
+// address as the one recipient, none where it names none.
+func mailMergeTrailer(entry *protocol.IndexEntry) ([]byte, error) {
+	deposit := &protocol.MailDeposit{Version: mailFormatVersion, Merged: proto.CloneOf(entry)}
+	// the row is the destination's to mark merged
+	deposit.Merged.Merged = false
+	if entry.GetAddress() != "" {
+		deposit.Recipients = []string{entry.GetAddress()}
+	}
+	trailer, err := proto.MarshalOptions{Deterministic: true}.Marshal(deposit)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageMergeRefused, err)
+	}
+	return binary.BigEndian.AppendUint32(trailer, uint32(len(trailer))), nil
+}
+
+// MailMergeDestination over an EvsRepo: its files through mailEvsStore, its deposits through EvsRepo.Deposit.
+type mailMergeEvsDestination struct {
+	repo  *EvsRepo
+	store *mailEvsStore
+}
+
+// The names under directory, through the destination's store.
+func (self *mailMergeEvsDestination) List(ctx context.Context, directory string) ([]string, error) {
+	return self.store.List(ctx, directory)
+}
+
+// This device's deposit of plaintext into the destination's repo.
+func (self *mailMergeEvsDestination) Deposit(ctx context.Context, plaintext BlobSource) error {
+	reader := NewBlobReader(plaintext)
+	defer reader.Close()
+	_, err := self.repo.Deposit(ctx, &EvsDepositArgs{Body: reader, Size: plaintext.Size()})
+	return err
+}
+
+// path created holding content where it stands absent, by a path CAS on none.
+func (self *mailMergeEvsDestination) Create(ctx context.Context, path string, content []byte) (bool, error) {
+	_, err := self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content}})
+	if mailStoreConflictOn(err, path) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// The rights this device's own verified state gives it on repoId through client: ErrStorageMergeRefused where they
+// do not hold required, or no verified state or identity answers.
+func storageMergeMailRights(client *EvsClient, repoId Id, required AclEvsRights) error {
+	view, err := client.verifier.config()
+	if err != nil {
+		return fmt.Errorf("%w: no verified state: %v", ErrStorageMergeRefused, err)
+	}
+	holder, ok := view.(interface{ Acl() (*AclState, error) })
+	if !ok || client.args.Identity == nil {
+		return fmt.Errorf("%w: no verified state", ErrStorageMergeRefused)
+	}
+	acl, err := holder.Acl()
+	if err != nil || acl == nil {
+		return fmt.Errorf("%w: no verified state", ErrStorageMergeRefused)
+	}
+	identity := client.args.Identity()
+	if identity == nil {
+		return fmt.Errorf("%w: no identity", ErrStorageMergeRefused)
+	}
+	access := acl.EvsAccess(AclSidecarSubject(identity.SidecarId), repoId, AclTokenAudienceEvs, client.clock.Now())
+	if !access.Rights.Has(required) {
+		return fmt.Errorf("%w: this device's rights on %s", ErrStorageMergeRefused, repoId)
+	}
+	return nil
+}
+
+// The engine's mail merge over the two stores' EvsRepos (see the file header), for a mailbox's or a group inbox's
+// clash: a diverged repo of the same id takes the union too, since a replay would sign other devices' messages as
+// this device's.
+func storageMergeMail(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+	if args.Source == nil || args.Destination == nil {
+		return nil, fmt.Errorf("%w: no source or destination", ErrStorageMergeRefused)
+	}
+	if err := storageMergeMailRights(args.Source.Client(), args.Source.RepoId(), AclEvsRead); err != nil {
+		return nil, err
+	}
+	if err := storageMergeMailRights(args.Destination.Client(), args.Destination.RepoId(), AclEvsRead|AclEvsWrite); err != nil {
+		return nil, err
+	}
+	settings := DefaultMailMergeSettings()
+	if args.Settings != nil && args.Settings.Mail != nil {
+		settings = args.Settings.Mail
+	}
+	storeSettings := DefaultMailStoreSettings()
+	return MailMerge(ctx, &MailMergeArgs{
+		Source: newMailEvsStore(args.Source, nil, storeSettings),
+		Destination: &mailMergeEvsDestination{
+			repo: args.Destination, store: newMailEvsStore(args.Destination, nil, storeSettings),
+		},
+		Settings: settings,
+	})
+}
