@@ -1,6 +1,6 @@
 package main
 
-// ur install-harness after the person's mcp_mail switch replaced the per-install mail and calendar question (QD-1658,
+// ur install after the person's mcp_mail switch replaced the per-install mail and calendar question (QD-1658,
 // S-REACH-4; CA-156): one line names the harness's own model and how to keep mail from every MCP harness, nothing is
 // asked of mail, so the diff's question is the one answer an install takes, Cursor's included, and nothing of mail is
 // written or sealed.
@@ -22,7 +22,7 @@ func TestInstallHarnessAsksNoMailQuestion(t *testing.T) {
 	for _, harness := range mcp.HarnessNames() {
 		home, state := t.TempDir(), t.TempDir()
 		cli, tty := newTestInstallHarnessCli(t, home, state, "y")
-		if code := cli.main(context.Background(), []string{"ur", "install-harness", harness}); code != urExitOk {
+		if code := cli.main(context.Background(), []string{"ur", "install", harness}); code != urExitOk {
 			t.Fatalf("%s: exit %d:\n%s", harness, code, tty.written.String())
 		}
 		log := tty.written.String()

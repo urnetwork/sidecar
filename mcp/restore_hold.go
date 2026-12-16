@@ -49,13 +49,14 @@ type restoreHeldFile struct {
 	oversize bool
 }
 
-// What a PreToolUse's paths are held by: the registry's points, for Claude Code and Codex. Cursor needs no hold.
+// What a PreToolUse's paths are held by: the registry's points, for a harness whose hook names a call's paths before
+// it runs (holdsPaths: Claude Code and Codex). Cursor needs no hold.
 func (self *RestorePoints) HookHolds() HookHolds {
 	return func(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, event *HookEvent) error {
 		if event.ToolUseId == "" || len(event.Paths) == 0 || event.Cwd == "" || runId == (sidecar.Id{}) {
 			return nil
 		}
-		if event.Harness != claudeHookHarness && event.Harness != codexHookHarness {
+		if !mcpHarnesses[event.Harness].holdsPaths {
 			return nil
 		}
 		point, err := self.Open(ctx, network, networkId, runId, event.Cwd)
@@ -184,20 +185,17 @@ func (self *RestorePoint) recordEdits(ctx context.Context, seq uint64, now time.
 		}
 		known := false
 		var before *RestoreFileState
-		switch event.Harness {
-		case grokHookHarness:
+		if restoreBefore := mcpHarnesses[event.Harness].restoreBefore; restoreBefore != nil {
 			if afterBytes != nil && after.Kind == RestoreKindFile {
-				if beforeBytes, ok := restoreCursorReverse(afterBytes, hookObjectRaw(payload, "edits")); ok {
+				if beforeBytes, ok := restoreBefore(afterBytes, payload); ok {
 					sum := sha256.Sum256(beforeBytes)
 					before = &RestoreFileState{Kind: RestoreKindFile, Sha256: sum[:], Mode: after.Mode, Size: int64(len(beforeBytes))}
 					known = true
 				}
 			}
-		default:
-			if hold != nil {
-				if held, ok := hold.files[relative]; ok && !held.oversize {
-					before, known = self.checkHeld(held, relative, event.ToolName, toolInput, after, afterBytes)
-				}
+		} else if hold != nil {
+			if held, ok := hold.files[relative]; ok && !held.oversize {
+				before, known = self.checkHeld(held, relative, event.ToolName, toolInput, after, afterBytes)
 			}
 		}
 		if !known {

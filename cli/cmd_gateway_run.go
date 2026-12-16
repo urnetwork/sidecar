@@ -4,7 +4,7 @@
 // no credential reaches a file.
 //
 //	grant    the harness's grant for its agent label on the network, made at the agent's default budget where none
-//	         stands, as ur install-harness --gateway makes one
+//	         stands, as ur install --gateway makes one
 //	runner   a loopback port of the runner's own, --port or a free one, with §8.7's checks, serving only the process it
 //	         starts and that process's children, which the OS names for each connection (gateway_run_peer_*.go)
 //	child    <command> started directly, never through a shell, its environment this one's with the runner's base URL
