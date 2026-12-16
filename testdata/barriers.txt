@@ -672,6 +672,10 @@ barrier identity.recovery_bind.after identity_recovery_bind.go
 barrier identity.recovery_bind.before identity_recovery_bind.go
 barrier identity.remove_api.post.after identity_remove_api.go
 barrier identity.remove_api.post.before identity_remove_api.go
+barrier identity.revoke.cloud.after identity_revoke_cloud.go
+barrier identity.revoke.cloud.before identity_revoke_cloud.go
+barrier identity.revoke.cloud.binding.before identity_revoke_cloud.go
+barrier identity.revoke.cloud.follower.before identity_revoke_cloud_follower.go
 barrier identity.revoke.cosign.after identity_revoke_cosign.go
 barrier identity.revoke.cosign.before identity_revoke_cosign.go
 barrier identity.revoke.effects.after identity_revoke_device.go
