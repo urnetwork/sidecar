@@ -450,42 +450,40 @@ func TestComputeTransferTerminalAdmissionRequiresDurableAccount(t *testing.T) {
 	}
 	for _, terminal := range []string{"booked", "expired"} {
 		for _, test := range cases {
-			t.Run(terminal+"/"+test.name, func(t *testing.T) {
-				env, settings, request := newTestFirstInterval(t)
-				ctx := context.Background()
-				env.sql.commitFault = "sql-commit-reply"
-				if _, err := ComputeTransferFirstInterval(env, ctx, settings, request); !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatalf("transfer with lost commit reply: %v", err)
+			env, settings, request := newTestFirstInterval(t)
+			ctx := context.Background()
+			env.sql.commitFault = "sql-commit-reply"
+			if _, err := ComputeTransferFirstInterval(env, ctx, settings, request); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s/%s: transfer with lost commit reply: %v", terminal, test.name, err)
+			}
+			destination := env.sql.rows[env.destinationKey]
+			if terminal == "booked" {
+				env.sql.bookedCharge = testTransferChargeRow(destination, 600)
+			} else {
+				env.clock.now = destination[19].(time.Time).Add(settings.ChargeRetention + time.Millisecond)
+				delete(env.sql.rows, env.sourceKey)
+			}
+			delete(env.sql.rows, env.destinationKey)
+			env.sql.account = []any{int64(2), int64(7400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
+			if test.accountGone {
+				env.sql.account = nil
+			}
+			env.projection.version, env.projection.settled = test.version, test.settled
+			mark, before := env.projection.mark, env.projection.available()
+			answer, err := ComputeHold(env, ctx, settings, testPendingRebuildCall(settings, request.Source.NetworkId))
+			if err != nil || answer == nil || answer.Admitted != test.admitted || !env.projection.exact(env.pendingKey, 2000) {
+				t.Fatalf("%s/%s: ordinary admission: %+v, %v, Redis %+v", terminal, test.name, answer, err, env.projection)
+			}
+			if test.admitted {
+				if env.projection.mark != "" || env.projection.version != "2" ||
+					env.projection.available() != 4400 || env.projection.amount(env.destinationKey) != 0 {
+					t.Fatalf("%s/%s: retirement did not apply the exact committed account: %+v", terminal, test.name, env.projection)
 				}
-				destination := env.sql.rows[env.destinationKey]
-				if terminal == "booked" {
-					env.sql.bookedCharge = testTransferChargeRow(destination, 600)
-				} else {
-					env.clock.now = destination[19].(time.Time).Add(settings.ChargeRetention + time.Millisecond)
-					delete(env.sql.rows, env.sourceKey)
-				}
-				delete(env.sql.rows, env.destinationKey)
-				env.sql.account = []any{int64(2), int64(7400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
-				if test.accountGone {
-					env.sql.account = nil
-				}
-				env.projection.version, env.projection.settled = test.version, test.settled
-				mark, before := env.projection.mark, env.projection.available()
-				answer, err := ComputeHold(env, ctx, settings, testPendingRebuildCall(settings, request.Source.NetworkId))
-				if err != nil || answer == nil || answer.Admitted != test.admitted || !env.projection.exact(env.pendingKey, 2000) {
-					t.Fatalf("ordinary admission: %+v, %v, Redis %+v", answer, err, env.projection)
-				}
-				if test.admitted {
-					if env.projection.mark != "" || env.projection.version != "2" ||
-						env.projection.available() != 4400 || env.projection.amount(env.destinationKey) != 0 {
-						t.Fatalf("retirement did not apply the exact committed account: %+v", env.projection)
-					}
-				} else if answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
-					env.projection.mark != mark || env.projection.version != test.version ||
-					env.projection.available() != before || !env.projection.exact(env.destinationKey, 6000) {
-					t.Fatalf("unreconciled account released the transfer ownership: %+v, Redis %+v", answer, env.projection)
-				}
-			})
+			} else if answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+				env.projection.mark != mark || env.projection.version != test.version ||
+				env.projection.available() != before || !env.projection.exact(env.destinationKey, 6000) {
+				t.Fatalf("%s/%s: unreconciled account released the transfer ownership: %+v, Redis %+v", terminal, test.name, answer, env.projection)
+			}
 		}
 	}
 }
