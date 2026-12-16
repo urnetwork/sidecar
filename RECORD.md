@@ -237,8 +237,11 @@ attestation sshsig AttestationBody.sshsig: PROTOCOL.sshsig by the same key, unde
 weights_digest     lowercase hex of SHA-256("urnetwork-sidecar-v1/model-weights" || 0x00 || u32be(file count) || per
                    file, by path bytes: u16be(len) || path || the file's SHA-256), path relative to the --weights
                    argument, UTF-8 with / between components
-file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as captured, before
-                   redaction (§16.7's ledger); InstructionFile.sha256 the same of that file
+file hashes        before_sha256, after_sha256 and BlobBody.sha256: SHA-256 of a file's bytes as sealed, after
+                   redaction, so no reader can test a guess at a redacted value against them, a later redaction
+                   taking them again in the entries it rewrites (DESIGN-COMPUTE.md 37.6, 37.9); §16.7's ledger
+                   keeps the bytes' own hashes in the device's restore point; InstructionFile.sha256 the same of
+                   that file
 statement_sha256   SHA-256 of the statement's Signed as stored
 packet_sha256      SHA-256 of the packet file
 config_sha256,     §16.6's harness config hash and its hash of a call's arguments, unchanged
@@ -692,7 +695,7 @@ message ChangeBody {                        // change: one scan's changes (§16.
 }
 message ChangedPath {                       // in T a row keeps its hashes, as §16.7's `change` entry with hashes
   string path = 1;                          // V: relative to the worktree
-  bytes before_sha256 = 2; bytes after_sha256 = 3;  // §16.7's ledger; empty when absent or unknown
+  bytes before_sha256 = 2; bytes after_sha256 = 3;  // after redaction (section 5's file hashes); empty when absent or unknown
   uint32 mode = 4;                          // git's file mode
   uint32 attribution = 5;                   // 1 edit, 2 shell, 3 foreign (§16.7)
   bytes blob_entry_id = 6;                  // V: the blob with the after bytes; empty past §16.7's 8 MiB
@@ -818,7 +821,7 @@ message FileEventBody {                     // file_event (M6)
 }
 message BlobBody {                          // blob: one changed file's after bytes
   string path = 1; bytes content = 2;       // after redaction, <= 8 MiB (§16.7)
-  bytes sha256 = 3;                         // the bytes as captured, before redaction: the ledger's after_sha256
+  bytes sha256 = 3;                         // the bytes as sealed, after redaction: the change's after_sha256
   bool redacted = 4; uint64 size = 5;
 }
 message EnclaveEntryBody {                  // enclave (M14): one event of an enclave's life, in its sponsor's vault

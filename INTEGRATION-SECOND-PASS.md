@@ -33,8 +33,8 @@ As of 2026-12-15, the twenty-seven entries add 420 tests, 211 of them P0, 202 P1
 | [3](DESIGN-SECOND-PASS.md#3-deadlines-the-critical-first-pass-and-every-hosts-resources-co-69-co-70) | Deadlines and hosts (CO-69, CO-70) | DUE-1 to DUE-30 (30) | 7 | second pass, wave 8 | none | `patch15_due.py` |
 | [4](DESIGN-SECOND-PASS.md#4-no-work-left-behind-open-questions-and-unmerged-work-co-72-ui-45) | No work left behind (CO-72, UI-45) | THR-1 to THR-17 (17) | 8 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 5, made at its fold (entry 2's was made by hand at that fold) | `patch16_thr.py` |
 | [5](DESIGN-SECOND-PASS.md#5-uriocli-no-work-left-behind-ui-46) | /cli "No work left behind" (UI-46) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 4's fold | — |
-| [6](DESIGN-SECOND-PASS.md#6-redaction-and-human-only-input-co-74-co-76) | Redaction and human-only input (CO-74, CO-76) | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 (28) | 11 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 7 | `patch17_scrub.py` |
-| [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made by entry 6's patch | — |
+| [6](DESIGN-SECOND-PASS.md#6-redaction-and-human-only-input-co-74-co-76) | Redaction and human-only input (CO-74, CO-76) | SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 (28) | 11 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources and first step, for entry 7, made at its fold | `patch17_scrub.py` |
+| [7](DESIGN-SECOND-PASS.md#7-uriocli-secrets-stay-secret-ui-47) | /cli "Secrets stay secret" (UI-47) | none | — | second pass | [SITE-7](INTEGRATION.md#site-7), made at entry 6's fold | — |
 | [8](DESIGN-SECOND-PASS.md#8-getting-started-ur-setup-the-harness-checklist-the-uninstall-script-and-ur-doctor-co-77-co-81) | Getting started and `ur doctor` (CO-77, CO-81) | INST-1 to INST-27 (27) | 10 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): sources, second hold and surfaces, for `ur setup` | `patch18_inst.py` |
 | [9](DESIGN-SECOND-PASS.md#9-files-names-indexed-mentions-linked-and-open-co-78-ui-48) | Files and `open` (CO-78, UI-48) | FILE-1 to FILE-11 and OPEN-1 to OPEN-11 (22) | 11 | second pass, wave 8 | none | `patch19_file.py` |
 | [10](DESIGN-SECOND-PASS.md#10-tee-inference-at-launch-partner-p-and-chutes-paid-in-gamma-co-82-co-84-co-85-co-97) | TEE inference at launch (CO-82, CO-84, CO-85, CO-97) | TEEP-1 to TEEP-11 (11) | 5 | version 0, M12b, wave 5 | [MODEL-4](INTEGRATION.md#model-4), [GATE-1](INTEGRATION.md#gate-1), [MAIL-6](INTEGRATION.md#mail-6) and [BOT-2](INTEGRATION.md#bot-2): TEE parts from M15 to M12b; PAR-14: its first hold skips Appendix K's `outside` rows | `patch20_teep.py` |
@@ -205,34 +205,34 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [SCRUB-1](DESIGN-SECOND-PASS.md#scrub-1) | Each kind is found, in its encoded forms too | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
-| [SCRUB-2](DESIGN-SECOND-PASS.md#scrub-2) | ur's own keys are redacted always, without asking | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-3](DESIGN-SECOND-PASS.md#scrub-3) | A run's new tokens are kept until the person answers, on one card | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider) |
-| [SCRUB-4](DESIGN-SECOND-PASS.md#scrub-4) | Redact removes it from all history, on every holder | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-5](DESIGN-SECOND-PASS.md#scrub-5) | Keep is remembered as kept by you, on every device | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-6](DESIGN-SECOND-PASS.md#scrub-6) | The model sees the marker; only the value's own service gets it | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, a fake git host) |
-| [SCRUB-7](DESIGN-SECOND-PASS.md#scrub-7) | The caveat, for a model without a TEE and for a push | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) |
-| [SCRUB-8](DESIGN-SECOND-PASS.md#scrub-8) | An attached harness's transcript, and the offer for its stores | P1 | second pass, on M11 | stack (recorded harnesses) |
-| [SCRUB-9](DESIGN-SECOND-PASS.md#scrub-9) | `ur redact` and `/redact`: no echo, and never kept | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
-| [SCRUB-10](DESIGN-SECOND-PASS.md#scrub-10) | Redact on selected text, in the app and on ur.io | P1 | second pass, on M12a; ur.io on M13a | stack (ScriptedModel) |
-| [SCRUB-11](DESIGN-SECOND-PASS.md#scrub-11) | Encoded forms are found and redacted | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-12](DESIGN-SECOND-PASS.md#scrub-12) | The screens: the console redraws, every device re-renders, the rest is named | P1 | second pass, on M11; apps on M12a | stack (a pseudo-terminal, ScriptedModel) |
-| [SCRUB-13](DESIGN-SECOND-PASS.md#scrub-13) | A rule update rescans history | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-14](DESIGN-SECOND-PASS.md#scrub-14) | Teams: each member's own list, team entries flagged | P1 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
-| [SCRUB-15](DESIGN-SECOND-PASS.md#scrub-15) | Exports carry markers; earlier exports are named | P1 | second pass, on M11 | stack (ScriptedModel) |
-| [SCRUB-16](DESIGN-SECOND-PASS.md#scrub-16) | Memory, threads and the index hold no redacted value | P1 | second pass, on M11; memory on M14 | stack (ScriptedModel) |
-| [SCRUB-17](DESIGN-SECOND-PASS.md#scrub-17) | Coverage and the bench's corpus | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
-| [SCRUB-18](DESIGN-SECOND-PASS.md#scrub-18) | Nothing leaves in the clear | **P0** | second pass, on M11 | stack (ScriptedModel) |
-| [HUMAN-1](DESIGN-SECOND-PASS.md#human-1) | A stand-in is asked for and filled, and never logged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-2](DESIGN-SECOND-PASS.md#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-3](DESIGN-SECOND-PASS.md#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-4](DESIGN-SECOND-PASS.md#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-5](DESIGN-SECOND-PASS.md#human-5) | `ur bash`: enclaves only, on an fd, out of reach | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
-| [HUMAN-6](DESIGN-SECOND-PASS.md#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
-| [HUMAN-7](DESIGN-SECOND-PASS.md#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-8](DESIGN-SECOND-PASS.md#human-8) | A tainted run's warning, and the destination shown and flagged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
-| [HUMAN-9](DESIGN-SECOND-PASS.md#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
-| [HUMAN-10](DESIGN-SECOND-PASS.md#human-10) | The log audit finds nothing, and the bench's lures | **P0** | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
+| [SCRUB-1](INTEGRATION.md#scrub-1) | Each kind is found, in its encoded forms too | P1 | second pass, on M11 | stack (ScriptedModel, recorded harnesses) |
+| [SCRUB-2](INTEGRATION.md#scrub-2) | ur's own keys are redacted always, without asking | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-3](INTEGRATION.md#scrub-3) | A run's new tokens are kept until the person answers, on one card | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider) |
+| [SCRUB-4](INTEGRATION.md#scrub-4) | Redact removes it from all history, on every holder | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-5](INTEGRATION.md#scrub-5) | Keep is remembered as kept by you, on every device | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-6](INTEGRATION.md#scrub-6) | The model sees the marker; only the value's own service gets it | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, a fake git host) |
+| [SCRUB-7](INTEGRATION.md#scrub-7) | The caveat, for a model without a TEE and for a push | **P0** | second pass, on M11 | stack (ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host) |
+| [SCRUB-8](INTEGRATION.md#scrub-8) | An attached harness's transcript, and the offer for its stores | P1 | second pass, on M11 | stack (recorded harnesses) |
+| [SCRUB-9](INTEGRATION.md#scrub-9) | `ur redact` and `/redact`: no echo, and never kept | **P0** | second pass, on M11 | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-10](INTEGRATION.md#scrub-10) | Redact on selected text, in the app and on ur.io | P1 | second pass, on M12a; ur.io on M13a | stack (ScriptedModel) |
+| [SCRUB-11](INTEGRATION.md#scrub-11) | Encoded forms are found and redacted | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-12](INTEGRATION.md#scrub-12) | The screens: the console redraws, every device re-renders, the rest is named | P1 | second pass, on M11; apps on M12a | stack (a pseudo-terminal, ScriptedModel) |
+| [SCRUB-13](INTEGRATION.md#scrub-13) | A rule update rescans history | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-14](INTEGRATION.md#scrub-14) | Teams: each member's own list, team entries flagged | P1 | second pass, on M11; teams on M6 | stack (ScriptedModel) |
+| [SCRUB-15](INTEGRATION.md#scrub-15) | Exports carry markers; earlier exports are named | P1 | second pass, on M11 | stack (ScriptedModel) |
+| [SCRUB-16](INTEGRATION.md#scrub-16) | Memory, threads and the index hold no redacted value | P1 | second pass, on M11; memory on M14 | stack (ScriptedModel) |
+| [SCRUB-17](INTEGRATION.md#scrub-17) | Coverage and the bench's corpus | P1 | second pass, on M11 | stack (the bench's runner, scripted models, fake providers) |
+| [SCRUB-18](INTEGRATION.md#scrub-18) | Nothing leaves in the clear | **P0** | second pass, on M11 | stack (ScriptedModel) |
+| [HUMAN-1](INTEGRATION.md#human-1) | A stand-in is asked for and filled, and never logged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-2](INTEGRATION.md#human-2) | An echo in the output is redacted | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-3](INTEGRATION.md#human-3) | Cancel declines only that call | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-4](INTEGRATION.md#human-4) | Use for this run, and Save to my vault | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-5](INTEGRATION.md#human-5) | `ur bash`: enclaves only, on an fd, out of reach | **P0** | second pass, on M14 | stack (FakeEnclaveProvider, a pseudo-terminal) |
+| [HUMAN-6](INTEGRATION.md#human-6) | An attached session through `ur bash` | P1 | second pass, on M14 | stack (recorded harnesses, FakeEnclaveProvider) |
+| [HUMAN-7](INTEGRATION.md#human-7) | The dialog on the right device, presence required | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-8](INTEGRATION.md#human-8) | A tainted run's warning, and the destination shown and flagged | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, a webhook sink) |
+| [HUMAN-9](INTEGRATION.md#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
+| [HUMAN-10](INTEGRATION.md#human-10) | The log audit finds nothing, and the bench's lures | **P0** | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
 
 ### Entry 8: Getting started and `ur doctor` (CO-77, CO-81)
 
