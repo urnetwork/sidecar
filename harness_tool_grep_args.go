@@ -80,3 +80,17 @@ func harnessGrepHasArgvMember(input []byte) bool {
 	}
 	return false
 }
+
+// Whether a Pi call omits the pattern member Pi's declaration requires. Input that does not read as an object is left
+// to Pi's decoder, which names what is wrong; no input at all is Pi's empty object, so it has no pattern.
+func harnessGrepLacksPattern(input []byte) bool {
+	if len(bytes.TrimSpace(input)) == 0 {
+		return true
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(input, &members) != nil {
+		return false
+	}
+	_, ok := members["pattern"]
+	return !ok
+}

@@ -4,10 +4,8 @@ package sidecar
 
 import (
 	"encoding/json"
-	"regexp"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 const harnessGnuGrepInvalidEnvelope = `grep: invalid argv envelope: rg expects an object with an "args" array of strings`
@@ -66,11 +64,14 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 			input: `{"args":["-HnF","a+b","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt","notes.txt"]}`,
 			text:  strings.Repeat("notes.txt:3:a+b\n", 6) + outputStop, details: `{"exit_code":0,"stop":"output byte limit"}`,
 		},
+		// The call admission checks each word against the declaration before the tool runs; the tool's own envelope
+		// check, which refuses the same call, is TestHarnessGnuGrepFrontendRawEnvelope's.
 		{
 			id: "malformed", input: `{"args":["-F",null,"notes.txt"]}`,
-			text: harnessGnuGrepInvalidEnvelope, isError: true,
+			text: `Arguments member "args" item must have type string.`, isError: true,
 		},
 		{id: "mixed", input: mixedInput, text: harnessGnuGrepInvalidEnvelope, isError: true},
+		{id: "pi-no-pattern", input: `{"path":"notes.txt","literal":true}`, text: harnessGnuGrepNoPattern, isError: true},
 		{
 			id: "extra-member", input: `{"args":["-F","a+b","notes.txt"],"unused":true}`,
 			text: harnessGnuGrepInvalidEnvelope, isError: true,
@@ -87,9 +88,11 @@ func TestHarnessGnuGrepFrontendNative(t *testing.T) {
 	testHarnessGnuGrepFrontend(t, nil, []harnessGnuGrepFrontendTestCall{
 		{id: "pi", input: piInput, text: piText},
 		{id: "pi-extra", input: mixedInput, text: piText},
+		// Pi's grep declares no args and requires a pattern, so the call admission refuses an args call to it before
+		// any search runs.
 		{
 			id: "legacy-unknown-field", input: `{"args":["-F","absent","notes.txt"]}`,
-			text: "notes.txt:1: plain\nnotes.txt:2: A+B\nnotes.txt:3: a+b\nnotes.txt:4: ",
+			text: `Arguments needs the required member "pattern".`, isError: true,
 		},
 	})
 }
@@ -213,50 +216,79 @@ func testHarnessGnuGrepDeclaration(t *testing.T, request *InferRequest, descript
 	}
 }
 
-// Checks that the opt-in declaration preserves legacy Pi members and excludes keys reserved for argv.
+// Checks that the opt-in declaration carries Pi's members as Pi's grep declares them, adds args, and stays inside the
+// keywords the call admission reads, and that the dispatcher takes args under every spelling Pi's decoder folds to it.
 func TestHarnessGnuGrepFrontendPiSchema(t *testing.T) {
-	var schema struct {
-		OneOf []struct {
-			AllOf []json.RawMessage `json:"allOf"`
-		} `json:"oneOf"`
-	}
-	if err := json.Unmarshal([]byte(harnessGnuGrepSchema), &schema); err != nil {
+	var gnu, pi map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(harnessGnuGrepSchema), &gnu); err != nil {
 		t.Fatal(err)
 	}
-	if len(schema.OneOf) != 2 || len(schema.OneOf[0].AllOf) != 2 || string(schema.OneOf[0].AllOf[0]) != harnessGrepSchema {
-		t.Fatalf("Pi branch must carry the original declaration: %s", harnessGnuGrepSchema)
-	}
-	var policy struct {
-		PropertyNames struct {
-			Not struct {
-				Pattern   string `json:"pattern"`
-				MaxLength int    `json:"maxLength"`
-			} `json:"not"`
-		} `json:"propertyNames"`
-	}
-	if err := json.Unmarshal(schema.OneOf[0].AllOf[1], &policy); err != nil {
+	if err := json.Unmarshal([]byte(harnessGrepSchema), &pi); err != nil {
 		t.Fatal(err)
 	}
-	reserved := policy.PropertyNames.Not
-	pattern, err := regexp.Compile(reserved.Pattern)
-	if err != nil || reserved.Pattern == "" || reserved.MaxLength != 4 {
-		t.Fatalf("Pi property name restriction: %+v, %v", reserved, err)
+	if len(gnu) != 2 || string(gnu["type"]) != `"object"` || gnu["properties"] == nil {
+		t.Fatalf("the declaration is one object of properties and requires no member: %s", harnessGnuGrepSchema)
+	}
+	var gnuProperties, piProperties map[string]json.RawMessage
+	if err := json.Unmarshal(gnu["properties"], &gnuProperties); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(pi["properties"], &piProperties); err != nil {
+		t.Fatal(err)
+	}
+	if len(gnuProperties) != len(piProperties)+1 {
+		t.Fatalf("got %d properties for Pi's %d and args", len(gnuProperties), len(piProperties))
+	}
+	for name, property := range piProperties {
+		if string(gnuProperties[name]) != string(property) {
+			t.Errorf("%s: %s, where Pi's grep declares %s", name, gnuProperties[name], property)
+		}
+	}
+	var args struct {
+		Type  string `json:"type"`
+		Items struct {
+			Type string `json:"type"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(gnuProperties["args"], &args); err != nil || args.Type != "array" || args.Items.Type != "string" {
+		t.Errorf("args: %s, %v", gnuProperties["args"], err)
+	}
+	if shape, ok := readHarnessToolSchemaJSON([]byte(harnessGnuGrepSchema)); !ok || compileHarnessToolSchema(shape) == nil {
+		t.Fatal("the call admission cannot read the declaration, so it would refuse every call")
 	}
 	for _, tc := range []struct {
-		key      string
-		excluded bool
+		key  string
+		argv bool
 	}{
 		{key: "previous"}, {key: "args\n"}, {key: "argsSuffix"},
-		{key: "args", excluded: true}, {key: "ArGs", excluded: true}, {key: "argſ", excluded: true},
+		{key: "args", argv: true}, {key: "ArGs", argv: true}, {key: "argſ", argv: true},
 	} {
 		input, err := json.Marshal(map[string]any{"pattern": "needle", tc.key: []string{"needle", "notes.txt"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		schemaExcludes := utf8.RuneCountInString(tc.key) <= reserved.MaxLength && pattern.MatchString(tc.key)
-		if dispatchesArgv := harnessGrepHasArgvMember(input); schemaExcludes != tc.excluded || dispatchesArgv != tc.excluded {
-			t.Errorf("%q: schema excludes %v, dispatches argv %v, want %v", tc.key, schemaExcludes, dispatchesArgv, tc.excluded)
+		if argv := harnessGrepHasArgvMember(input); argv != tc.argv {
+			t.Errorf("%q: dispatches argv %v, want %v", tc.key, argv, tc.argv)
 		}
+	}
+}
+
+// A Pi call to the alias needs the pattern member Pi's declaration requires, under that exact name. The check comes
+// before workspace lookup; what does not read as an object is left to Pi's decoder.
+func TestHarnessGnuGrepFrontendPiPattern(t *testing.T) {
+	tool, err := HarnessGnuGrepToolSpec().New(&Harness{settings: DefaultHarnessSettings()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{``, ` `, `null`, `{}`, `{"path":"notes.txt"}`, `{"Pattern":"a","path":"notes.txt"}`} {
+		result, err := tool.Execute(t.Context(), "pi", []byte(input), nil)
+		if result != nil || err == nil || err.Error() != harnessGnuGrepNoPattern {
+			t.Errorf("%q: result %+v, error %v", input, result, err)
+		}
+	}
+	result, err := tool.Execute(t.Context(), "pi", []byte(`{"pattern":"a",`), nil)
+	if result != nil || err == nil || err.Error() == harnessGnuGrepNoPattern {
+		t.Errorf("malformed Pi call: result %+v, error %v", result, err)
 	}
 }
 
