@@ -22,8 +22,10 @@
 // routes a clash's effect calls (objects, move, place), and notes' files merge is a recording stand-in registered on
 // the engine; the real files, mailcfg, agents and git merges, keep both's rename before its place, and D-TEST-20's
 // same-id cases run over the root's stand-in evs (storage_migrate_clash_test.go, storage_migrate_merge_*_test.go).
-// The config merge here is the real one, over a fake config writer's seam. The --resolve command itself is
-// storage-daemon-migrate's (cli/cmd_storage.go answers "not built yet"), so the schedule calls the engine it calls.
+// The config merge here is the real one, over a fake config writer's seam. `ur storage migrate --resolve` sends
+// storage.migrate, whose daemon handler (daemon_storage_migrate.go) calls this engine's ResolveClash and Resolve, so the
+// schedule calls the engine directly; the CLI and daemon legs are cli/cmd_storage_migrate_test.go's and
+// daemon_storage_migrate_test.go's.
 
 package fault
 

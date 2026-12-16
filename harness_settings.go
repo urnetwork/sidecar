@@ -83,6 +83,19 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
+	QuestionTimeout time.Duration `settings:"zero"`
+	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
+	// A call past it is refused.
+	QuestionGuidedCallCount int
+	// The same in lean mode: 5.
+	QuestionLeanCallCount int
+	// The most bytes one ask_person call and its outcome take in the prompt's sealed question file: 512 KiB, room for
+	// the largest call §33.5 allows with every character escaped. A prompt's file is read up to this for each call the
+	// larger cap admits, and a call or answer that would pass that is refused before anything is written.
+	QuestionRecordByteCount int
+	// The longest model tool call id a question record keeps: 512 bytes. A call with a longer id is refused.
+	QuestionCallIdByteCount int
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -208,7 +221,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
-			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
+			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 		},
 		SystemToolByteCount:    8 * 1024,
 		ToolsLoadNameCount:     64,
@@ -218,10 +231,14 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ContextEditIdByteCount:      128,
 		ContextEditSummaryByteCount: 8 * 1024,
 
-		TokenEstimateByteCount: 4,
-		ToolCallSlowAfter:      10 * time.Second,
-		Work:                   DefaultAgentWorkSettings(),
-		WorkUpdateMinInterval:  500 * time.Millisecond,
+		TokenEstimateByteCount:  4,
+		ToolCallSlowAfter:       10 * time.Second,
+		QuestionGuidedCallCount: 3,
+		QuestionLeanCallCount:   5,
+		QuestionRecordByteCount: 512 * 1024,
+		QuestionCallIdByteCount: 512,
+		Work:                    DefaultAgentWorkSettings(),
+		WorkUpdateMinInterval:   500 * time.Millisecond,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,

@@ -23,6 +23,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_charge_day"},
 		// the direct-call mismatch record (BAL-M12-21, QD-1476)
 		{Kind: MetadataFamilyTable, Name: "compute_direct_mismatch"},
+		// a call's reservation against a prepaid USDC account (QD-1793)
+		{Kind: MetadataFamilyTable, Name: "compute_usdc_request"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},
@@ -45,11 +47,12 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"},
 	},
 	// the treasury's tables as the owner's simplification of 2026-12-02 leaves them (GAMMA-M12-01, CONTRACTS C-49), the
-	// recorded payment compute_payout among them (QD-1637)
+	// recorded payment compute_payout among them (QD-1637), and the prepaid USDC account (QD-1793)
 	"compute-7": {
 		{Kind: MetadataFamilyTable, Name: "compute_provider"}, {Kind: MetadataFamilyTable, Name: "compute_provider_price"},
 		{Kind: MetadataFamilyTable, Name: "compute_catalog_version"}, {Kind: MetadataFamilyTable, Name: "compute_provider_ledger"},
 		{Kind: MetadataFamilyTable, Name: "compute_gamma_op"}, {Kind: MetadataFamilyTable, Name: "compute_payout"},
+		{Kind: MetadataFamilyTable, Name: "compute_usdc_account"},
 	},
 	"compute-8": {{Kind: MetadataFamilyTable, Name: "compute_dispute"}},
 	"compute-9": {{Kind: MetadataFamilyRedis, Name: "{cmpc_}"}},
