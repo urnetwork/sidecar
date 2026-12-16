@@ -31,7 +31,7 @@ func TestHarnessSituationNoteUsesNativeClockAndProfile(t *testing.T) {
 	world.clock.stateLock.Unlock()
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agent.Id(), agent.Run().Id())
-	note := snapshot.render(agent.Id(), agent.Run().Id(), harnessSituationTestTokens)
+	note := snapshot.render(agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens)
 	want := "Situation\nLocal time 2026-01-02T01:02:03+05:45\nProfile local"
 	if note != want {
 		t.Fatalf("situation note %q, want %q", note, want)
@@ -72,14 +72,14 @@ func TestHarnessSituationNoteUsesOnlyCurrentDeviceLabel(t *testing.T) {
 	agentId, runId := agent.Id(), agent.Run().Id()
 
 	snapshot := world.harness.situationSnapshot(t.Context(), agentId, runId)
-	note := snapshot.render(agentId, runId, harnessSituationTestTokens)
+	note := snapshot.render(agentId, runId, nil, harnessSituationTestTokens)
 	if !strings.HasSuffix(note, "\nDevice fixture-device") || strings.Contains(note, "fixture-peer") ||
 		strings.Contains(note, ownId.String()) || strings.Contains(note, networkId.String()) {
 		t.Fatalf("unexpected device projection %q", note)
 	}
 	client.localHead.Store(&configClientLocalHead{version: 2, chain: digest, head: head})
 	stale := world.harness.situationSnapshot(t.Context(), agentId, runId)
-	if note := stale.render(agentId, runId, harnessSituationTestTokens); note == "" || strings.Contains(note, "Device ") {
+	if note := stale.render(agentId, runId, nil, harnessSituationTestTokens); note == "" || strings.Contains(note, "Device ") {
 		t.Fatalf("a stale cached head produced %q", note)
 	}
 }
@@ -102,11 +102,11 @@ func TestHarnessSituationNoteRefusesWrongOrClosedRun(t *testing.T) {
 		if world.harness.situationSnapshot(t.Context(), pair[0], pair[1]) != nil {
 			t.Fatal("unrelated pair selected a run")
 		}
-		if note := snapshot.render(pair[0], pair[1], harnessSituationTestTokens); note != "" {
+		if note := snapshot.render(pair[0], pair[1], nil, harnessSituationTestTokens); note != "" {
 			t.Fatalf("unrelated pair rendered %q", note)
 		}
 	}
-	if note := snapshot.render(second.Id(), second.Run().Id(), harnessSituationTestTokens); note != "" {
+	if note := snapshot.render(second.Id(), second.Run().Id(), nil, harnessSituationTestTokens); note != "" {
 		t.Fatalf("other run rendered %q", note)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -149,12 +149,12 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 		t.Fatalf("missing blocked step in committed Work: %v", err)
 	}
 	firstSnapshot := world.harness.situationSnapshot(t.Context(), first.Id(), first.Run().Id())
-	firstNote := firstSnapshot.render(first.Id(), first.Run().Id(), harnessSituationTestTokens)
+	firstNote := firstSnapshot.render(first.Id(), first.Run().Id(), nil, harnessSituationTestTokens)
 	if !strings.HasSuffix(firstNote, "\nOpen steps 4\nOpen reported items 6") {
 		t.Errorf("first run note %q", firstNote)
 	}
 	secondSnapshot := world.harness.situationSnapshot(t.Context(), second.Id(), second.Run().Id())
-	secondNote := secondSnapshot.render(second.Id(), second.Run().Id(), harnessSituationTestTokens)
+	secondNote := secondSnapshot.render(second.Id(), second.Run().Id(), nil, harnessSituationTestTokens)
 	if !strings.HasSuffix(secondNote, "\nOpen steps 1\nOpen reported items 12") {
 		t.Errorf("second run note %q", secondNote)
 	}
@@ -169,11 +169,11 @@ func TestHarnessSituationNoteProjectsOnlyCurrentCommittedWork(t *testing.T) {
 
 	harnessWorkPrompt(t, world, first, [3]string{"clear", AgentToolWorkPlan, `{"goal":null}`})
 	cleared := world.harness.situationSnapshot(t.Context(), first.Id(), first.Run().Id())
-	if note := cleared.render(first.Id(), first.Run().Id(), harnessSituationTestTokens); note == "" ||
+	if note := cleared.render(first.Id(), first.Run().Id(), nil, harnessSituationTestTokens); note == "" ||
 		strings.Contains(note, "Open steps") {
 		t.Errorf("cleared run note %q", note)
 	}
-	if note := firstSnapshot.render(first.Id(), first.Run().Id(), harnessSituationTestTokens); note != firstNote {
+	if note := firstSnapshot.render(first.Id(), first.Run().Id(), nil, harnessSituationTestTokens); note != firstNote {
 		t.Errorf("previous copy changed to %q", note)
 	}
 }
@@ -229,7 +229,7 @@ func TestHarnessSituationNoteCountsOnlyLiveNativeQuestions(t *testing.T) {
 	render := func(target HarnessAgent) string {
 		id, run := target.Id(), target.Run().Id()
 		snapshot := world.harness.situationSnapshot(t.Context(), id, run)
-		note := snapshot.render(id, run, harnessSituationTestTokens)
+		note := snapshot.render(id, run, nil, harnessSituationTestTokens)
 		if note == "" {
 			t.Fatal("missing situation note")
 		}
@@ -326,16 +326,16 @@ func TestHarnessSituationNoteRequiresExactTokenBound(t *testing.T) {
 		t.Fatal("missing situation snapshot")
 	}
 	snapshot.deviceLabel = "fixture-device-2"
-	if note := snapshot.render(agentId, runId, nil); note != "" {
+	if note := snapshot.render(agentId, runId, nil, nil); note != "" {
 		t.Fatalf("rendered without the selected model's counter: %q", note)
 	}
 	for _, count := range []int64{-1, 0, 400, 401} {
 		var counted string
-		note := snapshot.render(agentId, runId, func(text string) (int64, error) {
+		note := snapshot.render(agentId, runId, nil, func(text string) (int64, error) {
 			counted = text
 			return count, nil
 		})
-		if counted == "" || harnessSituationNoteMaxBytes < len(counted) || !strings.HasSuffix(counted, "\nDevice fixture-device-2") {
+		if counted == "" || DefaultHarnessSituationSettings().ByteCount < len(counted) || !strings.HasSuffix(counted, "\nDevice fixture-device-2") {
 			t.Fatalf("counter saw unexpected text %q", counted)
 		}
 		if count == 400 {
@@ -346,7 +346,7 @@ func TestHarnessSituationNoteRequiresExactTokenBound(t *testing.T) {
 			t.Errorf("%d tokens rendered %q", count, note)
 		}
 	}
-	if note := snapshot.render(agentId, runId, func(string) (int64, error) {
+	if note := snapshot.render(agentId, runId, nil, func(string) (int64, error) {
 		return 1, errors.New("fixture tokenizer unavailable")
 	}); note != "" {
 		t.Fatalf("a counter error rendered %q", note)
@@ -362,11 +362,11 @@ func TestHarnessSituationNoteOmitsMalformedOptionalValues(t *testing.T) {
 	if snapshot == nil {
 		t.Fatal("missing situation snapshot")
 	}
-	want := snapshot.render(agentId, runId, harnessSituationTestTokens)
+	want := snapshot.render(agentId, runId, nil, harnessSituationTestTokens)
 	snapshot.work = &harnessSituationWork{openStepCount: -1, openItemCount: 1}
 	for _, label := range []string{"fixture\nspoofed", "fixture.example", strings.Repeat("a", 64), "-fixture"} {
 		snapshot.deviceLabel = label
-		if note := snapshot.render(agentId, runId, harnessSituationTestTokens); note == "" || note != want {
+		if note := snapshot.render(agentId, runId, nil, harnessSituationTestTokens); note == "" || note != want {
 			t.Errorf("malformed optional data rendered %q, want %q", note, want)
 		}
 	}
