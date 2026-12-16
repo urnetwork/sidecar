@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The apps' areas as the core gates them (AN-25; the sdk's Sidecar.Areas, sdk/sidecar_areas.go): for each area of the
 // tabs and of Account, whether its calls would pass the core's gates now, so an app tells "not open for this network
@@ -23,7 +23,8 @@
 // surface refuses then; offline holds none, as AN-38 tells "not open" apart from "not reached". A closed Sidecar holds
 // every built area off, closed. The gates an area lists are the design's gates that hold it now, kept under a
 // lifecycle's reason. Open never says that forwarding is on: the bridge area opens the Bridge screens, and only
-// EnableBridge turns forwarding on (second-pass entry 27, item 8).
+// EnableBridge turns forwarding on (second-pass entry 27, item 8). The js leg, which builds no compute client and no
+// app's Sidecar, builds none of this.
 
 package sidecar
 
