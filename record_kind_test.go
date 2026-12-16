@@ -140,6 +140,7 @@ type testRecordEnumerationAddition struct {
 var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
 	{key: "CanonicalAction.kind", number: 28, name: "program_share", source: "DESIGN-COMPUTE §29.11"},
 	{key: "CanonicalAction.kind", number: 29, name: "program_schedule", source: "DESIGN-COMPUTE §29.10"},
+	{key: "CanonicalAction.kind", number: 30, name: "mail_unsubscribe", source: "DESIGN-SECOND-PASS.md entry 26 item 6 (QD-1753; QD-1861 folds it into DESIGN §5.4 and §16.8)"},
 	{key: "ApprovalDecision.channel", number: 5, name: "standing", source: "DESIGN-COMPUTE §29.10 (QD-1520)"},
 }
 
