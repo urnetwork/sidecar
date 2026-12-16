@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -131,7 +132,9 @@ func TestEvsRootedRemovalPagedOutReadsAbsentAndIsCreatedAgainEndToEnd(t *testing
 
 // QD-1055 on the engine: with x.txt's marker standing, evs serves its removal. r's first read of x.txt, from its
 // record's pin, passes its budget and gaps, and drops the record; its next read starts from the head and asks for no
-// log, where a record kept at its old pin sent every read through the same gap.
+// log, where a record kept at its old pin sent every read through the same gap. r's window alone passes its budget,
+// so the first read gaps before it pages any log (visitLogPages), and the second read is told from a second gap by
+// the gap's time: a gap re-pins at the clock's now, which has moved on between the two reads.
 func TestEvsRemovalServedOnAGapHeadDropsItsRecordEndToEnd(t *testing.T) {
 	absent := absentWorldRemoved(t)
 	world, r := absent.world, absent.r
@@ -145,14 +148,17 @@ func TestEvsRemovalServedOnAGapHeadDropsItsRecordEndToEnd(t *testing.T) {
 	if _, _, err := r.read("x.txt"); !errors.Is(err, sidecar.ErrEvsPathAbsent) {
 		t.Fatalf("r's read of x.txt's removal past its budget: %v", err)
 	}
-	if logCount.Load() == 0 || r.repo.VerifiedSince(absent.refId).IsZero() {
-		t.Fatalf("r's first read: %d log requests, verified since %v: no gap", logCount.Load(), r.repo.VerifiedSince(absent.refId))
+	gapped := r.repo.VerifiedSince(absent.refId)
+	if gapped.IsZero() {
+		t.Fatalf("r's first read: %d log requests, verified since %v: no gap", logCount.Load(), gapped)
 	}
 	logCount.Store(0)
+	world.clock.Advance(time.Minute)
 	if _, _, err := r.read("x.txt"); !errors.Is(err, sidecar.ErrEvsPathAbsent) {
 		t.Fatalf("r's read of x.txt again: %v", err)
 	}
-	if logCount.Load() != 0 {
-		t.Fatalf("r's read of x.txt again: %d log requests, its record kept below the gap", logCount.Load())
+	if again := r.repo.VerifiedSince(absent.refId); logCount.Load() != 0 || !again.Equal(gapped) {
+		t.Fatalf("r's read of x.txt again: %d log requests, verified since %v after %v: its record kept below the gap",
+			logCount.Load(), again, gapped)
 	}
 }

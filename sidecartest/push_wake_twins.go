@@ -1,6 +1,5 @@
-// The Go twin of pushservice's wake rate script (§19.4's rate row; SDK-M8-10) for FakeRedis, step for step as
-// the Lua, holding the fake's lock for the whole run. RunPushStoreSuite runs the twin and the Lua through the same
-// cases (push_wake_suite.go), so a twin that drifts fails there (D-TEST-2).
+// Go twins of the push sender's group creation and rate scripts, holding the fake's lock for the whole run.
+// RunPushStoreSuite runs the rate twin and the Lua through the same cases (push_wake_suite.go, D-TEST-2).
 
 package sidecartest
 
@@ -12,6 +11,21 @@ import (
 
 	"github.com/urnetwork/sidecar"
 )
+
+// Starts a group at the stream's beginning or reopens it without changing its cursor or pending list.
+func pushWakeGroupCreateTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) {
+	if len(call.Keys) != 1 || len(call.Args) != 1 {
+		return nil, errPushTwinArguments
+	}
+	created, err := call.StreamGroupCreateFromStart(call.Keys[0], call.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return RedisIntegerReply(0), nil
+	}
+	return RedisIntegerReply(1), nil
+}
 
 var errPushWakeRateTwinArguments = errors.New("ERR wake rate arguments malformed")
 

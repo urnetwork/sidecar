@@ -16,6 +16,7 @@ ur socket listen <addr> <target> [--expires=<d>]
                                         listen on <addr>, forwarding each stream to <target>
 ur socket dial <addr> [--listen=<local>]
 ur socket ls [<net>]                    the network's names, unsealed on this device
+ur socket listeners <addr>              who listens on <addr> in its network now, each entry verified
 ur socket drain <addr>                  drain the daemon's sockets on <addr>
 ```
 
@@ -40,6 +41,12 @@ ur socket drain <addr>                  drain the daemon's sockets on <addr>
   side's end ends the relay.
 - `ls` pages `GET /socket/list` and opens each seal with the network's K_sock on this device. A seal that does not
   open is counted and never shown.
+- `listeners` pages `POST /socket/listeners` (D-SOCK-21, D-SOCK-22): every client of the network listening on the
+  name now, one line each with its sidecar, its client, an `evs/store` holder's mark (`network` or `island`) and store
+  Genesis hash, its protocol and whether it serves. A blinded name goes as its token path, never in the clear. An entry
+  is shown only once its claim verifies under its listener's binding, which api's identity lookup holds; the rest are
+  counted and never shown. A `ur/` name or another network's `<net>` is refused. A listing is a hint: admission still
+  compares safety numbers, and the store's Signed Genesis to the hash shown.
 - `drain` drains each listen as §9.9's `Drain` does, ending at zero streams in flight or after 30 s, and stops a dial
   forward taking new local connections.
 
@@ -227,13 +234,13 @@ ur admin settings --feature=<feature> [--network=<name>]
 
 - `mail_strict` is §15.4's `mail.strict`, off by default. `record_cost` says whether per-run cost totals go to the
   team record as well as each member's vault, on by default. `record_required` says whether each member's
-  `ur install-harness` writes fail-closed hooks, off by default.
+  `ur install` writes fail-closed hooks, off by default.
 - The options given go into one Signed ServiceSettings, the head's other fields kept, through this device's config
   writer. The daemon refuses before anything is signed: a device that is no Owner's or Admin's, any call a person did
   not confirm, and a caller with a harness process among its ancestors. No MCP tool reaches it, so `record_required`
   is never set through MCP.
 - Every member's `ur status` names `record_cost` in a Team, and `record_required` while it is set. A member's
-  `ur install-harness` reads `record_required` from its running daemon and writes the fail-closed form while it is
+  `ur install` reads `record_required` from its running daemon and writes the fail-closed form while it is
   set; while it is set, the daemon reads a fail-open install as changed, so its runs taint until the install runs
   again.
 - `--feature` turns on one of DESIGN-COMPUTE §16.6's authorization features, `agent_repos`, `compute_policy`,

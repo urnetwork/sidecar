@@ -360,23 +360,33 @@ func (self *testSnpWorld) serve() {
 // The report encoded by the library and signed, ECDSA P-384 over SHA-384, by the key its signer info names.
 func (self *testSnpWorld) raw() []byte {
 	self.t.Helper()
-	raw, err := sevabi.ReportToAbiBytes(self.report)
+	raw, err := testSnpSigned(self.report)
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	return raw
+}
+
+// raw's encoding and signature of report, an error returned rather than failing the test, for a caller off the test's
+// goroutine (a guest's quoter).
+func testSnpSigned(report *sevpb.Report) ([]byte, error) {
+	raw, err := sevabi.ReportToAbiBytes(report)
+	if err != nil {
+		return nil, err
+	}
 	key := sevtestkeys.VCEKPrivateKey
-	if info, err := sevabi.ParseSignerInfo(self.report.SignerInfo); err == nil && info.SigningKey == sevabi.VlekReportSigner {
+	if info, err := sevabi.ParseSignerInfo(report.SignerInfo); err == nil && info.SigningKey == sevabi.VlekReportSigner {
 		key = sevtestkeys.VLEKPrivateKey
 	}
 	digest := sha512.Sum384(sevabi.SignedComponent(raw))
 	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
 	if err != nil {
-		self.t.Fatal(err)
+		return nil, err
 	}
 	if err := sevabi.SetSignature(r, s, raw); err != nil {
-		self.t.Fatal(err)
+		return nil, err
 	}
-	return raw
+	return raw, nil
 }
 
 // The arguments the world's device verifies report under, with table as the certificate table: its binding check

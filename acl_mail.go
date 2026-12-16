@@ -32,9 +32,17 @@ const aclMailReceiverName = "smtp/25/mx"
 // a member scope only that member's consented devices take, whatever the grants say. mxedge's routing gate and POST
 // /dns/key-record's ask this. A zero scope is the network's own receiver.
 func (self *AclGateView) MayReceive(networkId Id, receiver AclSubject, scope AclScope, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		// Community: any client's listen, the network's one receiver being its mail repos' holder by its own rule; a
+		// local store holds no Team scope
+		if scope.Label != "" {
+			return aclDeny(AclReasonNoState)
+		}
+		return aclGateLocalDecision(&receiver)
 	}
 	return state.mayReceive(receiver, scope, now)
 }
@@ -42,9 +50,15 @@ func (self *AclGateView) MayReceive(networkId Id, receiver AclSubject, scope Acl
 // Resolves a tlsa request's scope and its listen grant in one verified snapshot.
 // The empty label names the network's own receiver.
 func (self *AclGateView) MayReceiveByScopeLabel(networkId Id, receiver AclSubject, label string, now time.Time) AclDecision {
-	snapshot, deny := self.snapshot(networkId)
+	snapshot, local, deny := self.snapshot(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		if label != "" {
+			return aclDeny(AclReasonNoState)
+		}
+		return aclGateLocalDecision(&receiver)
 	}
 	var scope AclScope
 	if label != "" {
@@ -69,9 +83,12 @@ func (self *AclState) mayReceive(receiver AclSubject, scope AclScope, now time.T
 // Whether a subject may send mail through smtpedge: a send grant with mail_send (D-ACL-12). The From domain is
 // smtpedge's to check beside it (§14.5).
 func (self *AclGateView) MaySendMail(networkId Id, subject AclSubject, now time.Time) AclDecision {
-	state, deny := self.state(networkId)
+	state, local, deny := self.state(networkId)
 	if deny != 0 {
 		return aclDeny(deny)
+	}
+	if local {
+		return aclGateLocalDecision(&subject)
 	}
 	return state.MaySend(subject, now)
 }
@@ -79,9 +96,13 @@ func (self *AclGateView) MaySendMail(networkId Id, subject AclSubject, now time.
 // The send grant and From-domain scope labels at the same verified position. An unavailable projection
 // holds the preamble. A loaded projection with no Team scope rows can authorize ordinary network mail.
 func (self *AclGateView) MaySendMailWithScopes(networkId Id, subject AclSubject, now time.Time) (AclDecision, []string) {
-	snapshot, deny := self.snapshot(networkId)
+	snapshot, local, deny := self.snapshot(networkId)
 	if deny != 0 {
 		return aclDeny(deny), nil
+	}
+	if local {
+		// no Team scope on a local store: the From domain is smtpedge's own check
+		return aclGateLocalDecision(&subject), nil
 	}
 	if snapshot.Config == nil {
 		return aclDeny(AclReasonNoState), nil

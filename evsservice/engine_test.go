@@ -1289,10 +1289,18 @@ func TestEvsEngineRoutesAreTheRoutersTableWithNoHandler(t *testing.T) {
 		"DELETE /evs/v1/repos/{repo_id}",
 		"POST /evs/v1/repos/{repo_id}/restore",
 		"POST /evs/v1/repos/{repo_id}/activate",
+		"POST /evs/v1/repos/{repo_id}/activate/migration",
+		"GET /evs/v1/repos/{repo_id}/activate/migration",
 		"POST /evs/v1/repos/{repo_id}/reseed",
 		"GET /evs/v1/repos/{repo_id}/drops",
 		"POST /evs/v1/repos/{repo_id}/drops/preview",
 		"GET /evs/v1/repos/{repo_id}/drops/preview/{preview_id}",
+		"POST /evs/v1/repos/{repo_id}/migrate",
+		"GET /evs/v1/repos/{repo_id}/objects",
+		"POST /evs/v1/repos/{repo_id}/move",
+		"POST /evs/v1/repos/{repo_id}/move/migration",
+		"GET /evs/v1/store/objects",
+		"GET /evs/v1/store/object/{key...}",
 		"GET /evs/v1/repos/{repo_id}/probe",
 	}
 	if !slices.Equal(names, want) {

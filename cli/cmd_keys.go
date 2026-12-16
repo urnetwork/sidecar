@@ -1,12 +1,14 @@
 // ur keys (§10.5, §16.16): the command word several areas build. This file registers it and its rotate part
 // (KEYS-M2-26); §16's tracks add add-presence, add-ssh, ls and rm as their own cmd_keys_<part>.go, each with its usage
-// line and its case here: add-presence, ls and rm are cmd_keys_presence.go's (MCP-M3-09); add-ssh waits on SSHSIGs,
-// which the owner dropped from every milestone until a customer asks (plan-MCP-risk-classifier#1).
+// line and its case here: add-presence, ls and rm are cmd_keys_presence.go's (MCP-M3-09), add-ssh cmd_keys_ssh.go's
+// (owner decision 821). An SSH key signs no approval (SSHSIGs stay dropped until a customer asks,
+// plan-MCP-risk-classifier#1): it is the member's key for an attestation's SSHSIG.
 //
 //	ur keys rotate <repo_id>    a new key generation for the repo now (§10.5's Rotate, cause request)
 //	ur keys add-presence        a presence key on this host's authenticator (cmd_keys_presence.go)
+//	ur keys add-ssh <path>      the member's SSH signing key from its public key file (cmd_keys_ssh.go)
 //	ur keys rm <key_id>         one of the member's keys revoked
-//	ur keys ls                  the member's live presence keys
+//	ur keys ls                  the member's live presence and SSH keys
 //
 // rotate asks the daemon's key client for GkmClient.RotateRepo and nothing else: the client claims the generation
 // with cause request, or with cause remove when a key holder left or lapsed since the generation before and none
@@ -46,10 +48,11 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur keys rotate <repo_id>",
 			"  ur keys add-presence",
+			"  ur keys add-ssh <path>",
 			"  ur keys rm <key_id>",
 			"  ur keys ls",
 		}, "\n"),
-		summary: "keys: rotate a repo's generation, or add, remove and list presence keys",
+		summary: "keys: rotate a repo's generation, or add, remove and list presence and SSH keys",
 		run:     runUrKeys,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urKeysMethods)
@@ -62,12 +65,14 @@ func runUrKeys(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrKeysRotate(ctx, cli, options)
 	case urOptionBool(options, "add-presence"):
 		return runUrKeysAddPresence(ctx, cli)
+	case urOptionBool(options, "add-ssh"):
+		return runUrKeysAddSsh(ctx, cli, options)
 	case urOptionBool(options, "rm"):
 		return runUrKeysRemove(ctx, cli, options)
 	case urOptionBool(options, "ls"):
 		return runUrKeysList(ctx, cli)
 	}
-	return errors.New("ur keys takes rotate, add-presence, rm or ls")
+	return errors.New("ur keys takes rotate, add-presence, add-ssh, rm or ls")
 }
 
 // What the keys methods act on: a target hosting a Sidecar with a key client.

@@ -42,6 +42,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The launch and evidence sources' words, and the scratch's none: identifiers of the command line's.
@@ -61,12 +62,24 @@ type urEnclaveBootState struct {
 	Guest    *sidecar.EnclaveGuest
 	Firewall *sidecar.EnclaveHostFirewall
 	Settings *sidecar.SidecarSettings
+	// AuthorityContext keeps the enrolled Sidecar alive for bounded stop cleanup.
+	AuthorityContext context.Context
+	ReleaseAuthority context.CancelFunc
+	// The trusted own-cloud boot path selects OwnerOperated; the broker launch requires its authenticated lifecycle.
+	OwnerOperated bool
+	Lifecycle     func(context.Context) (protocol.EnclaveState, error)
 }
 
 // The daemon's enclave mode's join (ENC-M14-15): claims the overlay address, brings ur tun up, keeps the SSH host key
 // and serves the role on state's Sidecar until ctx ends. Nil until that task sets it, and the boot then fails once
 // enrolled.
 var urEnclaveBootJoin func(ctx context.Context, cli *urCli, state *urEnclaveBootState, joined *sidecar.EnclaveGuestJoined) error
+
+// Builds the incarnation's status reader once B is in and the Sidecar enrolled: its own row, read with the running
+// Sidecar's admitted identity over the boot's marked client (QD-1808), since the per-VM token is good only until
+// running. The daemon's enclave mode installs it (Sidecar.EnclaveIncarnationLifecycle); nil refuses the boot at its
+// start.
+var urEnclaveBootManagedLifecycle func(*sidecar.Sidecar, *protocol.EnclaveBootstrap, *http.Client) (func(context.Context) (protocol.EnclaveState, error), error)
 
 // Registers ur enclave boot.
 func init() {
@@ -79,6 +92,9 @@ func init() {
 
 // See the file header.
 func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if urEnclaveBootManagedLifecycle == nil {
+		return fmt.Errorf("%w: the managed boot has no authenticated lifecycle reader", sidecar.ErrEnclaveDaemonUnavailable)
+	}
 	log := newUrStderrLogger(cli.stderr)
 	if err := sidecar.EnclaveGuestHarden(); err != nil {
 		return err
@@ -127,12 +143,19 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	// every socket connect makes carries the mark the firewall passes, the evidence route's among them
 	connect.SetEgressMark(enclaveSettings.Firewall.TransportMark)
 	strategy := connect.NewClientStrategy(ctx, connect.DefaultClientStrategySettings())
-	brokerClient := urEnclaveBootBrokerClient(strategy)
+	brokerClient := urEnclaveBootBrokerClient(ctx, strategy, settings.ServiceKeyExchange)
 	firewall := sidecar.NewEnclaveHostFirewall(&sidecar.EnclaveHostFirewallArgs{Settings: enclaveSettings.Firewall, Log: log})
 
 	// the enrollment's Sidecar, on an instance in memory alone, as an ephemeral daemon's
+	authorityCtx, releaseAuthority := context.WithCancel(context.WithoutCancel(ctx))
+	releaseOnBootCancellation := context.AfterFunc(ctx, releaseAuthority)
+	defer func() {
+		releaseOnBootCancellation()
+		releaseAuthority()
+	}()
+
 	keyStore := sidecar.NewSidecarMemoryKeyStore()
-	instance, err := sidecar.NewSidecarInstance(ctx, &sidecar.SidecarInstanceArgs{
+	instance, err := sidecar.NewSidecarInstance(authorityCtx, &sidecar.SidecarInstanceArgs{
 		Backend:  sidecar.NewSidecarMemoryBackend(),
 		KeyStore: keyStore,
 		Settings: settings,
@@ -144,7 +167,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := instance.Unlock(nil); err != nil {
 		return err
 	}
-	running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(nil), keyStore: keyStore}, nil, settings)
+	running, err := sidecar.NewSidecar(authorityCtx, &urSidecarHost{store: instance.Store(nil), keyStore: keyStore}, nil, settings)
 	if err != nil {
 		return err
 	}
@@ -154,14 +177,21 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		running.CloseAndWait(closeCtx)
 	}()
 
-	state := &urEnclaveBootState{Instance: instance, Sidecar: running, Firewall: firewall, Settings: settings}
+	state := &urEnclaveBootState{
+		Instance: instance, Sidecar: running, Firewall: firewall, Settings: settings,
+		AuthorityContext: authorityCtx, ReleaseAuthority: releaseAuthority,
+	}
 	guest, err := sidecar.NewEnclaveGuest(&sidecar.EnclaveGuestArgs{
 		Settings: guestSettings,
 		Image:    image,
 		Launch:   launch,
 		Quoter:   quoter,
 		Broker: func(target *sidecar.EnclaveGuestBrokerTarget, vmToken []byte) (sidecar.EnclaveGuestBroker, error) {
-			return sidecar.NewEnclaveGuestBrokerHttp(target, vmToken, brokerClient, guestSettings)
+			broker, err := sidecar.NewEnclaveGuestBrokerHttp(target, vmToken, brokerClient, guestSettings)
+			if err != nil {
+				return nil, err
+			}
+			return broker, nil
 		},
 		Firewall:     firewall,
 		TunInterface: urTunDeviceName(cli.instance, defaultUrTunSettings().DeviceNameByteCount),
@@ -170,6 +200,21 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		Join: func(ctx context.Context, joined *sidecar.EnclaveGuestJoined) error {
 			if urEnclaveBootJoin == nil {
 				return errors.New("the daemon's enclave mode is not built (ENC-M14-15), so nothing joins the network")
+			}
+			// the incarnation's own row, read with the identity it has just enrolled (QD-1808)
+			lifecycle, err := urEnclaveBootManagedLifecycle(running, joined.Bootstrap, brokerClient)
+			if err == nil && lifecycle == nil {
+				err = sidecar.ErrEnclaveDaemonUnavailable
+			}
+			if err != nil {
+				clear(joined.SshHostKey)
+				return err
+			}
+			state.Lifecycle = lifecycle
+			// The enrolled daemon takes ownership until its lifecycle reader and bounded revoke finish.
+			if !releaseOnBootCancellation() {
+				clear(joined.SshHostKey)
+				return ctx.Err()
 			}
 			return urEnclaveBootJoin(ctx, cli, state, joined)
 		},
@@ -204,19 +249,11 @@ func urEnclaveBootLaunch(source string, settings *sidecar.EnclaveGuestSettings) 
 	return nil, fmt.Errorf("--launch takes %s<path> or %s", urEnclaveBootLaunchDirPrefix, urEnclaveBootLaunchEnv)
 }
 
-// The evidence route's client: connect's strategy's dial, so its sockets carry the transport mark and its names
-// resolve as the daemon's do, and the strategy's TLS roots and timeouts, never the environment's proxy.
-func urEnclaveBootBrokerClient(strategy *connect.ClientStrategy) *http.Client {
-	connectSettings := strategy.ConnectSettings()
-	transport := &http.Transport{
-		Proxy:               nil,
-		DialContext:         connectSettings.DialContext,
-		TLSHandshakeTimeout: connectSettings.TlsTimeout,
-		IdleConnTimeout:     connectSettings.IdleConnTimeout,
-		ForceAttemptHTTP2:   true,
-	}
-	if connectSettings.TlsConfig != nil {
-		transport.TLSClientConfig = connectSettings.TlsConfig.Clone()
-	}
-	return &http.Client{Transport: transport}
+// The evidence route's client until ctx ends: connect's strategy's dial, so its sockets carry the transport mark and
+// its names resolve as the daemon's do, and the strategy's TLS roots and timeouts, never the environment's proxy. The
+// broker is a compute host, URnetwork's, so its TLS is §6.9's under serviceKeyExchange (sidecar.NewServiceTransport):
+// TLS 1.3, X25519MLKEM768 alone and a chain of RSA or P-384 keys, a broker that falls short reported as UNAVAILABLE
+// with the reason (sidecar.ErrServiceTlsUnavailable) and sent nothing.
+func urEnclaveBootBrokerClient(ctx context.Context, strategy *connect.ClientStrategy, serviceKeyExchange *sidecar.ServiceKeyExchangeSettings) *http.Client {
+	return &http.Client{Transport: sidecar.NewServiceTransport(ctx, strategy, serviceKeyExchange)}
 }

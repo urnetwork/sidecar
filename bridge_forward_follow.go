@@ -17,7 +17,10 @@
 //	                              passes them, so a compile restores at that previous base (bridge_forward_compile.go)
 //	rows/<rows_sha256 hex>        a base's ProjectionRows, verbatim; the newest compiled base's, the one before it and
 //	                              any newer kept
-//	head/<v, 20 digits>-<sha hex> a verified config head's files, the newest HeadCacheCount kept
+//	head/<v, 20 digits>-<sha hex> a verified config head's files but its keys/ files, the newest HeadCacheCount kept
+//	keys/<hash hex>               a signing key a head carried or a compile found (signing_keys.go; D-TEAM-44), the
+//	                              newest SidecarSigningKeySettings.MemoryKeyCount of them also in memory; a head's
+//	                              durable together at one sync before its head/ record (keepHeadKeys; QD-1837)
 //	gen/<g, 20 digits>            RK_g with its Signed GenRotate (bridge_forward_keys.go)
 //	poisoned/<g, 20 digits>       the Signed GenRotate of a generation §10.9's checks refused, with the refusal, so the
 //	                              same statement is refused again with no judging (bridge_forward_keys.go)
@@ -26,8 +29,9 @@
 //	compiled                      the newest compile the sink took (bridge_forward_compile.go)
 //	bindings.json                 the binding cache (bridge_compile_local.go)
 //
-// A page's rows are held whole as api answers them, and a head's files whole as its reader answers them: streaming
-// both through the store is the review phase's storage-backed compile (QD-641).
+// A page's rows are held whole as api answers them, and a head's files whole as its reader answers them, but for its
+// signing keys, which go one at a time to keys/: streaming both through the store is the review phase's
+// storage-backed compile (QD-641).
 
 package sidecar
 
@@ -59,6 +63,8 @@ const (
 	forwarderGenerationPrefix = "gen/"
 	forwarderPoisonedPrefix   = "poisoned/"
 	forwarderCompiledName     = "compiled"
+	// the signing keys its compiles have used, one a key named by its hash in hex (Forwarder.signingKeys)
+	forwarderSigningKeyPrefix = "keys/"
 	// the digits a position, a version or a generation is written in, so names sort in number order
 	forwarderNumberDigits = 20
 )
@@ -471,10 +477,19 @@ func (self *Forwarder) follow() error {
 			break
 		}
 	}
-	// 4.2.5's table: pending on its anchor, or narrowing entries waiting, each standing from before this follow or
-	// wanted by its page already
+	// Also compare the role's paired reach answers with those the last compile used. They can change at the same pin.
+	pairedChanged := false
+	if self.compiled != nil {
+		community, data, err := self.args.Community.pairedSnapshot()
+		digest := forwarderCommunityPairedDigest(community, data)
+		pairedChanged = err == nil && !bytes.Equal(self.compiled.CommunityPairedDigest, digest)
+	}
+	// The ledger can first discover a sealed address's generation after the compile's GKM lookup. When
+	// the role hands key material later, retry that wait through the usual verifier and compile schedule.
+	gkmWanted := self.args.Community.takeGkmHint() && len(self.wantedGenerations) != 0
 	decision := self.readDecision()
-	if 0 < through && !decision.Fork && (decision.State == BridgeSinkPending || 0 < decision.WaitingCount) {
+	compileWanted := decision.State == BridgeSinkPending || 0 < decision.WaitingCount || pairedChanged || gkmWanted
+	if 0 < through && !decision.Fork && compileWanted {
 		self.wantCompileAt(startedAt)
 	}
 	return nil

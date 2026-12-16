@@ -413,7 +413,7 @@ modules:
     leg: [client, engine, cli, test]
   - module: golang.org/x/crypto
     spdx: BSD-3-Clause
-    reason: §4.7's initial list; connect's and pion's primitives too; at v0.59.0, DESIGN-COMPUTE's v0.59.0 or later (D-SSH-1, CVE-2026-46595), raised in every repository with x/sys, x/term, x/text, x/tools, x/mod and x/sync and normalizer 1 re-pinned at x/text v0.44.0 (QD-1385)
+    reason: §4.7's initial list; connect's and pion's primitives too; at v0.60.0 as x/net v0.64.0 requires, above DESIGN-COMPUTE's v0.59.0 floor (D-SSH-1, CVE-2026-46595), keeping normalizer 1 at x/text v0.44.0 (QD-1385)
     leg: [client, engine, cli, test]
   - module: golang.org/x/exp
     spdx: BSD-3-Clause
@@ -425,7 +425,7 @@ modules:
     leg: [client, engine, cli, test]
   - module: golang.org/x/net
     spdx: BSD-3-Clause
-    reason: connect's and quic-go's networking
+    reason: connect's and quic-go's networking, at v0.64.0 for GO-2026-7051 and GO-2026-7052
     leg: [client, engine, cli, test]
   - module: golang.org/x/oauth2
     spdx: BSD-3-Clause

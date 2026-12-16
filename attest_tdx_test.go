@@ -651,6 +651,19 @@ func TestTdxRtmr3TailWithoutReplayRefused(t *testing.T) {
 	}
 }
 
+// A profile that neither gives RTMR3 nor replays it, which the policy's parser refuses, is refused here too, whatever
+// RTMR3 holds: the verifier does not rest on the parser to check a register.
+func TestTdxProfileWithoutRtmr3Refused(t *testing.T) {
+	world := newTestTdxWorld(t)
+	world.profile.Rtmr3 = ""
+	world.profile.Replayed = nil
+	world.serve()
+	args := world.args(world.quote(4))
+	args.Rtmr3TailEvents = nil
+	_, err := attestVerifyTdx(context.Background(), args)
+	requireTeeCheck(t, err, AttestTeeCheckReplay)
+}
+
 // A profile that replays a vTPM PCR, which no TDX quote shows: refused.
 func TestTdxPcrReplayRefused(t *testing.T) {
 	world := newTestTdxWorld(t)

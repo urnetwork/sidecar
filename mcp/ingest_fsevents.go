@@ -54,9 +54,6 @@ type IngestFileWatchSink struct {
 // directories it fails. The daemon's is cli's, over fsnotify; a test's reports what the test says.
 type IngestFileWatch func(root string, directoryCount int, sink *IngestFileWatchSink) (stop func(), err error)
 
-// The harnesses that name a tool call before it runs, so a file event between their hooks is no call's of theirs.
-var ingestFileEventHarnesses = []string{claudeHookHarness, codexHookHarness}
-
 // One worktree's watch and the runs working in it.
 type ingestRootWatch struct {
 	stop func()
@@ -148,7 +145,9 @@ func (self *Ingest) fileChanged(ctx context.Context, root string, change *Ingest
 			run.runLock.Lock()
 			defer run.runLock.Unlock()
 			defer self.saveRunWithLock(run)
-			if !slices.Contains(ingestFileEventHarnesses, run.state.Harness) || run.state.EndedMillis != 0 {
+			// a harness that names its calls before they run (holdsPaths), so a file event between its hooks is no
+			// call's of its
+			if !mcpHarnesses[run.state.Harness].holdsPaths || run.state.EndedMillis != 0 {
 				return
 			}
 			if self.restore.ToolInFlight(run.networkId, run.runId) {

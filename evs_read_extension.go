@@ -10,6 +10,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The forwarding client leaves its segment cache pointer nil. Reading the
+// config repo needs no segment retention or eviction.
+type evsClientSegmentCache struct{}
+
 // The extension never opens mailbox content.
 func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	return nil

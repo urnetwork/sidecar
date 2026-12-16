@@ -62,7 +62,8 @@ func (self *testUrModelsStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
 		sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsPull, sidecar.DaemonMethodModelsRemove,
-		sidecar.DaemonMethodModelsSettings, sidecar.DaemonMethodModelsSet, sidecar.DaemonMethodInferRun,
+		sidecar.DaemonMethodModelsSettings, sidecar.DaemonMethodModelsSet, sidecar.DaemonMethodModelsEgresses,
+		sidecar.DaemonMethodInferRun,
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name:    name,
