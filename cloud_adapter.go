@@ -48,6 +48,11 @@ type CloudCreateArgs struct {
 	Invite string
 	// This device's identity, which the stack's trust store takes first.
 	Identity *CloudDeviceIdentity
+	// An enclave kind's B and the device's nonce for its evidence (DESIGN-COMPUTE §11.7's step 2 in the person's own
+	// cloud), which the adapter writes beside the invite and nothing else: GCP's attributes ur-bootstrap and ur-nonce,
+	// AWS's user data lines (QD-1840), each base64url. Neither is a secret. Nil for a cloud indexer.
+	Bootstrap []byte
+	Nonce     []byte
 }
 
 // A stack's resources as its cloud names them: the account (a GCP project or an AWS account number) and region, and
@@ -112,6 +117,13 @@ type CloudAdapter interface {
 // expired.
 type CloudInviteReplacer interface {
 	ReplaceInvite(ctx context.Context, stack *CloudStackResources, invite string) error
+}
+
+// An adapter that deletes a stack's VM alone, its data disk and the stack's identities kept: what an enclave whose
+// evidence the device refused loses (D-ENC-19), so the disk the network's store lives on, and the store choice, stand
+// for the next incarnation. An adapter without it creates no enclave kind: the wizard refuses before anything is made.
+type CloudVmDeleter interface {
+	DeleteVm(ctx context.Context, stack *CloudStackResources) error
 }
 
 // An adapter's setup sign-in (§11.3's row): GCP's sign-in by §25.5's flow, AWS's quick-create link. Begin answers

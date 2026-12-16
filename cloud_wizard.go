@@ -16,11 +16,14 @@
 //	           once, where the adapter can, and then CLOUD_ENROLL
 //	enroll     GET /sidecar/identity/<id>, its binding verified, a first generation on this network, its safety number
 //	           the line's (cloud_create.go)
-//	evidence   an enclave's evidence lines, `ur-cloud-v1 evidence <i>/<n> <base64url>`: not verified on this build
-//	           (cloud-attest, T70), so an enclave kind stops here, CLOUD_EVIDENCE, and nothing admits it
+//	evidence   an enclave's evidence lines, `ur-cloud-v1 evidence <i>/<n> <base64url>`, verified through the wizard's
+//	           CloudEnclaveProvider (cloud_enclave_create.go), which also made B and the nonce at the invite step; on a
+//	           wizard with none an enclave kind stops here, CLOUD_EVIDENCE, and nothing admits it
 //	admit      OpenCloudIndexerAdmission's approval, the person's admission card; create answers pending until the
-//	           person decides, and a rerun after their decision goes on
-//	designate  an indexer kind designated through DesignateIndexerSidecar, as the person confirmed it
+//	           person decides, and a rerun after their decision goes on; an enclave kind's admission and settings are
+//	           the provider's (cloud_enclave_create.go)
+//	designate  an indexer kind designated through DesignateIndexerSidecar, as the person confirmed it; the indexer
+//	           enclave through the provider
 //
 // No call reaches the compute balance, a reserve or gamma (D-BAL-16): the wizard holds no compute client, and the
 // person's cloud bills the stack. Delete refuses CLOUD_HOLDS_STORE while the VM's sidecar holds the network's store,
@@ -76,6 +79,11 @@ type CloudWizardArgs struct {
 	Credentials *CloudCredentialStore
 	// Mints the VM's invite; nil refuses create at its invite step.
 	Minter CloudInviteMinter
+	// Verifies, admits and provisions an enclave kind's VM (cloud_enclave_create.go). Nil: an enclave kind's VM is made
+	// with no B and create stops at its evidence, CLOUD_EVIDENCE.
+	Enclaves *CloudEnclaveProvider
+	// The overlay call to a verified enclave's sidecar, for its settings; nil calls over Sidecar's running dispatcher.
+	EnclaveCall func(ctx context.Context, verified *CloudEnclaveVerified) (CloudEnclaveCall, error)
 	// The clock Now and Wait read where they are nil; nil is RealClock.
 	Clock Clock
 	// The time, and the wait between two console reads; nil are Clock's.
@@ -96,6 +104,8 @@ type CloudWizard struct {
 	stateLock sync.Mutex
 	// the setup sign-ins open, by id
 	signIns map[Id]*CloudSignInStart
+	// the enclave creates' verified passes, admissions and sealed settings, by stack (cloud_enclave_create.go)
+	enclaveRuns map[Id]*cloudEnclaveRun
 }
 
 // A wizard on args.
@@ -128,7 +138,7 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 			return waitCloudDelay(ctx, clock, delay)
 		}
 	}
-	return &CloudWizard{args: &copied, settings: settings, network: network, signIns: map[Id]*CloudSignInStart{}}, nil
+	return &CloudWizard{args: &copied, settings: settings, network: network, signIns: map[Id]*CloudSignInStart{}, enclaveRuns: map[Id]*cloudEnclaveRun{}}, nil
 }
 
 // Waits delay on clock, or until ctx ends.
@@ -287,6 +297,13 @@ func (self *CloudWizard) Create(ctx context.Context, params *CloudCreateParams) 
 		if err != nil {
 			return nil, err
 		}
+		adapter, _, err := self.adapter(plan.Cloud)
+		if err != nil {
+			return nil, err
+		}
+		if err := self.checkEnclaveAdapter(plan.Kind, adapter); err != nil {
+			return nil, err
+		}
 		stackId := NewId()
 		if read, err = self.args.Stacks.Read(ctx, stackId); err != nil {
 			return nil, err
@@ -386,6 +403,12 @@ func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
 		id := *record.ApprovalId
 		copied.ApprovalId = &id
 	}
+	if record.EnclaveId != nil {
+		id := *record.EnclaveId
+		copied.EnclaveId = &id
+	}
+	copied.Bootstrap = bytes.Clone(record.Bootstrap)
+	copied.Nonce = bytes.Clone(record.Nonce)
 	return &copied
 }
 
@@ -413,6 +436,9 @@ func (self *cloudCreateRun) step(ctx context.Context, step string, record *Cloud
 	switch step {
 	case CloudStepInvite:
 		testHookBarrier("cloud.create.invite", key)
+		if err := self.makeEnclaveBootstrap(record); err != nil {
+			return "", err
+		}
 		return "", self.mintInvite(ctx, record)
 	case CloudStepCreate:
 		testHookBarrier("cloud.create.create", key)
@@ -425,6 +451,9 @@ func (self *cloudCreateRun) step(ctx context.Context, step string, record *Cloud
 		return "", self.verifyEnrollment(ctx, record)
 	case CloudStepEvidence:
 		testHookBarrier("cloud.create.evidence", key)
+		if self.wizard.enclaveSteps(record) {
+			return "", self.enclaveEvidence(ctx, record)
+		}
 		if record.Kind != CloudKindIndexer {
 			// cloud-attest (T70) verifies an enclave's evidence; until then no enclave is admitted
 			return "", cloudRefusal(CloudCodeEvidence, "this build verifies no enclave's evidence")
@@ -432,9 +461,15 @@ func (self *cloudCreateRun) step(ctx context.Context, step string, record *Cloud
 		return "", nil
 	case CloudStepAdmit:
 		testHookBarrier("cloud.create.admit", key)
+		if self.wizard.enclaveSteps(record) {
+			return self.enclaveAdmit(ctx, record)
+		}
 		return self.admit(ctx, record)
 	case CloudStepDesignate:
 		testHookBarrier("cloud.create.designate", key)
+		if self.wizard.enclaveSteps(record) {
+			return "", self.enclaveDesignate(ctx, record)
+		}
 		if record.Kind == CloudKindAgentsEnclave {
 			return "", nil
 		}
@@ -511,7 +546,10 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 			Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape, Region: record.Region,
 			MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB,
 		}
-		created, err := self.adapter.CreateStack(ctx, &CloudCreateArgs{StackId: record.StackId, Plan: plan, Invite: self.invite.text, Identity: identity})
+		created, err := self.adapter.CreateStack(ctx, &CloudCreateArgs{
+			StackId: record.StackId, Plan: plan, Invite: self.invite.text, Identity: identity,
+			Bootstrap: bytes.Clone(record.Bootstrap), Nonce: bytes.Clone(record.Nonce),
+		})
 		// the invite is the VM's now, whatever the answer
 		self.invite.erase()
 		if err != nil {
@@ -765,8 +803,11 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	if err := self.args.Credentials.Delete(stackId); err != nil {
 		return err
 	}
-	_, err = self.args.Stacks.Write(ctx, read, nil)
-	return err
+	if _, err = self.args.Stacks.Write(ctx, read, nil); err != nil {
+		return err
+	}
+	self.dropEnclaveRun(stackId)
+	return nil
 }
 
 // Share's engine half: refused, since v1 shares no cloud credential between devices (QD-1670); the other device signs
@@ -955,8 +996,43 @@ func (self *Sidecar) NewCloudWizardOn(host *CloudWizardHostArgs) (*CloudWizard, 
 	if err != nil {
 		return nil, err
 	}
+	enclaves, err := self.newCloudEnclaveProvider(settings)
+	if err != nil {
+		return nil, err
+	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: host.Minter, Clock: self.clock, Settings: settings,
+		Minter: host.Minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
+	})
+}
+
+// The wizard's enclave provider on this Sidecar (cloud_enclave.go): its own enclave verifier, an admitter over its
+// newest verified state that mints no auth key (a cloud enclave enrolls with its invite), and the policy the verifier
+// reads. Nil where this Sidecar has no verifier, so its wizard verifies no enclave's evidence and admits none.
+func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnclaveProvider, error) {
+	verifier, err := self.EnclaveVerifier()
+	if errors.Is(err, ErrComputeComponentUnavailable) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	admitter, err := NewEnclaveAdmitter(&EnclaveAdmitterArgs{Sidecar: self, State: self.verifiedConfigState, Settings: self.settings.Enclave})
+	if err != nil {
+		return nil, err
+	}
+	policy := func() (*ComputePolicy, error) {
+		gate, err := self.ComputePolicyGate()
+		if err != nil {
+			return nil, err
+		}
+		return gate.PolicyCurrent()
+	}
+	var enclaveSettings *CloudEnclaveSettings
+	if settings != nil {
+		enclaveSettings = settings.Enclave
+	}
+	return NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
+		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Settings: enclaveSettings, Clock: self.clock,
 	})
 }
