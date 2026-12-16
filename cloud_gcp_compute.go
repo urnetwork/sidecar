@@ -457,10 +457,21 @@ func (self *cloudGcpApi) replaceInvite(ctx context.Context, token []byte, stack 
 
 // Deletes the stack's VM, then its data disk, each gone already counting as deleted.
 func (self *cloudGcpApi) deleteCompute(ctx context.Context, token []byte, stack *cloudGcpStack) error {
-	for _, path := range []string{
-		"/zones/" + url.PathEscape(stack.Zone) + "/instances/" + url.PathEscape(stack.Instance),
-		"/zones/" + url.PathEscape(stack.Zone) + "/disks/" + url.PathEscape(stack.Disk),
-	} {
+	return self.deleteZonal(ctx, token, stack,
+		"/zones/"+url.PathEscape(stack.Zone)+"/instances/"+url.PathEscape(stack.Instance),
+		"/zones/"+url.PathEscape(stack.Zone)+"/disks/"+url.PathEscape(stack.Disk))
+}
+
+// Deletes the stack's VM alone, gone already counting as deleted: its data disk, attached with autoDelete off, stays
+// for the next incarnation (D-ENC-19), as do the stack's identities.
+func (self *cloudGcpApi) deleteInstance(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	return self.deleteZonal(ctx, token, stack, "/zones/"+url.PathEscape(stack.Zone)+"/instances/"+url.PathEscape(stack.Instance))
+}
+
+// Deletes each of the stack project's compute resources at paths in turn, waiting for each, one gone already counting
+// as deleted.
+func (self *cloudGcpApi) deleteZonal(ctx context.Context, token []byte, stack *cloudGcpStack, paths ...string) error {
+	for _, path := range paths {
 		operation := &cloudGcpComputeOperation{}
 		err := self.call(ctx, token, http.MethodDelete, CloudGcpServiceCompute, cloudGcpComputePath(stack.Project, path),
 			nil, operation)
