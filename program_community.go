@@ -61,7 +61,7 @@ var (
 	ErrProgramCommunityNotReader = errors.New("this device does not read the program's store")
 )
 
-// The share host label's prefix, reserved in host grammar (§29.11; second pass entry 24 item 16).
+// The share host label's prefix, reserved in host grammar (§29.11; second pass entry 27 item 16).
 const programCommunityHostPrefix = "programs-"
 
 // What kind of reader a device is.
