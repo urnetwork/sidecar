@@ -100,8 +100,9 @@ func computeProviderLedgerCheck(entry *ComputeProviderLedgerEntry, textMaxByteCo
 	return nil
 }
 
-// Appends entry: whether this call wrote it. A review of a provider and day already opened keeps the first, and this
-// one writes nothing.
+// Appends entry: whether this call wrote it. A review of a provider and day already opened keeps the first, as does an
+// entry whose id is already written (the balance check's row of an occurrence it observed before, GAMMA-M12-10), and
+// this one writes nothing.
 func ComputeProviderLedgerAppend(env operator.Env, ctx context.Context, entry *ComputeProviderLedgerEntry, textMaxByteCount int) (bool, error) {
 	if err := computeProviderLedgerCheck(entry, textMaxByteCount); err != nil {
 		return false, err
@@ -120,7 +121,7 @@ func ComputeProviderLedgerAppend(env operator.Env, ctx context.Context, entry *C
 		result, err := tx.Exec(ctx, `
 			INSERT INTO compute_provider_ledger (entry_id, provider, kind, entry_time, amount_nano_usd, day, note)
 			VALUES ($1, $2, $3, $4, $5, $6::date, $7)
-			ON CONFLICT (provider, day) WHERE kind = 2 DO NOTHING
+			ON CONFLICT DO NOTHING
 		`, entry.EntryId, entry.Provider, int16(entry.Kind), entry.EntryTime.UTC(), entry.AmountNanoUsd, dayText, entry.Note)
 		if err != nil {
 			return err

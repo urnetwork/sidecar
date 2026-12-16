@@ -245,6 +245,23 @@ func ComputePaymentGet(env operator.Env, ctx context.Context, paymentId operator
 	return payments[0], nil
 }
 
+// The payment recorded for provider by method under reference, nil where there is none: the one row a provider, method
+// and reference keep, which `sidecarctl compute payout record` reads back to report a payment recorded again and to
+// mark it credited (GAMMA-M12-12).
+func ComputePaymentByReference(env operator.Env, ctx context.Context, provider int16, method ComputePaymentMethod, reference string) (*ComputePayment, error) {
+	if provider <= 0 || !method.Valid() || reference == "" {
+		return nil, fmt.Errorf("%w: a payment's provider, method and reference", ErrComputePaymentArgs)
+	}
+	payments, err := computePaymentsQuery(env, ctx, `
+		SELECT `+computePaymentColumns+`
+		FROM compute_payout WHERE provider = $1 AND method = $2 AND reference = $3
+	`, provider, int16(method), reference)
+	if err != nil || len(payments) == 0 {
+		return nil, err
+	}
+	return payments[0], nil
+}
+
 // The payments paid from since on, at most limit: the uncredited first, then the newest, as the treasury's status
 // lists them (GAMMA-M12-12).
 func ComputePaymentsSince(env operator.Env, ctx context.Context, since time.Time, limit int) ([]*ComputePayment, error) {

@@ -297,17 +297,17 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [TEEP-1](DESIGN-SECOND-PASS.md#teep-1) | A second TEE provider's models answer in verified hardware | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) |
-| [TEEP-2](DESIGN-SECOND-PASS.md#teep-2) | Every refusal of the checks, on the provider's vectors | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEEP-3](DESIGN-SECOND-PASS.md#teep-3) | The binding scheme ties the key to the device's own nonce | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEEP-4](DESIGN-SECOND-PASS.md#teep-4) | The E2E envelope round trips, streaming included | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its answers) |
-| [TEEP-5](DESIGN-SECOND-PASS.md#teep-5) | The usage inside the ciphertext checks the charge | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-6](DESIGN-SECOND-PASS.md#teep-6) | Paying the provider directly, checked request by request | P1 | M12b | stack (FakeInferenceProvider's TEE half, a fake provider account) |
-| [TEEP-7](DESIGN-SECOND-PASS.md#teep-7) | The disclosure: shown, never asked, and honest about the audit | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-8](DESIGN-SECOND-PASS.md#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [TEEP-9](DESIGN-SECOND-PASS.md#teep-9) | A TEE request never reaches a route outside the TEE | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
-| [TEEP-10](DESIGN-SECOND-PASS.md#teep-10) | No codename reaches a person | **P0** | M12b | stack (FakeInferenceProvider's TEE half) |
-| [TEEP-11](DESIGN-SECOND-PASS.md#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
+| [TEEP-1](INTEGRATION.md#teep-1) | A second TEE provider's models answer in verified hardware | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P, after its gate) |
+| [TEEP-2](INTEGRATION.md#teep-2) | Every refusal of the checks, on the provider's vectors | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-3](INTEGRATION.md#teep-3) | The binding scheme ties the key to the device's own nonce | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-4](INTEGRATION.md#teep-4) | The E2E envelope round trips, streaming included | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence); live (Partner P's staging endpoint, after its answers) |
+| [TEEP-5](INTEGRATION.md#teep-5) | The usage inside the ciphertext checks the charge | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-6](INTEGRATION.md#teep-6) | Paying the provider directly, checked request by request | P1 | M12b | stack (FakeInferenceProvider's TEE half, a fake provider account) |
+| [TEEP-7](INTEGRATION.md#teep-7) | The disclosure: shown, never asked, and honest about the audit | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-8](INTEGRATION.md#teep-8) | The 90-day recheck: a changed fact, a failed rule | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEEP-9](INTEGRATION.md#teep-9) | A TEE request never reaches a route outside the TEE | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeInferenceProvider) |
+| [TEEP-10](INTEGRATION.md#teep-10) | No codename reaches a person | **P0** | M12b | stack (FakeInferenceProvider's TEE half) |
+| [TEEP-11](INTEGRATION.md#teep-11) | Chutes joins once its gate passes, paid in gamma, with no agreement | P1 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeGammaChain, NewFakeBase, a fake provider account) |
 
 ### Entry 11: Mail records checked, with tap to fix (CO-86, UI-49, CO-88)
 

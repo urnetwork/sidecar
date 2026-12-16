@@ -27,7 +27,7 @@
 //	          is an address whose repo this receiver's own verified state holds as taking no mail, by a kind or an
 //	          inbox marker no later state changes (MailDepositor.takesNoMail), since no deposit could ever land there
 //	          and a 451 would be retried for days; GET /mail/status's storage_full, read at most each StatusInterval,
-//	          452 4.2.2; past mail_inbound_recipients 452 4.5.3; a repo past mail_inbound_repos_per_message 452 4.5.3
+//	          or on Community the holder's cap (StoreFull), 452 4.2.2; past mail_inbound_recipients 452 4.5.3; a repo past mail_inbound_repos_per_message 452 4.5.3
 //	          (QD-208), a group counting once; mailcfg not synced, or a lookup that failed, 451 4.3.0, never 550
 //	data      DATA and BDAT stream into the spool (mail_spool.go) ChunkByteCount at a time, hashed as they arrive. At
 //	          the last byte one of the receiver's check slots takes the message (MailAuthSlots), whose 30 s start then,
@@ -124,6 +124,10 @@ type MailSessionArgs struct {
 	PostmasterDomain func(ctx context.Context) (string, error)
 	// GET /mail/status (SidecarApi.MailStatus).
 	Status func(ctx context.Context) (*MailNetworkStatus, error)
+	// On Community, whether the store holding the mail repos is at its holder's cap (SidecarStorageState.Full), which
+	// the full check reads beside storage_full, since a Community store's bytes are its holder's, not api's (D-MAIL-18;
+	// §20.7). Nil reads storage_full alone, as Pro and Team do.
+	StoreFull func() bool
 	// GET /sidecar/limits (SidecarApi.Limits).
 	Limits func(ctx context.Context) (*QuotaLimits, error)
 	// The reception-time checks and their slots; a nil checker deposits every message with no evidence, as
@@ -267,8 +271,12 @@ func (self *MailSessionServer) networkStatus(ctx context.Context) (*MailNetworkS
 	return self.status, err
 }
 
-// A failed refresh preserves the last storage pressure reading. EVS still enforces its deposit limit.
+// A failed refresh preserves the last storage pressure reading. EVS still enforces its deposit limit. On Community the
+// holder's cap is read too (MailSessionArgs.StoreFull).
 func (self *MailSessionServer) storageFull(ctx context.Context) bool {
+	if self.args.StoreFull != nil && self.args.StoreFull() {
+		return true
+	}
 	status, _ := self.networkStatus(ctx)
 	return status != nil && status.StorageFull
 }
