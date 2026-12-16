@@ -60,6 +60,8 @@ Leaving those fields out earns nothing: a deposit takes `MAIL_TLS_MEMBER_SIGNED`
 
 A mailbox's deposit ref also takes §16.8's `read` receipts from readers that do not write. Ingest tells those by the depositor's role (§11.12), never by these bytes.
 
+A merge's deposit (§11.12's mail row; question storage-plan-mail-merge-label) carries a message from another store's mailbox or group inbox: its plaintext's message is the source's `m/` file as stored, ingest headers and all, and its `MailDeposit` sets `version`, `merged`, the source's `IndexEntry` with `merged` itself false, and `recipients`, that row's `address` alone, none where it names none. Ingest takes the row only where the push's signer reads and writes the repo at the push's pin, as a device that could write `m/` and `i/` itself: the message then keeps the row's `id`, its `time`'s month and every label, `tls_label`, `tls_basis` and `auth_results` among them, the row written with `merged` set and `m/` as carried. From any other signer the row is dropped, with the merged alarm, and the deposit ingested as any other, under its own id. Evs holds no merge-only ref kind, so the merging device's own deposit ref carries these (question storage-mail-merge-grace-merge-ref).
+
 ## `i/`: the message list
 
 A `MailIndexSegment` is one `entries` record per message and nothing else, so an empty segment is no bytes and a new one is its first record. Encoded, it is the bytes it held before and then one record, so a writer appends: it adds the tag, length and encoded `IndexEntry` to the bytes it read and writes those. It never re-encodes what it read, so a newer writer's fields stay, and §11.7's git delta against the previous version is a copy and that record.
@@ -90,6 +92,7 @@ An entry at these caps takes under 16 KiB, so a segment holds at least 64.
 - **`tls_label`** is 0 on a sent copy, which no reception labeled: a sent message's level is `MailOutcome.tls_level`. A reader shows 0 as no label, never as validated. `MAIL_TLS_MEMBER_SIGNED` is same-network mail, whose sender's signature replaces the label (D-MAIL-8), under the deposit rule above.
 - **`tls_basis`** has `rule` 0 on opportunistic mail and `list_version` on every label decided against the list, so a recheck knows which list it read.
 - **`spam_score`** is parts per thousand, 0 to 1,000, and a reader takes more as 1,000.
+- **`merged`** marks a row a merge carried from another store (§11.12), whose labels are the source's reception's: a list may say so beside the label. Only ingest of a merge's deposit sets it.
 
 ## `f/`: flags and the clock
 

@@ -20,6 +20,8 @@
 //	          (MailOutboxMessageId); an or/ record with no o/, an entry sent and removed past its approval's window,
 //	          carries the same ref in send_id. An older record or raw submission can name no send. Two absent
 //	          records give not_done. A read that fails is uncertain
+//	grace     while a downgrade's grace holds the hosted mailbox read-only (MailOutboxArgs.Waits, mail_grace.go), Queue
+//	          writes nothing and answers ErrMailOutboxWaits, a forward's and a reply's queue among them (D-SMTP-24)
 //	removal   o/ goes once sent and past its approval's retry window, which SmtpOutboxRunner decides through
 //	          SmtpMailbox.RemoveOutbox; or/ is kept 30 days (mailSmtpMailbox.RemoveExpiredOutcomes, which the
 //	          mail component's pass runs once an OutcomeSweepInterval)
@@ -49,6 +51,9 @@ var (
 	ErrMailOutboxStanding = errors.New("mail outbox: this network may not send internet mail")
 	// What Queue was given does not hold together: no 32-byte key, no sender, no recipient or no message.
 	ErrMailOutboxInvalid = errors.New("mail outbox: invalid entry")
+	// The mailbox is read-only for now, the hosted store in a downgrade's grace (mail_grace.go; D-SMTP-24): internet
+	// mail waits for the mail repos to move or the network to pay. Nothing was queued.
+	ErrMailOutboxWaits = errors.New("mail outbox: the mailbox is read-only in a downgrade's grace")
 )
 
 // What Queue writes: an SmtpOutboundMessage's fields, which the entry's SmtpOutboxEntry carries.
@@ -87,10 +92,14 @@ type MailOutboxArgs struct {
 	Settings *MailOutboxSettings
 	// Nil is real time.
 	Clock Clock
+	// Whether the mailbox is read-only for now, a downgrade's grace's hosted store (mail_grace.go), read at each Queue:
+	// it then writes nothing and answers ErrMailOutboxWaits. Nil is never.
+	Waits func() bool
 }
 
 // One member's outbox. See the file header.
 type MailOutbox struct {
+	waits    func() bool
 	store    mailStore
 	sign     SmtpOutboxSigner
 	standing MailOutboxStanding
@@ -115,6 +124,7 @@ func NewMailOutbox(args *MailOutboxArgs) (*MailOutbox, error) {
 	}
 	clock := clockOrReal(args.Clock)
 	return &MailOutbox{
+		waits:    args.Waits,
 		store:    args.Store,
 		sign:     args.Sign,
 		standing: args.Standing,
@@ -196,6 +206,10 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	}
 	if len(args.EffectKey) != mailEffectKeyByteCount || args.Sender == "" || len(args.Recipients) == 0 || message.Size() == 0 {
 		return nil, ErrMailOutboxInvalid
+	}
+	if self.waits != nil && self.waits() {
+		// the hosted outbox takes no writes in a downgrade's grace (D-SMTP-24)
+		return nil, ErrMailOutboxWaits
 	}
 	path, err := MailOutboxPath(args.EffectKey)
 	if err != nil {
