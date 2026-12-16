@@ -217,7 +217,7 @@ func NewProgramPageHost(args *ProgramPageHostArgs) (*ProgramPageHost, error) {
 	}
 	host := &ProgramPageHost{args: *args, settings: *settings, schedules: map[string]*programPageScheduleHeld{}}
 	if host.args.Now == nil {
-		host.args.Now = time.Now
+		host.args.Now = RealClock{}.Now
 	}
 	return host, nil
 }
