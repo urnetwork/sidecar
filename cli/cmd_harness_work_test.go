@@ -119,6 +119,39 @@ func TestUrHarnessWorkPollRendersPlanAndTerminal(t *testing.T) {
 	}
 }
 
+// A known clear still shows current activity on subsequent caught-up polls.
+func TestUrHarnessWorkClearShowsMeasuredActivity(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	fake.replies <- &sidecar.HarnessEventsReply{
+		Next: 1, Work: &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2},
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking, NeedsYou: 1},
+	}
+	stdout, _, wait := testUrHarnessWorkCommand(t, fake)
+	working := "Work · Working · Needs you (1) · No goal"
+	stdout.awaitContains(t, working)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWaiting, NeedsYou: 1}}
+	waiting := "Work · Waiting · Needs you (1) · No goal"
+	stdout.awaitContains(t, waiting)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle}}
+	idle := "Work · Idle · No goal"
+	stdout.awaitContains(t, idle)
+	fake.queue(1, true)
+	wait()
+	output := stdout.String()
+	after := -1
+	for _, line := range []string{working, waiting, idle, "Work · No goal"} {
+		line += "\n"
+		at := strings.Index(output, line)
+		if at <= after || strings.Count(output, line) != 1 {
+			t.Fatalf("expected one %q at the next transition in %q", line, output)
+		}
+		after = at
+	}
+}
+
 // A caught-up reply can refresh the estimate without a new event or plan.
 func TestUrHarnessWorkPollRefreshesMatchingEstimate(t *testing.T) {
 	fake := newTestUrHarnessDaemon()
@@ -244,6 +277,67 @@ func TestUrHarnessWorkCloseRecoversMissingTerminal(t *testing.T) {
 	testUrHarnessWorkCloseGap(t, "missing")
 }
 
+// An authoritative clear in the close reply fills an empty closed gap.
+func TestUrHarnessWorkCloseRecoversMissingClear(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	runId, _ := sidecar.ParseId(fake.agent.Run)
+	plan := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 2, Work: testUrHarnessWorkSnapshot(t)}
+	clear := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
+	fake.closeReply = &sidecar.HarnessCloseReply{WorkRunId: runId, Work: clear}
+	fake.holdCloseEvents = true
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Work: plan,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWorking}}
+	stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+	stdout.awaitContains(t, "Work reported by the agent · "+plan.Work.Goal)
+	tty.lines <- "/close"
+	stdout.awaitContains(t, "Waiting for the final work update.")
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Gap: true, Closed: true}
+	wait()
+	output := stdout.String()
+	clearAt, closedAt := strings.Index(output, "Work · No goal"), strings.Index(output, "the run is closed")
+	if clearAt < 0 || closedAt <= clearAt || strings.Count(output, "No goal") != 1 {
+		t.Fatalf("close did not render one clear before closing the view: %q", output)
+	}
+}
+
+// A known work run can still drain when its optional close snapshot is absent
+// or invalid. It never substitutes a clear from another run or invalid cursor.
+// The cases run in turn, each on its own daemon, and the log names the case
+// that was running when a wait fails.
+func TestUrHarnessWorkCloseIgnoresInvalidClear(t *testing.T) {
+	runId := sidecar.NewId()
+	for _, test := range []struct {
+		name  string
+		clear any
+	}{
+		{"legacy envelope", nil},
+		{"foreign run", &sidecar.HarnessWorkUpdate{RunId: sidecar.NewId(), Revision: 3}},
+		{"zero revision", &sidecar.HarnessWorkUpdate{RunId: runId}},
+		{"progress without plan", &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3, ProgressRevision: 4}},
+		{"missing work member", json.RawMessage(fmt.Sprintf(`{"run":%q,"revision":3}`, runId.String()))},
+		{"string revision", json.RawMessage(fmt.Sprintf(`{"run":%q,"revision":"3","work":null}`, runId.String()))},
+		{"non-object snapshot", json.RawMessage(`["invalid"]`)},
+	} {
+		t.Logf("case %s", test.name)
+		fake := newTestUrHarnessDaemon()
+		fake.agent.Run = runId.String()
+		fake.closeReply = struct {
+			WorkRunId sidecar.Id `json:"work_run"`
+			Work      any        `json:"work,omitempty"`
+		}{WorkRunId: runId, Work: test.clear}
+		fake.holdCloseEvents = true
+		stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+		fake.await(t, sidecar.HarnessDaemonMethodEvents)
+		tty.lines <- "/close"
+		stdout.awaitContains(t, "Waiting for the final work update.")
+		fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Closed: true}
+		wait()
+		if output := stdout.String(); strings.Contains(output, "No goal") || !strings.Contains(output, "the run is closed") {
+			t.Fatalf("%s: an unavailable clear changed the closed view: %q", test.name, output)
+		}
+	}
+}
+
 // A clear delivered during closed-gap recovery wins over the close reply.
 func TestUrHarnessWorkCloseGapKeepsNewerClear(t *testing.T) {
 	testUrHarnessWorkCloseGap(t, "cleared")
@@ -294,7 +388,9 @@ func TestUrHarnessWorkCloseWithoutPlanDoesNotDrain(t *testing.T) {
 
 // A close reply for a different run leaves this view without work to drain.
 func TestUrHarnessWorkCloseOnlyDrainsMatchingRun(t *testing.T) {
-	testUrHarnessWorkCloseWithoutDrain(t, &sidecar.HarnessCloseReply{WorkRunId: sidecar.NewId()}, nil)
+	foreign := sidecar.NewId()
+	testUrHarnessWorkCloseWithoutDrain(t, &sidecar.HarnessCloseReply{WorkRunId: foreign,
+		Work: &sidecar.HarnessWorkUpdate{RunId: foreign, Revision: 3}}, nil)
 }
 
 // A failed close leaves the input and event view running until quit.
@@ -315,8 +411,8 @@ func testUrHarnessWorkCloseWithoutDrain(t *testing.T, reply *sidecar.HarnessClos
 		tty.lines <- "/quit"
 	}
 	wait()
-	if strings.Contains(stdout.String(), "Waiting for the final work update.") {
-		t.Fatalf("a close without a matching work run started to drain: %q", stdout.String())
+	if output := stdout.String(); strings.Contains(output, "Waiting for the final work update.") || strings.Contains(output, "No goal") {
+		t.Fatalf("a close without a matching work run rendered final work: %q", output)
 	}
 }
 
@@ -343,13 +439,19 @@ func TestUrHarnessWorkJsonKeepsWireEvents(t *testing.T) {
 	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Work: update, Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateIdle},
 		Events: []json.RawMessage{raw}}
 	left := int64(600)
-	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Closed: true, WorkEstimate: &sidecar.HarnessWorkEstimateSample{
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 1, WorkEstimate: &sidecar.HarnessWorkEstimateSample{
 		RunId: runId, Revision: 2, ProgressRevision: 1, SampledAt: update.Work.UpdatedAt, TimeLeftS: &left,
 	}}
+	clear := &sidecar.HarnessWorkUpdate{RunId: runId, Revision: 3}
+	rawClear := testUrHarnessWorkEvent(t, fake.agent.Agent, 2, clear)
+	fake.replies <- &sidecar.HarnessEventsReply{Next: 2, Closed: true, Work: clear,
+		Activity: &sidecar.AgentWorkActivity{Busy: sidecar.AgentStateWaiting, NeedsYou: 1},
+		Events:   []json.RawMessage{rawClear}}
 	stdout, _, wait := testUrHarnessWorkCommand(t, fake, "--json")
 	wait()
-	if got := stdout.String(); got != string(raw)+"\n" {
-		t.Fatalf("JSON stream: %q, want %q", got, string(raw)+"\n")
+	want := string(raw) + "\n" + string(rawClear) + "\n"
+	if got := stdout.String(); got != want {
+		t.Fatalf("JSON stream: %q, want %q", got, want)
 	}
 }
 

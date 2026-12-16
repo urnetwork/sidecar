@@ -113,6 +113,11 @@ type McpToolHandler[In, Out any] func(ctx context.Context, call *McpCall, in *In
 // an unknown tier, no Access, a name taken, input or output types with no JSON schema, an input that names network or
 // uses itself, or uses taken by a tool that files no outward action.
 func AddTool[In, Out any](catalog *McpCatalog, spec *McpToolSpec[In], handler McpToolHandler[In, Out]) {
+	addMcpTool(catalog, false, spec, handler)
+}
+
+// Only a separately installed, compatible evs_read can return an unknown byte count.
+func addMcpTool[In, Out any](catalog *McpCatalog, nullableMeter bool, spec *McpToolSpec[In], handler McpToolHandler[In, Out]) {
 	if spec == nil || spec.Name == "" || spec.Description == "" || handler == nil || spec.Access == nil {
 		panic("mcp.AddTool: a spec needs a name, a description, an Access function and a handler")
 	}
@@ -169,7 +174,7 @@ func AddTool[In, Out any](catalog *McpCatalog, spec *McpToolSpec[In], handler Mc
 		Name:         spec.Name,
 		Description:  spec.Description,
 		InputSchema:  inSchema,
-		OutputSchema: mcpEnvelopeSchema(outSchema),
+		OutputSchema: mcpEnvelopeSchema(outSchema, nullableMeter),
 		Annotations: &gomcp.ToolAnnotations{
 			ReadOnlyHint:  spec.Tier == McpTierRead,
 			OpenWorldHint: &openWorld,
@@ -207,17 +212,31 @@ func AddTool[In, Out any](catalog *McpCatalog, spec *McpToolSpec[In], handler Mc
 
 // The outputSchema every tool declares: the envelope, its data the handler's output, either form validating
 // (result.go).
-func mcpEnvelopeSchema(data *jsonschema.Schema) *jsonschema.Schema {
+func mcpEnvelopeSchema(data *jsonschema.Schema, nullableMeter bool) *jsonschema.Schema {
+	count := &jsonschema.Schema{Type: "integer", Minimum: jsonschema.Ptr(0.0)}
+	if nullableMeter {
+		count = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{count, {Type: "null"}}}
+	}
 	return &jsonschema.Schema{
 		Type: "object",
 		Properties: map[string]*jsonschema.Schema{
 			"trust":         {Type: "string", Enum: []any{string(McpTrustOwn), string(McpTrustMember), string(McpTrustUntrusted)}},
 			"source":        {Type: "string"},
-			"metered_bytes": {Type: "integer", Minimum: jsonschema.Ptr(0.0)},
+			"metered_bytes": count,
 			"marker_broken": {Type: "boolean"},
-			"data":          data,
-			"truncated":     {Type: "boolean"},
-			"resource":      {Type: "string"},
+			// Community data read from the cache while the store's holder is away (result.go's SetOffline)
+			"offline": {
+				Type: "object",
+				Properties: map[string]*jsonschema.Schema{
+					"holder":       {Type: "string"},
+					"holder_id":    {Type: "string"},
+					"since_millis": {Type: "integer", Minimum: jsonschema.Ptr(0.0)},
+				},
+				Required: []string{"holder", "holder_id"},
+			},
+			"data":      data,
+			"truncated": {Type: "boolean"},
+			"resource":  {Type: "string"},
 		},
 		Required: []string{"trust", "source", "metered_bytes"},
 	}

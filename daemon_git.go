@@ -59,15 +59,8 @@ func NewDaemonGitMode(daemon *Daemon, service DaemonGitService) DaemonModeHandle
 			return refuseDaemonGit(stream, "ur: "+err.Error())
 		}
 		if idAllowed {
-			// A canonical id can also be an alias. Refuse a selector that names different hosted networks.
-			namedNetworkId, nameErr := daemon.resolveNetworkName(network, false, false)
-			if nameErr != nil {
-				var networkErr *DaemonNetworkError
-				if !errors.As(nameErr, &networkErr) || networkErr.Reason != "unknown" {
-					return refuseDaemonGit(stream, "ur: "+nameErr.Error())
-				}
-			} else if namedNetworkId != networkId {
-				return refuseDaemonGit(stream, "ur: that network name is ambiguous")
+			if err := daemon.checkGitNetworkName(network, networkId); err != nil {
+				return refuseDaemonGit(stream, "ur: "+err.Error())
 			}
 		}
 		sidecar, ok := daemon.SidecarForNetwork(networkId)
@@ -86,6 +79,34 @@ func NewDaemonGitMode(daemon *Daemon, service DaemonGitService) DaemonModeHandle
 			Stream:    stream,
 		})
 	}
+}
+
+// An id can also be an alias. Only a complete name lookup can establish that it has no competing hosted claim.
+func (self *Daemon) checkGitNetworkName(name string, networkId Id) error {
+	labels := self.labels()
+	root := self.settings.LabelRoot
+	var namedNetworkId Id
+	var err error
+	if hosted, ok := labels.(*daemonHostedLabels); ok {
+		namedNetworkId, _, err = hosted.resolveNetworkLabel(root, name, false, true)
+	} else {
+		namedNetworkId, _, err = labels.ResolveNetworkLabel(root, name, false)
+	}
+	// Only the resolver's explicit negative result proves absence.
+	if err == ErrNetworkLabelUnknown {
+		return nil
+	}
+	if err != nil {
+		var ambiguous *NetworkLabelAmbiguousError
+		if errors.As(err, &ambiguous) {
+			return &DaemonNetworkError{Reason: "ambiguous", Networks: self.hostedNetworkNames()}
+		}
+		return errDaemonNetworkLabelsUnavailable
+	}
+	if _, hosted := self.SidecarForNetwork(namedNetworkId); hosted && namedNetworkId != networkId {
+		return errors.New("that network name is ambiguous")
+	}
+	return nil
 }
 
 // Writes git's ERR pkt-line with message and answers ErrDaemonGitRefused.

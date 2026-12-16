@@ -76,9 +76,11 @@ type testUrGitLabels struct {
 	networkId sidecar.Id
 }
 
+// Any other text is ErrNetworkLabelUnknown, as NetworkLabelResolver says: the git mode takes only that as proof that a
+// canonical network id is no other hosted network's alias, and refuses the id on any other lookup error.
 func (self *testUrGitLabels) ResolveNetworkLabel(root string, text string, interactive bool) (sidecar.Id, sidecar.NetworkLabelKind, error) {
 	if text != testUrGitNetworkLabel {
-		return sidecar.Id{}, "", errors.New("no such network label")
+		return sidecar.Id{}, "", sidecar.ErrNetworkLabelUnknown
 	}
 	return self.networkId, "", nil
 }

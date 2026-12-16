@@ -281,6 +281,45 @@ func TestListSocketListenersDropsWhatDoesNotVerify(t *testing.T) {
 	}
 }
 
+// A record supplied directly to the exported verifier, or by the listing's identity read, needs what
+// sidecarIdentityRecordOf requires of api's reply: without its identity key (or with a short one), its algorithm or its
+// status, the entry is refused, even though the binding and the claim verify on their own.
+func TestListSocketListenersRequiresCompleteIdentityRecord(t *testing.T) {
+	source := newTestSocketListenersSource(t, NewId())
+	listener := source.newListener(t)
+	query := source.storeQuery()
+	genesis := bytes.Repeat([]byte{0x77}, 32)
+	entry := listener.entry(t, query, SocketStoreAppModeNetwork, genesis)
+	record := source.records[listener.sidecarId]
+	verify := func(candidate *SidecarIdentityRecord) (*SocketListenerInfo, bool) {
+		return VerifySocketListenersEntry(entry, source.networkId, query.name, nil, candidate)
+	}
+	if info, ok := verify(record); !ok || info == nil || !bytes.Equal(info.IdentityPublicKey, record.IdentityPublicKey) {
+		t.Fatal("a complete identity record did not verify")
+	}
+	source.pages[""] = &SocketListenersResult{Listeners: []*SocketListenersEntry{entry}}
+	if listeners := testListSocketListeners(t, source, query, &socketListenerIdentities{}); len(listeners.Listeners) != 1 || listeners.DroppedCount != 0 {
+		t.Fatalf("a complete identity record: listing %d, dropped %d", len(listeners.Listeners), listeners.DroppedCount)
+	}
+	for field, omit := range map[string]func(*SidecarIdentityRecord){
+		"key":       func(r *SidecarIdentityRecord) { r.IdentityPublicKey = nil },
+		"short key": func(r *SidecarIdentityRecord) { r.IdentityPublicKey = r.IdentityPublicKey[:len(r.IdentityPublicKey)-1] },
+		"algorithm": func(r *SidecarIdentityRecord) { r.IdentityAlg = "" },
+		"status":    func(r *SidecarIdentityRecord) { r.Status = "" },
+	} {
+		incomplete := *record
+		omit(&incomplete)
+		if info, ok := verify(&incomplete); ok || info != nil {
+			t.Errorf("expected a record without its %s to be refused", field)
+		}
+		source.records[listener.sidecarId] = &incomplete
+		listeners := testListSocketListeners(t, source, query, &socketListenerIdentities{})
+		if len(listeners.Listeners) != 0 || listeners.DroppedCount != 1 {
+			t.Errorf("a record without its %s: listing %d, dropped %d", field, len(listeners.Listeners), listeners.DroppedCount)
+		}
+	}
+}
+
 // A blinded name goes as its token path under the newest K_sock key, never in the clear, and a claim over that path
 // verifies; ur/, a reserved name and another network's <net> are refused before any call; no ring is unavailable.
 func TestListSocketListenersSendsABlindedNameAsItsTokenPath(t *testing.T) {

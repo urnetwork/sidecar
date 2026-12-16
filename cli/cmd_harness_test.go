@@ -28,7 +28,7 @@ type testUrHarnessCall struct {
 type testUrHarnessDaemon struct {
 	agent           *sidecar.HarnessAgentReply
 	earlier         *sidecar.HarnessWorkEarlierReply
-	closeReply      *sidecar.HarnessCloseReply
+	closeReply      any
 	closeError      error
 	holdCloseEvents bool
 	replies         chan *sidecar.HarnessEventsReply
