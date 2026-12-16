@@ -386,6 +386,7 @@ settings_mcp.go
 settings_storage.go
 settings_validate.go
 sidecar.go
+sidecar_cloud_leg.go
 sidecar_component.go
 sidecar_compute_leg.go
 sidecar_core.go
