@@ -441,9 +441,9 @@ func (self ComputePaygoState) Valid() bool {
 // whatever lifetime the provider kept it for, and CacheWriteLongTokens the part of them written at the model's longer
 // lifetime, which a marker takes only where §50.9's rule says it pays; the rest were written at the model's shortest
 // lifetime, the one every marker takes by default. A provider sells at most those two today (Anthropic's 5 minutes and
-// 1 hour, OpenAI's in-memory and extended retention), and the catalog prices each (a reading; the question
-// tier-ledger-schema-1216-cache-write-lifetimes). The rollups keep one cache_write_tokens column, a count within
-// compute-3's units, so a rollup's units hold the lifetimes summed and CacheWriteLongTokens zero (Rolled).
+// 1 hour, OpenAI's in-memory and extended retention), and the catalog prices each (QD-1884, the recommended shape of
+// the question tier-ledger-schema-1216-cache-write-lifetimes). The rollups keep one cache_write_tokens column, a count
+// within compute-3's units, so a rollup's units hold the lifetimes summed and CacheWriteLongTokens zero (Rolled).
 type ComputeUnits struct {
 	// Input tokens, reasoning excluded.
 	InputTokens int64 `json:"input_tokens"`
