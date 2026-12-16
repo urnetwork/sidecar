@@ -218,6 +218,34 @@ ur mail recipients rm <alias> <recipient> [--network=<net>]
 - `recipients rm` asks on /dev/tty first, never through MCP: mail from `<alias>` to `<recipient>` then waits on a
   person again. The design names the command and no arguments, so the pair is this file's.
 
+## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
+
+What `ur install` wrote into a harness, taken out again (owner decision 819), each harness named by its executable
+(owner decision 818), with no alias for the earlier `uninstall-harness`.
+
+```text
+ur uninstall <harness> [--project]      remove what ur install wrote, after one diff and a yes on /dev/tty
+ur uninstall <harness> --gateway        take out only the local gateway's settings, restoring what --default
+                                        replaced, and revoke the gateway's grant
+```
+
+- The plain form removes exactly what the install wrote: the entries the config hash extracts, each file's other
+  entries left as found; its skill files, keeping and naming one changed since it was written or one another install
+  still names; then the seal and the install's ownership record. It reaches no daemon. A harness with nothing
+  installed for the instance says so and exits 0. A removal that stops part way says so; running it again finishes
+  what is left, and refuses if a file changed in between.
+- `--gateway` keeps ur's MCP entry, hooks and skills, since the gateway only added the model calls (§8.8), and seals
+  what stays. It revokes the grant through the instance's running daemon and never starts one; where none answers,
+  it names `ur gateway grants revoke`. Neither form asks about mail: the person's `mcp_mail` switch decides that
+  (QD-1658).
+- `--project` goes with the plain form alone; docopt refuses it beside `--gateway`. `ur --instance=<i> uninstall`
+  takes the instance as `ur install` does.
+- This release removes a Codex user install whole, one whose first write ur recorded. Another harness, a project
+  install, an install made before ur recorded its first writes, and an install that holds the gateway (the refusal
+  names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the
+  whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
+  DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
+
 ## ur admin settings (§7.9)
 
 ServiceSettings' Settings fields, each network-wide and signed by an Owner's or Admin's device (owner decisions 302
@@ -234,13 +262,13 @@ ur admin settings --feature=<feature> [--network=<name>]
 
 - `mail_strict` is §15.4's `mail.strict`, off by default. `record_cost` says whether per-run cost totals go to the
   team record as well as each member's vault, on by default. `record_required` says whether each member's
-  `ur install-harness` writes fail-closed hooks, off by default.
+  `ur install` writes fail-closed hooks, off by default.
 - The options given go into one Signed ServiceSettings, the head's other fields kept, through this device's config
   writer. The daemon refuses before anything is signed: a device that is no Owner's or Admin's, any call a person did
   not confirm, and a caller with a harness process among its ancestors. No MCP tool reaches it, so `record_required`
   is never set through MCP.
 - Every member's `ur status` names `record_cost` in a Team, and `record_required` while it is set. A member's
-  `ur install-harness` reads `record_required` from its running daemon and writes the fail-closed form while it is
+  `ur install` reads `record_required` from its running daemon and writes the fail-closed form while it is
   set; while it is set, the daemon reads a fail-open install as changed, so its runs taint until the install runs
   again.
 - `--feature` turns on one of DESIGN-COMPUTE §16.6's authorization features, `agent_repos`, `compute_policy`,

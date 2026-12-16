@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -462,7 +463,8 @@ func TestSupportPageCarriesWhatTheDeviceSent(t *testing.T) {
 		if got.ApprovalId != nil && want.ApprovalId != nil && *got.ApprovalId == *want.ApprovalId {
 			got.ApprovalId = want.ApprovalId
 		}
-		if got != want {
+		// the whole message's slices compare by value (AN-41)
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("outbox %d paged as %+v, want %+v", i, got, want)
 		}
 	}

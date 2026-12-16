@@ -23,7 +23,7 @@ import (
 // Copilot CLI is registered but not in this release (QD-1589): every form of its install is refused, naming why, with
 // nothing written or asked.
 func TestCopilotUnreleased(t *testing.T) {
-	for _, args := range [][]string{{"install", "copilot"}, {"install-harness", "copilot"}, {"install", "copilot", "--project"}} {
+	for _, args := range [][]string{{"install", "copilot"}, {"install", "copilot", "--agent=example-agent"}, {"install", "copilot", "--project"}} {
 		home, state := t.TempDir(), t.TempDir()
 		cli, tty := newTestCodexInstallCli(t, home, state)
 		stderr := &bytes.Buffer{}

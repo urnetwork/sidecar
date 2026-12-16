@@ -29,8 +29,8 @@ func testWireLockValueOf(t *testing.T, lock *testWireLock, enumName string, name
 	return 0, false
 }
 
-// EVIDENCE is 0x1406 and EVIDENCE_RESULT, its request's value + 1, 0x1407 (§6.11's RPC rule), each in the lock at its
-// number, and the generated values agree.
+// EVIDENCE is 0x1406 and EVIDENCE_RESULT, its request's value + 1, 0x1407 (§6.11's RPC rule), ENCLAVE_SETTINGS and its
+// result 0x1408 and 0x1409 likewise (QD-1543), each in the lock at its number, and the generated values agree.
 func TestEvidenceMessageTypesLocked(t *testing.T) {
 	data, err := os.ReadFile(testWireLockPath)
 	if err != nil {
@@ -48,6 +48,8 @@ func TestEvidenceMessageTypesLocked(t *testing.T) {
 	}{
 		{enum: "urnetwork.sidecar.MessageType", name: "EVIDENCE", number: 0x1406, generated: int32(MessageType_EVIDENCE)},
 		{enum: "urnetwork.sidecar.MessageType", name: "EVIDENCE_RESULT", number: 0x1407, generated: int32(MessageType_EVIDENCE_RESULT)},
+		{enum: "urnetwork.sidecar.MessageType", name: "ENCLAVE_SETTINGS", number: 0x1408, generated: int32(MessageType_ENCLAVE_SETTINGS)},
+		{enum: "urnetwork.sidecar.MessageType", name: "ENCLAVE_SETTINGS_RESULT", number: 0x1409, generated: int32(MessageType_ENCLAVE_SETTINGS_RESULT)},
 		{enum: "urnetwork.sidecar.SignedType", name: "SIGNED_ATTACH_ORIGIN", number: 0x1808, generated: int32(bridge.SignedType_SIGNED_ATTACH_ORIGIN)},
 		{enum: "urnetwork.sidecar.SignedType", name: "SIGNED_ENCLAVE_SETUP", number: 0x180A, generated: int32(bridge.SignedType_SIGNED_ENCLAVE_SETUP)},
 	}
@@ -65,5 +67,8 @@ func TestEvidenceMessageTypesLocked(t *testing.T) {
 	}
 	if int32(MessageType_EVIDENCE_RESULT) != int32(MessageType_EVIDENCE)+1 {
 		t.Errorf("EVIDENCE_RESULT is not EVIDENCE's value + 1")
+	}
+	if int32(MessageType_ENCLAVE_SETTINGS_RESULT) != int32(MessageType_ENCLAVE_SETTINGS)+1 {
+		t.Errorf("ENCLAVE_SETTINGS_RESULT is not ENCLAVE_SETTINGS's value + 1")
 	}
 }

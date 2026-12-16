@@ -54,7 +54,18 @@ func init() {
 		hookAnswer: CopilotHookAnswer,
 		install:    &copilotInstallAdapter{},
 		ownModels:  "GitHub's models, or another company's model through its Copilot plan,",
+		// no evidence event until §16.6 names one (QD-1590)
+		toolInputOutput: copilotToolInputOutput,
+		telemetryNone:   "§16.7 names no OpenTelemetry exporter setting of Copilot CLI's, so its model calls are not recorded",
+		gatewayRefusal:  "DESIGN-COMPUTE §8.8's ur install --gateway renders Claude Code's and Codex's settings alone, so Copilot CLI keeps its own models",
+		failClosedNote:  "fail-closed only while each hook runs: Copilot CLI documents no fail-closed setting",
 	})
+}
+
+// A tool event's input and output: Copilot CLI's toolArgs and toolResult, each as JSON or text.
+func copilotToolInputOutput(payload []byte) ([]byte, []byte) {
+	raw := json.RawMessage(payload)
+	return ingestValueText(hookObjectRaw(raw, "toolArgs")), ingestValueText(hookObjectRaw(raw, "toolResult"))
 }
 
 // The one event whose hook answers: preToolUse, which can ask before a tool runs (§16.7).
@@ -107,8 +118,8 @@ var copilotHookEventFields = map[string][]string{
 	"sessionEnd":          {"reason"},
 }
 
-// Copilot CLI's events by its names. permissionRequest reads as one but stands as no evidence: harnessEvidenceEvents
-// names no event of Copilot CLI's (QD-1590).
+// Copilot CLI's events by its names. permissionRequest reads as one but stands as no evidence: its descriptor names
+// no evidence event (QD-1590).
 var copilotHookEventKinds = map[string]HookEventKind{
 	"sessionStart":        HookEventSessionStart,
 	"userPromptSubmitted": HookEventUserPrompt,

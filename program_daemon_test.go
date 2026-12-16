@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +30,8 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite, DaemonMethodProgramStop}) {
+	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramFavorite,
+		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
 	program := NewId().String()
@@ -57,6 +59,19 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, code: DaemonRpcFailed, text: "person_act"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramRun, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","trusted":true}`, confirm: true, code: DaemonRpcFailed, text: "do not decode"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"synthetic"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramRun, params: `{"program":"` + program + `","inputs":{"goal":"a draft"}}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramStatus, params: `{}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeHook, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a"}`, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{"program":"synthetic"}`, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{"programs":[]}`, code: DaemonRpcFailed, text: "do not decode"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramStatus, params: `{}`, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a","run":"synthetic"}`, code: DaemonRpcFailed, text: "no valid run id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramItems, params: `{"program":"` + program + `","step":"a"}`, code: DaemonRpcFailed, text: "no network"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"status":true}`, code: DaemonRpcFailed, text: "favorites=true alone"},
 	} {
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + row.method + `","params":` + row.params
 		if row.confirm {
@@ -132,7 +147,9 @@ func TestProgramFavoriteIsPersonsAct(t *testing.T) {
 	}
 }
 
-// An already projected view becomes unavailable when its version, member, generation, or hosted Sidecar changes.
+// An already projected view becomes unavailable when its member, generation, or hosted Sidecar changes, or an
+// enrollment or instance operation is in progress; one a sync moved, or a state lock other work held for a moment,
+// is a crossed read, read again once that work ends, never published and never answered unavailable.
 func TestDaemonProgramFavoritesRejectsChangedPublicationScope(t *testing.T) {
 	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
 	if err := instance.Unlock(testPass); err != nil {
@@ -209,9 +226,52 @@ func TestDaemonProgramFavoritesRejectsChangedPublicationScope(t *testing.T) {
 	cursor := ProgramDefinitionCursor{
 		storeId: store.definitionStoreId, scope: programVaultScope{memberId: memberId, vaultId: vaultId}, revision: 1,
 	}
-	host, ok := daemon.programFavoriteHost(networkId)
-	if !ok || !daemon.programFavoritesCurrent(networkId, host, store, cursor) {
-		t.Fatal("the current enrolled host and member revision were refused")
+	host, err := daemon.programFavoriteHost(networkId)
+	if err != nil || daemon.programFavoritesCurrent(networkId, host, store, cursor) != nil {
+		t.Fatalf("the current enrolled host and member revision were refused: %v", err)
+	}
+	crossedOn := func(err error, lock *sync.Mutex) bool {
+		var crossed *programReadCrossed
+		return errors.As(err, &crossed) && crossed.lock == lock && errors.Is(err, ErrProgramVaultUnavailable)
+	}
+	refused := func(err error) bool {
+		var crossed *programReadCrossed
+		return errors.Is(err, ErrProgramVaultUnavailable) && !errors.As(err, &crossed)
+	}
+	// A state lock other work holds for a moment names itself, to wait out with nothing held (listProgramFavorites).
+	for _, lock := range []*sync.Mutex{&daemon.stateLock, &running.records.stateLock, &running.stateLock} {
+		lock.Lock()
+		_, hostErr := daemon.programFavoriteHost(networkId)
+		currentErr := daemon.programFavoritesCurrent(networkId, host, store, cursor)
+		lock.Unlock()
+		if !crossedOn(hostErr, lock) || !crossedOn(currentErr, lock) {
+			t.Fatalf("a state lock held for a moment: %v, %v", hostErr, currentErr)
+		}
+	}
+	record.reader.stateLock.Lock()
+	err = daemon.programFavoritesCurrent(networkId, host, store, cursor)
+	record.reader.stateLock.Unlock()
+	if !crossedOn(err, &record.reader.stateLock) {
+		t.Fatalf("the reader's state held for a moment: %v", err)
+	}
+	// A sync marks the log incomplete as it reads: the rows are read again, and that read's sync waits it out.
+	log.complete = false
+	err = daemon.programFavoritesCurrent(networkId, host, store, cursor)
+	log.complete = true
+	if !crossedOn(err, nil) {
+		t.Fatalf("a sync reading the log: %v", err)
+	}
+	// An enrollment or an instance operation in progress is not waited on.
+	for _, lock := range []*sync.Mutex{&running.enrollLock, &instance.operationLock} {
+		lock.Lock()
+		_, hostErr := daemon.programFavoriteHost(networkId)
+		lock.Unlock()
+		if !refused(hostErr) {
+			t.Fatalf("an operation in progress: %v", hostErr)
+		}
+	}
+	if daemon.programFavoritesCurrent(networkId, host, store, cursor) != nil {
+		t.Fatal("the view was refused once the other work ended")
 	}
 
 	// Park the reader's state while an unchanged state revision loses its independent vault consent.
@@ -220,7 +280,7 @@ func TestDaemonProgramFavoritesRejectsChangedPublicationScope(t *testing.T) {
 	sampled = make(chan struct{}, 1)
 	record.reader.stateLock.Lock()
 	result := make(chan bool, 1)
-	go func() { result <- daemon.programFavoritesCurrent(networkId, host, store, cursor) }()
+	go func() { result <- daemon.programFavoritesCurrent(networkId, host, store, cursor) == nil }()
 	var published bool
 	select {
 	case <-sampled:
@@ -239,34 +299,34 @@ func TestDaemonProgramFavoritesRejectsChangedPublicationScope(t *testing.T) {
 		t.Fatal("the read neither refused the parked reader nor sampled consent")
 	}
 	sampled = nil
-	if published || daemon.programFavoritesCurrent(networkId, host, store, cursor) {
+	if published || !refused(daemon.programFavoritesCurrent(networkId, host, store, cursor)) {
 		t.Fatal("a withdrawn consent could publish rows at the previous reader revision")
 	}
 	consent.Store(true)
 
 	log.searchRevision += 1
-	if daemon.programFavoritesCurrent(networkId, host, store, cursor) {
-		t.Fatal("the older definition revision could publish")
+	if !crossedOn(daemon.programFavoritesCurrent(networkId, host, store, cursor), nil) {
+		t.Fatal("the older definition revision could publish, or was not read again")
 	}
 	log.searchRevision = cursor.revision
 	auth.memberId = NewId()
-	if daemon.programFavoritesCurrent(networkId, host, store, cursor) {
+	if !refused(daemon.programFavoritesCurrent(networkId, host, store, cursor)) {
 		t.Fatal("a different member of the same test vault could publish the old view")
 	}
 	auth.memberId = memberId
 
 	running.generation = newGeneration()
-	if current, ok := daemon.programFavoriteHost(networkId); !ok || current.generation == host.generation || current.enrollment != host.enrollment {
-		t.Fatalf("the replacement must be active on the same recorded enrollment: %+v, %t", current, ok)
+	if current, err := daemon.programFavoriteHost(networkId); err != nil || current.generation == host.generation || current.enrollment != host.enrollment {
+		t.Fatalf("the replacement must be active on the same recorded enrollment: %+v, %v", current, err)
 	}
-	if daemon.programFavoritesCurrent(networkId, host, store, cursor) {
+	if !refused(daemon.programFavoritesCurrent(networkId, host, store, cursor)) {
 		t.Fatal("a different client generation with the same generation number could publish the old view")
 	}
 	running.generation = host.generation
 	if removed := daemon.RemoveSidecar(networkId); removed != running {
 		t.Fatal("the selected Sidecar was not removed")
 	}
-	if daemon.programFavoritesCurrent(networkId, host, store, cursor) {
+	if !refused(daemon.programFavoritesCurrent(networkId, host, store, cursor)) {
 		t.Fatal("the former host could publish after removal")
 	}
 }
@@ -307,5 +367,24 @@ func TestDaemonProgramMethodsOutsideTheDaemon(t *testing.T) {
 	}
 	if answer, err := call(DaemonMethodProgramList, `{"part":"all"}`, false); err != nil || len(answer.(*ProgramListView).All) != 1 {
 		t.Fatalf("the list outside ur daemon: %v, %v", answer, err)
+	}
+	// the reads of a program's status take no confirmation either, a row's status only where asked
+	if answer, err := call(DaemonMethodProgramList, `{"part":"all","status":true}`, false); err != nil ||
+		answer.(*ProgramListView).All[0].Status == nil {
+		t.Fatalf("the list with statuses: %v, %v", answer, err)
+	}
+	world.card("entry", program.Id, NewId(), "desk2", AgentStateWorking, time.Minute, time.Hour)
+	if answer, err := call(DaemonMethodProgramStatus, `{"program":"`+program.Id.String()+`"}`, false); err != nil ||
+		answer.(*ProgramStatus).Busy != AgentStateWorking || answer.(*ProgramStatus).RunsRunning != 1 {
+		t.Fatalf("one status: %v, %v", answer, err)
+	}
+	if answer, err := call(DaemonMethodProgramStatus, `{}`, false); err != nil || len(answer.(*ProgramStatusView).Programs) != 1 {
+		t.Fatalf("every status: %v, %v", answer, err)
+	}
+	if _, err := call(DaemonMethodProgramItems, `{"program":"`+program.Id.String()+`","step":"a"}`, false); !errors.Is(err, ErrProgramItemsElsewhere) {
+		t.Fatalf("items of a run on another device: %v", err)
+	}
+	if _, err := call(DaemonMethodProgramItems, `{"program":"`+NewId().String()+`","step":"a"}`, false); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatalf("items of an unknown program: %v", err)
 	}
 }

@@ -303,6 +303,7 @@ func TestInstalledClaudeHookBindsRun(t *testing.T) {
 	})
 	const sessionId = "shared-session"
 	historicalProcess := env.table.Spawn(env.terminal.Identity.Pid, "claude")
+	// A development build's run under ur's own former id for Claude Code, which no hook may take again.
 	historical := &sidecar.RunFile{
 		RunId:              sidecar.NewId(),
 		Harness:            "claude-code",

@@ -23,10 +23,16 @@ const claudeHookHarness = "claude"
 // Registers Claude Code: its hook parser and its install.
 func init() {
 	registerMcpHarness(mcpHarness{
-		name:      "Claude Code",
-		hook:      &claudeHookAdapter{},
-		install:   &claudeInstallAdapter{},
-		ownModels: "Anthropic's models",
+		name:             "Claude Code",
+		hook:             &claudeHookAdapter{},
+		install:          &claudeInstallAdapter{},
+		ownModels:        "Anthropic's models",
+		evidenceEvent:    "PermissionRequest",
+		holdsPaths:       true,
+		exportsTelemetry: true,
+		gatewayRefusal:   "Claude Code's gateway settings come with the Messages front, which this release does not serve yet",
+		failClosedNote:   harnessFailClosedStops,
+		otlpNames:        []string{"claude"},
 	})
 }
 

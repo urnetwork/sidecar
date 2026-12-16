@@ -23,13 +23,13 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-// Antigravity is registered but not in this release (QD-1589): `ur install agy`, `ur install-harness agy` and
-// `ur install agy --project` are refused, naming why, before a daemon or the terminal is asked and with nothing
-// written. On a list that holds agy, as a live conformance run's build does, `ur install agy` shows the diffs of
-// ~/.gemini/config/mcp_config.json and hooks.json with the one-install line and the mail line naming the models Google
-// serves it, a no writes nothing, and --project is refused, naming the user form (QD-1594).
+// Antigravity is registered but not in this release (QD-1589): `ur install agy`, with --agent and with --project, is
+// refused, naming why, before a daemon or the terminal is asked and with nothing written. On a list that holds agy, as
+// a live conformance run's build does, `ur install agy` shows the diffs of ~/.gemini/config/mcp_config.json and
+// hooks.json with the one-install line and the mail line naming the models Google serves it, a no writes nothing, and
+// --project is refused, naming the user form (QD-1594).
 func TestAgyUnreleased(t *testing.T) {
-	for _, args := range [][]string{{"install", "agy"}, {"install-harness", "agy"}, {"install", "agy", "--project"}} {
+	for _, args := range [][]string{{"install", "agy"}, {"install", "agy", "--agent=example-agent"}, {"install", "agy", "--project"}} {
 		home, state := t.TempDir(), t.TempDir()
 		cli, tty := newTestCodexInstallCli(t, home, state)
 		stderr := &bytes.Buffer{}

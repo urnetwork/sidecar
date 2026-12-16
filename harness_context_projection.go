@@ -1,9 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
 // Plans a lean context_edit as a new Pi branch. No original node is changed.
-// The loop may publish a branch only after it can supply trusted approval
-// provenance and commit its selected leaf with the record. This planner does
-// not register a tool, adopt a leaf, or change the run's security state.
+// The branch starts with a custom entry naming the leaf it leaves and its own
+// last entry, then copies the path from the first edited turn on, edited, with
+// fresh IDs. The loop publishes it (harness_context_edit.go) only with the
+// native approval evidence it observed and the leaf it held. This planner
+// does not register a tool, adopt a leaf, or change the run's security state.
 
 package sidecar
 
@@ -21,6 +23,31 @@ import (
 
 // The planner recognizes the proposed control but does not register it.
 const harnessContextProjectionEditorName = "context_edit"
+
+// The Pi customType of the entry that starts a context_edit branch.
+const harnessContextEditCustomType = "ur-harness-context-edit"
+
+// What a context_edit branch's start entry holds: the leaf it leaves, its own
+// last entry, its op and the original entries it replaced. The Harness writes
+// it; nothing in it comes from the model's arguments.
+type harnessContextEditStart struct {
+	From    string   `json:"from"`
+	Tail    string   `json:"tail"`
+	Op      string   `json:"op"`
+	Targets []string `json:"targets"`
+}
+
+// The start entry's data, and whether entry starts a context_edit branch.
+func harnessContextEditStartOf(entry *HarnessPiEntry) (*harnessContextEditStart, bool) {
+	if entry == nil || entry.Type() != HarnessPiEntryCustom || entry.object.str("customType") != harnessContextEditCustomType {
+		return nil, false
+	}
+	start := &harnessContextEditStart{}
+	if json.Unmarshal(entry.Field("data"), start) != nil {
+		return &harnessContextEditStart{}, true
+	}
+	return start, true
+}
 
 var errHarnessContextEditRefused = errors.New("context edit refused")
 
@@ -65,6 +92,8 @@ const (
 	harnessContextEditUnknown harnessContextEditAuthority = iota
 	harnessContextEditOrdinary
 	harnessContextEditApproval
+	// the person's own answer, as ask_person returns it: a human message, never a target
+	harnessContextEditPerson
 )
 
 // A node of the active single-run path, together with provenance held by
@@ -75,6 +104,9 @@ type harnessContextEditNode struct {
 	authority harnessContextEditAuthority
 	untrusted bool
 	sender    string
+	// On a planned branch, the original entry the node copies; "" for the
+	// start entry and a new summary.
+	copyOf string
 }
 
 // A branch proposal. Nothing here moves the active leaf. A future commit has
@@ -206,13 +238,30 @@ func harnessContextEditSummary(path []*harnessContextEditNode, args *harnessCont
 	if len(args.Ids) == 0 {
 		selected = append(selected, turns[len(turns)-1])
 	} else {
-		seen := map[string]bool{}
+		seen := map[int]bool{}
 		for _, id := range args.Ids {
+			// A turn is named by its entry's ID or by the ID of one of its
+			// calls, the one the model can see; a call ID repeated on the
+			// path is ambiguous.
 			i := slices.IndexFunc(turns, func(turn harnessContextEditTurn) bool { return path[turn.first].entry.Id() == id })
-			if i < 0 || seen[id] {
+			if i < 0 && id != "" {
+				matches := 0
+				for _, node := range path {
+					if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
+						slices.ContainsFunc(message.ToolCalls(), func(call *HarnessPiToolCall) bool { return call != nil && call.Id == id }) {
+						matches += 1
+					}
+				}
+				if matches == 1 {
+					i = slices.IndexFunc(turns, func(turn harnessContextEditTurn) bool {
+						return slices.ContainsFunc(path[turn.first].entry.Message().ToolCalls(), func(call *HarnessPiToolCall) bool { return call.Id == id })
+					})
+				}
+			}
+			if i < 0 || seen[i] {
 				return nil, errHarnessContextEditRefused
 			}
-			seen[id] = true
+			seen[i] = true
 			selected = append(selected, turns[i])
 		}
 	}
@@ -304,13 +353,38 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 	if err != nil || len(edits) == 0 {
 		return nil, errHarnessContextEditRefused
 	}
+	// The branch starts at the first edited turn's start, so a turn's call and
+	// its results stay together on one side of the start entry.
 	first := len(path)
-	for index := range edits {
-		first = min(first, index)
+	targets := []string{}
+	for index := range path {
+		if _, edited := edits[index]; !edited {
+			continue
+		}
+		targets = append(targets, path[index].entry.Id())
+		start := index
+		for _, turn := range turns {
+			if turn.first <= index && index <= turn.last {
+				start = turn.first
+			}
+		}
+		first = min(first, start)
+	}
+	if first < max(lower, 1) || currentIndex < first {
+		return nil, errHarnessContextEditRefused
 	}
 	branch := &harnessContextEditBranch{previousLeafId: path[len(path)-1].entry.Id(), previousSystemId: systemId,
 		newSystemId: systemId, tainted: tainted, marks: marks}
 	parentId, _ = path[first].entry.ParentId()
+	startId := nextId()
+	if _, err := hex.DecodeString(startId); err != nil || len(startId) != 8 || seen[startId] {
+		return nil, errHarnessContextEditRefused
+	}
+	seen[startId] = true
+	startNode := &harnessContextEditNode{}
+	branch.entries = append(branch.entries, startNode)
+	copies := map[string]string{}
+	parentId = startId
 	for index := first; index < len(path); index++ {
 		original := path[index]
 		node := original
@@ -346,8 +420,47 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		if original.entry.Id() == systemId {
 			branch.newSystemId = id
 		}
+		if node == original {
+			next.copyOf = original.entry.Id()
+			copies[original.entry.Id()] = id
+		} else if replacement := edits[index]; replacement != nil && replacement.entry.Type() != HarnessPiEntryBranchSummary {
+			// an edited result still copies its original's place
+			next.copyOf = original.entry.Id()
+			copies[original.entry.Id()] = id
+		}
 		branch.entries = append(branch.entries, &next)
 		seen[id], parentId = true, id
 	}
+	// A copied entry that names another entry of the suffix by ID (a
+	// tools_load patch's or a mode change's last system entry, an earlier
+	// edit's tail) names its copy, so its own completeness reads the same.
+	for _, node := range branch.entries[1:] {
+		if node.entry.Type() != HarnessPiEntryCustom {
+			continue
+		}
+		if earlier, ok := harnessContextEditStartOf(node.entry); ok {
+			if copied, held := copies[earlier.Tail]; held {
+				earlier.Tail = copied
+				data, err := json.Marshal(earlier)
+				if err != nil {
+					return nil, errHarnessContextEditRefused
+				}
+				node.entry.object.setRaw("data", data)
+			}
+			continue
+		}
+		named := ""
+		if json.Unmarshal(node.entry.Field("data"), &named) == nil {
+			if copied, held := copies[named]; held {
+				node.entry.object.set("data", copied)
+			}
+		}
+	}
+	data, err := json.Marshal(&harnessContextEditStart{From: branch.previousLeafId, Tail: parentId, Op: args.Op, Targets: targets})
+	if err != nil {
+		return nil, errHarnessContextEditRefused
+	}
+	startParent, _ := path[first].entry.ParentId()
+	startNode.entry = NewHarnessPiCustomEntry(startId, startParent, now, harnessContextEditCustomType, data)
 	return branch, nil
 }

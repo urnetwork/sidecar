@@ -22,7 +22,7 @@ func TestModelsKeyParse(t *testing.T) {
 		"tee_only": true,
 		"sign_in_mail": "allow",
 		"harness": {"codex": {"model": "chutes-qwen3.8-27b-tee-high"},
-		            "claude-code": {"opus": "chutes-qwen3.8-27b-tee-high", "sonnet": "chutes-qwen3.8-27b-tee-medium", "haiku": "local-gemma-4-e4b-off"}},
+		            "claude": {"opus": "chutes-qwen3.8-27b-tee-high", "sonnet": "chutes-qwen3.8-27b-tee-medium", "haiku": "local-gemma-4-e4b-off"}},
 		"agents": {"reviewer": {"default": "chutes-qwen3.8-27b"}}
 	}`
 	key, warnings, err := ParseHarnessModelsKey(json.RawMessage(full), true, settings, infer)
@@ -31,6 +31,8 @@ func TestModelsKeyParse(t *testing.T) {
 	}
 	if key.Default != "local-gemma-4-e4b-off" || len(key.Allow) != 3 || !key.TeeOnly || key.SignInMailMode() != HarnessSignInMailAllow ||
 		key.Harness[HarnessModelsCodex][HarnessModelsTierModel] != "chutes-qwen3.8-27b-tee-high" ||
+		key.Harness[HarnessModelsClaudeCode][HarnessModelsTierOpus] != "chutes-qwen3.8-27b-tee-high" ||
+		key.Harness[HarnessModelsClaudeCode][HarnessModelsTierSonnet] != "chutes-qwen3.8-27b-tee-medium" ||
 		key.Harness[HarnessModelsClaudeCode][HarnessModelsTierHaiku] != "local-gemma-4-e4b-off" ||
 		key.Agents["reviewer"].Default != "chutes-qwen3.8-27b" || len(warnings) != 0 {
 		t.Fatalf("parsed %+v, warnings %v", key, warnings)
@@ -71,7 +73,7 @@ func TestModelsKeyParse(t *testing.T) {
 		`{"sign_in_mail": "sometimes"}`,
 		`{"harness": {"codex": {"opus": "local-gemma-4-e4b-off"}}}`,
 		`{"harness": {"codex": {"model": "BAD"}}}`,
-		`{"harness": {"cursor": {"model": "local-gemma-4-e4b-off"}}}`,
+		`{"harness": {"grok": {"model": "local-gemma-4-e4b-off"}}}`,
 		`{"harness": []}`,
 		`{"agents": {"-bad": {"default": "local-gemma-4-e4b-off"}}}`,
 		`{"agents": {"reviewer": {"default": "BAD"}}}`,
@@ -87,7 +89,7 @@ func TestModelsKeyParse(t *testing.T) {
 	}
 	// a read passes over a field, harness or tier this build does not know, naming each
 	lenient, warnings, err := ParseHarnessModelsKey(json.RawMessage(
-		`{"later": 1, "tee_only": true, "harness": {"cursor": {"model": "x"}, "codex": {"model": "local-gemma-4-e4b-off", "fast": "y"}},
+		`{"later": 1, "tee_only": true, "harness": {"grok": {"model": "x"}, "codex": {"model": "local-gemma-4-e4b-off", "fast": "y"}},
 		  "agents": {"reviewer": {"default": "local-gemma-4-e4b-off", "budget": 5}}}`), false, settings, infer)
 	if err != nil || !lenient.TeeOnly || lenient.Harness[HarnessModelsCodex][HarnessModelsTierModel] != "local-gemma-4-e4b-off" || len(warnings) != 4 {
 		t.Fatalf("a lenient read: %+v, %v, %v", lenient, warnings, err)
@@ -101,7 +103,7 @@ func TestModelsKeyParse(t *testing.T) {
 		{Default: "BAD"},
 		{Allow: []string{"a**b-*-*-*-*"}},
 		{SignInMail: "sometimes"},
-		{Harness: map[string]map[string]string{"cursor": {"model": "local-gemma-4-e4b-off"}}},
+		{Harness: map[string]map[string]string{"grok": {"model": "local-gemma-4-e4b-off"}}},
 		{Harness: map[string]map[string]string{HarnessModelsClaudeCode: {"model": "local-gemma-4-e4b-off"}}},
 		{Agents: map[string]*HarnessModelsAgent{"-bad": {}}},
 		{Agents: map[string]*HarnessModelsAgent{"ok": nil}},
@@ -109,6 +111,54 @@ func TestModelsKeyParse(t *testing.T) {
 		if err := checkHarnessModelsKey(key, settings, infer); !errors.Is(err, ErrModelsKeyInvalid) {
 			t.Errorf("%+v: %v", key, err)
 		}
+	}
+}
+
+// An edit to a current tier leaves both retired entries byte for byte as written. Neither supplies a tier to
+// models.settings, even where the same tier of the current harness is absent.
+func TestModelsKeyLegacyHarnessEntriesStayUnknown(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	original := "{\"version\":1,\"models\":{\"harness\":{\n" +
+		"  \"claude-code\" : { \"opus\": \"chutes-qwen3.8-27b-tee-high\" },\n" +
+		"  \"cursor\" : { \"model\": \"local-gemma-4-e4b-off\" },\n" +
+		"  \"claude\":{\"sonnet\":\"chutes-qwen3.8-27b-tee-medium\"}\n" +
+		"}}}\n"
+	world.vault.put(world.laptop, []byte(original))
+	read := func(sonnet string) *HarnessModelsKeyRead {
+		t.Helper()
+		result, err := ReadHarnessModelsKey(t.Context(), world.store, world.settings, world.infer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := InferModelsSettingsOf(result.Key, result)
+		if shown.Unreadable || len(shown.Harness) != 1 || len(shown.Harness["claude"]) != 1 || shown.Harness["claude"]["sonnet"] != sonnet {
+			t.Fatalf("models.settings: %+v", shown)
+		}
+		if len(shown.Warnings) != 2 || !strings.Contains(shown.Warnings[0], "models.harness.claude-code ") ||
+			!strings.Contains(shown.Warnings[1], "models.harness.cursor ") {
+			t.Fatalf("unknown harness warnings: %v", shown.Warnings)
+		}
+		return result
+	}
+	before := read("chutes-qwen3.8-27b-tee-medium")
+	raw, ok := before.Config.Key("models")
+	if !ok {
+		t.Fatal("missing models key")
+	}
+	if _, _, err := ParseHarnessModelsKey(raw, true, world.settings, world.infer); !errors.Is(err, ErrModelsKeyInvalid) {
+		t.Fatalf("strict parsing accepted a retired harness: %v", err)
+	}
+	_, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+		key.Harness[HarnessModelsClaudeCode][HarnessModelsTierSonnet] = "local-gemma-4-e4b-off"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := read("local-gemma-4-e4b-off")
+	want := strings.Replace(original, "chutes-qwen3.8-27b-tee-medium", "local-gemma-4-e4b-off", 1)
+	if got := string(after.Config.Bytes()); got != want {
+		t.Fatalf("models edit wrote\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -179,7 +229,7 @@ func TestModelsKeyWriteChangesOnlyWhatChanged(t *testing.T) {
 	}
 	want := []string{
 		"models.allow=removed",
-		`models.harness.claude-code.opus="chutes-qwen3.8-27b-tee-high"`,
+		`models.harness.claude.opus="chutes-qwen3.8-27b-tee-high"`,
 		`models.agents.planner={"default":"chutes-qwen3.8-27b"}`,
 		"models.agents.writer=removed",
 	}

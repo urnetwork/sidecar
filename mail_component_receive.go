@@ -7,6 +7,10 @@
 // mox's resolver does not build, so a js host runs no receiver; the component there reads mail and ingests it as any
 // device does.
 //
+// On Community the receiver holds itself to §15.4's one receiver (mail_receiver_community.go) over the Sidecar's
+// listeners list, storage status and mail repos, its sessions' full check reads the holder's cap, its deposits tell it
+// of its mail repos' move, and it registers its hook with the Sidecar's migration engine (mail_receiver_move.go).
+//
 // The resolver is what MailReceiveSettings.ResolverFactory builds, else a DohCache over connect's default resolvers,
 // public ones (§2.8 ext-3). In a test binary that default is refused before any part is built
 // (ErrMailReceiverPublicResolver): testing.Testing reads true only in a binary go test linked, so production's
@@ -21,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/connect"
@@ -120,11 +125,18 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			return nil, nil, err
 		}
 		closeParts := lookups.close
+		// the receiver, once made, which a deposit refused for its repo's move tells (mail_receiver_move.go)
+		var made atomic.Pointer[MailReceiver]
 		depositor, err := NewMailDepositor(&MailDepositorArgs{
 			Repo:              args.Evs.Repo,
 			ReceiverSidecarId: identity.SidecarId,
-			Log:               args.Log,
-			Settings:          receive.Session,
+			Moved: func(repoId Id, err error) {
+				if receiver := made.Load(); receiver != nil {
+					receiver.depositMoved(repoId, err)
+				}
+			},
+			Log:      args.Log,
+			Settings: receive.Session,
 		})
 		if err != nil {
 			closeParts()
@@ -167,7 +179,12 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				}
 				return MailZone{Root: canonicalNetworkLabelRoot(zone.Root), Net: zone.Label}.Domain(), nil
 			},
-			Status:      args.Api.MailStatus,
+			Status: args.Api.MailStatus,
+			// on Community the store's bytes are its holder's: its cap answers full (D-MAIL-18)
+			StoreFull: func() bool {
+				state := sidecar.StorageStatus()
+				return mailCommunityStorage(state) && state.Full
+			},
 			Limits:      args.Api.Limits,
 			Checker:     lookups.checker,
 			Slots:       NewMailAuthSlots(receive.Auth),
@@ -209,6 +226,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			Admit: func(ctx context.Context, metadata []byte, spkiSha256 []byte) bool {
 				return strict.AdmitMetadata(ctx, metadata, receive.Session.IngressMaxByteCount, spkiSha256)
 			},
+			Community:   newMailSidecarReceiverCommunity(sidecar, identity.SidecarId),
 			TlsSettings: sidecar.settings.Tls,
 			Clock:       args.Clock,
 			Log:         args.Log,
@@ -217,6 +235,15 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 		if err != nil {
 			closeParts()
 			return nil, nil, err
+		}
+		made.Store(receiver)
+		if engine := sidecar.StorageMigrations(); engine != nil {
+			removeHook := engine.RegisterStorageMigrationHook("mail-receiver", receiver.migrationHook(identity.SidecarId))
+			closeLookups := closeParts
+			closeParts = func() {
+				removeHook()
+				closeLookups()
+			}
 		}
 		if args.DirectMxEligible != nil {
 			receiver.runDirect = func(ctx context.Context) {
@@ -255,5 +282,52 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			}
 		}
 		return receiver, closeParts, nil
+	}
+}
+
+// §15.4's one receiver over sidecar (mail_receiver_community.go): its listeners list, its storage status, and whether
+// its current store holds the mail repos, which reads the network's mailcfg in the verified state and the migration
+// engine's records of a cut-over out of that store (mailMovedOutOf).
+func newMailSidecarReceiverCommunity(sidecar *Sidecar, sidecarId Id) *MailReceiverCommunity {
+	var settings *MailCommunitySettings
+	if client, ok := sidecar.mail.Load().(*MailClient); ok {
+		settings = client.settings.Community
+	}
+	return &MailReceiverCommunity{
+		SidecarId: sidecarId,
+		ListListeners: func(ctx context.Context, address string) (*SocketListeners, error) {
+			return sidecar.ListSocketListeners(ctx, &SocketAddress{Name: address})
+		},
+		Holder: sidecar.StorageStatus,
+		Store: func(ctx context.Context) (*MailCommunityStore, error) {
+			current, _ := sidecar.StorageStoreRefs()
+			key := mailCommunityStoreKey(current)
+			if key == "" {
+				return nil, errors.New("the current store is not known yet")
+			}
+			client, ok := sidecar.mail.Load().(*MailClient)
+			if !ok {
+				return nil, ErrMailUnbound
+			}
+			repos, _, err := client.mailRepos()
+			if err != nil {
+				return nil, err
+			}
+			_, holds := repos.MailConfigRepo()
+			if holds {
+				if engine := sidecar.StorageMigrations(); engine != nil {
+					migrations, err := engine.List()
+					if err != nil {
+						return nil, err
+					}
+					holds = !mailMovedOutOf(migrations, current)
+				}
+			}
+			return &MailCommunityStore{HoldsMail: holds, Key: key}, nil
+		},
+		Alarm: func(reason SidecarMailReceiverAlarm, sidecarId Id) {
+			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventMailReceiverAlarm, SidecarId: &sidecarId, MailReceiverAlarm: reason})
+		},
+		Settings: settings,
 	}
 }

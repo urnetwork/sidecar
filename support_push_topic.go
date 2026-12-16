@@ -12,7 +12,7 @@
 //	device     each client generation's push holds the topic for the Sidecar's support client (supportHintComponent):
 //	           a hint, or a resync notice that the topic moved, wakes the client's loop, which reads the member's events
 //	           from its cursor over its own session and tells its listeners each new one's enumerated fields; a hint
-//	           naming another product's conversation, recURd's dock, asks nothing of this client
+//	           naming another product's conversation, the sidecar product's dock, asks nothing of this client
 //	listeners  a running agent's watch (ur support watch, MCP's resources/updated on ur://support/urnetwork) and the
 //	           apps' notification hook, for which SupportNotificationOf keeps support's replies and status moves, so the
 //	           app composes its own words with no reply's text (FB section 7)
@@ -43,7 +43,7 @@ var errSupportHintInvalid = errors.New("support hint invalid")
 // event's name alone, a few dozen bytes, far inside the format's 256.
 func NewSupportClientHint(product string, entry string, seq uint32, version uint64) (*ClientHint, error) {
 	switch {
-	case product != SupportProductUrnetwork && product != supportProductRecurd:
+	case product != SupportProductUrnetwork && product != supportProductSidecar:
 		return nil, fmt.Errorf("%w: product %q", errSupportHintInvalid, product)
 	case !supportEntryPattern.MatchString(entry):
 		return nil, fmt.Errorf("%w: an entry FB's ids do not take", errSupportHintInvalid)
@@ -82,7 +82,7 @@ func (self *SupportClient) takeHint(notice PushNotice) {
 		return
 	}
 	if hint, named := supportHintOf(notice); named && hint.Product != SupportProductUrnetwork {
-		// recURd's dock keeps its own thread, which this client neither writes nor reads (§28.5)
+		// the sidecar product's dock keeps its own thread, which this client neither writes nor reads (§28.5)
 		return
 	}
 	self.poke()
