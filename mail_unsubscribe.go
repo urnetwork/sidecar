@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // Burner's one-click unsubscribe (DESIGN.md §15.9's Mail tools item 1, owner decision 918; DESIGN-UI.md B19;
-// QD-1753, the second pass's entry 23 item 6 and entry 19's 15.9.2): MailClient.Unsubscribe, which the sdk's
+// QD-1753, the second pass's entry 26 item 6 and entry 19's 15.9.2): MailClient.Unsubscribe, which the sdk's
 // Inbox().Unsubscribe calls in process and ur daemon's mail.unsubscribe calls for a remote-mode app. It runs only on a
 // person's confirmed tap, and the request it sends is an outward action, kind 30 (I-8):
 //
