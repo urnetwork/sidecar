@@ -642,6 +642,7 @@ barrier harness.evidence.after mcp/harness_evidence.go
 barrier harness.evidence.before mcp/harness_evidence.go
 barrier harness.shutdown.waiting_agent harness_agent.go
 barrier harness.work_subscribe.registered harness_work.go
+barrier harness.work_subscribe.registered harness_work_observation.go
 barrier harness_work.write.after harness_work.go
 barrier harness_work.write.before harness_work.go
 barrier hold.list.after host_hold.go
