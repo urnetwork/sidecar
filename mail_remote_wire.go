@@ -6,8 +6,10 @@
 //
 //	reply   200: a u32be length, the reply's JSON of that many bytes, at most ReplyJsonMaxByteCount, then the body
 //	        to the stream's end, at most ReplyBodyMaxByteCount: a read's message text, empty for every other call.
-//	        The body streams: the receiver writes it from the message's blob and the paired device reads it into its
-//	        cache's file or the result's text, never more than the bound
+//	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
+//	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
+//	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
+//	        streaming seals is not built
 //	error   any other status: mailRemoteError as plain JSON, its code one of mailRemoteCode*, naming no input
 //
 // A message's IndexEntry crosses as its proto bytes inside the JSON, so it is the entry ingest sealed, byte for byte.
