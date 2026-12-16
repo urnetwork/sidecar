@@ -69,7 +69,9 @@ func (self *transferMeter) ServeHTTP(writer http.ResponseWriter, request *http.R
 	defer meterWriter.finish()
 	meteredRequest := request.WithContext(request.Context())
 	if request.Body != nil {
-		meteredRequest.Body = &transferMeterBody{ReadCloser: request.Body, writer: meterWriter}
+		body := &transferMeterBody{ReadCloser: request.Body, writer: meterWriter}
+		meteredRequest.Body = body
+		sidecar.StorageBodyObserveTransfer(meteredRequest, &body.ReadCloser)
 	}
 	self.handler.ServeHTTP(meterWriter, meteredRequest)
 }
