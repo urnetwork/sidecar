@@ -110,7 +110,7 @@ func (self *testProgramRouter) made() []*sidecar.InferRequest {
 	return slices.Clone(self.requests)
 }
 
-// The recURd skill as these tests fix it, keeping each registration's program and parent as a card would name them.
+// The sidecar skill as these tests fix it, keeping each registration's program and parent as a card would name them.
 type testProgramSkill struct {
 	stateLock sync.Mutex
 	programs  map[string]*sidecar.Id

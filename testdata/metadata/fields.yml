@@ -262,6 +262,8 @@ sealed_messages:
   EnclaveProvisionBundle: "the plaintext of the bundle sealed to the incarnation's provisioning key, which the broker relays as compute-5's sealed provisioning bundle and no server opens (DESIGN-COMPUTE §11.7, IC-3)"
   EnclaveEvidenceRequest: "EVIDENCE, peer to peer over a Required overlay session between a member's device and an enclave's incarnation, so only sizes and timing show (Appendix D's §6.6 row)"
   EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
+  EnclaveSettingsRequest: "ENCLAVE_SETTINGS, peer to peer over a Required overlay session between the device that made B and an incarnation in the person's own cloud, its one field sealed to the incarnation's provisioning key, so only sizes and timing show (DESIGN-COMPUTE §11.7; QD-1543)"
+  EnclaveSettingsResult: "ENCLAVE_SETTINGS_RESULT, as EnclaveSettingsRequest"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"

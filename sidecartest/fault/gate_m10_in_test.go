@@ -20,14 +20,20 @@ var (
 	gateM10InTlcFlagValue     = flag.Bool(GateM10InTlcFlag, false, "report M10-in's TLC item for sidecar-gate M10-in")
 )
 
-// GateTestDeclared over the checkouts beside this one, the monoroot being three directories above this package.
+// GateTestDeclared over this checkout for the sidecar repo's tests, two directories above this package whatever its
+// folder is named, so a worktree under another name reads its own files; and over the checkouts beside it for the
+// other repos', the monoroot being the folder that holds this one.
 func gateDeclaredBesideThisCheckout(t *testing.T) func(test *GateTest) []error {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	checkout, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
+	root := filepath.Dir(checkout)
 	return func(test *GateTest) []error {
+		if test.Repo == "sidecar" {
+			return GateTestDeclared(checkout, test)
+		}
 		return GateTestDeclared(filepath.Join(root, test.Repo), test)
 	}
 }

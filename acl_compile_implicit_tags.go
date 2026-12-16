@@ -15,12 +15,16 @@
 //	            confirmations, revocations and every Delegation path gain nothing. Only the direct SidecarAdmit path
 //	            is to read it, checking that its sole signer's member is an Owner or Admin at the statement's position
 //
-// What this release lacks, and so refuses: the list's AclRows field, the reviewed inventory's sealed ServiceSettings
-// field, the activation that writes them, the feature's registration and the direct-admission check, all in files
-// SPLIT1 reserves. Until they land a flagged head with no document compiles to nothing, so no reader holds rows that
-// give an ordinary tag an implicit owner. The config writer also refuses the bit before it prepares a head
-// (config_writer.go), and a reader holds at a base turning on a bit it does not implement. A head without the bit
-// compiles exactly as it did.
+//	sealed      the head's ServiceSettings must hold the inventory's commitment in implicit_tag_inventory_sha256,
+//	            written beside the bit by an Owner's or Admin's activation of what they reviewed
+//	            (Sidecar.ActivateImplicitTagOwners): a head whose tags file is not the sealed inventory, or that seals
+//	            none, is refused, so the list never names an id nobody reviewed
+//	projected   the eligible ids, in byte order, become AclRows.implicit_admission_tag_ids, apart from the atoms
+//
+// QD-1754's second half (QD-1801): the feature is registered here (bit 16, implicit_tag_owners), the two wire fields
+// carry the list and the seal, the config writer refuses before it prepares a head whose seal does not match its tags
+// file (config_writer.go), a first head never sets the bit (config_bootstrap.go), and config_admit.go's direct check
+// reads the list. A head without the bit compiles exactly as it did.
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type. Nothing here creates, derives or
 // unwraps a key.
@@ -32,6 +36,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -40,9 +45,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The prospective implicit_tag_owners bit, the writer veto's (config_writer.go). The format names it only once the
-// feature is registered, so it reads as bit4 until then.
-const aclImplicitTagOwnersFeature = AuthFeature(configImplicitTagSettingsFeature)
+// Registers implicit_tag_owners as one this build implements: every reader of this build reads the list and the seal,
+// and the feature adds no implicit rule (QD-1754, QD-1801).
+func init() {
+	registerAuthFeature(AuthFeatureImplicitTagOwners, nil)
+}
+
+// Why an implicit tag owners' activation or a head that turns them on is refused: the head's tags file is not the
+// inventory the activation reviewed and sealed.
+var ErrImplicitTagInventoryUnsealed = fmt.Errorf("%w: the tags file is not the implicit tag inventory an Owner or Admin reviewed", ErrConfigRule)
 
 // The inventory's bounds (QD-702): format values every reader holds alike, so changing one is a format change. The
 // package-level read takes DefaultAclImplicitTagSettings(), as ParseAclPolicy takes DefaultAclPolicySettings();
@@ -224,28 +235,27 @@ type aclCompileTagsFile struct {
 // Whether the input's head turns implicit_tag_owners on and holds no document: the compile then collects every
 // derived atom it materializes, which no listed id may be.
 func (self *aclCompiler) implicitTagOwnersApply() bool {
-	return self.input.AuthFeatures&aclImplicitTagOwnersFeature != 0 && !self.hasDocument
+	return self.input.AuthFeatures&AuthFeatureImplicitTagOwners != 0 && !self.hasDocument
 }
 
-// Under implicit_tag_owners, a head with no document's direct-admission list, after every other atom this compile
-// materializes. This release cannot project the list, so such a head is refused. Without the feature, or with a
-// document, nothing changes.
-func (self *aclCompiler) compileImplicitTagOwners() error {
+// Under implicit_tag_owners, a head with no document's direct-admission list into rows, after every other atom this
+// compile materializes. Without the feature, or with a document, nothing changes.
+func (self *aclCompiler) compileImplicitTagOwners(rows *protocol.AclRows) error {
 	if !self.implicitTagOwnersApply() {
 		return nil
 	}
-	admissionTagIds, err := self.implicitAdmissionTagIds()
+	inventory, err := self.implicitAdmissionInventory()
 	if err != nil {
 		return err
 	}
-	return self.projectImplicitAdmissionTagIds(admissionTagIds)
+	return self.projectImplicitAdmissionTagIds(rows, inventory)
 }
 
-// The inventory's eligible ordinary ids, sorted. Each is checked against the selector classes this compile holds:
+// The inventory, its eligible ordinary ids sorted. Each is checked against the selector classes this compile holds:
 // the groups file's ids, the derived atoms it materialized, every activated grant's source atom and every atom row
 // the log's acl statements carry, kept or not (each a subject's sidecar atom), and the log's enclave claims, each of
 // which binds its id to the one enclave name that derives it.
-func (self *aclCompiler) implicitAdmissionTagIds() ([]Id, error) {
+func (self *aclCompiler) implicitAdmissionInventory() (*aclImplicitTagInventory, error) {
 	tags := self.input.tagsFile
 	if !tags.read {
 		return nil, aclCompileRefusal("implicit tag owners need the head's own tags file")
@@ -296,18 +306,65 @@ func (self *aclCompiler) implicitAdmissionTagIds() ([]Id, error) {
 		claimedTagIds[tagId] = true
 	}
 	if len(claimedTagIds) == 0 {
-		return inventory.admissionTagIds, nil
+		return inventory, nil
 	}
 	aclImplicitTagMarkClaims(inventory.table, func(tagId Id) bool { return claimedTagIds[tagId] }, namespaces)
-	if inventory, err = aclReadImplicitTagInventory(self.input.NetworkId, tags.present, tags.raw, namespaces); err != nil {
-		return nil, err
-	}
-	return inventory.admissionTagIds, nil
+	return aclReadImplicitTagInventory(self.input.NetworkId, tags.present, tags.raw, namespaces)
 }
 
-// Where the list enters the rows. This release declares neither an AclRows field for it nor the ServiceSettings field
-// holding the reviewed inventory's commitment to check it against (QD-1754's second half), so a flagged head with no
-// document compiles to no rows at all, never to rows a later release would compile otherwise.
-func (self *aclCompiler) projectImplicitAdmissionTagIds(admissionTagIds []Id) error {
-	return aclCompileRefusal("implicit tag owners have no projection in this release")
+// Where the list enters the rows: only where the head's ServiceSettings seals this very inventory's commitment, which
+// an Owner's or Admin's activation wrote from their review, else the head is refused (an uncommitted inventory fails
+// closed). The ids in byte order, apart from the atoms.
+func (self *aclCompiler) projectImplicitAdmissionTagIds(rows *protocol.AclRows, inventory *aclImplicitTagInventory) error {
+	if !aclImplicitTagSealMatches(self.input.implicitTagInventorySha256, inventory.commitment) {
+		return fmt.Errorf("%w: %w", ErrAclCompile, ErrImplicitTagInventoryUnsealed)
+	}
+	rows.ImplicitAdmissionTagIds = make([][]byte, 0, len(inventory.admissionTagIds))
+	for _, tagId := range inventory.admissionTagIds {
+		rows.ImplicitAdmissionTagIds = append(rows.ImplicitAdmissionTagIds, tagId.Bytes())
+	}
+	return nil
+}
+
+// Whether sealed, a ServiceSettings' implicit_tag_inventory_sha256, is the commitment: 32 bytes, equal.
+func aclImplicitTagSealMatches(sealed []byte, commitment [sha256.Size]byte) bool {
+	return len(sealed) == sha256.Size && bytes.Equal(sealed, commitment[:])
+}
+
+// The commitment of a head's tags file as an activation seals it: the strict read of the file as the head holds it,
+// with no namespace check, since the compile checks those at every base. Refuses a tags file that is not a canonical
+// table, which no flagged head with no document compiles.
+func aclImplicitTagHeadCommitment(networkId Id, head *ConfigHead) ([sha256.Size]byte, error) {
+	present := head.HasFile(ConfigHeadTagsPath)
+	raw, err := head.fileBytes(ConfigHeadTagsPath)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	inventory, err := aclReadImplicitTagInventory(networkId, present, raw, aclImplicitTagNamespaces{})
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return inventory.commitment, nil
+}
+
+// Nil where a head may stand under its ServiceSettings' implicit_tag_owners: without the bit, or with a document, any
+// head; else one whose settings seal its own tags file's commitment. What the config writer holds a head to before it
+// prepares it, so no head the compile would refuse is ever pushed (config_writer.go).
+func configCheckImplicitTagSeal(head *ConfigHead, settings *protocol.ServiceSettings) error {
+	if settings.GetAuthFeatures()&uint32(AuthFeatureImplicitTagOwners) == 0 || head.HasFile(ConfigHeadPolicyPath) {
+		return nil
+	}
+	genesis, _ := head.Genesis()
+	networkId, err := IdFromBytes(genesis.GetNetworkId())
+	if err != nil {
+		return fmt.Errorf("%w: the genesis names no network", ErrConfigRule)
+	}
+	commitment, err := aclImplicitTagHeadCommitment(networkId, head)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrImplicitTagInventoryUnsealed, err)
+	}
+	if !aclImplicitTagSealMatches(settings.GetImplicitTagInventorySha256(), commitment) {
+		return fmt.Errorf("%w: review the inventory and activate implicit tag owners again", ErrImplicitTagInventoryUnsealed)
+	}
+	return nil
 }

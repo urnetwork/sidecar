@@ -49,7 +49,7 @@
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
 // the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Codex
 // alone at this release, Cursor refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
-// replaced for ur uninstall <harness> --gateway to restore (cmd_gateway_uninstall.go). --network names the network the
+// replaced for ur uninstall <harness> --gateway to restore (cmd_uninstall.go). --network names the network the
 // grant and the models key are read on.
 
 package main

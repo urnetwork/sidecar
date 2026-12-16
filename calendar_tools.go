@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The calendar tools (DESIGN-COMPUTE §23.8, §23.9; R-MAILCAL-2, R-MAILCAL-5, R-MAILCAL-6, D-MAILCAL-6, IC-18, I-7, I-8,
-// I-9; MAILCAL-M13-05): CalendarTools, the core the Harness's four tools run over in the local profile, and MCP's
-// (MAILCAL-M13-11) after it, the calendar's compute component on a Sidecar:
+// I-9; MAILCAL-M13-05 and MAILCAL-M14-01): CalendarTools is the Sidecar's calendar compute component. The local
+// and enclave Harness profiles and the ordinary device's MCP (MAILCAL-M13-11) each use that core:
 //
 //	calendar_list    R: the linked calendars, then each event's model fields between the untrusted-data markers
 //	                 (calendar_tool_list.go); its run tainted, write-ahead, before any calendar is read (Q-MAILCAL-6)
@@ -340,10 +340,10 @@ func (self *CalendarTools) takeWrites(agentId Id, count int) error {
 // Registers the core, which every Sidecar on a compute leg then constructs, and the four Harness tools.
 func init() {
 	registerComputeComponent(calendarToolsComponentName, newSidecarCalendarTools, nil)
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarListHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolAdd, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarAddHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolUpdate, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarUpdateHarnessTool})
-	RegisterHarnessTool(&HarnessToolSpec{Name: CalendarToolDelete, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarDeleteHarnessTool})
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolList, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarListHarnessTool}))
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolAdd, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarAddHarnessTool}))
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolUpdate, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarUpdateHarnessTool}))
+	RegisterHarnessTool(CalendarEnclaveTools(&HarnessToolSpec{Name: CalendarToolDelete, Profiles: []HarnessProfile{HarnessProfileLocal}, BuiltIn: true, New: newCalendarDeleteHarnessTool}))
 }
 
 // The core over sidecar's link store, transport, policy, credentials and settings, each read at use.
@@ -390,6 +390,7 @@ type calendarHarnessTool struct {
 	schema      []byte
 	tier        string
 	core        func() (*CalendarTools, error)
+	hosted      *Sidecar
 	// The Sidecar's disclosure check, which a link reached through a connection waits on.
 	disclosures func() (calendarDisclosureChecker, error)
 
@@ -397,16 +398,12 @@ type calendarHarnessTool struct {
 	proposalSidecar *Sidecar
 }
 
-// The core of the Sidecar harness runs on, and its disclosure check; off on a Harness no Sidecar hosts.
-func calendarHarnessCore(harness *Harness) (func() (*CalendarTools, error), func() (calendarDisclosureChecker, error), error) {
-	if harness == nil {
-		return nil, nil, ErrHarnessToolOff
+// The Sidecar harness runs on, and its disclosure check; off on a Harness no Sidecar hosts.
+func calendarHarnessCore(harness *Harness) (*Sidecar, func() (calendarDisclosureChecker, error), error) {
+	sidecar, err := harnessMailCalendarSidecar(harness)
+	if err != nil {
+		return nil, nil, err
 	}
-	network, ok := harness.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil {
-		return nil, nil, ErrHarnessToolOff
-	}
-	sidecar := network.sidecar
 	disclosures := func() (calendarDisclosureChecker, error) {
 		check, err := sidecar.ComputeDisclosureCheck()
 		if err != nil {
@@ -417,7 +414,7 @@ func calendarHarnessCore(harness *Harness) (func() (*CalendarTools, error), func
 		}
 		return check, nil
 	}
-	return sidecar.CalendarTools, disclosures, nil
+	return sidecar, disclosures, nil
 }
 
 // What a disclosure check answers for one id (ComputeDisclosureCheck.Check).
@@ -482,43 +479,43 @@ func calendarHarnessDisclosed(ctx context.Context, checkOf func() (calendarDiscl
 
 // calendar_list for harness.
 func newCalendarListHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, disclosures, err := calendarHarnessCore(harness)
+	hosted, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolList, description: calendarListDescription, schema: calendarListSchema,
-		tier: HarnessToolTierRead, core: core, disclosures: disclosures}, nil
+		tier: HarnessToolTierRead, core: hosted.CalendarTools, hosted: hosted, disclosures: disclosures}, nil
 }
 
 // calendar_add for harness.
 func newCalendarAddHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, disclosures, err := calendarHarnessCore(harness)
+	hosted, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolAdd, description: calendarAddDescription, schema: calendarAddSchema,
-		tier: HarnessToolTierWrite, core: core, disclosures: disclosures, proposalHarness: harness,
-		proposalSidecar: harness.network.(*harnessSidecarNetwork).sidecar}, nil
+		tier: HarnessToolTierWrite, core: hosted.CalendarTools, hosted: hosted, disclosures: disclosures,
+		proposalHarness: harness, proposalSidecar: hosted}, nil
 }
 
 // calendar_update for harness.
 func newCalendarUpdateHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, disclosures, err := calendarHarnessCore(harness)
+	hosted, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolUpdate, description: calendarUpdateDescription, schema: calendarUpdateSchema,
-		tier: HarnessToolTierWrite, core: core, disclosures: disclosures}, nil
+		tier: HarnessToolTierWrite, core: hosted.CalendarTools, hosted: hosted, disclosures: disclosures}, nil
 }
 
 // calendar_delete for harness.
 func newCalendarDeleteHarnessTool(harness *Harness) (HarnessTool, error) {
-	core, disclosures, err := calendarHarnessCore(harness)
+	hosted, disclosures, err := calendarHarnessCore(harness)
 	if err != nil {
 		return nil, err
 	}
 	return &calendarHarnessTool{name: CalendarToolDelete, description: calendarDeleteDescription, schema: calendarDeleteSchema,
-		tier: HarnessToolTierWrite, core: core, disclosures: disclosures}, nil
+		tier: HarnessToolTierWrite, core: hosted.CalendarTools, hosted: hosted, disclosures: disclosures}, nil
 }
 
 // See HarnessTool.
@@ -555,6 +552,13 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || call.Run() == nil {
 		return nil, errCalendarToolNoRun
+	}
+	if err := harnessMailCalendarUse(ctx, call, self.hosted); err != nil {
+		if (call.Profile() == HarnessProfileEnclave || errors.Is(err, errHarnessMailCalendarEnclaveProfile)) &&
+			self.hosted != nil && self.hosted.settings != nil {
+			SupportLogOrNone(self.hosted.settings.SupportLog).Event(SupportLogCodeCalendarEnclaveAccessRefused)
+		}
+		return nil, err
 	}
 	core, err := self.core()
 	if err != nil {

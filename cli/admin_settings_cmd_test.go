@@ -185,6 +185,7 @@ func testUrAdminSettingsFeatureShow(pausing []sidecar.Id, admins []sidecar.Id) *
 			{Name: "compute_policy", Implemented: true, Supported: false, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "listeners", Implemented: false, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "enclaves", On: true, Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
+			{Name: "implicit_tag_owners", Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
 		},
 	}
 }
@@ -291,6 +292,7 @@ func TestUrAdminSettingsShowsTheFeatures(t *testing.T) {
 		"compute_policy: off: not offered: the services serving this network do not implement it yet",
 		"listeners:      off: not offered: this release does not implement it",
 		"enclaves:       on\n",
+		"implicit_tag_owners: off: turns on only when an Owner or Admin activates the tag inventory they reviewed",
 	} {
 		if !strings.Contains(text, line) {
 			t.Errorf("it printed no %q:\n%s", line, text)
