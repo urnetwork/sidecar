@@ -813,6 +813,12 @@ barrier mail.send.watch.after mail_send_result.go
 barrier mail.send.watch.before mail_send_result.go
 barrier mail.spam.teach.after mail_spam.go
 barrier mail.spam.teach.before mail_spam.go
+barrier mail.unsubscribe.effect.after mail_unsubscribe.go
+barrier mail.unsubscribe.effect.before mail_unsubscribe.go
+barrier mail.unsubscribe.gate.after mail_unsubscribe.go
+barrier mail.unsubscribe.gate.before mail_unsubscribe.go
+barrier mail.unsubscribe.request.after mail_unsubscribe.go
+barrier mail.unsubscribe.request.before mail_unsubscribe.go
 barrier mail.vault.erase.after mail_vault.go
 barrier mail.vault.erase.before mail_vault.go
 barrier mail.vault.remove.after mail_vault.go
