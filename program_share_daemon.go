@@ -1,0 +1,164 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// The daemon's share methods (DESIGN-COMPUTE §29.11, §15.3; PROG-M13-15), which ur program share and unshare and a
+// remote-mode app's Programs() call, registered by ur daemon beside program.* (program_daemon.go) from ur program
+// share's own file. Each runs from a local control session alone, so no hook or MCP session reaches a program
+// (D-PROG-2), and acts on one network, resolved as program.*'s are:
+//
+//	program.share.review  {program, goal?, history?}: the person's act; reviews the program's share and answers the
+//	                      sheet with its review id (ProgramShareReview); goal and history are refused as not built
+//	program.share         {review}: the person's act; files kind 28, answering pending with the approval's id until a
+//	                      person approves it on an approval-capable device, then shared with the link
+//	                      (ProgramShareResult); call it again with the same review while pending
+//	program.unshare       {share} or {program, all}: the person's act; revokes one share, or every share of the program
+//	                      (ProgramUnshareResult)
+//
+// Each is refused to a caller with a harness process among its ancestors unless ur confirmed it on /dev/tty, as
+// program.* acts are (ErrProgramPersonAct, §29.6). The device answering is one that runs ur daemon, so the sheet names it
+// among the devices that will serve the share.
+
+package sidecar
+
+import (
+	"context"
+	"fmt"
+)
+
+// The local control methods.
+const (
+	DaemonMethodProgramShareReview = "program.share.review"
+	DaemonMethodProgramShare       = "program.share"
+	DaemonMethodProgramUnshare     = "program.unshare"
+)
+
+// program.share.review's params.
+type DaemonProgramShareReviewParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	// A piece for this goal: refused until PROG-M13-09 is built.
+	Goal string `json:"goal,omitempty"`
+	// The history with the share: refused until history export is built.
+	History bool `json:"history,omitempty"`
+}
+
+// program.share's params.
+type DaemonProgramShareParams struct {
+	Network string `json:"network,omitempty"`
+	Review  string `json:"review"`
+}
+
+// program.unshare's params: a share, or a program with all.
+type DaemonProgramUnshareParams struct {
+	Network string `json:"network,omitempty"`
+	Share   string `json:"share,omitempty"`
+	Program string `json:"program,omitempty"`
+	All     bool   `json:"all,omitempty"`
+}
+
+// What the share methods are built on outside ur daemon, as an app's tests build them: the shares a call's network
+// reaches, and whether its caller runs under a harness process, nil reading as under one, the closed reading.
+type DaemonProgramShareArgs struct {
+	Shares          func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error)
+	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
+}
+
+// The share methods ur daemon registers on its hosted networks.
+func ProgramShareDaemonMethods(daemon *Daemon) []*DaemonMethod {
+	if daemon == nil {
+		return nil
+	}
+	return programShareDaemonMethods(func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error) {
+		networkId, err := daemon.ResolveNetwork(call.Hello, network)
+		if err != nil {
+			return nil, err
+		}
+		sidecar, ok := daemon.SidecarForNetwork(networkId)
+		if !ok {
+			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
+		}
+		return sidecar.ProgramShares()
+	}, programDaemonUnderHarness(daemon))
+}
+
+// program.share.review, program.share and program.unshare over args, as ur daemon serves them. Nil without Shares.
+func NewDaemonProgramShareMethods(args *DaemonProgramShareArgs) []*DaemonMethod {
+	if args == nil || args.Shares == nil {
+		return nil
+	}
+	underHarness := args.HarnessAncestor
+	if underHarness == nil {
+		underHarness = func(ctx context.Context, call *DaemonCall) bool { return true }
+	}
+	return programShareDaemonMethods(args.Shares, underHarness)
+}
+
+// The methods over shares.
+func programShareDaemonMethods(shares func(ctx context.Context, call *DaemonCall, network string) (*ProgramShares, error),
+	underHarness func(ctx context.Context, call *DaemonCall) bool) []*DaemonMethod {
+	source := &programDaemonSource{underHarness: underHarness}
+	return []*DaemonMethod{
+		{Name: DaemonMethodProgramShareReview, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramShareReviewParams
+			if err := programDaemonParams(call, DaemonMethodProgramShareReview, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			component, err := shares(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return component.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: params.Goal, History: params.History, daemon: true}, true)
+		}},
+		{Name: DaemonMethodProgramShare, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramShareParams
+			if err := programDaemonParams(call, DaemonMethodProgramShare, &params); err != nil {
+				return nil, err
+			}
+			if params.Review == "" {
+				return nil, fmt.Errorf("%w: program.share takes a review", ErrProgramInvalid)
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			component, err := shares(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return component.Share(ctx, params.Review, true)
+		}},
+		{Name: DaemonMethodProgramUnshare, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramUnshareParams
+			if err := programDaemonParams(call, DaemonMethodProgramUnshare, &params); err != nil {
+				return nil, err
+			}
+			if (params.Share == "") == (params.Program == "") || params.All != (params.Program != "") {
+				return nil, fmt.Errorf("%w: program.unshare takes a share, or a program with all", ErrProgramInvalid)
+			}
+			programId := Id{}
+			if params.Program != "" {
+				id, err := programDaemonId(params.Program)
+				if err != nil {
+					return nil, err
+				}
+				programId = id
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			component, err := shares(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			if params.Share != "" {
+				return component.Unshare(ctx, params.Share, true)
+			}
+			return component.UnshareAll(ctx, programId, true)
+		}},
+	}
+}
