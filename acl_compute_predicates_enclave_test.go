@@ -10,7 +10,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The sponsor's signed admission gives the incarnation its evs membership through a cold restore and until expiry.
+// The sponsor's signed admission gives the incarnation its evs membership through a cold restore, from the admission's
+// entry time until expiry.
 func TestEvsMemberFollowsSignedSponsorAdmission(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	incarnation := net.incarnation("agents enclave for evs membership")
@@ -41,10 +42,20 @@ func TestEvsMemberFollowsSignedSponsorAdmission(t *testing.T) {
 		if acl.EvsMember(incarnation.sidecarId, net.member, time.UnixMilli(admit.GetNotAfter())) {
 			t.Errorf("%s: membership survived the incarnation's expiry", phase.name)
 		}
+		// the signed admission takes effect at its entry's time, never before it
+		admittedMs := phase.state.SidecarRow(incarnation.sidecarId).GetAdmittedTimeMs()
+		if admittedMs <= 0 || !acl.EvsMember(incarnation.sidecarId, net.member, time.UnixMilli(admittedMs)) ||
+			acl.EvsMember(incarnation.sidecarId, net.member, time.UnixMilli(admittedMs-1)) {
+			t.Errorf("%s: membership does not start at the admission's entry time %d", phase.name, admittedMs)
+		}
+		if !acl.EvsMember(net.sponsorDevice.sidecarId, net.member, time.UnixMilli(admittedMs-1)) {
+			t.Errorf("%s: the sponsor's own device lost membership before the incarnation's admission", phase.name)
+		}
 	}
 }
 
-// Only a well-formed standing incarnation with a scoped signature from before its admission has evs membership.
+// Only a well-formed standing incarnation with a scoped signature from before its admission has evs membership, and
+// only inside its admission interval.
 func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 	type testCase struct {
 		name     string
@@ -90,6 +101,26 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 		}},
 		{name: "the common enclave tag alone", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
 			row.TagIds = row.TagIds[:1]
+		}},
+		{name: "no admission time", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.AdmittedTimeMs = 0
+		}},
+		{name: "negative admission time", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.AdmittedTimeMs = -1
+		}},
+		{name: "one millisecond before admission", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.AdmittedTimeMs = aclTestNow.UnixMilli() + 1
+		}},
+		{name: "one millisecond before expiry", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.AdmittedTimeMs = aclTestNow.UnixMilli() - 1
+			row.NotAfter = aclTestNow.UnixMilli() + 1
+		}, want: true},
+		{name: "at its not_after", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.AdmittedTimeMs = aclTestNow.UnixMilli() - 1
+			row.NotAfter = aclTestNow.UnixMilli()
+		}},
+		{name: "no not_after", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.NotAfter = 0
 		}},
 	}
 	for _, c := range cases {

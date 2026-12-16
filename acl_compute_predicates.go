@@ -29,7 +29,8 @@
 //
 // auto_capable's enclave half reads the identity, sponsor, bit 3 and enclave tags from the admission row. It applies
 // only where the view reports the enclaves feature on (§16.6's feature table). evs_member uses that same admission
-// shape and the sponsor's scoped consent to decide whose device the incarnation is for repo access.
+// shape and the sponsor's scoped consent to decide whose device the incarnation is for repo access. Both hold only
+// inside the admission's interval, from its entry's time to its not_after (agentsEnclaveAdmitted).
 //
 // Pure, on every leg, the page Worker's included: root Id, no connect type. Nothing here creates, derives or unwraps a
 // key, and nothing linearizes.
@@ -68,8 +69,8 @@ func (self *AclState) ConfigSigner(sidecarId Id, memberId Id) bool {
 
 // §16.6's auto_capable(d, M) at nowMs: d may sign a channel-4 decision for memberId on its own runs' requests. An
 // approval-capable device of that member, or the member's agents' enclave with a well-formed admission for d and M,
-// standing at nowMs under the network's enclaves feature. The spend check binds the decision to its own request and
-// spender (approval_compute_auto.go).
+// standing at nowMs, inside its admission interval, under the network's enclaves feature. The spend check binds the
+// decision to its own request and spender (approval_compute_auto.go).
 func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 	sidecar := self.sidecarState(sidecarId)
 	if sidecar == nil || memberId == (Id{}) || sidecar.memberId != memberId {
@@ -79,7 +80,7 @@ func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 		return true
 	}
 	return self.agentsEnclaveAdmission(sidecar) && !sidecar.revoked && !sidecar.parked && !sidecar.suspended &&
-		nowMs < sidecar.notAfterMs
+		agentsEnclaveAdmitted(sidecar, nowMs)
 }
 
 // Whether the row names a well-formed agents' enclave under the network's enclaves feature. Standing and the purpose
@@ -96,8 +97,17 @@ func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	if !ok || !enclave.Agents || enclave.MemberId != sidecar.memberId || !bytes.Equal(row.GetSidecarId(), sidecar.id.Bytes()) {
 		return false
 	}
-	notAfter := row.GetNotAfter()
-	return !sidecar.ephemeral && !row.GetEphemeral() && notAfter != 0 && row.GetAdmittedTimeMs() < notAfter
+	// a nonempty admission interval with a start: only the genesis device has no admission time
+	admittedMs := row.GetAdmittedTimeMs()
+	return !sidecar.ephemeral && !row.GetEphemeral() && 0 < admittedMs && admittedMs < row.GetNotAfter()
+}
+
+// Whether nowMs lies in the incarnation's admission interval. The signed admission takes effect at its entry's time,
+// admitted_time_ms, and ends at its not_after, exclusive, so an incarnation holds nothing before its admission's entry,
+// whatever its row's position.
+func agentsEnclaveAdmitted(sidecar *aclSidecarState, nowMs int64) bool {
+	admittedMs := sidecar.facts.Row.GetAdmittedTimeMs()
+	return 0 < admittedMs && admittedMs <= nowMs && nowMs < sidecar.notAfterMs
 }
 
 // The consent that counts for an owner's repo at this position. An agents' enclave counts through the sponsor's
@@ -118,10 +128,17 @@ func (self *AclState) sidecarEvsConsented(sidecar *aclSidecarState) bool {
 	})
 }
 
-// Whether the sidecar is a standing, consented device of memberId for evs. This establishes its member identity for
-// repo access. Each repo's rights are evaluated at the operation's authorization check.
+// Whether the sidecar is a standing, consented device of memberId for evs at now. This establishes its member identity
+// for repo access. Each repo's rights are evaluated at the operation's authorization check. An agents' enclave is one
+// only inside its admission interval (agentsEnclaveAdmitted), as for auto_capable.
 func (self *AclState) EvsMember(sidecarId Id, memberId Id, now time.Time) bool {
 	sidecar := self.sidecarState(sidecarId)
-	return sidecar != nil && memberId != (Id{}) && sidecar.memberId == memberId && !sidecar.suspended &&
-		(sidecar.notAfterMs == 0 || now.UnixMilli() < sidecar.notAfterMs) && self.sidecarEvsConsented(sidecar)
+	if sidecar == nil || memberId == (Id{}) || sidecar.memberId != memberId || sidecar.suspended {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	if configRowEnclave(sidecar.facts.Row) && !agentsEnclaveAdmitted(sidecar, nowMs) {
+		return false
+	}
+	return (sidecar.notAfterMs == 0 || nowMs < sidecar.notAfterMs) && self.sidecarEvsConsented(sidecar)
 }
