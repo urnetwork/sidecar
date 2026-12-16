@@ -371,7 +371,7 @@ func TestUninstallHarnessRestoresAndRevokes(t *testing.T) {
 
 // ur gateway config prints each Chat Completions harness's settings in the ur gateway run form, its model checked
 // against the catalog, a harness whose settings name a fixed URL with the runner's port; Codex is ur install's,
-// Cursor refused, and a model the catalog lacks or a harness no one knows refused.
+// Grok refused, and a model the catalog lacks, a harness no one knows or the retired claude-code name refused.
 func TestGatewayConfigPerHarness(t *testing.T) {
 	world := newTestUrGatewayWorld(t)
 	for _, harness := range []string{"opencode", "goose", "aider", "zed", "continue", "cline", "roo", "pi"} {
@@ -391,6 +391,10 @@ func TestGatewayConfigPerHarness(t *testing.T) {
 	world.stdout.Reset()
 	if code := world.run("gateway", "config", "codex"); code != urExitOk || !strings.Contains(world.stdout.String(), "ur install codex --gateway") {
 		t.Errorf("codex: exit %d: %s", code, world.stdout.String())
+	}
+	world.stderr.Reset()
+	if code := world.run("gateway", "config", "claude-code"); code == urExitOk || !strings.Contains(world.stderr.String(), "claude-code") {
+		t.Errorf("the retired claude-code name: exit %d: %s", code, world.stderr.String())
 	}
 	if code := world.run("gateway", "config", "grok"); code == urExitOk {
 		t.Error("grok's config printed")
