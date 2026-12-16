@@ -283,7 +283,8 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 		return a.RunId.Cmp(b.RunId)
 	})
 	if sizes.Caps != nil && sizes.Caps.Warning != "" {
-		sizes.Largest = all[:min(len(all), self.settings.WarningRunCount)]
+		// The run list may be rearranged by recency below.
+		sizes.Largest = slices.Clone(all[:min(len(all), max(0, self.settings.WarningRunCount))])
 	}
 	if !filter.BySize {
 		slices.SortStableFunc(all, sessionRunSizeNewest)

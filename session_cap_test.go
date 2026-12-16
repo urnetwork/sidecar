@@ -324,6 +324,24 @@ func TestSessionSpoolDropNamesBodiesDropped(t *testing.T) {
 	}
 }
 
+// A warning always names the largest runs, even in the default view ordered by recency.
+func TestSessionCapLargestWarningIndependentOfRecency(t *testing.T) {
+	world := newTestSessionCapWorld(t, nil)
+	older, _ := testSessionCapRun(t, world.testSessionJournalWorld, 2*1024*1024)
+	world.world.clock.Advance(time.Hour)
+	newer, _ := testSessionCapRun(t, world.testSessionJournalWorld, 1024)
+	state := world.check()
+	world.set(int64(float64(state.NetworkUsed)/0.85), 1)
+	sizes, err := world.storage.Sizes(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sizes.Largest) == 0 || sizes.Largest[0].RunId != older.run.RunId ||
+		len(sizes.Runs) != 2 || sizes.Runs[0].RunId != newer.run.RunId {
+		t.Fatalf("largest run and newest run: %+v", sizes)
+	}
+}
+
 // At 80% of the storage the warning names the largest runs and the bytes to free; the one tap, the person's act alone,
 // expires the oldest blobs by push time until history is under 70% of that cap, no more, and every node stays.
 func TestSessionOneTapExpiryToSeventyPercent(t *testing.T) {
