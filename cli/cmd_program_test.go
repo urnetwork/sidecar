@@ -213,8 +213,9 @@ func TestUrProgramLsJson(t *testing.T) {
 	}
 }
 
-// ur program registers ls, show, run, favorite, stop and notify in its subcommand table, rejects anything else, relays
-// nothing through the native host, and asks on /dev/tty for a person's act only where the daemon refuses it unconfirmed.
+// ur program registers ls, show, run, favorite, stop, notify, export, import and trust in its subcommand table, rejects
+// anything else, relays nothing through the native host, and asks on /dev/tty for a person's act only where the daemon
+// refuses it unconfirmed.
 func TestUrProgramSubcommandTable(t *testing.T) {
 	words := []string{}
 	for _, subcommand := range urProgramSubcommands {
@@ -224,7 +225,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "ls", "notify", "run", "show", "stop"}) {
+	if !slices.Equal(words, []string{"export", "favorite", "import", "ls", "notify", "run", "show", "stop", "trust"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {

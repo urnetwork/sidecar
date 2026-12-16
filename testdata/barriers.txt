@@ -874,6 +874,10 @@ barrier program.finish.commit.after program_progress_notifications.go
 barrier program.finish.commit.before program_progress_notifications.go
 barrier program.finish.remove.after program_progress_notifications.go
 barrier program.finish.remove.before program_progress_notifications.go
+barrier program.import.held.after program_import.go
+barrier program.import.held.before program_import.go
+barrier program.import.take.after program_import.go
+barrier program.import.take.before program_import.go
 barrier prover_load.wait smtpproof/prover_load.go
 barrier pushservice.hint.after pushservice/hint_writer.go
 barrier pushservice.hint.before pushservice/hint_writer.go
@@ -1331,6 +1335,7 @@ secret oauth_client_secret oauth_definition.go
 secret object_key evs_slot.go
 secret path_secret mls_welcome.go
 secret program.export.review program_export_sheet.go
+secret program.import.review program_import.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
 secret pushservice.apns_provider_token pushservice/wake_vendor_apns.go
 secret pushservice.fcm_access_token pushservice/wake_vendor_fcm.go
