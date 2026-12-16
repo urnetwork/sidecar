@@ -28,11 +28,12 @@
 //	         unbroken, unrevoked line naming one host is left out: it registers nothing. A version whose body does not
 //	         read could be any share's revocation, so it refuses the read
 //
-// What this does not do yet, since what it sits on is not built: arm a schedule's timer and start its run
-// (ProgramScheduler, PROG-M13-11's rest, and ProgramScheduledStart, PROG-M13-13), register a share host's listener and
-// serve the page (ProgramShareServer, PROG-M13-16), make a share and its host (PROG-M13-15), and run these in the
-// agents' enclave's daemon (PROG-M14-01). Which of the member's other devices run `ur daemon` is the caller's
-// (ProgramCommunityDevices.Daemon): the config's rows do not say, so a device it does not name is no reader.
+// ProgramShareServer (program_share_serve.go, PROG-M13-16) registers the hosts and serves the shares CommunityShares
+// reads. What this does not do yet, since what it sits on is not built: arm a schedule's timer and start its run
+// (ProgramScheduler, PROG-M13-11's rest, and ProgramScheduledStart, PROG-M13-13), make a share and its host
+// (PROG-M13-15), and run these in the agents' enclave's daemon (PROG-M14-01). Which of the member's other devices run
+// `ur daemon` is the caller's (ProgramCommunityDevices.Daemon): the config's rows do not say, so a device it does not
+// name is no reader.
 package sidecar
 
 import (
@@ -307,6 +308,38 @@ type ProgramCommunityShareHosts struct {
 // Every host the member's active shares name, read from the store or, while its holder is away, from this device's
 // cache: what a serving device registers (see the file's comment).
 func (self *ProgramStore) CommunityShareHosts(ctx context.Context) (*ProgramCommunityShareHosts, error) {
+	shares, err := self.CommunityShares(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hosts := []string{}
+	for _, share := range shares.Shares {
+		hosts = append(hosts, share.Body.GetHost())
+	}
+	slices.Sort(hosts)
+	return &ProgramCommunityShareHosts{Hosts: slices.Compact(hosts), FromCache: shares.FromCache}, nil
+}
+
+// One active share as a serving device reads it: the newest version of its line.
+type ProgramCommunityShare struct {
+	// The version's entry.
+	EntryId Id
+	// The version's body, unrevoked, its host a share host's.
+	Body *protocol.ProgramShareBody
+}
+
+// What a serving device reads of the vault's active shares (PROG-M13-16's server).
+type ProgramCommunityShares struct {
+	// Each active share once, by share id.
+	Shares []*ProgramCommunityShare
+	// The store's holder was away and these are what this device last verified of the vault.
+	FromCache bool
+}
+
+// The member's active shares, read as CommunityShareHosts reads their hosts: from the store or, while its holder is
+// away, from this device's cache, a share whose line is not one unbroken, unrevoked line naming one host left out and
+// a version whose body does not read refusing the read. Each body is a copy.
+func (self *ProgramStore) CommunityShares(ctx context.Context) (*ProgramCommunityShares, error) {
 	vaultId, err := self.readableVault()
 	if err != nil {
 		return nil, err
@@ -341,11 +374,17 @@ func (self *ProgramStore) CommunityShareHosts(ctx context.Context) (*ProgramComm
 	if err := self.checkReadVault(ctx, vaultId); err != nil {
 		return nil, err
 	}
-	active, err := programCommunityActiveShareHosts(versions)
+	heads, err := programCommunityActiveShares(versions)
 	if err != nil {
 		return nil, err
 	}
-	return &ProgramCommunityShareHosts{Hosts: active, FromCache: cached}, nil
+	shares := &ProgramCommunityShares{Shares: []*ProgramCommunityShare{}, FromCache: cached}
+	for _, head := range heads {
+		shares.Shares = append(shares.Shares, &ProgramCommunityShare{
+			EntryId: head.entryId, Body: proto.Clone(head.body).(*protocol.ProgramShareBody),
+		})
+	}
+	return shares, nil
 }
 
 // One kind-60 version as read.
@@ -355,11 +394,11 @@ type programCommunityShareVersion struct {
 	body *protocol.ProgramShareBody
 }
 
-// The hosts of the shares whose versions read as one unbroken line naming one host, its newest unrevoked. A version
-// whose body does not read could be any share's revocation, so it refuses the whole read
+// The newest versions of the shares whose versions read as one unbroken line naming one host, none revoked, by share
+// id. A version whose body does not read could be any share's revocation, so it refuses the whole read
 // (ErrProgramStandingHistoryUnproved), as a schedule's does; a share whose line forks, breaks, loops or changes host
 // is left out.
-func programCommunityActiveShareHosts(versions []*programCommunityShareVersion) ([]string, error) {
+func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*programCommunityShareVersion, error) {
 	entries := map[Id]*programCommunityShareVersion{}
 	replaced := map[Id]int{}
 	broken := map[string]bool{}
@@ -393,17 +432,19 @@ func programCommunityActiveShareHosts(versions []*programCommunityShareVersion) 
 			heads[key] = append(heads[key], version)
 		}
 	}
-	hosts := []string{}
+	active := []*programCommunityShareVersion{}
 	for key, shareHeads := range heads {
 		if broken[key] || len(shareHeads) != 1 {
 			continue
 		}
-		if host, ok := programCommunityShareLine(entries, shareHeads[0], len(entries)); ok {
-			hosts = append(hosts, host)
+		if _, ok := programCommunityShareLine(entries, shareHeads[0], len(entries)); ok {
+			active = append(active, shareHeads[0])
 		}
 	}
-	slices.Sort(hosts)
-	return slices.Compact(hosts), nil
+	slices.SortFunc(active, func(a *programCommunityShareVersion, b *programCommunityShareVersion) int {
+		return bytes.Compare(a.body.GetShareId(), b.body.GetShareId())
+	})
+	return active, nil
 }
 
 // A share's line from its head back to its first version: its host, and false where the line breaks, turns to another

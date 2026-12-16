@@ -1240,6 +1240,10 @@ var testFenceAdditions = []struct {
 	// of the inventory an Owner or Admin reviewed, each at field 12, the number its synthetic legacy bytes used
 	{message: "AclRows", field: testFenceField{name: "implicit_admission_tag_ids", number: 12, typeName: "bytes", repeated: true}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
 	{message: "ServiceSettings", field: testFenceField{name: "implicit_tag_inventory_sha256", number: 12, typeName: "bytes"}, question: "acl-no-document-tag-owners-second-half (QD-1801, QD-1754)"},
+	// §11.12's mail merge: a merge's deposit carries its source's row, and the row ingest writes of it says merged
+	// (STORAGE-814 T59; MAIL-FORMAT.md's MailDeposit and i/ sections)
+	{message: "MailDeposit", field: testFenceField{name: "merged", number: 10, typeName: "IndexEntry"}, question: "storage-plan-mail-merge-label (QD-1552)"},
+	{message: "IndexEntry", field: testFenceField{name: "merged", number: 16, typeName: "bool"}, question: "storage-plan-mail-merge-label (QD-1552)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the

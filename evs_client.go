@@ -298,6 +298,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	return nil
 }
 
+// Whether the store this client reaches now is the hosted store, which a service token authorizes, and not a local
+// store judged by its peer (StorageEndpoint.PeerAuthenticated): what a downgrade's grace makes read-only.
+func (self *EvsClient) ReachesHostedStore() bool {
+	return !self.http.currentEndpoint().peerAuthenticated
+}
+
 // The network the client serves.
 func (self *EvsClient) NetworkId() Id {
 	return self.args.NetworkId
