@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios_extension && !sidecar_http
 
 // A program share's link and its host (DESIGN-COMPUTE §29.11; QD-1514, QD-1517; PROG-M13-15):
 //
