@@ -638,8 +638,9 @@ message EvsHistoryLocator {             // a history record: a range of one of E
 message EvsProvenance {                 // 11.6's records row
   bytes agent_id = 1;                   // §5.5's; absent reads agent_asserted
   bool tainted = 2;                     // the writing run's (format 2), which format 1 ignores
-  bytes agent_cert = 3;                 // from v1 (QD-159): the Signed AgentCert the subkey's signature checks under,
-                                        // empty with no subkey signature (agent_asserted)
+  bytes agent_cert = 3;                 // from v1 (QD-159): the AgentCert the subkey's signature checks under, with
+                                        // no signature of its own, covered by the push's double signature (owner
+                                        // decision 821); empty with no subkey signature (agent_asserted)
   bytes agent_key_id = 4;               // SHA-256 of the subkey's public key
   bytes agent_signature = 5;            // the subkey's Ed25519 signature over EVS-FORMAT.md's push provenance bytes
   bool limited_use = 6;                 // DESIGN-COMPUTE §25.10: the writing run carries the limited_use mark (Appendix
