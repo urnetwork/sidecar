@@ -927,6 +927,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
+	// ur harness rpc's relay to a network's Harness, the attach link's receiving end on this device (the root's
+	// harness_rpc_daemon.go)
+	if err := daemon.RegisterMode(sidecar.DaemonModeHarnessRpc, sidecar.NewHarnessRpcDaemonMode(daemon)); err != nil {
+		daemon.Close()
+		return err
+	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
 	if settings.Directory.SearchInstructions {
