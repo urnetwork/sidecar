@@ -718,14 +718,21 @@ func TestHarnessGnuGrepSettingsBoundTheAlias(t *testing.T) {
 		t.Errorf("interval past the bound: %v", err)
 	}
 
-	gnu = defaultRgGnuSettings()
+	// fnmatch reads a class name past the bound as an invalid bracket, which matches nothing.
 	alpha := []rgGnuPathFilter{{Kind: rgGnuIncludeFile, Glob: "[[:alpha:]]"}}
-	if _, err := harnessGnuGrepFilter(t.Context(), alpha, gnu); err != nil {
-		t.Errorf("class name within the default bound: %v", err)
-	}
-	gnu.MaxClassNameByteCount = 4
-	if _, err := harnessGnuGrepFilter(t.Context(), alpha, gnu); err == nil || !strings.Contains(err.Error(), "too long") {
-		t.Errorf("class name past the bound: %v", err)
+	for _, c := range []struct {
+		bound int
+		want  bool
+	}{{bound: defaultRgGnuSettings().MaxClassNameByteCount, want: true}, {bound: 6, want: true}, {bound: 5, want: false}} {
+		gnu = defaultRgGnuSettings()
+		gnu.MaxClassNameByteCount = c.bound
+		filter, err := harnessGnuGrepFilter(t.Context(), alpha, gnu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := filter(rgWalkCandidate{Name: "a"}); got != c.want {
+			t.Errorf("[[:alpha:]] with a %d-byte class name bound matched %v, want %v", c.bound, got, c.want)
+		}
 	}
 
 	gnu = defaultRgGnuSettings()
