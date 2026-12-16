@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -32,7 +33,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const testPageOrigin = "https://ur.io"
+// The protected page's origin is §16.6's (record_presence_test.go's testPresenceOrigin); its relying party id, and
+// the origins of other pages under it, which a browser would report for a frame or a same-site page.
+func testPresenceRpId() string {
+	return strings.TrimPrefix(testPresenceOrigin, "https://")
+}
+
+func testPresenceSubdomainOrigin(name string) string {
+	return "https://" + name + "." + testPresenceRpId()
+}
 
 // A browser's authenticator as the protected page reaches it: credentials by id, client data from the document of
 // origin (another origin for gets where getOrigin is set), and crossOrigin and topOrigin as a frame's would carry.
@@ -51,7 +60,7 @@ type testPageBrowser struct {
 }
 
 func newTestPageBrowser(t *testing.T) *testPageBrowser {
-	return &testPageBrowser{t: t, origin: testPageOrigin, credentials: map[string]*ecdsa.PrivateKey{}}
+	return &testPageBrowser{t: t, origin: testPresenceOrigin, credentials: map[string]*ecdsa.PrivateKey{}}
 }
 
 func (self *testPageBrowser) clientData(kind string, origin string, challenge []byte) []byte {
@@ -99,7 +108,7 @@ func (self *testPageBrowser) answer(ceremony *PagePresenceCeremony) PagePresence
 	if self.getOrigin != "" {
 		origin = self.getOrigin
 	}
-	rpIdHash := sha256.Sum256([]byte("ur.io"))
+	rpIdHash := sha256.Sum256([]byte(testPresenceRpId()))
 	// UP and UV, and a synced credential's counter, 0
 	authenticatorData := binary.BigEndian.AppendUint32(append(rpIdHash[:], 0x01|0x04), 0)
 	clientData := self.clientData("webauthn.get", origin, ceremony.Challenge)
@@ -260,7 +269,7 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	if err := VerifyPresenceSigned(signed.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row); err != nil {
 		t.Fatalf("the presence decision does not verify: %v", err)
 	}
-	if !bytes.Contains(signed.Signed.GetWebauthn().GetClientDataJson(), []byte(`"origin":"https://ur.io"`)) {
+	if !bytes.Contains(signed.Signed.GetWebauthn().GetClientDataJson(), fmt.Appendf(nil, `"origin":%q`, testPresenceOrigin)) {
 		t.Fatalf("the countersignature's client data: %s", signed.Signed.GetWebauthn().GetClientDataJson())
 	}
 	if _, err := channel.AnswerPresence(t.Context(), sessionId, PagePresenceAnswer{}); !errors.Is(err, ErrPagePresenceSession) {
@@ -391,12 +400,12 @@ func TestPageEnrollmentRefusesAnotherOriginOrChallenge(t *testing.T) {
 		browse func(browser *testPageBrowser)
 	}{
 		{name: "frame", browse: func(browser *testPageBrowser) {
-			browser.origin, browser.crossOrigin, browser.topOrigin = "https://sidecar.ur.io", true, testPageOrigin
+			browser.origin, browser.crossOrigin, browser.topOrigin = testPresenceSubdomainOrigin("sidecar"), true, testPresenceOrigin
 		}},
-		{name: "same-site page", browse: func(browser *testPageBrowser) { browser.origin = "https://preview.ur.io" }},
+		{name: "same-site page", browse: func(browser *testPageBrowser) { browser.origin = testPresenceSubdomainOrigin("preview") }},
 		{name: "challenge", browse: func(browser *testPageBrowser) { browser.challenge = make([]byte, 32) }},
 		{name: "P-384 key", browse: func(browser *testPageBrowser) { browser.curve = elliptic.P384() }},
-		{name: "proof's origin", browse: func(browser *testPageBrowser) { browser.getOrigin = "https://preview.ur.io" }},
+		{name: "proof's origin", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceSubdomainOrigin("preview") }},
 	} {
 		world := newTestApproverWorld(t)
 		t.Cleanup(world.sidecar.InstallApproverLog(world.log))

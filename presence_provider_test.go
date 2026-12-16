@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"go/build"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -45,7 +46,8 @@ func (self *testBrowserPresenceProvider) Assert(ctx context.Context, keyId []byt
 	if !ok {
 		return nil, errors.New("no such key")
 	}
-	rpIdHash := sha256.Sum256([]byte("ur.io"))
+	// §16.6's relying party id, the host of its origin
+	rpIdHash := sha256.Sum256([]byte(strings.TrimPrefix(testPresenceOrigin, "https://")))
 	// UP and UV, and a synced credential's signature counter, which stays 0
 	authenticatorData := append(rpIdHash[:], 0x01|0x04)
 	authenticatorData = binary.BigEndian.AppendUint32(authenticatorData, 0)
@@ -108,8 +110,8 @@ func TestBrowserKeyRegistersFromTheTopLevelPage(t *testing.T) {
 // another ur.io origin, signs nothing, and the new key is taken off the authenticator.
 func TestBrowserKeyFromAnotherOriginRegistersNothing(t *testing.T) {
 	for _, browser := range []*testBrowserPresenceProvider{
-		{origin: "https://sidecar.ur.io", crossOrigin: true, topOrigin: testPresenceOrigin},
-		{origin: "https://preview.ur.io"},
+		{origin: strings.Replace(testPresenceOrigin, "https://", "https://sidecar.", 1), crossOrigin: true, topOrigin: testPresenceOrigin},
+		{origin: strings.Replace(testPresenceOrigin, "https://", "https://preview.", 1)},
 	} {
 		world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 		browser.testPresenceProvider = world.provider
