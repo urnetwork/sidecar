@@ -33,6 +33,21 @@ test account before the wizard offers Google Cloud, and each answer changes a de
 - How soon a new service account can be named in a policy: IAM is eventually consistent, so the first bindings may be
   refused for a few seconds; the engine's step retries cover it.
 - Labels on service accounts and pools (the plan's "also to check"): the adapter labels only the VM and its disk.
+- The kept credential's leaf: a client certificate of 24 hours (`CloudGcpSettings.LeafLifetime`), backdated 5 minutes
+  and never before its CA's start, whose common name is the device's sidecar id in hex. Whether the STS takes a leaf
+  that short, and a CA whose subject is only its OU, is unchecked.
+- An enclave's B and nonce in the VM's metadata as `ur-bootstrap` and `ur-nonce`, each unpadded base64url (QD-1840),
+  beside `ur-invite`: whether metadata values of B's size are taken as they are.
+- A re-sign-in that adds back a provider Google soft-deleted (30 days) answers 409, which the adapter takes as made; the
+  provider is then not usable until it is undeleted, which the adapter does not do.
+
+## The first path
+
+`TestCloudGcpDaemonCreateToAdmission` (`cloud_gcp_first_path_test.go`) runs the wizard's control methods on a real
+Sidecar hosted by a daemon: `cloud.sign_in_begin`, the fake's consent standing for the person's, `cloud.projects`,
+`cloud.sign_in_end` with the project picked (QD-1857), `cloud.create` up to the admission card and the designation, and
+the kept credential's acts. The fake VM writes its boot line as it boots (`FakeGcp.SetBootSerial`), as the release's
+image does once it reads its invite.
 
 ## Live prices
 
