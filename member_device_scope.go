@@ -18,8 +18,8 @@ import (
 // cannot be read from a complete, current local config.
 var ErrMemberDeviceScopeUnavailable = errors.New("the opening member's verified device data is unavailable")
 
-// MemberDeviceScope is an opaque enrollment proof for an app's other-device review.
-// Each read proves the same enrollment at one current config state.
+// An opaque enrollment proof for an app's other-device review. Each read proves the same enrollment at one current
+// config state that a follow's terminal page covered.
 type MemberDeviceScope struct {
 	opening   *MemberTeamScope
 	memberId  Id
@@ -31,11 +31,13 @@ type MemberDeviceScope struct {
 	retired   bool
 }
 
+// The signed admission a review offers or reads from: its position and the admission's digest.
 type memberDeviceAdmission struct {
 	position uint64
 	digest   [sha256.Size]byte
 }
 
+// The untagged admission of sidecarId by memberId at state, false for any other row or a malformed one.
 func memberDeviceAdmissionOf(state *ConfigState, sidecarId, memberId Id) (memberDeviceAdmission, bool) {
 	row := state.SidecarRow(sidecarId)
 	member, untagged := configRowMember(row)
@@ -47,8 +49,8 @@ func memberDeviceAdmissionOf(state *ConfigState, sidecarId, memberId Id) (member
 	return memberDeviceAdmission{position: row.GetAdmittedAt(), digest: [sha256.Size]byte(digest)}, true
 }
 
-// CaptureMemberDeviceScope proves the caller's expected network, member and acting
-// sidecar against the active committed enrollment and its signed admission.
+// Proves the caller's expected network, member and acting sidecar against the active committed enrollment and its
+// signed admission, at a state a follow's terminal page covered.
 func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, memberId, actingSidecarId Id) (*MemberDeviceScope, error) {
 	opening, err := self.CaptureMemberTeamScope(ctx, memberId)
 	if err != nil {
@@ -66,7 +68,7 @@ func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, me
 	}, nil
 }
 
-// ActingSidecarId is the sidecar whose signed admission opened this review.
+// The sidecar whose signed admission opened this review.
 func (self *MemberDeviceScope) ActingSidecarId() Id {
 	if self == nil || self.opening == nil {
 		return Id{}
@@ -74,8 +76,8 @@ func (self *MemberDeviceScope) ActingSidecarId() Id {
 	return self.opening.owner.identity.SidecarId
 }
 
-// Retired reports a verified loss of the opening actor. Lock contention alone
-// can withhold a read, but does not end the reader.
+// Whether a verified loss of the opening actor ended this review. Lock contention alone can withhold a read, but does
+// not end the reader.
 func (self *MemberDeviceScope) Retired() bool {
 	if self == nil || self.opening == nil {
 		return true
@@ -88,6 +90,8 @@ func (self *MemberDeviceScope) Retired() bool {
 	return self.retired
 }
 
+// Whether the opening enrollment ended: a closed or replaced host, instance, replica, follower or client, a later
+// generation, authority or identity record. A lock it cannot take at once answers false.
 func (self *MemberDeviceScope) enrollmentEnded() bool {
 	opening := self.opening
 	host, identity := opening.host, opening.owner.identity
@@ -165,6 +169,7 @@ func (self *MemberDeviceScope) admissionEnded() bool {
 	return false
 }
 
+// Whether state still holds the opening admission, with no cascade span reaching past the opening state.
 func (self *MemberDeviceScope) sameAdmission(state *ConfigState) bool {
 	id := self.ActingSidecarId()
 	admission, ok := memberDeviceAdmissionOf(state, id, self.memberId)
@@ -200,6 +205,7 @@ func memberDeviceConfigContinues(log *ConfigLog, state *ConfigState, previousLog
 	return true
 }
 
+// A fresh capture of the member's scope that advances this review, ErrMemberDeviceScopeUnavailable otherwise.
 func (self *MemberDeviceScope) read(ctx context.Context) (*MemberTeamScope, error) {
 	if self.Retired() {
 		return nil, ErrMemberDeviceScopeUnavailable
@@ -211,6 +217,8 @@ func (self *MemberDeviceScope) read(ctx context.Context) (*MemberTeamScope, erro
 	return current, nil
 }
 
+// Moves the review's pin to current when it is the same enrollment on the same chain; anything else retires it. An
+// earlier sample neither publishes nor retires.
 func (self *MemberDeviceScope) advance(current *MemberTeamScope) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -241,6 +249,7 @@ func (self *MemberDeviceScope) advance(current *MemberTeamScope) bool {
 	return true
 }
 
+// Whether source is still current, complete and covered, without waiting on a busy follower.
 func memberDeviceSourceCurrent(source *MemberTeamScope) bool {
 	if !source.client.followLock.TryLock() {
 		return false
@@ -249,6 +258,7 @@ func memberDeviceSourceCurrent(source *MemberTeamScope) bool {
 	return memberDeviceSourceCurrentWithFollowLock(source)
 }
 
+// The same check with the client's followLock held.
 func memberDeviceSourceCurrentWithFollowLock(source *MemberTeamScope) bool {
 	client := source.client
 	if source.log.rowsOnly || client.starting.Load() != nil || !source.Current() {
@@ -264,15 +274,18 @@ func memberDeviceSourceCurrentWithFollowLock(source *MemberTeamScope) bool {
 		return false
 	}
 	defer client.stateLock.Unlock()
-	return client.withheldSince.IsZero() && max(client.hinted, client.floor.GetVersion()) <= source.state.n
+	// A verified prefix is not the whole log: only a follow's terminal page at this exact state covers it, so a page
+	// budget stop, a failed next page or a tip named past it withholds the read without retiring the actor.
+	return client.withheldSince.IsZero() && max(client.hinted, client.floor.GetVersion()) <= source.state.n &&
+		client.coveredWithLock(source.log, source.state)
 }
 
+// Whether the lifecycle lets an enrolled device read: offline or online.
 func memberDeviceEnrollmentReady(state SidecarState) bool {
 	return state == SidecarStateOffline || state == SidecarStateOnline
 }
 
-// MemberDeviceInventory holds the exact offers returned to one reader. Its
-// acting-device marker is also present when there are no other devices.
+// The exact offers returned to one reader. Its acting-device marker is also present when there are no other devices.
 type MemberDeviceInventory struct {
 	scope   *MemberDeviceScope
 	source  *MemberTeamScope
@@ -280,7 +293,7 @@ type MemberDeviceInventory struct {
 	offers  map[Id]memberDeviceAdmission
 }
 
-// Devices reads the opening member's inventory from one verified config state.
+// Reads the opening member's inventory from one verified config state.
 func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInventory, error) {
 	source, err := self.read(ctx)
 	if err != nil {
@@ -333,18 +346,17 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 	return inventory, nil
 }
 
-// Devices returns a copy of this inventory. Current checks its publication pin.
+// A copy of this inventory. Current checks its publication pin.
 func (self *MemberDeviceInventory) Devices() []MemberDevice {
 	return slices.Clone(self.devices)
 }
 
-// Current checks that this inventory's source is still current at publication.
+// Whether this inventory's source is still current at publication.
 func (self *MemberDeviceInventory) Current() bool {
 	return self != nil && !self.scope.Retired() && memberDeviceSourceCurrent(self.source)
 }
 
-// MemberDeviceReview retains the exact ordered plan from one preview, including
-// its requesting scope, offered admission, cutoff, and optional keys.
+// The exact ordered plan from one preview, with its requesting scope, offered admission, cutoff and optional keys.
 type MemberDeviceReview struct {
 	scope          *MemberDeviceScope
 	source         *MemberTeamScope
@@ -356,8 +368,8 @@ type MemberDeviceReview struct {
 	refusal        error
 }
 
-// PreviewRevoke previews one of the exact offered devices at the current verified
-// state. A preview refusal is bound to the same source as a successful preview.
+// A preview of one of the exact offered devices at the current verified state. A preview refusal is bound to the same
+// source as a successful preview.
 func (self *MemberDeviceInventory) PreviewRevoke(ctx context.Context, targetId Id, reason string, lostAt time.Time, sinceN uint64) (*MemberDeviceReview, error) {
 	if self == nil || self.scope == nil {
 		return nil, ErrMemberDeviceScopeUnavailable
@@ -397,11 +409,12 @@ func (self *MemberDeviceInventory) PreviewRevoke(ctx context.Context, targetId I
 	return review, nil
 }
 
-// Current checks that this preview's source is still current at publication.
+// Whether this preview's source is still current at publication.
 func (self *MemberDeviceReview) Current() bool {
 	return self != nil && !self.scope.Retired() && memberDeviceSourceCurrent(self.source)
 }
 
+// Whether the derived plan is the offered target's at the requested reason and cutoff, or a refusal stands instead.
 func (self *MemberDeviceReview) matchesPlan() bool {
 	if self.derivation == nil {
 		return self.refusal != nil
@@ -421,7 +434,7 @@ func (self *MemberDeviceReview) matchesPlan() bool {
 	}
 }
 
-// Plan returns a copy of the exact reviewed projection, or the verified refusal.
+// A copy of the exact reviewed projection, or the verified refusal.
 func (self *MemberDeviceReview) Plan() (*DeviceRevokePlan, error) {
 	if self == nil || self.source == nil {
 		return nil, ErrMemberDeviceScopeUnavailable
@@ -448,6 +461,7 @@ type memberDevicePreviewAuthority struct {
 	log *ConfigLog
 }
 
+// api's time for retained entry n, false for one not retained.
 func (self *memberDevicePreviewAuthority) EntryTime(n uint64) (time.Time, bool) {
 	if kept := self.log.keptEntry(n); kept != nil {
 		return time.UnixMilli(kept.entry.GetTimeMs()), true
@@ -455,6 +469,7 @@ func (self *memberDevicePreviewAuthority) EntryTime(n uint64) (time.Time, bool) 
 	return time.Time{}, false
 }
 
+// The first retained entry at or after lostAt and its time: the cutoff a compromise proposes.
 func (self *memberDevicePreviewAuthority) ProposedSince(lostAt time.Time) (uint64, time.Time, bool) {
 	for _, kept := range self.log.kept {
 		if lostAt.UnixMilli() <= kept.entry.GetTimeMs() {
@@ -464,6 +479,7 @@ func (self *memberDevicePreviewAuthority) ProposedSince(lostAt time.Time) (uint6
 	return 0, time.Time{}, false
 }
 
+// The plan for targetId, refusing the reason's wrong cutoff fields and a loss the retained prefix cannot place.
 func (self *memberDevicePreviewAuthority) preview(host *Sidecar, identity *SidecarIdentity,
 	targetId Id, reason string, lostAt time.Time, sinceN uint64) (*deviceRevokeDerivation, error) {
 	switch reason {

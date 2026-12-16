@@ -29,6 +29,7 @@ func testMemberDeviceScopeFor(t *testing.T, net *testConfigNet, acting testConfi
 	follower.ctx, follower.cancel = context.WithCancel(replica.ctx)
 	client.ctx, client.cancel = context.WithCancel(follower.ctx)
 	core.lifecycle.state = SidecarStateOffline
+	testMemberDeviceCover(client)
 	scope, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, acting.memberId, acting.sidecarId)
 	if err != nil {
 		t.Fatal(err)
@@ -36,8 +37,14 @@ func testMemberDeviceScopeFor(t *testing.T, net *testConfigNet, acting testConfi
 	return core, replica, scope
 }
 
+// Mints the client's coverage at its log's current tip through the terminal-page path, as a follow does whose last
+// page confirms that tip. The fixture's log takes entries straight from the net, with no follow to read them.
+func testMemberDeviceCover(client *ConfigClient) {
+	client.cover(&ConfigProjection{Tip: client.configLog.Load().Pin()})
+}
+
 func TestMemberDeviceScopeListsTheSignedMember(t *testing.T) {
-	core, _, net, scope := testMemberDeviceScope(t)
+	core, replica, net, scope := testMemberDeviceScope(t)
 	empty, err := scope.Devices(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +59,7 @@ func TestMemberDeviceScopeListsTheSignedMember(t *testing.T) {
 	if empty.Current() || scope.Retired() {
 		t.Fatal("ordinary config advance kept the stale list or ended the actor")
 	}
+	testMemberDeviceCover(replica.follower.client)
 	for _, ids := range [][3]Id{
 		{testConfigId("another network"), net.ownerMemberId, net.owner.sidecarId},
 		{net.networkId, otherMember, net.owner.sidecarId},
@@ -75,9 +83,9 @@ func TestMemberDeviceScopeListsTheSignedMember(t *testing.T) {
 		id   Id
 		code string
 	}{
-		{empty, target.sidecarId, DeviceRevokeCodeNotOwn},
-		{inventory, other.sidecarId, DeviceRevokeCodeNotOwn},
-		{inventory, net.owner.sidecarId, DeviceRevokeCodeSelf},
+		{list: empty, id: target.sidecarId, code: DeviceRevokeCodeNotOwn},
+		{list: inventory, id: other.sidecarId, code: DeviceRevokeCodeNotOwn},
+		{list: inventory, id: net.owner.sidecarId, code: DeviceRevokeCodeSelf},
 	} {
 		review, err := test.list.PreviewRevoke(t.Context(), test.id, DeviceRevokeLost, time.Time{}, 0)
 		if err != nil {
@@ -90,12 +98,14 @@ func TestMemberDeviceScopeListsTheSignedMember(t *testing.T) {
 }
 
 func TestMemberDeviceScopeRetainsTheExactReview(t *testing.T) {
-	core, _, net, scope := testMemberDeviceScope(t)
+	core, replica, net, scope := testMemberDeviceScope(t)
+	client := replica.follower.client
 	target := net.device("lost device with keys", net.ownerMemberId)
 	net.admitDevice(net.owner, target, 0)
 	offered := newTestPresenceKey(t, "key before loss", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	voided := newTestPresenceKey(t, "key after loss", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	offeredAt := net.registerPresenceKey(target, offered).Pin.GetVersion()
+	testMemberDeviceCover(client)
 	inventory, err := scope.Devices(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +113,7 @@ func TestMemberDeviceScopeRetainsTheExactReview(t *testing.T) {
 	lostAt := time.UnixMilli(net.timeMs + 1000)
 	since := net.registerPresenceKey(target, voided).Pin.GetVersion()
 	core.clock = fixedClock{at: lostAt.Add(time.Minute)}
+	testMemberDeviceCover(client)
 	review, err := inventory.PreviewRevoke(t.Context(), target.sidecarId, DeviceRevokeCompromise, lostAt, since)
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +143,7 @@ func TestMemberDeviceScopeRetainsTheExactReview(t *testing.T) {
 	if review.Current() || scope.Retired() {
 		t.Fatal("an old preview remained publishable or its actor retired after a verified append")
 	}
+	testMemberDeviceCover(client)
 	next, err := inventory.PreviewRevoke(t.Context(), target.sidecarId, DeviceRevokeCompromise, lostAt, since)
 	if err != nil {
 		t.Fatal(err)
@@ -145,15 +157,20 @@ func TestMemberDeviceScopeRetainsTheExactReview(t *testing.T) {
 func TestMemberDeviceScopeRefusesAWrongChain(t *testing.T) {
 	_, replica, net, scope := testMemberDeviceScope(t)
 	net.consentedMember("the branch the member read")
+	client := replica.follower.client
+	testMemberDeviceCover(client)
 	inventory, err := scope.Devices(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := replica.follower.client
 	client.configLog.Store(net.newReader())
 	if scope.Retired() || inventory.Current() {
 		t.Fatal("an equivalent verified replacement ended the actor or retained its exact read")
 	}
+	if _, err := scope.Devices(t.Context()); !errors.Is(err, ErrMemberDeviceScopeUnavailable) || scope.Retired() {
+		t.Fatal("the replacement log was read before a terminal page covered it")
+	}
+	testMemberDeviceCover(client)
 	if _, err := scope.Devices(t.Context()); err != nil {
 		t.Fatalf("the same-chain replacement could not be read: %v", err)
 	}
@@ -164,6 +181,7 @@ func TestMemberDeviceScopeRefusesAWrongChain(t *testing.T) {
 		t.Fatal("another verified branch inherited the opening actor")
 	}
 	client.configLog.Store(net.log)
+	testMemberDeviceCover(client)
 	if latest, err := scope.Devices(t.Context()); latest != nil || !errors.Is(err, ErrMemberDeviceScopeUnavailable) {
 		t.Fatal("the retired reader revived when its original config returned")
 	}
@@ -180,6 +198,7 @@ func TestMemberDeviceScopeWithholdsIncompleteSourceWithoutRetiring(t *testing.T)
 		t.Fatal("a verified actor retired during an ordinary sync")
 	}
 	net.consentedMember("the hinted entries")
+	testMemberDeviceCover(client)
 	if _, err := scope.Devices(t.Context()); err != nil || scope.Retired() {
 		t.Fatalf("the original actor could not read after sync: %v", err)
 	}
@@ -221,9 +240,11 @@ func TestMemberDeviceScopeRefusesAnUnavailableLifecycle(t *testing.T) {
 }
 
 func TestMemberDeviceScopeSurvivesVerifiedCompaction(t *testing.T) {
-	_, _, net, scope := testMemberDeviceScope(t)
+	_, replica, net, scope := testMemberDeviceScope(t)
+	client := replica.follower.client
 	target := net.device("a spare offered before compaction", net.ownerMemberId)
 	net.admitDevice(net.owner, target, 0)
+	testMemberDeviceCover(client)
 	inventory, err := scope.Devices(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -236,6 +257,7 @@ func TestMemberDeviceScopeSurvivesVerifiedCompaction(t *testing.T) {
 	if inventory.Current() || scope.Retired() {
 		t.Fatal("ordinary same-log compaction retained a stale result or retired the enrollment")
 	}
+	testMemberDeviceCover(client)
 	review, err := inventory.PreviewRevoke(t.Context(), target.sidecarId, DeviceRevokeLost, time.Time{}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +275,7 @@ func TestMemberDeviceScopeRefusesAnUnobservedParkAndLift(t *testing.T) {
 	net.admitDevice(stolen, spare, 0)
 	since := net.n + 1
 	net.admitDevice(stolen, acting, 0)
-	core, _, scope := testMemberDeviceScopeFor(t, net, acting)
+	core, replica, scope := testMemberDeviceScopeFor(t, net, acting)
 	oldAdmission := scope.admission
 
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(stolen, since))
@@ -270,6 +292,7 @@ func TestMemberDeviceScopeRefusesAnUnobservedParkAndLift(t *testing.T) {
 	if !scope.Retired() {
 		t.Fatal("the original reader missed a park and lift within one follow")
 	}
+	testMemberDeviceCover(replica.follower.client)
 	if fresh, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, memberId, acting.sidecarId); err != nil || fresh.Retired() {
 		t.Fatalf("a new opening could not read after the lift: %v", err)
 	}
