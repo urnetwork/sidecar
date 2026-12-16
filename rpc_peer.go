@@ -14,12 +14,15 @@
 // every other source keeps its own worker.
 //
 // The gate is closed for every peer until its Hello or HelloResult verifies (rpc_hello.go). A record
-// names C15's key on the frame that verified it and the peer it showed, and ends at HelloCacheTimeout; a
-// frame under another key closes the gate at once (plan-PROTO-small-readings.md's reading 1).
+// names C15's key on the frame that verified it, the peer it showed and each session the peer proved with its
+// epoch (D-PROTO-28; rpc_session_proof.go), and ends at HelloCacheTimeout; a frame under another key closes the
+// gate at once (plan-PROTO-small-readings.md's reading 1), and a frame at another epoch of a proven session ends
+// that session's proof, the record with its last.
 
 package sidecar
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"time"
@@ -77,7 +80,9 @@ type subprotocolInbound struct {
 	// C15's key on the frame, read once by the inline handler for the gate and for Hello's check
 	clientPublicKey    [ed25519.PublicKeySize]byte
 	hasClientPublicKey bool
-	arrivalTime        time.Time
+	// the session that opened the frame, for Hello's session proof (D-PROTO-28)
+	session     subprotocolSession
+	arrivalTime time.Time
 
 	version     uint32
 	messageType uint32
@@ -108,6 +113,7 @@ func newSubprotocolInbound(
 	transferKey connect.TransferKey,
 	clientPublicKey [ed25519.PublicKeySize]byte,
 	hasClientPublicKey bool,
+	session subprotocolSession,
 	arrivalTime time.Time,
 	envelope *protocol.Envelope,
 ) subprotocolInbound {
@@ -116,6 +122,7 @@ func newSubprotocolInbound(
 		transferKey:        transferKey,
 		clientPublicKey:    clientPublicKey,
 		hasClientPublicKey: hasClientPublicKey,
+		session:            session,
 		arrivalTime:        arrivalTime,
 		version:            envelope.Version,
 		messageType:        envelope.Type,
@@ -206,9 +213,10 @@ func (self *Subprotocol) enqueue(
 	transferKey connect.TransferKey,
 	clientPublicKey [ed25519.PublicKeySize]byte,
 	hasClientPublicKey bool,
+	session subprotocolSession,
 	envelope *protocol.Envelope,
 ) subprotocolEnqueueResult {
-	item := newSubprotocolInbound(sourceId, transferKey, clientPublicKey, hasClientPublicKey, self.clock.Now(), envelope)
+	item := newSubprotocolInbound(sourceId, transferKey, clientPublicKey, hasClientPublicKey, session, self.clock.Now(), envelope)
 	if item.releaseBody != nil {
 		self.stats.heldBufferCount.Add(1)
 	}
@@ -305,40 +313,70 @@ func (self *Subprotocol) takeOrRetire(peer *subprotocolPeer) (subprotocolInbound
 type subprotocolPeerIdentity struct {
 	// C15's key on the frame whose Hello verified, which every later frame must carry
 	clientPublicKey [ed25519.PublicKeySize]byte
-	// HelloCacheTimeout after the Hello verified
+	// HelloCacheTimeout after the last Hello verified
 	expireTime time.Time
-	// when the Hello verified, which remote search reads as the indexer seen (search_remote_transport.go)
+	// when the last Hello verified, which remote search reads as the indexer seen (search_remote_transport.go)
 	sessionTime time.Time
-	// which verified Hello this is, never 0: a call ends only the Hello it went under (rpc_call.go)
-	helloSerial uint64
 	// what the Hello showed; nil only where an internal test opened the gate by hand
 	peer *SubprotocolPeerIdentity
+	// the sessions the peer proved (D-PROTO-28; rpc_session_proof.go), by this side's role in each, never empty: a
+	// record whose last proof ends goes
+	sessions map[subprotocolSessionSlot]subprotocolProvenSession
 }
 
-// Opens the gate for sourceId with no peer behind it, as internal tests do by hand. See
+// One session a peer proved with a Hello or HelloResult: the epoch the proof was over, which every frame on that
+// session must carry until the epoch ends, and which verified Hello proved it.
+type subprotocolProvenSession struct {
+	epoch connect.Id
+	// never 0: a call ends only the Hello it went under (rpc_call.go)
+	helloSerial uint64
+}
+
+// Opens the gate for sourceId on session with no peer behind it, as internal tests do by hand. See
 // markPeerVerifiedAs.
-func (self *Subprotocol) markPeerVerified(sourceId connect.Id, clientPublicKey [ed25519.PublicKeySize]byte) {
-	self.markPeerVerifiedAs(sourceId, clientPublicKey, nil)
+func (self *Subprotocol) markPeerVerified(sourceId connect.Id, clientPublicKey [ed25519.PublicKeySize]byte, session subprotocolSession) {
+	self.markPeerVerifiedAs(sourceId, clientPublicKey, nil, session)
 }
 
-// Opens the gate for sourceId, as of now and until HelloCacheTimeout: what Hello's check does once a
-// Hello or HelloResult from that peer verifies, with C15's key on that frame and the peer it showed.
-func (self *Subprotocol) markPeerVerifiedAs(sourceId connect.Id, clientPublicKey [ed25519.PublicKeySize]byte, peer *SubprotocolPeerIdentity) {
+// Opens the gate for sourceId on session, as of now and until HelloCacheTimeout: what Hello's check does once a Hello
+// or HelloResult from that peer verifies, with C15's key on that frame, the peer it showed and the session its proof
+// was over. The sessions the same peer proved before under the same key keep their proofs, so a pair's Hellos each way
+// add up rather than replace each other; a peer that showed another key or identity starts over.
+func (self *Subprotocol) markPeerVerifiedAs(sourceId connect.Id, clientPublicKey [ed25519.PublicKeySize]byte, peer *SubprotocolPeerIdentity, session subprotocolSession) {
 	now := self.clock.Now()
 	expireTime := now.Add(self.settings.HelloCacheTimeout)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.helloSerial += 1
+	sessions := map[subprotocolSessionSlot]subprotocolProvenSession{}
+	if identity, ok := self.sourceIdIdentities[sourceId]; ok && now.Before(identity.expireTime) &&
+		identity.clientPublicKey == clientPublicKey && samePeerIdentity(identity.peer, peer) {
+		for slot, proven := range identity.sessions {
+			sessions[slot] = proven
+		}
+	}
+	sessions[session.slot] = subprotocolProvenSession{epoch: session.epoch, helloSerial: self.helloSerial}
 	self.sourceIdIdentities[sourceId] = subprotocolPeerIdentity{
 		clientPublicKey: clientPublicKey,
 		expireTime:      expireTime,
 		sessionTime:     now,
-		helloSerial:     self.helloSerial,
 		peer:            peer,
+		sessions:        sessions,
 	}
 }
 
-// The serial of the Hello with peerId that stands now, and 0 with none standing.
+// Whether two Hellos showed one peer: one sidecar under one identity key and generation, restricted or not. Two that
+// an internal test's hand left without a peer are the same.
+func samePeerIdentity(a *SubprotocolPeerIdentity, b *SubprotocolPeerIdentity) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.SidecarId == b.SidecarId && a.Generation == b.Generation && a.Restricted == b.Restricted &&
+		bytes.Equal(a.IdentityPublicKey, b.IdentityPublicKey)
+}
+
+// The serial of the Hello that proved this side's own session with peerId (ownSessionSlot), which this side's calls
+// ride, and 0 with none standing.
 func (self *Subprotocol) standingHelloSerial(peerId connect.Id) uint64 {
 	now := self.clock.Now()
 	self.stateLock.Lock()
@@ -347,7 +385,18 @@ func (self *Subprotocol) standingHelloSerial(peerId connect.Id) uint64 {
 	if !ok || !now.Before(identity.expireTime) {
 		return 0
 	}
-	return identity.helloSerial
+	return identity.sessions[ownSessionSlot()].helloSerial
+}
+
+// Whether a Hello with peerId stands that proved this side's own session with it: what a call or open needs before it
+// sends (EnsureHello). A Hello the peer sent proves the peer's session, not this one.
+func (self *Subprotocol) ownSessionProvenWithLock(peerId connect.Id, now time.Time) bool {
+	identity, ok := self.sourceIdIdentities[peerId]
+	if !ok || !now.Before(identity.expireTime) {
+		return false
+	}
+	_, proven := identity.sessions[ownSessionSlot()]
+	return proven
 }
 
 // When the Hello with peerId verified, and false with none standing.
@@ -379,15 +428,52 @@ func (self *Subprotocol) forgetPeer(sourceId connect.Id) {
 	delete(self.sourceIdIdentities, sourceId)
 }
 
-// Closes the gate for sourceId only while the Hello that stands is the one helloSerial names: a call that went under
-// that Hello and met a refusal ends it, and leaves alone a fresh one another call's Hello verified meanwhile, which the
-// peer's gate holds too.
+// Ends the proof of this side's own session with sourceId only while the Hello that proved it is the one helloSerial
+// names: a call that went under that Hello and met a refusal ends it, and leaves alone a fresh one another call's Hello
+// verified meanwhile, which the peer's gate holds too, and the proof of the peer's own session, which its calls ride.
 func (self *Subprotocol) forgetPeerHello(sourceId connect.Id, helloSerial uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if identity, ok := self.sourceIdIdentities[sourceId]; ok && identity.helloSerial == helloSerial {
-		delete(self.sourceIdIdentities, sourceId)
+	if identity, ok := self.sourceIdIdentities[sourceId]; ok && identity.sessions[ownSessionSlot()].helloSerial == helloSerial {
+		self.endSessionWithLock(sourceId, identity, ownSessionSlot())
 	}
+}
+
+// Ends the proof of one session of the peer's record, and the record with its last proof. The caller holds stateLock.
+func (self *Subprotocol) endSessionWithLock(sourceId connect.Id, identity subprotocolPeerIdentity, slot subprotocolSessionSlot) {
+	sessions := map[subprotocolSessionSlot]subprotocolProvenSession{}
+	for other, proven := range identity.sessions {
+		if other != slot {
+			sessions[other] = proven
+		}
+	}
+	if len(sessions) == 0 {
+		delete(self.sourceIdIdentities, sourceId)
+		return
+	}
+	identity.sessions = sessions
+	self.sourceIdIdentities[sourceId] = identity
+}
+
+// A frame from sourceId on session: a proof of that session over another epoch ends, as §6.4's Hello endings have it
+// (D-PROTO-28), whatever the frame is. The caller holds stateLock. Answers the record as it stands after.
+func (self *Subprotocol) endMovedSessionWithLock(sourceId connect.Id, session subprotocolSession) (subprotocolPeerIdentity, bool) {
+	identity, ok := self.sourceIdIdentities[sourceId]
+	if !ok || !session.ok {
+		return identity, ok
+	}
+	if proven, has := identity.sessions[session.slot]; has && proven.epoch != session.epoch {
+		self.endSessionWithLock(sourceId, identity, session.slot)
+		identity, ok = self.sourceIdIdentities[sourceId]
+	}
+	return identity, ok
+}
+
+// endMovedSessionWithLock for a frame the gate passes on other grounds: an open stream's, held to its key.
+func (self *Subprotocol) endMovedSession(sourceId connect.Id, session subprotocolSession) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.endMovedSessionWithLock(sourceId, session)
 }
 
 // Whether an envelope belongs to the Hello exchange the gate exists for, and so passes it closed: a
@@ -407,23 +493,26 @@ func helloExchange(messageType uint32, flags uint32) bool {
 	return false
 }
 
-// Step 5, the identity gate (D-PROTO-13): open only while sourceId's verified Hello stands and this
-// frame carries the C15 key it verified under. A frame with no key is refused and leaves the record;
-// one under another key means the session was re-keyed, which closes the gate at once.
+// Step 5, the identity gate (D-PROTO-13, D-PROTO-28): open only while sourceId's verified Hello stands, this frame
+// carries the C15 key it verified under, and the session that opened the frame is one the peer proved, at the epoch it
+// proved. A frame with no key, or on a session the peer proved nothing of, is refused and leaves the record; one under
+// another key means the session was re-keyed, which closes the gate at once, and one at another epoch ends that
+// session's proof first, whatever the frame.
 func (self *Subprotocol) identityAdmits(
 	sourceId connect.Id,
 	messageType uint32,
 	flags uint32,
 	clientPublicKey [ed25519.PublicKeySize]byte,
 	hasClientPublicKey bool,
+	session subprotocolSession,
 ) bool {
-	if helloExchange(messageType, flags) {
-		return true
-	}
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	identity, ok := self.sourceIdIdentities[sourceId]
+	identity, ok := self.endMovedSessionWithLock(sourceId, session)
+	if helloExchange(messageType, flags) {
+		return true
+	}
 	switch {
 	case !ok:
 		return false
@@ -435,6 +524,9 @@ func (self *Subprotocol) identityAdmits(
 	case clientPublicKey != identity.clientPublicKey:
 		delete(self.sourceIdIdentities, sourceId)
 		return false
+	case !session.ok:
+		return false
 	}
-	return true
+	proven, has := identity.sessions[session.slot]
+	return has && proven.epoch == session.epoch
 }
