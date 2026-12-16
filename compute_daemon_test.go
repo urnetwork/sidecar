@@ -200,7 +200,8 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 		{name: "agent with an older server", mode: DaemonModeMcp, by: ComputeSpendByAgent, days: 7},
 		{name: "consent refused", mode: DaemonModeControl, by: ComputeSpendByNone, days: 0},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, scenario.name)()
 			core, _ := newTestRecentComputeSidecar(t)
 			identity := core.Identity()
 			token := testRecentComputeToken(identity)
@@ -269,6 +270,6 @@ func TestDaemonComputeSpendUsesTheBoundWindow(t *testing.T) {
 					t.Fatal("the daemon selected a different scope or width on the wire")
 				}
 			}
-		})
+		}()
 	}
 }

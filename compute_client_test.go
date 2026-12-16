@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -288,9 +289,21 @@ func requireTestRecentComputeRefusal(t *testing.T, encoded string, err error, co
 	}
 }
 
+// Names the table case a test failed in. Defer the returned func at the top of the case: it runs even when the case
+// stops the test with t.Fatal, so a failure says which case it came from.
+func testComputeCase(t *testing.T, name string) func() {
+	failedBefore := t.Failed()
+	return func() {
+		if !failedBefore && t.Failed() {
+			t.Logf("the failure above is in the case %q", name)
+		}
+	}
+}
+
 func TestComputeSpendRecentWindow(t *testing.T) {
 	for _, by := range []ComputeSpendBy{ComputeSpendByMember, ComputeSpendByAgent} {
-		t.Run(string(by), func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, string(by))()
 			days := make([]*ComputeSpendFigures, 30)
 			for i := range days {
 				days[i] = &ComputeSpendFigures{}
@@ -331,13 +344,14 @@ func TestComputeSpendRecentWindow(t *testing.T) {
 				len(body) != 0 || req.Header.Get("Authorization") != "Bearer "+token {
 				t.Fatal("the request did not select the bound authenticated 30-day route")
 			}
-		})
+		}()
 	}
 }
 
 func TestComputeSpendRecentNegotiatesOlderServer(t *testing.T) {
 	for _, width := range []int{7, 30, 14} {
-		t.Run(strconv.Itoa(width), func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, strconv.Itoa(width))()
 			answer := testRecentComputeSpendBody(t, ComputeSpendByMember, width)
 			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
 				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
@@ -362,7 +376,7 @@ func TestComputeSpendRecentNegotiatesOlderServer(t *testing.T) {
 				transport.requests[1].Header.Get("Authorization") != "Bearer "+token {
 				t.Fatal("only the day key may change on the single retry")
 			}
-		})
+		}()
 	}
 }
 
@@ -411,7 +425,8 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 		{name: "repeated kind", status: http.StatusOK, body: strings.Replace(withLine, `"kind":1`, `"kind":2,"kind":1`, 1), calls: 1},
 		{name: "repeated total", status: http.StatusOK, body: strings.Replace(withLine, `"total":`, `"total":{},"total":`, 1), calls: 1},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, c.name)()
 			transport := answerWith(c.status, c.body)
 			client, _, _ := newTestRecentComputeClient(t, transport)
 			encoded, err := client.SpendRecentJSON(t.Context(), ComputeSpendByMember)
@@ -441,10 +456,11 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 			default:
 				requireTestRecentComputeRefusal(t, encoded, err, "bad_request", 0)
 			}
-		})
+		}()
 	}
 	for _, retryAfter := range []string{"1", "0", "invalid"} {
-		t.Run("retry header "+retryAfter, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, "retry header "+retryAfter)()
 			transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 				header := http.Header{}
 				header.Set("Retry-After", retryAfter)
@@ -460,13 +476,14 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 				ms = 1000
 			}
 			requireTestRecentComputeRefusal(t, encoded, err, "bad_request", ms)
-		})
+		}()
 	}
 }
 
 func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 	for _, change := range []string{"cancel", "replace bearer", "bearer ABA", "replace in-memory generation", "late success"} {
-		t.Run(change, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, change)()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var host *testComputeHost
@@ -506,9 +523,10 @@ func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 			if req.Header.Get("Authorization") != "Bearer "+token {
 				t.Fatal("the initial request missed its original bearer")
 			}
-		})
+		}()
 	}
-	t.Run("a bearer for another member is never sent", func(t *testing.T) {
+	func() {
+		defer testComputeCase(t, "a bearer for another member is never sent")()
 		transport := answerWith(http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 30))
 		client, host, _ := newTestRecentComputeClient(t, transport)
 		host.api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, host.networkId, NewId())))
@@ -516,7 +534,7 @@ func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 		if encoded != "" || !errors.Is(err, errComputeSpendScope) || transport.requestCount() != 0 {
 			t.Fatalf("mismatched credential reached the route or returned a view: %v", err)
 		}
-	})
+	}()
 }
 
 func newTestRecentComputeSidecar(t *testing.T) (*Sidecar, *sidecarIdentityKeys) {
@@ -540,7 +558,8 @@ func newTestRecentComputeSidecar(t *testing.T) (*Sidecar, *sidecarIdentityKeys) 
 
 func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 	for _, phase := range []string{"stable binding", "before transport", "before legacy retry", "before successful reply", "while naming the reply"} {
-		t.Run(phase, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, phase)()
 			core, keys := newTestRecentComputeSidecar(t)
 			instance := core.instance
 			identity := core.Identity()
@@ -617,7 +636,7 @@ func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 			if encoded != "" || !errors.Is(err, errComputeSpendScope) {
 				t.Fatalf("the previous binding published an answer: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -702,14 +721,14 @@ func TestComputeSpendRecentConcurrentBoundReads(t *testing.T) {
 	unlock := sync.OnceFunc(core.instance.stateLock.Unlock)
 	defer unlock()
 	close(pending[ComputeSpendByMember])
-	changes := time.NewTicker(time.Millisecond)
-	defer changes.Stop()
 	for len(client.spendScopeGate) == 0 {
 		select {
-		case <-changes.C:
 		case <-ctx.Done():
 			t.Fatal("the member's scope check did not reach the spend gate")
+		default:
 		}
+		// the member's check takes the gate on its own goroutine; let it
+		runtime.Gosched()
 	}
 	close(pending[ComputeSpendByAgent])
 	close(pending[ComputeSpendByProvider])

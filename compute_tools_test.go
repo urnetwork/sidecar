@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -183,7 +184,8 @@ func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTranspor
 func TestComputeSpendToolDiscardsARevokedScope(t *testing.T) {
 	for _, phase := range []string{"before legacy retry", "while naming", "after preparing the response"} {
 		for _, authority := range []string{"signed consent", "host veto"} {
-			t.Run(phase+"/"+authority, func(t *testing.T) {
+			func() {
+				defer testComputeCase(t, phase+"/"+authority)()
 				var withdraw func()
 				answer := testComputeToolSpendBody(t)
 				transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
@@ -249,14 +251,15 @@ func TestComputeSpendToolDiscardsARevokedScope(t *testing.T) {
 				if changed := world.config.State() != verified; changed != (authority == "signed consent") {
 					t.Fatal("only the signed revocation should advance the verified state")
 				}
-			})
+			}()
 		}
 	}
 }
 
 func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
 	for _, phase := range []string{"host consent", "client lookup"} {
-		t.Run(phase, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, phase)()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
 			before := world.host.Sidecar.Identity()
@@ -289,13 +292,14 @@ func TestComputeSpendToolDoesNotBorrowLaterCredential(t *testing.T) {
 			if request.Header.Get("Authorization") != "Bearer "+testRecentComputeToken(current) {
 				t.Fatal("the fresh read used another credential")
 			}
-		})
+		}()
 	}
 }
 
 func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
 	for _, boundary := range []string{"transport admission", "shaped response release"} {
-		t.Run(boundary, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, boundary)()
 			ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
 			defer cancel()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
@@ -336,16 +340,16 @@ func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
 				defer readers.Done()
 				result <- run()
 			}()
-			wake := time.NewTicker(time.Millisecond)
-			defer wake.Stop()
 			for len(world.host.client.spendScopeGate) == 0 {
 				select {
-				case <-wake.C:
 				case err := <-result:
 					t.Fatalf("the read finished before reaching the binding check: %v", err)
 				case <-ctx.Done():
 					t.Fatal("the read did not reach the binding check")
+				default:
 				}
+				// the read takes the gate on its own goroutine; let it
+				runtime.Gosched()
 			}
 			allowed.Store(false)
 			unlock()
@@ -357,13 +361,14 @@ func TestComputeSpendToolRechecksHostAfterBindingWait(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("the read did not observe the withdrawn host consent")
 			}
-		})
+		}()
 	}
 }
 
 func TestComputeSpendToolPinsTheBindingThroughHostConsent(t *testing.T) {
 	for _, changed := range []string{"committed binding", "signed consent"} {
-		t.Run(changed, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, changed)()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
 			tools := NewComputeTools(world.host)
@@ -399,7 +404,7 @@ func TestComputeSpendToolPinsTheBindingThroughHostConsent(t *testing.T) {
 				core.runningGeneration() != generation || generation.ctx.Err() != nil || epoch != currentEpoch || transport.requestCount() != 1 {
 				t.Fatal("only the committed binding or signed consent should change while the original credential is still running")
 			}
-		})
+		}()
 	}
 }
 
@@ -417,7 +422,8 @@ func (self *testSpendConfigRefusalLog) Errorf(format string, args ...any) {
 
 func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 	for _, retirement := range []string{"managed fork alarm", "managed follower refused", "managed follower closed", "standalone client closed"} {
-		t.Run(retirement, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, retirement)()
 			transport := answerWith(http.StatusOK, testComputeToolSpendBody(t))
 			world := newTestComputeToolConsentWorld(t, transport, nil)
 			world.host.consent = func() (bool, error) { return true, nil }
@@ -504,7 +510,7 @@ func TestComputeSpendToolDiscardsRetiredConfigAuthority(t *testing.T) {
 			if !called || transport.requestCount() != 1 {
 				t.Fatal("one authorized read and one observed retirement must precede refusal")
 			}
-		})
+		}()
 	}
 }
 
@@ -586,21 +592,23 @@ func TestComputeSpendToolOnlyOnTheConsentedDevice(t *testing.T) {
 		{name: "host refuses consent"},
 		{name: "host consent lookup fails", consented: true, err: errors.New("host consent unavailable")},
 	} {
-		t.Run(veto.name, func(t *testing.T) {
+		func() {
+			defer testComputeCase(t, veto.name)()
 			world.host.consent = func() (bool, error) {
 				return veto.consented, veto.err
 			}
 			world.host.beforeClient = func() {
 				t.Fatal("the local host veto must run before lookup")
 			}
-			t.Cleanup(func() {
+			// the consented read after the loop runs with no veto installed
+			defer func() {
 				world.host.consent, world.host.beforeClient = nil, nil
-			})
+			}()
 			if view, err := tools.SpendView(t.Context(), ComputeSpendByModel); view != nil || err != ErrComputeSpendNotConsentedDevice ||
 				transport.requestCount() != 0 {
 				t.Fatalf("the host veto returned Spend data: %v", err)
 			}
-		})
+		}()
 	}
 	view, err := tools.SpendView(ctx, ComputeSpendByModel)
 	if err != nil || view == nil || len(view.Lines) != 1 || !slices.Equal(view.Days, testRecentComputeSpendWindow(30)) {
