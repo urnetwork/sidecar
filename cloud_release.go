@@ -415,7 +415,7 @@ type CloudEnclaveEvidenceArgs struct {
 }
 
 // A cloud incarnation's verified evidence. Read-only once returned.
-type CloudEnclaveVerified struct {
+type CloudEnclaveEvidenceVerified struct {
 	Cloud string
 	Cpu   string
 	// A1 or AP: the weaker of the provider line's and the CPU's (D-ENC-20).
@@ -434,7 +434,7 @@ type CloudEnclaveVerified struct {
 // Verifies a cloud enclave incarnation's evidence, per the file header: the release first, then the evidence under the
 // policy's line for the cloud, then the measurement in both. Any refusal is an error wrapping ErrCloudReleaseRefused
 // or ErrAttestTeeUnverified, and nothing is admitted.
-func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceArgs) (*CloudEnclaveVerified, error) {
+func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceArgs) (*CloudEnclaveEvidenceVerified, error) {
 	if args == nil || args.Policy == nil {
 		return nil, attestTeeRefusal("", AttestTeeCheckPolicy, "no verified policy")
 	}
@@ -458,7 +458,7 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 	if args.BootstrapSha256 != nil {
 		tailEvents = append(tailEvents, args.BootstrapSha256)
 	}
-	verified := &CloudEnclaveVerified{
+	verified := &CloudEnclaveEvidenceVerified{
 		Cloud:          args.Cloud,
 		Cpu:            args.Cpu,
 		Label:          ComputeLabelAp,
@@ -539,7 +539,7 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 }
 
 // Nil only where manifest holds the measurement verified matched, beside the policy's profile, per the file header.
-func cloudReleaseHolds(manifest *CloudReleaseManifest, verified *CloudEnclaveVerified, machineType string, vcpus uint32) error {
+func cloudReleaseHolds(manifest *CloudReleaseManifest, verified *CloudEnclaveEvidenceVerified, machineType string, vcpus uint32) error {
 	if verified.Cloud != CloudReleaseCloudAws || verified.Snp == nil {
 		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement of %s's enclave image registers (enc-m14-08's enclave measurement manifest)", manifest.Version, verified.Cloud)
 	}
