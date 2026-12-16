@@ -163,12 +163,7 @@ func newComputeServiceClient(args *computeServiceClientArgs) (*ComputeServiceCli
 	}
 	client := args.HttpClient
 	if client == nil {
-		client = &http.Client{
-			Transport: newServiceHttpTransport(serviceKeyExchangeGroups(args.ServiceKeyExchange)),
-			CheckRedirect: func(request *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
+		client = newComputeServiceHttpClient(newServiceHttpTransport(serviceKeyExchangeGroups(args.ServiceKeyExchange)))
 	}
 	clock := args.Clock
 	if clock == nil {
@@ -186,6 +181,44 @@ func newComputeServiceClient(args *computeServiceClientArgs) (*ComputeServiceCli
 		clock:       clock,
 		log:         log,
 	}, nil
+}
+
+// An http client over transport that follows no redirect, since a broker that redirects is not answering.
+func newComputeServiceHttpClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// A SidecarPlatform that carries the compute service client's requests too, as ur.io's page Worker's does (DESIGN-COMPUTE
+// §7.5, §18.8's tls row): a page reaches the broker by the browser's fetch alone, behind the network's TLS group gate
+// (sdk's leg_page_js.go), so nothing is signed for the broker before an answer named X25519MLKEM768. A transport of the
+// client's own would go out by the same fetch on js, past the gate, since a browser's fetch ignores the TLS settings
+// §6.9's rule sets (service_tls.go). ComputeTransport answers a transport safe for concurrent use; nil keeps the
+// client's own.
+type SidecarComputePlatform interface {
+	SidecarPlatform
+	ComputeTransport() http.RoundTripper
+}
+
+// The compute service client's http client on sidecar's platform: the platform's compute transport where it carries
+// one (SidecarComputePlatform), nil otherwise, so the client builds its own under §6.9's rule.
+func sidecarComputeServiceHttpClient(sidecar *Sidecar) *http.Client {
+	if sidecar.settings == nil || sidecar.settings.Connect == nil {
+		return nil
+	}
+	platform, ok := sidecar.settings.Connect.Platform.(SidecarComputePlatform)
+	if !ok {
+		return nil
+	}
+	transport := platform.ComputeTransport()
+	if transport == nil {
+		return nil
+	}
+	return newComputeServiceHttpClient(transport)
 }
 
 // GET path, its answer decoded into answer, at most maxByteCount bytes (ComputeServiceAnswerMaxByteCount where
@@ -441,6 +474,8 @@ func newSidecarComputeServiceClient(sidecar *Sidecar) (*ComputeServiceClient, er
 		Settings:    settings,
 		Clock:       sidecar.clock,
 		Log:         sidecar.log,
+		// a page's fetch behind its TLS group gate, where the platform carries one
+		HttpClient: sidecarComputeServiceHttpClient(sidecar),
 		// a compute host is URnetwork's (§6.9)
 		ServiceKeyExchange: sidecar.settings.ServiceKeyExchange,
 	})

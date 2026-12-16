@@ -50,7 +50,8 @@ const configCapabilityPersistentDisk = uint32(bridge.SidecarCapability_SIDECAR_C
 
 // Capability bit 5, paired: a Community island's admission of a member device it is paired with, for reach alone (§7.9's
 // pair row; D-TEAM-42, D-ACL-29). It needs no feature, so M2's readers hold its rules: the row is no member device
-// for leaves, keys, consent, signatures or k of n (configRowSigner, config_leaves.go, gkm_holders.go, acl_consent.go),
+// (configRowMemberDevice) for leaves, keys, consent, signatures, k of n, live_since, the directory or remote search
+// (configRowSigner, config_leaves.go, gkm_holders.go, acl_consent.go, directory_auth.go, search_remote_eligible.go),
 // and acl_state.go classes it for reach rules alone.
 const configCapabilityPaired = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
 

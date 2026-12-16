@@ -2,7 +2,8 @@
 
 // The cloud wizard's control methods (STORAGE-814 T65; D-SDK-38's engine half; FS-143, FS-144): what ur and a
 // remote-mode app call on the daemon to plan, create and manage a stack in the person's own cloud (cloud_wizard.go).
-// cloud.clouds, cloud.plan and cloud.status read; cloud.sign_in_begin and cloud.sign_in_end run only from control;
+// cloud.clouds, cloud.plan and cloud.status read; cloud.sign_in_begin, cloud.projects (the places the sign-in lets the
+// stack go, QD-1857) and cloud.sign_in_end run only from control;
 // cloud.create, cloud.start, cloud.stop, cloud.resize, cloud.delete and cloud.share are Confirm methods, the person's
 // acts. Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
 // none (its allow-list names no cloud method). A refusal is the rpc's error, its text the CloudError's code and reason.
@@ -21,6 +22,7 @@ const (
 	DaemonMethodCloudStatus      = "cloud.status"
 	DaemonMethodCloudSignInBegin = "cloud.sign_in_begin"
 	DaemonMethodCloudSignInEnd   = "cloud.sign_in_end"
+	DaemonMethodCloudProjects    = "cloud.projects"
 	DaemonMethodCloudCreate      = "cloud.create"
 	DaemonMethodCloudStart       = "cloud.start"
 	DaemonMethodCloudStop        = "cloud.stop"
@@ -84,6 +86,13 @@ type DaemonCloudSignInEndParams struct {
 	Answer   string `json:"answer"`
 }
 
+// cloud.projects' params: the open sign-in, and what came back from it where the device's loopback did not take it.
+type DaemonCloudProjectsParams struct {
+	Network     string `json:"network,omitempty"`
+	SignInId    Id     `json:"sign_in_id"`
+	RedirectUrl string `json:"redirect_url,omitempty"`
+}
+
 // An act's reply.
 type DaemonCloudDoneReply struct {
 	Done bool `json:"done"`
@@ -137,6 +146,9 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		}),
 		daemonCloudMethod(DaemonMethodCloudSignInEnd, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudSignInEndParams) (any, error) {
 			return wizard.SignInEnd(ctx, params.SignInId, params.Answer)
+		}),
+		daemonCloudMethod(DaemonMethodCloudProjects, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudProjectsParams) (any, error) {
+			return wizard.SignInProjects(ctx, params.SignInId, params.RedirectUrl)
 		}),
 		daemonCloudMethod(DaemonMethodCloudCreate, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudCreateParams) (any, error) {
 			return wizard.Create(ctx, &params.CloudCreateParams)

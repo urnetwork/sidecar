@@ -16,6 +16,13 @@
 // which the session carries one status line and then raw bytes of one §9 stream (daemon_socket.go). Like git's, it
 // selects a protocol and grants nothing: the dial it asks for passes every check a Dial does.
 //
+// The harness-rpc mode (HARN-M14-02, a reading: DESIGN-COMPUTE §7.10 names `ur harness rpc` Pi's RPC on stdio and says
+// nothing of how it reaches the daemon) is `ur harness rpc`'s stdio relay: {mode: harness-rpc, version, cwd, pid,
+// network?, rpc_mode, rpc_harness, ur_confirmed?}, after which the session carries the attach link's RPC lines both ways
+// (harness_rpc_daemon.go). ur_confirmed says ur relays lines the person typed at the terminal, as a control request's
+// does, and any same-uid process can forge it (owner decision 47). It grants nothing past what the daemon's own reading
+// of the session's origin allows.
+//
 // How long a hello line may be is SidecarLocalSettings.HelloByteCount, which both ends read (QD-702).
 
 package sidecar
@@ -44,6 +51,8 @@ const (
 	daemonGitReceivePack = "git-receive-pack"
 	// A §9 stream's raw bytes past one status line: ur socket dial's stdio relay and ur share get (daemon_socket.go).
 	DaemonModeSocket = "socket"
+	// The attach link's RPC lines: ur harness rpc's stdio relay (harness_rpc_daemon.go).
+	DaemonModeHarnessRpc = "harness-rpc"
 	// git-hook's hooks.
 	daemonGitHookPreReceive  = "pre-receive"
 	daemonGitHookProcReceive = "proc-receive"
@@ -62,7 +71,7 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 // §5.8's hello, as a session opens with it.
 type DaemonHello struct {
 	UrLocal int `json:"ur_local"`
-	// mcp, control, hook, git, git-hook or socket.
+	// mcp, control, hook, git, git-hook, socket or harness-rpc.
 	Mode string `json:"mode"`
 	// The ur's version, which must be the daemon's.
 	Version string `json:"version"`
@@ -82,6 +91,12 @@ type DaemonHello struct {
 	// socket, for ur share get: the sharer's sidecar_id from the link, which the dial holds the listener's verified
 	// Hello to before OPEN (§9.9). A share/ address needs it, and only a share/ address takes it.
 	SocketSidecarId *Id `json:"socket_sidecar_id,omitempty"`
+	// harness-rpc: the network whose Harness the session reaches, else §5.8's rule from cwd; the link's mode, manage or
+	// session; its harness, ur or pig; and whether ur relays what the person typed at the terminal.
+	Network    string `json:"network,omitempty"`
+	RpcMode    string `json:"rpc_mode,omitempty"`
+	RpcHarness string `json:"rpc_harness,omitempty"`
+	Confirmed  bool   `json:"ur_confirmed,omitempty"`
 	// The process at the session's other end, as the system reports it: the daemon fills it, never the line, so the
 	// ancestry rules (§16.7) read a pid the caller cannot choose. 0 where the system names none.
 	PeerPid int64 `json:"-"`
@@ -119,6 +134,9 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 	if hello.Mode != DaemonModeSocket && (hello.Socket != "" || hello.SocketSidecarId != nil) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: socket fields in mode %s", ErrDaemonHello, hello.Mode)
 	}
+	if hello.Mode != DaemonModeHarnessRpc && (hello.Network != "" || hello.RpcMode != "" || hello.RpcHarness != "" || hello.Confirmed) {
+		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc fields in mode %s", ErrDaemonHello, hello.Mode)
+	}
 	switch hello.Mode {
 	case DaemonModeMcp, DaemonModeControl, DaemonModeHook:
 		if hello.Repo != "" || hello.Service != "" {
@@ -148,6 +166,11 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 		// a share/ dial is ur share get's, which always names the sharer; nothing else names one
 		if err != nil || (namespace == SocketNamespaceShare) != (hello.SocketSidecarId != nil) {
 			return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: socket's sidecar_id", ErrDaemonHello)
+		}
+	case DaemonModeHarnessRpc:
+		// the mode's handler refuses a link mode or harness it does not serve, in the link's own protocol
+		if hello.Repo != "" || hello.Service != "" || hello.RpcMode == "" || hello.RpcHarness == "" {
+			return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc's link", ErrDaemonHello)
 		}
 	default:
 		return nil, DaemonHelloErrorMode, fmt.Errorf("%w: no such mode", ErrDaemonHello)

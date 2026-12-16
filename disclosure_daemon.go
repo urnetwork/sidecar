@@ -7,6 +7,8 @@
 //	compute.disclosure.list  every disclosure of the newest verified policy in the caller's locale, each with the
 //	                         version the acknowledgments that cover this sidecar hold and its changed mark, no Confirm;
 //	                         with no verified policy the reply's unavailable is policy_unavailable and nothing is listed
+//	compute.disclosure.policy_version
+//	                         the bound sidecar's verified policy version for listener reconciliation on control
 //	compute.disclosure.ack   the person's acknowledgment of an id at the version they were shown (CTRUST-M12-01): a
 //	                         Confirm method, refused unconfirmed and to a caller with a harness process among its
 //	                         ancestors, the daemon reading the caller's ancestry from the peer's pid, which the caller
@@ -42,6 +44,7 @@ import (
 // The methods.
 const (
 	DaemonMethodComputeDisclosureList          = "compute.disclosure.list"
+	DaemonMethodComputeDisclosurePolicyVersion = "compute.disclosure.policy_version"
 	DaemonMethodComputeDisclosureAck           = "compute.disclosure.ack"
 	DaemonMethodComputeDisclosureOpen          = "compute.disclosure.open"
 	DaemonMethodComputeDisclosureAckShown      = "compute.disclosure.ack_shown"
@@ -56,6 +59,11 @@ type DaemonComputeDisclosureListParams struct {
 	Network string `json:"network,omitempty"`
 	// The person's locale, a BCP 47 tag or a POSIX locale; empty for English.
 	Locale string `json:"locale,omitempty"`
+}
+
+// The bound network for the policy version read.
+type daemonComputeDisclosurePolicyParams struct {
+	Network string `json:"network,omitempty"`
 }
 
 // compute.disclosure.ack's and compute.disclosure.open's params: the id and the version the person was shown.
@@ -241,6 +249,27 @@ func DaemonComputeDisclosureMethods(backends *DaemonComputeDisclosureBackends) [
 	return []*DaemonMethod{
 		shownMethod(DaemonMethodComputeDisclosureAckShown, (*Sidecar).AckComputeDisclosureShown),
 		shownMethod(DaemonMethodComputeDisclosureOpenShown, (*Sidecar).OpenedComputeDisclosureShown),
+		{
+			Name:    DaemonMethodComputeDisclosurePolicyVersion,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Sidecar == nil {
+					return nil, errDisclosurePolicySelection
+				}
+				var params daemonComputeDisclosurePolicyParams
+				if err := jsonv2.Unmarshal(call.Params, &params, jsonv2.RejectUnknownMembers(true)); err != nil {
+					return nil, errDaemonComputeDisclosureParams
+				}
+				snapshot, err := call.Sidecar.CurrentDisclosurePolicy()
+				if err != nil {
+					return nil, err
+				}
+				if snapshot.NetworkId != call.NetworkId {
+					return nil, errDisclosurePolicySelection
+				}
+				return snapshot, nil
+			},
+		},
 		{
 			Name:    DaemonMethodComputeDisclosureAck,
 			Network: true,
