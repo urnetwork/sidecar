@@ -194,6 +194,7 @@ func (self *harnessAgent) resultCapOf(ctx context.Context, result *harnessCallRe
 	return harnessResultCapOf(self.harness.settings, result.text, capByteCount, result.keep)
 }
 
+// Registers result_read, a built-in tool of both profiles.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     HarnessToolResultRead,
@@ -224,7 +225,7 @@ func (self *harnessResultReadTool) Description() string { return harnessResultRe
 
 // The argument schema: an id, a line to start from and a count of lines.
 func (self *harnessResultReadTool) Schema() []byte {
-	return []byte(`{"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":64},` +
+	return []byte(`{"type":"object","properties":{"id":{"type":"string","minLength":1},` +
 		`"from":{"type":"integer","minimum":1},"lines":{"type":"integer","minimum":1}},"required":["id"],"additionalProperties":false}`)
 }
 

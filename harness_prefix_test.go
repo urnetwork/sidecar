@@ -273,3 +273,64 @@ func TestHarnessPrefixCompactionForksAndAppends(t *testing.T) {
 		t.Fatal("the merged summary does not take the two summaries' place after the head and opening")
 	}
 }
+
+// The release test's scripted run (entry 25 §50.4's release test, D-CACHE-7; CACHE-2 and CACHE-3 on the device): 20
+// requests of a lean run with one clearing (context_edit) and one compaction, each equal to the one before up to its
+// last planned break. The clearing keeps every block before the result it drops; the compaction keeps the head, then
+// its summary; every other request starts with every block of the one before, the summary's fork included.
+func TestHarnessPrefixScriptedRunBreaksOnlyWherePlanned(t *testing.T) {
+	world := newHarnessContextEditWorld(t)
+	script := newHarnessToolsLoadScript(world)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	ls := func(id string) [][3]string { return [][3]string{{id, "ls", `{"path":"."}`}} }
+	fetch := func(id string) [][3]string { return [][3]string{{id, "web_fetch", `{}`}} }
+
+	script.push(fetch("f1"), ls("l1"), fetch("f2"), [][3]string{{"e1", harnessToolContextEdit, `{"op":"drop","ids":["f1"]}`}}, ls("l2"),
+		"Read both.")
+	world.prompt(t, agent, "Read the changelog and the notes.")
+	script.push(ls("l3"), ls("l4"), fetch("f3"), "Looked.")
+	world.prompt(t, agent, "Look at the files.")
+	script.push("Summary: the changelog and the notes were read, and the files listed.")
+	if err := agent.Compact(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	script.push(ls("l5"), ls("l6"), fetch("f4"), ls("l7"), "Going on.")
+	world.prompt(t, agent, "Go on.")
+	script.push(ls("l8"), ls("l9"), ls("l10"), "Finished.")
+	world.prompt(t, agent, "Finish.")
+
+	calls := world.check.direct.called()
+	if len(calls) != 20 {
+		t.Fatalf("%d requests", len(calls))
+	}
+	requests, head := [][][]byte{}, 0
+	for i, call := range calls {
+		blocks, callHead := harnessPrefixBlocks(t, call.Request, "")
+		if i == 0 {
+			head = callHead
+		}
+		if callHead != head {
+			t.Fatalf("request %d's head is %d blocks, the first's %d", i+1, callHead, head)
+		}
+		requests = append(requests, blocks)
+	}
+	for i := 1; i < len(requests); i += 1 {
+		earlier, later := requests[i-1], requests[i]
+		shared := harnessPrefixSharedCount(earlier, later)
+		switch i + 1 {
+		case 5:
+			// the clearing: every block before f1's result, which is dropped to a stub
+			dropped, stub := harnessPrefixIndex(earlier, `"tool_call_id":"f1"`), harnessPrefixIndex(later, `"tool_call_id":"f1"`)
+			if dropped < head || shared != dropped || stub != dropped || bytes.Contains(later[stub], []byte("removed Gamma")) {
+				t.Fatalf("the clearing kept %d blocks, f1's result is block %d", shared, dropped)
+			}
+		case 12:
+			// the compaction: the head, then the summary
+			if shared != head || harnessPrefixIndex(later, "Summary: the changelog") != head {
+				t.Fatalf("the compaction kept %d blocks of a %d-block head", shared, head)
+			}
+		default:
+			harnessPrefixRequireStarts(t, fmt.Sprintf("request %d", i+1), earlier, later)
+		}
+	}
+}
