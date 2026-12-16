@@ -138,7 +138,7 @@ type SidecarSettings struct {
 	Ssh *SshSettings
 	// §13's bundled git (git_settings.go).
 	Git *GitSettings
-	// §20's recURd skill (skill_settings.go).
+	// §20's sidecar skill (skill_settings.go).
 	Skill *SkillSettings
 	// §21's web search (websearch_settings.go); Search is §16.10's index search.
 	WebSearch *WebSearchSettings
