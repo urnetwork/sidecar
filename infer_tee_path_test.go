@@ -1433,10 +1433,10 @@ func TestTeePathBillsTheRegisteredAgentWithoutChangingTheSession(t *testing.T) {
 		why                 string
 		live, billing, want *Id
 	}{
-		{"registered Harness", &Id{1}, &Id{2}, &Id{2}},
-		{"plain call", &Id{1}, nil, &Id{1}},
-		{"empty registration", &Id{1}, &Id{}, &Id{1}},
-		{"no agent", nil, nil, nil},
+		{why: "registered Harness", live: &Id{1}, billing: &Id{2}, want: &Id{2}},
+		{why: "plain call", live: &Id{1}, billing: nil, want: &Id{1}},
+		{why: "empty registration", live: &Id{1}, billing: &Id{}, want: &Id{1}},
+		{why: "no agent", live: nil, billing: nil, want: nil},
 	} {
 		world := testTeePathWithRouter(t, newTestTeePipeEndpoints(t))
 		request := world.request("teeone")
