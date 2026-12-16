@@ -187,7 +187,8 @@ func TestRecordPayloadEnrollmentAdmission(t *testing.T) {
 	f := newTestPayloadEnrollmentFixture(t)
 	host, config := f.follower.sidecar, f.config
 	for _, change := range []string{"refused", "closed", "replacement", "client", "publication"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", change)
 			config.configLog.Store(f.world.net.log)
 			follower := &SidecarConfigFollower{
 				sidecar: host, ctx: t.Context(), client: config, state: NewMonitorValue(SidecarConfigFollowerCatchingUp),
@@ -220,7 +221,7 @@ func TestRecordPayloadEnrollmentAdmission(t *testing.T) {
 				host.records.record != nil || f.evs.preDecryptHook != nil {
 				t.Fatalf("stale reservation after %d clock calls, error %v", calls, err)
 			}
-		})
+		}(t)
 	}
 }
 

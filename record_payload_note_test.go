@@ -155,7 +155,8 @@ func TestRecordPayloadNoteHandle(t *testing.T) {
 // outer display can admit its bytes. No chunk handle crosses the callback.
 func TestRecordPinNoteBodyClose(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", string(mode))
 			limits := recordPayloadArchiveLimits{rows: 2, bytes: 8192, notePageBytes: 8192}
 			host, g, _, _ := testPinPayloadWithLimits(t, mode, limits)
 			if err := g.sync(t.Context()); err != nil {
@@ -182,7 +183,7 @@ func TestRecordPinNoteBodyClose(t *testing.T) {
 				t.Fatalf("incomplete retirement: %v, closes %d", err, calls)
 			}
 			testPinPayloadVersion(t, reader, id, 1)
-		})
+		}(t)
 	}
 }
 

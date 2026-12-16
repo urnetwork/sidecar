@@ -193,7 +193,8 @@ func (read testRetentionDelaySource) Read(p []byte) (int, error) {
 // random draw follows marking. Neither may publish a new due time.
 func TestRecordPayloadRetentionClose(t *testing.T) {
 	for _, phase := range []string{"observer", "draw"} {
-		t.Run(phase, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", phase)
 			g, retention, _, auth := testPayloadRetention(t)
 			log := g.reader.readLog(g.logId)
 			observed, drawn := false, false
@@ -239,7 +240,7 @@ func TestRecordPayloadRetentionClose(t *testing.T) {
 			if mark, err := retention.readMark(g.logId); err != nil || mark.PassDay != "" || mark.BaseMillis != 0 {
 				t.Fatalf("retirement wrote a pass mark: %+v, %v", mark, err)
 			}
-		})
+		}(t)
 	}
 }
 

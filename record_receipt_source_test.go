@@ -106,7 +106,8 @@ func TestRecordReceiptPreparedStoreRecoversBeforeSend(t *testing.T) {
 		if journaled {
 			name = "after journal"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", name)
 			logId, sidecarId := NewId(), NewId()
 			store := &scopedReceiptTestStore{SidecarStore: newTestConfigClientStore(), failAt: 1, failName: recordJournalName(logId, 1)}
 			if journaled {
@@ -142,6 +143,6 @@ func TestRecordReceiptPreparedStoreRecoversBeforeSend(t *testing.T) {
 			if err != nil || len(documents) != 1 || documents[0].Seq != 1 || documents[0].CommittedDay == "" {
 				t.Fatalf("the first sequence did not commit: %v, %v", documents, err)
 			}
-		})
+		}(t)
 	}
 }

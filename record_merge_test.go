@@ -516,7 +516,8 @@ func TestRecordMergedReaderRequiresClosedHistory(t *testing.T) {
 			return versions
 		}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", test.name)
 			tap := newTestRecordMergeTap(merge.destination.streams.For(merge.destination.readerId))
 			tap.readMerged = test.read
 			reader := merge.destination.newReader(nil, tap)
@@ -533,7 +534,7 @@ func TestRecordMergedReaderRequiresClosedHistory(t *testing.T) {
 			if entries := reader.sync(t, merge.destination); len(entries) != 2 {
 				t.Fatalf("the complete merge returned %d entries", len(entries))
 			}
-		})
+		}(t)
 	}
 	merge.genesis = bytes.Repeat([]byte{0x53}, 32)
 	if _, err := merge.run(nil); !errors.Is(err, sidecar.ErrRecordEntryRefused) {

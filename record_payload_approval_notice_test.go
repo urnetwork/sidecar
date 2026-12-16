@@ -212,7 +212,8 @@ func TestRecordPayloadApprovalNotices(t *testing.T) {
 
 func TestRecordPayloadApprovalLimits(t *testing.T) {
 	for _, limit := range []string{"rows", "bytes", "stream"} {
-		t.Run(limit, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", limit)
 			w := testEnrolledNotices(t, limit)
 			g := w.binding.owner
 			if limit == "stream" {
@@ -230,7 +231,7 @@ func TestRecordPayloadApprovalLimits(t *testing.T) {
 				!slices.Equal(w.events, []string{"sync"}) || len(w.notices.alarmed) != 0 {
 				t.Fatalf("partial result: %v, %v, %v", got, err, w.events)
 			}
-		})
+		}(t)
 	}
 }
 

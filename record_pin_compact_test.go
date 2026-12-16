@@ -37,7 +37,8 @@ func (self *testPinNoteFile) Close() error {
 
 func TestRecordPinPayloadCompactDisplay(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", string(mode))
 			limits := recordPayloadArchiveLimits{rows: 2, bytes: 8192, notePageBytes: 8192}
 			host, g, streams, auth := testPinPayloadWithLimits(t, mode, limits)
 			reader, id := g.reader, g.logId
@@ -90,6 +91,6 @@ func TestRecordPinPayloadCompactDisplay(t *testing.T) {
 				t.Fatalf("failed retirement or damaged a detached header: %v", err)
 			}
 			testDisplayRefused(t, t.Context(), pages, id, ErrSidecarClosed)
-		})
+		}(t)
 	}
 }

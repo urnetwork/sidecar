@@ -289,7 +289,8 @@ func TestRecordPayloadArchiveFirstPublication(t *testing.T) {
 
 func TestRecordPayloadArchiveAdmission(t *testing.T) {
 	for _, mode := range []string{"before", "after", "hook", "mirror"} {
-		t.Run(mode, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", mode)
 			g, streams, auth := testPayloadArchiveOwner(t, recordPayloadArchiveLimits{rows: 1, bytes: 4096})
 			want, decisions := errRecordPayloadMode, 0
 			switch mode {
@@ -333,7 +334,7 @@ func TestRecordPayloadArchiveAdmission(t *testing.T) {
 			if err := g.wait(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-		})
+		}(t)
 	}
 }
 

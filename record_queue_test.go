@@ -117,7 +117,8 @@ func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedR
 // Crash on either side of local acknowledgement. Neither the queue nor the writer may send the deposit again.
 func TestRecordQueueResumesBetweenFileWrites(t *testing.T) {
 	for _, point := range []string{"record.before-ack", "record.after-ack"} {
-		t.Run(point, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", point)
 			writer := newEvsQueueTestWriter(t)
 			store := testRecordStore(t)
 			record := queuedRecordDepositor(t, writer, store)
@@ -178,7 +179,7 @@ func TestRecordQueueResumesBetweenFileWrites(t *testing.T) {
 			if next := queueRecordNote(t, record, "next"); next.Seq != note.Seq+1 {
 				t.Fatalf("next writer sequence %d after %d", next.Seq, note.Seq)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -284,7 +285,8 @@ func TestRecordQueueRetriesPartialAcknowledgement(t *testing.T) {
 		if restart {
 			name = "interrupted again during restart"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", name)
 			writer := newEvsQueueTestWriter(t)
 			store := &recordQueueAckStore{SidecarStore: testRecordStore(t)}
 			record := queuedRecordDepositor(t, writer, store)
@@ -328,7 +330,7 @@ func TestRecordQueueRetriesPartialAcknowledgement(t *testing.T) {
 			if err := record.Land(t.Context(), []*RecordEntryRef{first, second}); err != nil || len(seen.requests) != 1 {
 				t.Fatalf("restart reposted the partial batch: %v, %d posts", err, len(seen.requests))
 			}
-		})
+		}(t)
 	}
 }
 

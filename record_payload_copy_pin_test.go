@@ -109,7 +109,8 @@ func TestRecordPayloadCopyPin(t *testing.T) {
 
 func TestRecordPayloadCopyPinShape(t *testing.T) {
 	for _, change := range []string{"version", "chain", "nil", "empty", "unknown"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", change)
 			args, streams := testPayloadWithdrawalSource(t)
 			source := &testCopyPinStreams{RecordStreams: streams}
 			args.Streams = func() RecordStreams { return source }
@@ -171,7 +172,7 @@ func TestRecordPayloadCopyPinShape(t *testing.T) {
 			if change != "unknown" && next != last {
 				t.Fatal("stable suffix did not share its new pin")
 			}
-		})
+		}(t)
 	}
 }
 

@@ -70,7 +70,8 @@ func (self *testRecordMergeReread) ReadSlot(ctx context.Context, logId sidecar.I
 
 func TestRecordMergeTransferReread(t *testing.T) {
 	for _, mode := range []string{"missing", "swapped", "removed"} {
-		t.Run(mode, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", mode)
 			merge := newTestRecordMerge(t)
 			writer := merge.source.device(true)
 			merge.know(writer)
@@ -101,7 +102,7 @@ func TestRecordMergeTransferReread(t *testing.T) {
 				entries[1].State != sidecar.RecordEntryLive || testRecordMergeText(t, entries[1]) != "right" {
 				t.Fatal("a removed key was resurrected or its neighbor lost")
 			}
-		})
+		}(t)
 	}
 }
 

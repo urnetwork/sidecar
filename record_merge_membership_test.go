@@ -48,7 +48,8 @@ func TestRecordMergeMembershipParity(t *testing.T) {
 		{name: "memory", store: memory, limit: 0, indexed: false, files: 0},
 		{name: "unknown", store: &mergeOrderScratch{SidecarStore: scratchStoreOf(disk)}, limit: 0, indexed: false, files: 0},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", tc.name)
 			run := &recordVaultMerge{scratch: tc.store, budget: NewBlobBudget(tc.limit), limits: &RecordMergeSettings{OrderRunEntryCount: 2}}
 			input := mergeMembershipInput()
 			index, err := run.membership(ctx, input)
@@ -91,7 +92,7 @@ func TestRecordMergeMembershipParity(t *testing.T) {
 				t.Fatalf("retained %d bytes", tc.limit-left)
 			}
 			mergeMembershipFiles(t, tc.store, 0)
-		})
+		}(t)
 	}
 }
 
@@ -250,7 +251,8 @@ func TestRecordMergeMembershipFilingOrder(t *testing.T) {
 		{name: "duplicate failure", keyed: true, existing: false, taken: true, fail: "E", want: "E", keepKey: false, held: false},
 		{name: "late failure", keyed: true, existing: false, taken: false, fail: "H", want: "EH", keepKey: false, held: false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", tc.name)
 			stream := &recordMergeStreamRead{leaves: map[[sha256.Size]byte]bool{leaf: tc.existing}, taken: map[[sha256.Size]byte]bool{leaf: tc.taken}}
 			calls := ""
 			ingest := &recordMergeIngest{
@@ -279,7 +281,7 @@ func TestRecordMergeMembershipFilingOrder(t *testing.T) {
 			if calls != tc.want || keyed != tc.keepKey || held != tc.held || (tc.fail == "" && err != nil) || (tc.fail != "" && !errors.Is(err, errMergeOrderStop)) {
 				t.Fatalf("calls %q, keyed %v held %v err %v", calls, keyed, held, err)
 			}
-		})
+		}(t)
 	}
 }
 

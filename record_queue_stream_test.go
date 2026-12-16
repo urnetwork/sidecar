@@ -52,8 +52,10 @@ func (self *recordQueueTestLink) RoundTrip(request *http.Request) (*http.Respons
 }
 
 func TestRecordQueueResolvesStreamFromHistoryAfterRestart(t *testing.T) {
-	t.Run("lost reply", func(t *testing.T) { testRecordQueueStreamRestart(t, false) })
-	t.Run("interrupted before and after first POST", func(t *testing.T) { testRecordQueueStreamRestart(t, true) })
+	t.Log("case lost reply")
+	testRecordQueueStreamRestart(t, false)
+	t.Log("case interrupted before and after first POST")
+	testRecordQueueStreamRestart(t, true)
 }
 
 func testRecordQueueStreamRestart(t *testing.T, interrupt bool) {

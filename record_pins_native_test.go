@@ -163,7 +163,8 @@ func TestRecordPinsNativeWriteFailures(t *testing.T) {
 	fault := errors.New("fixture pin write stopped")
 	closeFault := errors.New("fixture close stopped")
 	for _, mode := range []string{"create", "late write", "final flush", "commit", "close"} {
-		t.Run(mode, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", mode)
 			chain := NewRecordChainStore(disk, Id{1})
 			if err := writeRecordPins(chain, logId, prior); err != nil {
 				t.Fatal(err)
@@ -198,7 +199,7 @@ func TestRecordPinsNativeWriteFailures(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("wrong visible document, err %v", err)
 			}
-		})
+		}(t)
 	}
 }
 

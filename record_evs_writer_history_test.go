@@ -37,7 +37,8 @@ func testRecordHistoryReader(t *testing.T, world *evsTestWorld, store SidecarSto
 // agreeing final head must not make a false base valid. That history must never become the local pin.
 func TestRecordWriterHistoryChecksBasesAcrossPages(t *testing.T) {
 	for _, name := range []string{"valid", "dishonest"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", name)
 			world := testRecordWriterHistory(t)
 			world.push(&evsTestChange{path: "e/0/0/1", content: []byte("first")})
 			world.push(&evsTestChange{path: "e/0/0/2", content: []byte("second")})
@@ -66,7 +67,7 @@ func TestRecordWriterHistoryChecksBasesAcrossPages(t *testing.T) {
 			} else if err != nil || counter != 3 || !found || pin.Version != 3 || pin.Chain != last.chain {
 				t.Fatalf("valid history, counter %d, pin %+v, error %v", counter, pin, err)
 			}
-		})
+		}(t)
 	}
 }
 

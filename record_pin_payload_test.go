@@ -87,7 +87,8 @@ func testPinPayloadVersion(t *testing.T, reader *RecordReader, id Id, version ui
 // retry must still write, mark, and reuse the verified stream prefix.
 func TestRecordPinPayloadRetry(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", string(mode))
 			host, g, streams, auth := testPinPayload(t, mode)
 			reader, id := g.reader, g.logId
 			log := reader.readLog(id)
@@ -145,7 +146,7 @@ func TestRecordPinPayloadRetry(t *testing.T) {
 			if err != nil || version != 2 {
 				t.Fatalf("missing warm candidate %d: %v", version, err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -200,7 +201,8 @@ func TestRecordPinPayloadObserverClose(t *testing.T) {
 // either commit. A new enrollment may have the very same network id.
 func TestRecordPinPayloadDetach(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", string(mode))
 			host, g, _, auth := testPinPayload(t, mode)
 			reader, id := g.reader, g.logId
 			log := reader.readLog(id)
@@ -231,7 +233,7 @@ func TestRecordPinPayloadDetach(t *testing.T) {
 			if err := g.wait(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-		})
+		}(t)
 	}
 }
 

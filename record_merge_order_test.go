@@ -212,7 +212,8 @@ func TestRecordMergeOrderRuns(t *testing.T) {
 	rows := mergeOrderExample()
 	want := mergeOrderReference(rows)
 	for _, mode := range []string{"memory", "spill", "read", "write", "visit", "cancel", "remove acknowledgement"} {
-		t.Run(mode, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", mode)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			store := &mergeOrderScratch{SidecarStore: scratch, fail: mode}
@@ -260,7 +261,7 @@ func TestRecordMergeOrderRuns(t *testing.T) {
 			if files, err := scratch.List(blobDirectory); err != nil || len(files) != 0 {
 				t.Fatalf("scratch has %d files, err %v", len(files), err)
 			}
-		})
+		}(t)
 	}
 }
 

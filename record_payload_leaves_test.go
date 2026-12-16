@@ -140,7 +140,8 @@ func TestRecordPayloadLeafRuns(t *testing.T) {
 
 func TestRecordPinLeafRetry(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", string(mode))
 			_, g, streams, auth := testPinPayloadWithLimits(t, mode, recordPayloadArchiveLimits{rows: 2, bytes: 8192, notePageBytes: 8192})
 			reader, id := g.reader, g.logId
 			log := reader.readLog(id)
@@ -173,13 +174,14 @@ func TestRecordPinLeafRetry(t *testing.T) {
 				t.Fatalf("rebuilt or lost incremental prefix: %v", err)
 			}
 			testPinPayloadVersion(t, reader, id, 2)
-		})
+		}(t)
 	}
 }
 
 func TestRecordPinLeafRead(t *testing.T) {
 	for _, action := range []string{"unavailable", "close"} {
-		t.Run(action, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", action)
 			host, g, streams, auth := testPinPayloadWithLimits(t, StorageModeIsland, recordPayloadArchiveLimits{rows: 2, bytes: 8192, notePageBytes: 8192})
 			reader, id, session := g.reader, g.logId, g.pinHost
 			log := reader.readLog(id)
@@ -212,13 +214,14 @@ func TestRecordPinLeafRead(t *testing.T) {
 			if files, err := session.scratch.List(""); err != nil || len(files) != 0 {
 				t.Fatalf("session retained %d files: %v", len(files), err)
 			}
-		})
+		}(t)
 	}
 }
 
 func TestRecordPayloadLeafCarry(t *testing.T) {
 	for _, phase := range []string{"staging", "release"} {
-		t.Run(phase, func(t *testing.T) {
+		func(t *testing.T) {
+			t.Logf("case %v", phase)
 			g, _, _ := testPayloadArchiveOwner(t, recordPayloadArchiveLimits{rows: 2, bytes: 8192, notePageBytes: 8192})
 			g.leaves.batch = 1
 			appendKey := func(last byte) error {
@@ -255,7 +258,7 @@ func TestRecordPayloadLeafCarry(t *testing.T) {
 			if err := g.close(); err != nil {
 				t.Fatal(err)
 			}
-		})
+		}(t)
 	}
 }
 
