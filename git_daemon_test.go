@@ -17,8 +17,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/evsgit"
 )
 
@@ -240,6 +242,92 @@ func TestUrGitTaintsAncestorRuns(t *testing.T) {
 	// params that do not read are refused
 	if _, err := run.Handler(t.Context(), &sidecar.DaemonCall{Params: []byte(`{"args":["status"],"dir":"relative"}`)}); err == nil {
 		t.Fatal("a relative dir was taken")
+	}
+}
+
+func TestGitDaemonSupportLogRecordsOneOutcomePerTransfer(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := evsgit.DefaultWorldSettings()
+	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+	world := evsgit.NewWorld(t, settings)
+	device := world.Device("daemon", &evsgit.DeviceSettings{NoLocalTier: true})
+	network := &gitDaemonNetwork{device: device, store: newGitMemoryStore()}
+	clock := sidecartest.NewFakeClock(time.Date(2026, time.December, 6, 12, 0, 0, 0, time.UTC))
+	log, err := sidecar.OpenSupportLog(&sidecar.SupportLogArgs{
+		Directory: t.TempDir(),
+		Settings:  sidecar.DefaultSupportSettings(),
+		Clock:     clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(log.Close)
+	run := sidecar.DaemonGitMethods(&sidecar.DaemonGitBackends{
+		Network:    func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) { return network, nil },
+		SupportLog: log,
+	})[0]
+	success := func(dir string, args ...string) {
+		t.Helper()
+		if result := gitDaemonRun(t, run, 4242, dir, args...); result.ExitCode != 0 {
+			t.Fatalf("git %s failed with %d: %s", args[0], result.ExitCode, result.Stderr)
+		}
+	}
+	commit := func(dir, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("CANARY-git-private-content\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		success(dir, "add", name)
+		success(dir, "commit", "-m", "CANARY-git-private-message")
+	}
+	parent := t.TempDir()
+	primary := filepath.Join(parent, "primary")
+	stale := filepath.Join(parent, "stale")
+	success(parent, "clone", gitWorldUrl(world), "primary")
+	commit(primary, "CANARY-primary.txt")
+	success(primary, "push", "-u", "origin", "main")
+	success(parent, "clone", gitWorldUrl(world), "stale")
+	commit(primary, "CANARY-update.txt")
+	success(primary, "push", "origin", "main")
+	success(primary, "fetch", "origin", "main", "CANARY-missing-ref")
+	commit(stale, "CANARY-stale.txt")
+	if rejected := gitDaemonRun(t, run, 4242, stale, "push", "origin", "main"); rejected.ExitCode != 1 ||
+		!strings.Contains(rejected.Stderr, "fetch first") {
+		t.Fatalf("the stale push answered %d: %s", rejected.ExitCode, rejected.Stderr)
+	}
+	success(primary, "status", "-s")
+	bundle, err := log.Bundle(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		code      string
+		operation string
+		reason    string
+	}
+	var got []outcome
+	for _, event := range bundle.Document.Events {
+		if event.Component != "git" {
+			continue
+		}
+		operation, _ := event.Fields["git_operation"].(string)
+		reason, _ := event.Fields["git_failure"].(string)
+		if len(event.Fields) != 1 && (len(event.Fields) != 2 || reason == "") {
+			t.Fatalf("the transfer carries unexpected fields: %+v", event.Fields)
+		}
+		got = append(got, outcome{code: event.Code, operation: operation, reason: reason})
+	}
+	want := []outcome{
+		{code: "transfer_completed", operation: "push"},
+		{code: "transfer_completed", operation: "push"},
+		{code: "transfer_completed", operation: "fetch"},
+		{code: "transfer_failed", operation: "push", reason: "rejected"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Git support outcomes %v, want %v", got, want)
 	}
 }
 

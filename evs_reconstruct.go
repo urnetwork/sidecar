@@ -384,6 +384,9 @@ func (self *EvsRepo) reconstruct(ctx context.Context, result *evsReadResult, ver
 	if err := self.checkMailRead(ctx, result, verified, content); err != nil {
 		return nil, err
 	}
+	if _, err := self.client.http.endpointFor(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, err
 	}

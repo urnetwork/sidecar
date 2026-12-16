@@ -1,0 +1,122 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page
+
+// The one seam that names a cloud (D-REPO-11; STORAGE-814 T65): the wizard (cloud_wizard.go) plans, creates, reads,
+// starts, stops, resizes and deletes a stack only through a CloudAdapter, so the engine holds no cloud's API, and
+// cloud_gcp*.go (T66) and cloud_aws*.go (T67) are each one implementation, reaching their cloud through its documented
+// HTTPS APIs with the device's kept credential (cloud_credential.go) and linking no cloud SDK (§4.7). sidecartest's
+// FakeCloud is the third, whose IAM refuses any call outside the stack's grant (§22.4).
+//
+// An adapter's errors carry no credential, token, invite or response body. A cloud that refuses this device's
+// credential answers CloudCodeAccessRemoved; one this device holds no credential for, CloudCodeSignIn.
+
+package sidecar
+
+import (
+	"context"
+)
+
+// A plan's question: what to run, where.
+type CloudPlanArgs struct {
+	Cloud  string `json:"cloud"`
+	Kind   string `json:"kind"`
+	Shape  string `json:"shape"`
+	Region string `json:"region"`
+	// The data disk, in GiB; 0 for the offer's least.
+	DataDiskGiB int64 `json:"data_disk_gib,omitempty"`
+}
+
+// What a plan answers: the offer resolved to a machine type, and its price where the cloud gives one.
+type CloudPlan struct {
+	Cloud       string `json:"cloud"`
+	Kind        string `json:"kind"`
+	Shape       string `json:"shape"`
+	Region      string `json:"region"`
+	MachineType string `json:"machine_type"`
+	DataDiskGiB int64  `json:"data_disk_gib"`
+	// The cloud's price for the plan (cloud_price.go), nil where none is known; billed by the cloud, never through the
+	// compute balance (D-BAL-16).
+	Price *CloudPrice `json:"price,omitempty"`
+}
+
+// What CreateStack makes: the plan's VM and data disk, labelled with the stack id, its metadata (GCP) or user data
+// (AWS) holding the invite and nothing else of the person's.
+type CloudCreateArgs struct {
+	StackId Id
+	Plan    *CloudPlan
+	// The single-use invite string, ur-authkey-<id>-<secret>#<bundle> (cloud_invite.go). A secret: the adapter writes
+	// it to the VM's metadata alone, and the wizard erases its copy once CreateStack returns.
+	Invite string
+	// This device's identity, which the stack's trust store takes first.
+	Identity *CloudDeviceIdentity
+}
+
+// A stack's resources as its cloud names them: the account (a GCP project or an AWS account number) and region, and
+// each resource's name or id by its role ("instance", "disk", "network", "pool", ...). It holds no credential and no
+// token, so the stack record keeps it whole.
+type CloudStackResources struct {
+	StackId Id                `json:"stack_id"`
+	Cloud   string            `json:"cloud"`
+	Account string            `json:"account"`
+	Region  string            `json:"region"`
+	Names   map[string]string `json:"names"`
+}
+
+// A VM's state as its cloud reports it.
+type CloudVmStatus struct {
+	// running, stopped, starting, stopping, or gone where the cloud holds no such VM.
+	State       string `json:"state"`
+	MachineType string `json:"machine_type"`
+	DataDiskGiB int64  `json:"data_disk_gib"`
+}
+
+// A device's identity the cloud trusts for a stack (D-ENC-21): its stack CA certificate, public, and that
+// certificate's SHA-256, which names it.
+type CloudDeviceIdentity struct {
+	SidecarId         Id
+	CaCertificateDer  []byte
+	CertificateSha256 string
+}
+
+// A cloud's half of the wizard. Every method acts on one stack, named by its resources, under the device's kept
+// credential, which the adapter reads itself.
+type CloudAdapter interface {
+	// The cloud's name, CloudGcp or CloudAws.
+	Cloud() string
+	// The plan's machine type and price, refusing CLOUD_NOT_OFFERED what the cloud does not offer there.
+	Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error)
+	// Creates the stack: the VM, its data disk, and what the kept credential needs (the device's identity in the
+	// cloud's trust store). Never reruns blind: the wizard calls FindStack first.
+	CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error)
+	// The stack labelled, tagged or named with stackId, nil without error where the cloud holds none.
+	FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error)
+	// The VM's serial console output, at most maxByteCount bytes, refused whole past that.
+	ReadConsole(ctx context.Context, stack *CloudStackResources, maxByteCount int64) ([]byte, error)
+	// Starts the stopped VM.
+	Start(ctx context.Context, stack *CloudStackResources) error
+	// Stops the running VM.
+	Stop(ctx context.Context, stack *CloudStackResources) error
+	// Moves the VM to machineType and grows its data disk to dataDiskGiB (0: unchanged); a disk never shrinks.
+	Resize(ctx context.Context, stack *CloudStackResources, machineType string, dataDiskGiB int64) error
+	// Deletes the VM and its data disk, and the stack's identities; nothing of the stack is left.
+	Delete(ctx context.Context, stack *CloudStackResources) error
+	// Adds a device's identity to the stack's trust store (a provider on GCP, a trust anchor on AWS).
+	AddIdentity(ctx context.Context, stack *CloudStackResources, identity *CloudDeviceIdentity) error
+	// Removes the identity of the certificate whose SHA-256 is certificateSha256, closing that device's access.
+	RemoveIdentity(ctx context.Context, stack *CloudStackResources, certificateSha256 string) error
+	// The VM's state.
+	Status(ctx context.Context, stack *CloudStackResources) (*CloudVmStatus, error)
+}
+
+// An adapter that can replace the invite in a VM's metadata while the VM waits (question storage-plan-cloud-restarts:
+// GCP's setMetadata, AWS's user data while stopped). One without it answers CLOUD_ENROLL where the first invite
+// expired.
+type CloudInviteReplacer interface {
+	ReplaceInvite(ctx context.Context, stack *CloudStackResources, invite string) error
+}
+
+// An adapter's setup sign-in (§11.3's row): GCP's sign-in by §25.5's flow, AWS's quick-create link. Begin answers
+// what the person opens; End takes what came back and keeps this device's credential (cloud_credential.go).
+type CloudSignInAdapter interface {
+	BeginSignIn(ctx context.Context, args *CloudSignInBeginArgs) (*CloudSignInStart, error)
+	EndSignIn(ctx context.Context, start *CloudSignInStart, answer string) (*CloudCredential, error)
+}

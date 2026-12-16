@@ -141,7 +141,7 @@ func TestUrStatusListsInstalledHarnessSkills(t *testing.T) {
 	out := stdout.String()
 	for _, line := range []string{
 		"skills:     shared skills in your own files, 2 installed (sidecar, sidecar-support)\n",
-		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar)\n",
+		"skills:     codex in project \"example\", 0 installed, differs from this release (sidecar), lacks this release's (sidecar-git)\n",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("status missing %q: %s", line, out)

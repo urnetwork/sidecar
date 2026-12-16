@@ -232,6 +232,8 @@ type HarnessArgs struct {
 	Purchases HarnessPurchases
 	// Kind 21's builder; nil offers no "raise the budget".
 	BudgetRaiser HarnessBudgetRaiser
+	// The device's ledger of run budgets (harness_run_budget.go); nil admits no priced call of a run with a run cap.
+	RunBudgets HarnessRunBudgets
 	// The app's foreground state on a phone; nil for a desktop, always in the foreground.
 	Foreground HarnessForeground
 	// The tools' registrations; nil takes every registered tool.
@@ -262,6 +264,9 @@ type HarnessArgs struct {
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
 	// a new session, so no run names a program that could never be recorded.
 	Programs HarnessPrograms
+	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
+	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
+	Container HarnessContainer
 }
 
 // One subscriber: its queue and its goroutine.
@@ -440,6 +445,7 @@ type Harness struct {
 	autoVerdicts    HarnessAutoVerdicts
 	purchases       HarnessPurchases
 	budgetRaiser    HarnessBudgetRaiser
+	runBudgets      HarnessRunBudgets
 	foreground      HarnessForeground
 	tools           *HarnessToolRegistry
 	turnHooks       []HarnessTurnHook
@@ -456,6 +462,8 @@ type Harness struct {
 	runReader       HarnessRunReader
 	untaken         HarnessUntaken
 	programs        HarnessPrograms
+	// the agents' container, nil on a device (harness_container.go)
+	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
@@ -516,6 +524,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		autoVerdicts:    args.AutoVerdicts,
 		purchases:       args.Purchases,
 		budgetRaiser:    args.BudgetRaiser,
+		runBudgets:      args.RunBudgets,
 		foreground:      args.Foreground,
 		workspaceParent: workspaceParent,
 		workspaceCap:    workspaceCap,
@@ -526,6 +535,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
 		programs:        args.Programs,
+		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
