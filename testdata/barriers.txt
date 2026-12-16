@@ -886,6 +886,13 @@ barrier posture_store.rename.after device/posture_store.go
 barrier posture_store.rename.before device/posture_store.go
 barrier posture_store.sync.after device/posture_store.go
 barrier posture_store.sync.before device/posture_store.go
+barrier program.export.claim program_export.go
+barrier program.export.claim.after program_export.go
+barrier program.export.claim.before program_export.go
+barrier program.export.held.after program_export_sheet.go
+barrier program.export.held.before program_export_sheet.go
+barrier program.export.write.after program_export_sheet.go
+barrier program.export.write.before program_export_sheet.go
 barrier program.finish.commit.after program_progress_notifications.go
 barrier program.finish.commit.before program_progress_notifications.go
 barrier program.finish.remove.after program_progress_notifications.go
@@ -1363,6 +1370,7 @@ secret member_invite config_invite.go
 secret oauth_client_secret oauth_definition.go
 secret object_key evs_slot.go
 secret path_secret mls_welcome.go
+secret program.export.review program_export_sheet.go
 secret pushservice.apns_key pushservice/wake_vendor_apns.go
 secret pushservice.apns_provider_token pushservice/wake_vendor_apns.go
 secret pushservice.fcm_access_token pushservice/wake_vendor_fcm.go
