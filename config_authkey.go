@@ -48,7 +48,7 @@ const (
 	// The secret's 32 random bytes.
 	authKeySecretByteCount = 32
 	authKeyBundleVersion   = 1
-	// A seed's bytes: the Delegation's Ed25519 seed and its X-Wing reader seed (§10.5).
+	// A seed's bytes: the Delegation's signing seed, of its double key (§6.9), and its X-Wing reader seed (§10.5).
 	authKeySeedByteCount = 32
 	// A keyed tag id's bytes (§7.9).
 	authKeyTagIdByteCount = 16
@@ -136,7 +136,8 @@ type AuthKeyBundle struct {
 	// The Delegation's id as the log names it, 32 bytes: SHA-256 of the Signed Delegation (§10.5's d, QD-731). It
 	// is the signer_id of the SidecarAdmit this daemon signs for itself and the key of the Delegation's row.
 	DelegationId []byte
-	// The Delegation's Ed25519 seed, which signs this daemon's own SidecarAdmit (§5.6, §7.9's scoped).
+	// The Delegation's signing seed, 32 bytes, whose double key (§6.9: Ed25519 and ML-DSA-65 halves derived from it)
+	// signs this daemon's own SidecarAdmit (§5.6, §7.9's scoped).
 	DelegationSigningSeed []byte
 	// The Delegation's X-Wing reader seed, the one part a daemon keeps (§10.5).
 	DelegationReaderSeed []byte

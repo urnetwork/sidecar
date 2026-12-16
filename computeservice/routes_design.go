@@ -1,6 +1,5 @@
-// §14.3's nineteen compute routes, and the settlement route QD-1241 adds beside them, on compute.<root> under /v1/, as
-// the guard holds each: its caller, the group it reads beyond the block's, its owner and its flags. The api/compute/*
-// routes are api's (CSRV-M12-04), not these.
+// The compute.<root> routes under /v1/ (§14.3 and QD-1241), with their callers, migration groups, owners and flags.
+// The api/compute/* routes belong to api (CSRV-M12-04).
 //
 // The groups: MG-C1 and MG-C2 are the block's, whose readiness already requires them (computehost), so a route that
 // reads only them names none; MG-C3's enclave tables are read per request, so the block is ready between M12's exit

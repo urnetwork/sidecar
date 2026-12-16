@@ -124,6 +124,8 @@ type DaemonEvent struct {
 	// disclosure_changed: the disclosure whose network acknowledgment names an older version than Version, its current
 	// one (DESIGN-COMPUTE §2.8).
 	DisclosureId string `json:"disclosure_id,omitempty"`
+	// storage: the network's storage as the device now sees it (§5.4's SidecarStorageState; daemon_storage.go).
+	Storage *DaemonStorageState `json:"storage,omitempty"`
 }
 
 // SidecarEvent.Erasure as the events method answers it, its times in unix milliseconds.
@@ -195,6 +197,7 @@ func newDaemonEvent(networkId *Id, originSidecarId *Id, event *SidecarEvent) *Da
 		AuthFeatures:      event.AuthFeatures.String(),
 		DisclosureId:      event.DisclosureId,
 	}
+	wire.Storage = NewDaemonStorageState(event.Storage)
 	if erasure := event.Erasure; erasure != nil {
 		wire.Erasure = &DaemonEventErasure{
 			ErasureId:   erasure.ErasureId,

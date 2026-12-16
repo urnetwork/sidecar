@@ -177,6 +177,8 @@ type HarnessEvent struct {
 	Enclave string
 
 	fields harnessPiObject
+	// Execution evidence on the copy given to the Harness's synchronous observer.
+	localModelCall bool
 	// An original native assistant event carries this only as far as its synchronous recorder.
 	turnReceipt *harnessTurnReceipt
 	// An original or copied end must never fall back to the legacy recorder after it loses the receipt.
@@ -232,6 +234,7 @@ func (self *HarnessEvent) SetFieldRaw(name string, raw json.RawMessage) error {
 func (self *HarnessEvent) Clone() *HarnessEvent {
 	clone := *self
 	clone.fields = self.fields.clone()
+	clone.localModelCall = false
 	if clone.Type == HarnessEventMessageEnd && clone.turnReceipt != nil {
 		clone.turnReceiptHandled = true
 	}
@@ -340,7 +343,7 @@ const (
 	HarnessStopEnded = "ended"
 	// Abort ended the turn.
 	HarnessStopAborted = "aborted"
-	// MaxTurnCount turns ran for one prompt.
+	// The prompt's turn cap ran: MaxTurnCount turns, or a budgeted lean run's LeanMaxTurnCount backstop.
 	HarnessStopMaxTurns = "max_turns"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"

@@ -17,6 +17,11 @@
 // nothing can run and no subscription opens that nothing credits: the monthly plan alone, a Checkout in subscription
 // mode (RegisterComputeMonthlyCheckout), and the card a threshold checkout saves (RegisterComputeAutoRenewCards).
 //
+// On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the
+// checkout takes the network credential, the owner's own sign-in, which names the network's owner as the paying member;
+// nothing here reads the tier: the mount resolves the payer, and the ledger's limits and caps are the network's either
+// way.
+//
 // Stripe's API and its webhooks are server's (server/controller/compute_stripe.go), since this repository links no
 // Stripe client (§4.7): server registers its ComputeStripeCheckout at its start, and a host with none answers
 // ErrComputeStripeUnavailable. Nothing here sees a card: the payer hash is made from the card's fingerprint by the
@@ -63,7 +68,8 @@ var (
 // One checkout (§14.3), as the route reads it from the device's ComputeCheckoutArgs and its verified caller.
 type ComputeCheckoutRequest struct {
 	NetworkId operator.Id
-	// The paying person: the member whose Stripe customer, card and mandate the session names.
+	// The paying person: the member whose Stripe customer, card and mandate the session names. On Community, the
+	// network's one member, its owner, whom the network credential names there (D-CACL-9), and every charge counts to.
 	MemberId operator.Id
 	// A pack of §9.5's, in credits; zero for the monthly plan alone.
 	PackCredits int64

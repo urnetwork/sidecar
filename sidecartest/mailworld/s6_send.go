@@ -5,7 +5,6 @@ package mailworld
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -319,9 +318,9 @@ func (self *s6Mailbox) consented() bool {
 	return self.world.Admission.Consented(self.reader, self.reader.MemberId)
 }
 
-func (self *s6Mailbox) memberKey(sidecarId sidecar.Id) ed25519.PublicKey {
+func (self *s6Mailbox) memberKey(sidecarId sidecar.Id) []byte {
 	if sidecarId == self.identity.SidecarId && self.consented() {
-		return ed25519.PublicKey(self.identity.IdentityPublicKey)
+		return bytes.Clone(self.identity.IdentityPublicKey)
 	}
 	return nil
 }
@@ -399,7 +398,7 @@ func submitS6Draft(ctx context.Context, t testing.TB, run *sidecartest.ScenarioR
 }
 
 func s6SendRunner(ctx context.Context, send *sidecartest.SmtpSendWorld, dialer sidecar.SmtpEdgeDialer,
-	mailbox sidecar.SmtpMailbox, identity *sidecar.SidecarIdentity, consented func() bool, memberKey func(sidecar.Id) ed25519.PublicKey,
+	mailbox sidecar.SmtpMailbox, identity *sidecar.SidecarIdentity, consented func() bool, memberKey func(sidecar.Id) []byte,
 	publisher sidecar.SmtpDkimPublisher, dataCap uint64, heldEnvelope <-chan struct{}, log sidecar.Logger) (*sidecar.SmtpOutboxRunner, func(), error) {
 	proverSettings := sidecartest.SmtpSendWorldProver(dataCap)
 	proverSettings.AwaitMxClose = true

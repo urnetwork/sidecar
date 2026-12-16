@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // The telemetry pair (§16.18's harness OpenTelemetry; I-17; QD-822, which reads I-7's credential as one that
-// administers, reads or signs): the bearer token and loopback port `ur install-harness` draws once for the instance
+// administers, reads or signs): the bearer token and loopback port `ur install` draws once for the instance
 // and seals in <state>/harness/telemetry.json, beside the harness seals (harness_hash.go). Each harness's exporter
 // settings name both, and the daemon's telemetry listener (ingest_telemetry.go) binds 127.0.0.1 at the port and takes
 // the token, for model_call entries alone.
@@ -55,31 +55,20 @@ const harnessTelemetryHost = "127.0.0.1"
 // The token's scheme in an Authorization header, which IngestTelemetry checks.
 const harnessTelemetryBearerScheme = "Bearer "
 
-// The harnesses whose exporter settings ur writes: Claude Code's env block, OpenTelemetry being its only source of
-// model calls (QD-822). Codex reports its calls by its PostModelRequest hook, the richer source, so it takes none
-// (QD-835), and Cursor documents no OpenTelemetry exporter setting.
-var harnessTelemetryHarnesses = map[string]bool{
-	claudeHookHarness: true,
-}
-
-// Why ur writes no exporter settings into a harness it installs into, as `ur install-harness` says it.
-var harnessTelemetryNoneReasons = map[string]string{
-	codexHookHarness:  "codex reports its model calls by its PostModelRequest hook, so ur writes no exporter settings into it",
-	cursorHookHarness: "cursor documents no OpenTelemetry exporter setting, so its model calls are not recorded",
-}
-
-// Whether ur writes exporter settings into harness: Claude Code alone (QD-822, QD-835).
+// Whether ur writes exporter settings into harness, its descriptor's exportsTelemetry: Claude Code's env block alone,
+// OpenTelemetry being its only source of model calls (QD-822). Codex reports its calls by its PostModelRequest hook,
+// the richer source, so it takes none (QD-835), and Cursor documents no OpenTelemetry exporter setting.
 func HarnessExportsTelemetry(harness string) bool {
-	return harnessTelemetryHarnesses[harness]
+	return mcpHarnesses[harness].exportsTelemetry
 }
 
-// Why ur writes no exporter settings into harness, one line for `ur install-harness` to print: "" for a harness it
+// Why ur writes no exporter settings into harness, one line for `ur install` to print: "" for a harness it
 // writes them into, or one it does not install into.
 func HarnessTelemetryNone(harness string) string {
 	if HarnessExportsTelemetry(harness) {
 		return ""
 	}
-	return harnessTelemetryNoneReasons[harness]
+	return mcpHarnesses[harness].telemetryNone
 }
 
 // The instance's telemetry pair: the listener's loopback port and the bearer token, hex.

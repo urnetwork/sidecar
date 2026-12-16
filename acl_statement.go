@@ -412,6 +412,9 @@ func aclRowsCopy(rows *protocol.AclRows) *protocol.AclRows {
 		SpentGrants: rows.GetSpentGrants(),
 		// the base's compile, which no statement changes (QD-727)
 		EvidenceDefault: rows.GetEvidenceDefault(),
+		ComputeRows:     rows.GetComputeRows(),
+		// the base's direct-admission list, which no statement changes (QD-1754)
+		ImplicitAdmissionTagIds: rows.GetImplicitAdmissionTagIds(),
 	}
 	if unknown := rows.ProtoReflect().GetUnknown(); len(unknown) != 0 {
 		next.ProtoReflect().SetUnknown(unknown)

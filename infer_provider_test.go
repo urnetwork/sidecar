@@ -74,13 +74,18 @@ func TestInferProviderHalfRegistryRefusesUnknownSlug(t *testing.T) {
 			t.Errorf("%q: %v, %v", provider, half, err)
 		}
 	}
-	// this build registers engy's and SayGM's halves (PROV-M12-02, PROV-M12-03) and no other: Chutes' is PROV-M15-01's
+	// this build registers engy's and SayGM's direct halves (PROV-M12-02, PROV-M12-03) and Chutes' TEE half
+	// (teep-m12b-chutes-adapter), and no other
 	for _, provider := range []string{"engy", "saygm"} {
 		if half, err := inferProviderHalfFor(provider, settings); err != nil || half.Provider() != provider || half.Envelope() != nil {
 			t.Errorf("the build's registry served %v, %v for %s", half, err, provider)
 		}
 	}
-	for _, provider := range []string{"chutes", "targon"} {
+	if half, err := inferProviderHalfFor("chutes", settings); err != nil || half.Provider() != "chutes" || half.Envelope() == nil ||
+		half.Envelope().Id() != InferChutesEnvelopeId {
+		t.Errorf("the build's registry served %v, %v for chutes", half, err)
+	}
+	for _, provider := range []string{"targon", "teeone"} {
 		if half, err := inferProviderHalfFor(provider, settings); half != nil || InferErrorCodeOf(err) != InferErrorModelRefused {
 			t.Errorf("the build's registry served %v, %v for %s", half, err, provider)
 		}

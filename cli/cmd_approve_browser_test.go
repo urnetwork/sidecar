@@ -54,6 +54,7 @@ func TestApproveBrowserComparesSafetyAndSignsOnlyAfterTerminalYes(t *testing.T) 
 		mode   string
 	}{
 		{page, "n", sidecar.BrowserAdmissionPage}, {page, "yes", sidecar.BrowserAdmissionPage},
+		{append(page, "--member-device"), "yes", sidecar.BrowserAdmissionMemberPage},
 		{[]string{"ur", "approve", "burner", target.String(), mailbox.String(), "--for=1h", "--network=example"}, "yes", sidecar.BrowserAdmissionBurner},
 	} {
 		tty := &testTty{lines: []string{row.answer}}
@@ -83,6 +84,10 @@ func TestApproveBrowserComparesSafetyAndSignsOnlyAfterTerminalYes(t *testing.T) 
 					args.Terms.NotAfterMs != retainedExpiry || !strings.Contains(screen, mailbox.String()) || !strings.Contains(screen, time.UnixMilli(retainedExpiry).Format(time.RFC3339Nano)) {
 					t.Fatalf("burner terms: %+v %q", args, screen)
 				}
+			}
+			if row.mode == sidecar.BrowserAdmissionMemberPage &&
+				(!strings.Contains(screen, "full member device") || !strings.Contains(screen, "The browser may clear this device's keys.")) {
+				t.Fatalf("full member terms were not displayed: %q", screen)
 			}
 		default:
 			t.Fatal("missing confirmed control call")

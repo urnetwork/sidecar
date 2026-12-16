@@ -8,7 +8,7 @@
 // once, at its start, for the network it starts in (McpSessionClaims, the daemon's DaemonSessionClaims), and the
 // texts are RECORD-M6-22's, set through SetClaimsInstructions or registered from their file's init. A later change of
 // `.ur`, the harness config, the team's default or the member's choice leaves an open session on its Server and its
-// value. With no texts set there is one text, empty.
+// value. The daemon can add its installed-skill paragraph before the claims text at the same session boundary.
 //
 // Every request passes the server's middleware, which puts its McpSession in the context. A tools/call or a
 // resources/read is a call: it runs under the session's limits (limits.go), after its network resolves by §5.8's
@@ -16,8 +16,9 @@
 // CORE-M6-01), and after that network's Sidecar is ready. A Locked one answers FAILED_PRECONDITION naming `ur unlock`,
 // an Unenrolled one `ur login`, each for the person's own terminal: MCP never asks for the pass and has no admin path.
 //
-// The capabilities advertise tools and resources with subscribe, and nothing else: no prompts, no sampling, no
-// elicitation, no logging. The tool list is static (MCP-M3-12's catalog, through Install). A subscription is refused
+// The default capabilities advertise tools and resources with subscribe. An explicitly configured server may
+// agree on an EVS read envelope for a session (EnableEvsReadExtension). The tool list is static for each
+// session (MCP-M3-12's catalog, through Install). A subscription is refused
 // unless the resource map admits it (MCP-M3-14's, through SetSubscribeCheck), so a refused repo refuses at subscribe.
 //
 // Safe for concurrent use.
@@ -155,6 +156,8 @@ type McpServerSettings struct {
 	Clock sidecar.Clock
 	// Nil is no logging. Never stdout.
 	Log sidecar.Logger
+	// The executable lookup for skill scope checks. Nil uses os.Executable.
+	skillExecutable func() (string, error)
 }
 
 // The server's settings from a Sidecar's, each a fresh value.
@@ -191,6 +194,8 @@ type McpServer struct {
 	stateLock sync.Mutex
 	// one go-sdk Server per instructions text
 	instructionsServers map[string]*gomcp.Server
+	// Optional EVS read agreement, frozen before the first SDK server.
+	evsRead mcpEvsReadRegistration
 	// the McpSession each go-sdk session serves
 	serverSessions map[*gomcp.ServerSession]*McpSession
 	// the static tool table, run on each Server as it is made
@@ -302,6 +307,8 @@ func (self *McpServer) SetSubscribeCheck(check McpSubscribeCheck) {
 // The go-sdk Server of an instructions text, made on first use with the static tool table.
 func (self *McpServer) ServerFor(instructions string) *gomcp.Server {
 	self.stateLock.Lock()
+	self.evsRead.started = true
+	evsRead := self.evsRead.extension
 	server, ok := self.instructionsServers[instructions]
 	installers := append([]func(server *gomcp.Server){}, self.installers...)
 	self.stateLock.Unlock()
@@ -319,6 +326,9 @@ func (self *McpServer) ServerFor(instructions string) *gomcp.Server {
 		UnsubscribeHandler: self.unsubscribe,
 	})
 	server.AddReceivingMiddleware(self.middleware)
+	if evsRead != nil {
+		server.AddReceivingMiddleware(evsRead.middleware)
+	}
 	for _, install := range installers {
 		install(server)
 	}
@@ -407,6 +417,7 @@ func (self *McpServer) newSessionAt(ctx context.Context, hello *sidecar.DaemonHe
 	if instructionsFor != nil {
 		session.instructions = instructionsFor(session)
 	}
+	session.instructions = self.instructionsWithSkills(ctx, session.instructions)
 	return session
 }
 

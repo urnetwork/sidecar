@@ -113,6 +113,15 @@ func TestProgramKindsReachTheGate(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	defer sidecar.InstallGate(world.gate)()
+	// kind 28 reads the network's programs.share before the gate, refused while this follower-less device has read none
+	share, err := NewCanonicalAction(testDeviceAction(SidecarActionProgramShare, []byte("exact")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.Authorize(t.Context(), world.action(share), nil); !errors.Is(err, ErrSidecarActionPolicy) || !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("kind 28 with the network's policy unread: %v", err)
+	}
+	testSidecarGatePoliciesPass(t)
 	for _, kind := range []SidecarActionKind{SidecarActionProgramShare, SidecarActionProgramSchedule} {
 		stored, err := NewCanonicalAction(testDeviceAction(kind, []byte("exact")))
 		if err != nil {

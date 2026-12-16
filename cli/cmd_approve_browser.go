@@ -52,6 +52,9 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	args := &urBrowserAdmission{Network: urOptionString(options, "--network"), Target: target}
 	args.Terms.Mode = sidecar.BrowserAdmissionPage
+	if urOptionBool(options, "--member-device") {
+		args.Terms.Mode = sidecar.BrowserAdmissionMemberPage
+	}
 	if urOptionBool(options, "burner") {
 		mailbox, err := sidecar.ParseId(urOptionString(options, "<mailbox_repo_id>"))
 		if err != nil || mailbox == (sidecar.Id{}) {
@@ -78,9 +81,13 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	fmt.Fprintf(tty, "Member %s in network %s.\n", args.MemberId, args.NetworkId)
-	if args.Terms.Mode == sidecar.BrowserAdmissionBurner {
+	switch args.Terms.Mode {
+	case sidecar.BrowserAdmissionBurner:
 		fmt.Fprintf(tty, "Grant ephemeral device %s read access to mailbox %s until %s.\n", target, args.Terms.MailboxId, time.UnixMilli(args.Terms.NotAfterMs).Format(time.RFC3339Nano))
-	} else {
+	case sidecar.BrowserAdmissionMemberPage:
+		fmt.Fprintf(tty, "Admit browser device %s as a full member device.\n", target)
+		fmt.Fprintln(tty, "The code served to this browser can act with your member authority while the page is open, including admitting a device that keeps access. The browser may clear this device's keys.")
+	default:
 		fmt.Fprintf(tty, "Admit browser device %s as read-only for your member account.\n", target)
 	}
 	fmt.Fprintf(tty, "Compare every digit with the safety number on the browser.\n%s\n", sidecar.FormatSafetyNumber(preview.SafetyNumber))

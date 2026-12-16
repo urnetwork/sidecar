@@ -6,7 +6,7 @@
 //
 // Each value is on or off. With no option it prints the three as this device honors them: mail_strict, §15.4's
 // mail.strict, off unless set; record_cost, whether per-run cost totals go to the team record as well as each
-// member's vault, on unless the Team turns it off; record_required, whether each member's ur install-harness writes
+// member's vault, on unless the Team turns it off; record_required, whether each member's ur install writes
 // fail-closed hooks, off unless set; and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
 // device may turn it on. Otherwise it signs, only after a yes on /dev/tty, through a Confirm method: the daemon files
 // every option given in one ServiceSettings into the config head, the head's other settings kept, from an Owner's or
@@ -291,6 +291,9 @@ func urAdminSettingsFeatureNote(status *sidecar.AuthFeatureStatus) string {
 		return "not offered now: the services' features are not known here, since this device has no current answer from api"
 	case !status.Supported:
 		return "not offered: the services serving this network do not implement it yet"
+	case status.Name == sidecar.AuthFeatureImplicitTagOwners.String():
+		// never by --feature: an Owner's or Admin's activation of the tag inventory they reviewed (QD-1754, QD-1801)
+		return "turns on only when an Owner or Admin activates the tag inventory they reviewed"
 	case !status.MayTurnOn:
 		memberIds := []string{}
 		for _, memberId := range status.AdminMemberIds {

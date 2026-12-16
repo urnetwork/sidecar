@@ -15,7 +15,9 @@
 //	           Where self_admit is off an agents' admission needs an Owner's or Admin's cosign (Appendix D's §7.9 row):
 //	           this device files it inside an AuthorityProposal, which the log fixes as PROPOSAL_KIND_ENCLAVE and one
 //	           cosign by an Owner's, Admin's or IT admin's device completes (QD-1533; enclave_admit_cosign.go), and
-//	           Admit answers its proposal_id with what the person is shown while it waits (EnclaveAdmission)
+//	           Admit answers its proposal_id with what the person is shown while it waits (EnclaveAdmission). Bit 4,
+//	           persistent_disk, rides beside either shape where the enclave's provider gives it a data disk that
+//	           outlives the incarnation, always in the person's own cloud (D-ENC-19; cloud_enclave.go)
 //	auth key   POST /network/auth-keys as an AdminCommand the host runs with a one-command admin token: for agents an
 //	           untagged single-use key, minted on the sponsor's live membership so the client ends with it; for the
 //	           indexer a single-use key tagged with the enclave's two tags, minted on the owner of record (owner
@@ -184,7 +186,8 @@ type EnclaveAdmitArgs struct {
 	// B as sent, which names the enclave, its incarnation, network and role.
 	Bootstrap []byte
 	// The incarnation's sidecar, a new id this device draws (NewId) and seals to it with the bundle, so no broker
-	// chooses it; and the identity key step 6 verified its evidence bound.
+	// chooses it; and its identity key, the whole double key, whose hash step 6 verified its evidence bound
+	// (EnclavePublicKeys.identity_public_key; QD-1736).
 	SidecarId         Id
 	IdentityPublicKey []byte
 	// The image profile's expires (§5.4, §11.11), ms since the epoch: the admission's not_after.
@@ -192,6 +195,9 @@ type EnclaveAdmitArgs struct {
 	// The act's origin and presence check: the approved kind 19's effect, or the person's start.
 	Origin SidecarActOrigin
 	Check  SidecarPresenceCheck
+	// Capability bit 4, persistent_disk: the provider gives the incarnation a data disk that outlives it, which every
+	// enclave in the person's own cloud has (D-ENC-19). Readers take it beside either shape and refuse it elsewhere.
+	PersistentDisk bool
 }
 
 // The SidecarAdmit Admit files, before it is signed: what the log's enclave rules take (config_enclave.go).
@@ -199,7 +205,7 @@ func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAd
 	switch {
 	case args.SidecarId == (Id{}):
 		return nil, fmt.Errorf("%w: no sidecar", ErrEnclaveAdmitInvalid)
-	case !configIdentityKeyValid(args.IdentityPublicKey, configIdentityAlgEd25519):
+	case !configIdentityKeyValid(args.IdentityPublicKey):
 		return nil, fmt.Errorf("%w: the identity key", ErrEnclaveAdmitInvalid)
 	case args.ProfileExpiresMs <= place.state.TimeMs():
 		return nil, fmt.Errorf("%w: the image profile has expired", ErrEnclaveAdmitInvalid)
@@ -208,13 +214,16 @@ func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAd
 		NetworkId:         place.identity.NetworkId.Bytes(),
 		SidecarId:         args.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(args.IdentityPublicKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		TagIds:            [][]byte{EnclaveTagAtom().Bytes(), EnclaveIdTagAtom(place.enclaveId).Bytes()},
 		NotAfter:          args.ProfileExpiresMs,
 	}
 	if place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
 		admit.MemberId = place.memberId.Bytes()
 		admit.Capabilities = configCapabilityEnclave
+	}
+	if args.PersistentDisk {
+		admit.Capabilities |= configCapabilityPersistentDisk
 	}
 	return admit, nil
 }

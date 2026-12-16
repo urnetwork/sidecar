@@ -1,0 +1,602 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+
+// The person's own cloud as an enclave provider (STORAGE-814's T71) on a synthetic TDX world whose provider is gcp: a
+// VM whose console the test writes, the device's verifier over that world's policy and collateral, and its admitter
+// over an enclave net whose reader judges what it posts. No evidence here comes from a cloud: the quotes are the TDX
+// world's, signed under its test roots.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/hpke"
+	cryptorand "crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A stepping clock: each After moves it on by its timeout and fires at once, so a wait runs out with no real time.
+type testCloudEnclaveClock struct {
+	stateLock sync.Mutex
+	now       time.Time
+	waits     int
+}
+
+// See Clock.
+func (self *testCloudEnclaveClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+// See Clock.
+func (self *testCloudEnclaveClock) After(timeout time.Duration) <-chan time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = self.now.Add(max(timeout, 0))
+	self.waits += 1
+	fired := make(chan time.Time, 1)
+	fired <- self.now
+	return fired
+}
+
+// See Clock.
+func (self *testCloudEnclaveClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	<-self.After(timeout)
+	function()
+	return func() bool { return false }
+}
+
+// The waits the clock answered.
+func (self *testCloudEnclaveClock) waited() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.waits
+}
+
+// A VM whose console the test writes: the nth read answers the nth snapshot, the last one again after that.
+type testCloudEnclaveVm struct {
+	stateLock sync.Mutex
+	consoles  [][]byte
+	reads     int
+	deletes   int
+}
+
+// See CloudEnclaveVm.
+func (self *testCloudEnclaveVm) ReadConsole(ctx context.Context) ([]byte, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	console := self.consoles[min(self.reads, len(self.consoles)-1)]
+	self.reads += 1
+	return bytes.Clone(console), nil
+}
+
+// See CloudEnclaveVm.
+func (self *testCloudEnclaveVm) DeleteVm(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.deletes += 1
+	return nil
+}
+
+// The reads and deletions so far.
+func (self *testCloudEnclaveVm) counts() (int, int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.reads, self.deletes
+}
+
+// One cloud incarnation of role: B naming gcp and no broker, made by the admit world's device; the TDX world whose
+// policy lists gcp with ur-enclave's profile for B; the sidecar the VM enrolled as, whose keys the evidence binds; and
+// the provider over them.
+type testCloudEnclaveWorld struct {
+	admit     *testEnclaveAdmitWorld
+	verify    *testEnclaveVerifyWorld
+	enclaveId Id
+	bootstrap []byte
+	expiresMs int64
+	enrolled  CloudEnclaveEnrolled
+	record    *SidecarIdentityRecord
+	clock     *testCloudEnclaveClock
+	settings  *CloudEnclaveSettings
+	provider  *CloudEnclaveProvider
+}
+
+func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
+	t.Helper()
+	admit := newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0)
+	identity := admit.sidecar.currentIdentity()
+	world := &testCloudEnclaveWorld{
+		admit:     admit,
+		enclaveId: testConfigId("cloud enclave " + role.String()),
+		clock:     &testCloudEnclaveClock{now: time.UnixMilli(admit.net.timeMs).UTC()},
+		settings:  DefaultCloudEnclaveSettings(),
+	}
+	args := testEnclaveBootstrapVectorFields()[0].args(t)
+	args.EnclaveId, args.NetworkId, args.SidecarId, args.Role = world.enclaveId, identity.NetworkId, identity.SidecarId, role
+	args.BrokerUrl, args.Cloud = "", EnclaveProviderGcp
+	bootstrap, err := NewEnclaveBootstrap(args, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.bootstrap = bootstrap
+	world.verify = newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
+	world.verify.provider.Id = EnclaveProviderGcp
+	world.expiresMs = max(world.verify.tdx.clock.Now().UnixMilli(), admit.net.timeMs) + 30*24*60*60*1000
+	world.verify.profile.ExpiresMs = world.expiresMs
+
+	// the sidecar the VM enrolled as: its own binding, whose identity key hash and ClientKey the evidence binds
+	identitySeed, clientSeed := make([]byte, 32), make([]byte, 32)
+	cryptorand.Read(identitySeed)
+	cryptorand.Read(clientSeed)
+	enrolledId := testConfigId("cloud enclave enrolled " + role.String())
+	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: identity.NetworkId, SidecarId: enrolledId, ClientId: testConfigId("cloud enclave client " + role.String()),
+		Generation: 1, IssuedAt: time.UnixMilli(admit.net.timeMs).UTC(),
+	}, identitySeed, clientSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := VerifySidecarIdentityBinding(signedBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityKeySha256 := binding.IdentityKeySha256()
+	world.verify.keys.IdentityPublicKey = identityKeySha256[:]
+	world.verify.keys.ClientPublicKey = bytes.Clone(binding.ClientPublicKey)
+	world.record = &SidecarIdentityRecord{
+		SidecarId: enrolledId, IdentityPublicKey: bytes.Clone(binding.IdentityPublicKey), IdentityAlg: configIdentityAlgDouble,
+		Status: "active", Binding: signedBinding,
+	}
+	anchor := &SidecarAnchor{GenesisSha256: bytes.Repeat([]byte{0x5a}, 32)}
+	number, err := SafetyNumber(anchor.GenesisSha256, identityKeySha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.enrolled = CloudEnclaveEnrolled{SidecarId: enrolledId, SafetyNumber: number}
+
+	world.provider, err = NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
+		Sidecar:  admit.sidecar,
+		Verifier: world.verify.verifier,
+		Admitter: admit.admitter,
+		Policy:   func() (*ComputePolicy, error) { return world.verify.policy, nil },
+		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
+			if sidecarId != world.record.SidecarId {
+				return nil, errors.New("no such sidecar")
+			}
+			return world.record, nil
+		},
+		Anchor:   func() (*SidecarAnchor, error) { return anchor, nil },
+		Settings: world.settings,
+		Clock:    world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return world
+}
+
+// The boot's own lines before any evidence: a log line and the VM's boot line (D-CORE-26).
+func (self *testCloudEnclaveWorld) bootLines() string {
+	return "Booting ur-enclave\nur-cloud-v1 boot sidecar_id=" + self.enrolled.SidecarId.String() + " safety=" +
+		self.enrolled.SafetyNumber + "\n"
+}
+
+// An answer's framed lines, of evidence an incarnation that read bootstrap and drew keys gave for nonce.
+func (self *testCloudEnclaveWorld) framed(t *testing.T, nonce []byte, bootstrap []byte, keys *protocol.EnclavePublicKeys) []byte {
+	t.Helper()
+	answer := &protocol.EnclaveEvidenceAnswer{Evidence: self.verify.evidence(nonce, bootstrap, keys, nil), Keys: keys}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return self.frame(t, encoded)
+}
+
+// encoded framed under gcp's bounds.
+func (self *testCloudEnclaveWorld) frame(t *testing.T, encoded []byte) []byte {
+	t.Helper()
+	framed, err := FrameCloudEnclaveEvidence(encoded, self.settings.GcpEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return framed
+}
+
+// What the device verifies the world's incarnation under, its VM vm.
+func (self *testCloudEnclaveWorld) args(vm CloudEnclaveVm) *CloudEnclaveVerifyArgs {
+	return &CloudEnclaveVerifyArgs{
+		Approved:  &protocol.EnclaveFields{EnclaveId: self.enclaveId.Bytes(), Provider: EnclaveProviderGcp},
+		Bootstrap: self.bootstrap,
+		Nonce:     slices.Clone(self.verify.nonce),
+		Enrolled:  self.enrolled,
+		Vm:        vm,
+	}
+}
+
+// B in the person's own cloud names gcp or aws and no broker url; a broker's names its https url and no cloud. Naming
+// both, neither, or a cloud of no one's is refused on making and on reading.
+func TestCloudEnclaveBootstrapNamesCloudOrBroker(t *testing.T) {
+	settings := DefaultEnclaveFormatSettings()
+	for _, cloud := range []string{EnclaveProviderGcp, EnclaveProviderAws} {
+		args := testEnclaveBootstrapVectorFields()[1].args(t)
+		args.BrokerUrl, args.Cloud = "", cloud
+		bootstrap, err := NewEnclaveBootstrap(args, settings)
+		if err != nil {
+			t.Fatalf("%s: %v", cloud, err)
+		}
+		parsed, err := ParseEnclaveBootstrap(bootstrap, settings)
+		if err != nil || parsed.GetCloud() != cloud || parsed.GetBrokerUrl() != "" {
+			t.Fatalf("%s: read back %v, %v", cloud, parsed, err)
+		}
+	}
+	for _, edit := range []func(args *EnclaveBootstrapArgs){
+		func(args *EnclaveBootstrapArgs) { args.Cloud = EnclaveProviderGcp },
+		func(args *EnclaveBootstrapArgs) { args.BrokerUrl = "" },
+		func(args *EnclaveBootstrapArgs) { args.BrokerUrl, args.Cloud = "", "azure" },
+		func(args *EnclaveBootstrapArgs) { args.BrokerUrl, args.Cloud = "", "GCP" },
+	} {
+		args := testEnclaveBootstrapVectorFields()[1].args(t)
+		edit(args)
+		if _, err := NewEnclaveBootstrap(args, settings); !errors.Is(err, ErrEnclaveBootstrapInvalid) {
+			t.Errorf("cloud %q, broker %q: %v", args.Cloud, args.BrokerUrl, err)
+		}
+		// the same fields as bytes, past NewEnclaveBootstrap's check
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EnclaveBootstrap{
+			EnclaveId: args.EnclaveId.Bytes(), Incarnation: args.Incarnation, NetworkId: args.NetworkId.Bytes(), Role: args.Role,
+			ImageVersion: args.ImageVersion, PayloadRootSha256: args.PayloadRootSha256, BrokerUrl: args.BrokerUrl,
+			SidecarId: args.SidecarId.Bytes(), Cloud: args.Cloud,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseEnclaveBootstrap(encoded, settings); !errors.Is(err, ErrEnclaveBootstrapInvalid) {
+			t.Errorf("read cloud %q, broker %q: %v", args.Cloud, args.BrokerUrl, err)
+		}
+	}
+}
+
+// Nothing is admitted until one fresh console snapshot carries the whole answer and it verifies: reads before the
+// answer is whole wait; then the enrolled sidecar is admitted under its two tags with bit 4, beside bit 3 for an
+// agents' enclave, not_after the profile's expires, and the log's reader takes it. A console that never carries the
+// answer runs out the wait and deletes the VM, admitting nothing.
+func TestCloudEnclaveAdmittedOnlyAfterEvidence(t *testing.T) {
+	for _, role := range []protocol.EnclaveRole{protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER} {
+		world := newTestCloudEnclaveWorld(t, role)
+		framed := world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)
+		boot := []byte(world.bootLines())
+		vm := &testCloudEnclaveVm{consoles: [][]byte{
+			boot,
+			append(slices.Clone(boot), framed[:len(framed)/2]...),
+			append(append(slices.Clone(boot), framed...), "ur-enclave: waiting for admission\n"...),
+		}}
+		verified, err := world.provider.Verify(context.Background(), world.args(vm))
+		if err != nil {
+			t.Fatalf("%s: %v", role, err)
+		}
+		if reads, deletes := vm.counts(); reads != 3 || deletes != 0 || world.clock.waited() != 2 {
+			t.Fatalf("%s: %d reads, %d deletions, %d waits", role, reads, deletes, world.clock.waited())
+		}
+		if verified.SidecarId != world.enrolled.SidecarId || !bytes.Equal(verified.IdentityPublicKey, world.record.IdentityPublicKey) ||
+			verified.ProfileExpiresMs != world.expiresMs || verified.Enclave.Result.GetProvider() != EnclaveProviderGcp {
+			t.Fatalf("%s: verified %+v", role, verified)
+		}
+		if posts := world.admit.delta.postsSoFar(); len(posts) != 0 {
+			t.Fatalf("%s: %d posts before the admission", role, len(posts))
+		}
+
+		if _, err := world.provider.Admit(context.Background(), verified, SidecarActConfirmed, nil); err != nil {
+			t.Fatalf("%s: %v", role, err)
+		}
+		admit := world.admit.posted(t)
+		capabilities := configCapabilityPersistentDisk
+		if role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+			capabilities |= configCapabilityEnclave
+		}
+		if !bytes.Equal(admit.GetSidecarId(), world.enrolled.SidecarId.Bytes()) || !bytes.Equal(admit.GetIdentityPublicKey(), world.record.IdentityPublicKey) ||
+			admit.GetCapabilities() != capabilities || admit.GetNotAfter() != world.expiresMs || len(admit.GetTagIds()) != 2 ||
+			!bytes.Equal(admit.GetTagIds()[1], EnclaveIdTagAtom(world.enclaveId).Bytes()) {
+			t.Fatalf("%s: the admission %v", role, admit)
+		}
+		admit.Header, admit.NetworkId = world.admit.net.header(), world.admit.net.networkId.Bytes()
+		world.admit.net.mustPost(world.admit.device, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+		if row := world.admit.net.log.State().SidecarRow(world.enrolled.SidecarId); row == nil || row.GetCapabilities()&configCapabilityPersistentDisk == 0 {
+			t.Fatalf("%s: the row %v", role, row)
+		}
+	}
+
+	// no answer ever: the wait runs out after its polls, and the VM goes
+	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	vm := &testCloudEnclaveVm{consoles: [][]byte{[]byte(world.bootLines())}}
+	if _, err := world.provider.Verify(context.Background(), world.args(vm)); !errors.Is(err, ErrCloudEnclaveEvidence) {
+		t.Fatalf("no evidence: %v", err)
+	}
+	polls := int(world.settings.EvidenceWaitTimeout / world.settings.EvidencePollInterval)
+	if reads, deletes := vm.counts(); reads != polls+1 || deletes != 1 || len(world.admit.delta.postsSoFar()) != 0 {
+		t.Fatalf("no evidence: %d reads, %d deletions", reads, deletes)
+	}
+}
+
+// Evidence that is not this VM's is refused and the VM deleted, admitting nothing: an answer to another VM's nonce,
+// one for another B, keys that are not the enrolled sidecar's, a boot line's safety number or identity that does not
+// verify, a malformed line, an answer carrying an unknown field. B of a broker, or an approval of another provider, is
+// no cloud enclave's: refused with the VM left standing.
+func TestCloudEnclaveRefusesOtherVmEvidence(t *testing.T) {
+	type refusal struct {
+		name    string
+		console func(t *testing.T, world *testCloudEnclaveWorld) []byte
+		edit    func(world *testCloudEnclaveWorld, args *CloudEnclaveVerifyArgs)
+		want    error
+	}
+	ownConsole := func(t *testing.T, world *testCloudEnclaveWorld) []byte {
+		return append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...)
+	}
+	refusals := []refusal{
+		{name: "another VM's nonce", want: ErrCloudEnclaveEvidence, console: func(t *testing.T, world *testCloudEnclaveWorld) []byte {
+			return append([]byte(world.bootLines()), world.framed(t, bytes.Repeat([]byte{0x42}, 32), world.bootstrap, world.verify.keys)...)
+		}},
+		{name: "another B", want: ErrCloudEnclaveEvidence, console: func(t *testing.T, world *testCloudEnclaveWorld) []byte {
+			other := testEnclaveVerifyBootstrap(t, func(args *EnclaveBootstrapArgs) {
+				parsed := world.verify.parsed
+				args.EnclaveId, _ = IdFromBytes(parsed.GetEnclaveId())
+				args.NetworkId, _ = IdFromBytes(parsed.GetNetworkId())
+				args.SidecarId, _ = IdFromBytes(parsed.GetSidecarId())
+				args.Role, args.Incarnation = parsed.GetRole(), parsed.GetIncarnation()+1
+				args.BrokerUrl, args.Cloud = "", EnclaveProviderGcp
+			})
+			return append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, other, world.verify.keys)...)
+		}},
+		{name: "keys not the enrolled sidecar's", want: ErrCloudEnclaveEnrolled, console: func(t *testing.T, world *testCloudEnclaveWorld) []byte {
+			keys, _ := testEnclaveKeys(t)
+			return append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, keys)...)
+		}},
+		{name: "the boot line's safety number", want: ErrCloudEnclaveEnrolled, console: ownConsole,
+			edit: func(world *testCloudEnclaveWorld, args *CloudEnclaveVerifyArgs) {
+				args.Enrolled.SafetyNumber = strings.Repeat("1", sidecarSafetyNumberDigitCount)
+			}},
+		{name: "another enrolled sidecar", want: ErrCloudEnclaveEnrolled, console: ownConsole,
+			edit: func(world *testCloudEnclaveWorld, args *CloudEnclaveVerifyArgs) {
+				args.Enrolled.SidecarId = testConfigId("cloud enclave someone else")
+			}},
+		{name: "a revoked identity", want: ErrCloudEnclaveEnrolled, console: ownConsole,
+			edit: func(world *testCloudEnclaveWorld, args *CloudEnclaveVerifyArgs) {
+				world.record.Status = "revoked"
+			}},
+		{name: "a malformed line", want: ErrCloudEnclaveEvidence, console: func(t *testing.T, world *testCloudEnclaveWorld) []byte {
+			return []byte(world.bootLines() + "ur-cloud-v1 evidence 2/2 YQ\n")
+		}},
+		{name: "an unknown field", want: ErrCloudEnclaveEvidence, console: func(t *testing.T, world *testCloudEnclaveWorld) []byte {
+			answer := &protocol.EnclaveEvidenceAnswer{
+				Evidence: world.verify.evidence(world.verify.nonce, world.bootstrap, world.verify.keys, nil), Keys: world.verify.keys,
+			}
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded = protowire.AppendVarint(protowire.AppendTag(encoded, 99, protowire.VarintType), 1)
+			return append([]byte(world.bootLines()), world.frame(t, encoded)...)
+		}},
+	}
+	for _, refusal := range refusals {
+		world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+		vm := &testCloudEnclaveVm{consoles: [][]byte{refusal.console(t, world)}}
+		args := world.args(vm)
+		if refusal.edit != nil {
+			refusal.edit(world, args)
+		}
+		verified, err := world.provider.Verify(context.Background(), args)
+		if !errors.Is(err, refusal.want) || verified != nil {
+			t.Errorf("%s: %v", refusal.name, err)
+		}
+		if reads, deletes := vm.counts(); reads != 1 || deletes != 1 || len(world.admit.delta.postsSoFar()) != 0 {
+			t.Errorf("%s: %d reads, %d deletions", refusal.name, reads, deletes)
+		}
+	}
+
+	// no cloud enclave's at all: nothing read, the VM left
+	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	broker, _ := testEnclaveBootstrap(t)
+	invalid := []struct {
+		name string
+		edit func(args *CloudEnclaveVerifyArgs)
+	}{
+		{name: "a broker's B", edit: func(args *CloudEnclaveVerifyArgs) { args.Bootstrap = broker }},
+		{name: "another provider", edit: func(args *CloudEnclaveVerifyArgs) { args.Approved.Provider = EnclaveProviderAws }},
+		{name: "no approval", edit: func(args *CloudEnclaveVerifyArgs) { args.Approved = nil }},
+		{name: "B that does not read", edit: func(args *CloudEnclaveVerifyArgs) { args.Bootstrap = append(slices.Clone(args.Bootstrap), 0) }},
+	}
+	for _, invalid := range invalid {
+		vm := &testCloudEnclaveVm{consoles: [][]byte{ownConsole(t, world)}}
+		args := world.args(vm)
+		invalid.edit(args)
+		if _, err := world.provider.Verify(context.Background(), args); !errors.Is(err, ErrCloudEnclaveInvalid) {
+			t.Errorf("%s: %v", invalid.name, err)
+		}
+		if reads, deletes := vm.counts(); reads != 0 || deletes != 0 {
+			t.Errorf("%s: %d reads, %d deletions", invalid.name, reads, deletes)
+		}
+	}
+}
+
+// Bit 4 rides every cloud enclave's admission and the reader takes it there (TestCloudEnclaveAdmittedOnlyAfterEvidence
+// posts both shapes); anywhere else, a member's plain device or an ephemeral one, the reader refuses it.
+func TestCloudEnclaveBit4OnlyOnEnclaves(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	plain := net.device("plain device with bit 4", net.member)
+	if verdict := net.post(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.admission(plain, nil, false, 0, configCapabilityPersistentDisk)); verdict.Accepted() {
+		t.Error("a member device's admission took bit 4")
+	}
+	ephemeral := net.device("ephemeral device with bit 4", net.member)
+	if verdict := net.post(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.admission(ephemeral, nil, true, net.timeMs+60*60*1000, configCapabilityPersistentDisk)); verdict.Accepted() {
+		t.Error("an ephemeral admission took bit 4")
+	}
+	// an enclave's admission with it is taken, an agents' beside bit 3
+	incarnation := net.incarnation("cloud agents incarnation")
+	admit := net.enclaveAdmission(incarnation, net.member, testConfigId("cloud agents enclave"))
+	admit.Capabilities |= configCapabilityPersistentDisk
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+}
+
+// Only the indexer enclave may hold the network's store: an agents' cloud enclave named as store indexer is refused
+// before anything is signed, while the indexer's goes on to DesignateIndexerSidecar, whose own refusals are its (here
+// the tier, which this world never learned).
+func TestCloudEnclaveStoreOnlyIndexerRole(t *testing.T) {
+	for _, role := range []protocol.EnclaveRole{protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER} {
+		world := newTestCloudEnclaveWorld(t, role)
+		vm := &testCloudEnclaveVm{consoles: [][]byte{append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...)}}
+		verified, err := world.provider.Verify(context.Background(), world.args(vm))
+		if err != nil {
+			t.Fatalf("%s: %v", role, err)
+		}
+		err = world.provider.DesignateStore(context.Background(), verified, SidecarActConfirmed, nil)
+		switch role {
+		case protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS:
+			if !errors.Is(err, ErrCloudEnclaveStoreRole) {
+				t.Errorf("an agents' enclave as store indexer: %v", err)
+			}
+		default:
+			if err == nil || errors.Is(err, ErrCloudEnclaveStoreRole) || !errors.Is(err, ErrIndexerStoreRefused) {
+				t.Errorf("the indexer enclave as store indexer with no tier known: %v", err)
+			}
+		}
+		if posts := world.admit.delta.postsSoFar(); len(posts) != 0 {
+			t.Errorf("%s: %d posts", role, len(posts))
+		}
+	}
+}
+
+// A verified cloud incarnation of the world whose P the test holds: what SealSettings reads of step 6's pass, with the
+// guest of the same B and enrolled sidecar serving ENCLAVE_SETTINGS over P's seed.
+func (self *testCloudEnclaveWorld) settingsIncarnation(t *testing.T, takes *testEnclaveSettingsTakes) (*CloudEnclaveVerified, *EnclaveSettingsServer) {
+	t.Helper()
+	parsed, err := ParseEnclaveBootstrap(self.bootstrap, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := make([]byte, 32)
+	cryptorand.Read(seed)
+	provisioningKey, err := hpke.MLKEM768X25519().NewPrivateKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := &CloudEnclaveVerified{
+		Enclave: &EnclaveVerified{
+			Keys:            &protocol.EnclavePublicKeys{ProvisioningPublicKey: provisioningKey.PublicKey().Bytes()},
+			Bootstrap:       parsed,
+			BootstrapSha256: EnclaveBootstrapSha256(self.bootstrap),
+		},
+		Bootstrap: self.bootstrap,
+		SidecarId: self.enrolled.SidecarId,
+	}
+	open, err := NewEnclaveSettingsOpener(seed, self.bootstrap, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewEnclaveSettingsServer(&EnclaveSettingsServerArgs{
+		Bootstrap: self.bootstrap, SidecarId: self.enrolled.SidecarId, Open: open, Take: takes.take,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verified, server
+}
+
+// The overlay call from the world's device, the maker B names, to server.
+func (self *testCloudEnclaveWorld) settingsCall(server *EnclaveSettingsServer) CloudEnclaveCall {
+	maker := &SubprotocolPeerIdentity{SidecarId: self.admit.sidecar.currentIdentity().SidecarId, Admission: &AclSidecar{}}
+	return func(ctx context.Context, messageType protocol.MessageType, body []byte) ([]byte, error) {
+		return server.handle(ctx, &SubprotocolRequest{Peer: maker, MessageType: messageType, Body: body})
+	}
+}
+
+// Once admitted, the incarnation's settings go sealed to the P its evidence bound, with the anchor and head this
+// device admits at and no auth key, and are taken once: a retry of the same bytes is answered the same, while a second
+// sealing of the same settings is refused. An indexer enclave takes no harness config, and an answer that is not the
+// one encoding naming the bytes sent is refused.
+func TestCloudEnclaveSettingsSealedToTheVerifiedP(t *testing.T) {
+	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	takes := &testEnclaveSettingsTakes{}
+	verified, server := world.settingsIncarnation(t, takes)
+	call := world.settingsCall(server)
+	args := &CloudEnclaveSettingsArgs{EnclaveSettings: []byte(`{"version":1}`), HarnessConfig: []byte(`{"models":{}}`)}
+	sealed, err := world.provider.SealSettings(verified, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := world.provider.SendSettings(context.Background(), sealed, call); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := world.admit.net.log.State()
+	seen := takes.seen()
+	if len(seen) != 1 || seen[0].GetAuthKey() != "" || !bytes.Equal(seen[0].GetGenesisSha256(), state.genesisChain[:]) ||
+		!proto.Equal(seen[0].GetHead(), state.Pin()) || string(seen[0].GetEnclaveSettings()) != `{"version":1}` ||
+		string(seen[0].GetHarnessConfig()) != `{"models":{}}` || !bytes.Equal(seen[0].GetSidecarId(), world.enrolled.SidecarId.Bytes()) {
+		t.Fatalf("the takes %v", seen)
+	}
+	resealed, err := world.provider.SealSettings(verified, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.provider.SendSettings(context.Background(), resealed, call); !errors.Is(err, ErrCloudEnclaveSettings) {
+		t.Fatalf("a second sealing: %v", err)
+	}
+
+	// what refuses before anything is sealed or sent
+	indexer := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	indexerVerified, _ := indexer.settingsIncarnation(t, &testEnclaveSettingsTakes{})
+	if _, err := indexer.provider.SealSettings(indexerVerified, args); !errors.Is(err, ErrCloudEnclaveInvalid) {
+		t.Errorf("an indexer's harness config: %v", err)
+	}
+	if _, err := indexer.provider.SealSettings(indexerVerified, &CloudEnclaveSettingsArgs{EnclaveSettings: []byte(`{"version":1}`)}); err != nil {
+		t.Errorf("an indexer's settings: %v", err)
+	}
+	other := *verified
+	other.Bootstrap = append(slices.Clone(verified.Bootstrap), 0)
+	if _, err := world.provider.SealSettings(&other, args); !errors.Is(err, ErrCloudEnclaveInvalid) {
+		t.Errorf("B not the one verified: %v", err)
+	}
+	if err := world.provider.SendSettings(context.Background(), sealed, nil); !errors.Is(err, ErrCloudEnclaveInvalid) {
+		t.Errorf("no call: %v", err)
+	}
+
+	// answers that are not the incarnation's taking of these bytes
+	sealedSha256 := sha256.Sum256(sealed)
+	answer := func(result *protocol.EnclaveSettingsResult, extra []byte) CloudEnclaveCall {
+		return func(ctx context.Context, messageType protocol.MessageType, body []byte) ([]byte, error) {
+			encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(result)
+			return append(encoded, extra...), err
+		}
+	}
+	unknown := protowire.AppendVarint(protowire.AppendTag(nil, 9, protowire.VarintType), 1)
+	for _, refusal := range []struct {
+		name string
+		call CloudEnclaveCall
+	}{
+		{name: "other bytes", call: answer(&protocol.EnclaveSettingsResult{SealedBundleSha256: bytes.Repeat([]byte{1}, sha256.Size)}, nil)},
+		{name: "no digest", call: answer(&protocol.EnclaveSettingsResult{}, nil)},
+		{name: "an unknown field", call: answer(&protocol.EnclaveSettingsResult{SealedBundleSha256: sealedSha256[:]}, unknown)},
+		{name: "the call failed", call: func(ctx context.Context, messageType protocol.MessageType, body []byte) ([]byte, error) {
+			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
+		}},
+	} {
+		if err := world.provider.SendSettings(context.Background(), sealed, refusal.call); !errors.Is(err, ErrCloudEnclaveSettings) {
+			t.Errorf("%s: %v", refusal.name, err)
+		}
+	}
+}

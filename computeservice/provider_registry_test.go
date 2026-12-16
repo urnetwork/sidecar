@@ -443,10 +443,12 @@ func TestComputeProviderRegistrationRefusals(t *testing.T) {
 	construct := func(args *ComputeProviderArgs) (ComputeProvider, error) { return nil, nil }
 	registerComputeProvider(ComputeProviderIdEngy, construct)
 	for label, register := range map[string]func(){
-		"no table's slug": func() { registerComputeProvider("bittensor-sn64", construct) },
-		"web search":      func() { registerComputeProvider(ComputeProviderIdParallel, construct) },
-		"no constructor":  func() { registerComputeProvider(ComputeProviderIdSaygm, nil) },
-		"twice":           func() { registerComputeProvider(ComputeProviderIdEngy, construct) },
+		"no table's slug":  func() { registerComputeProvider("bittensor-sn64", construct) },
+		"web search":       func() { registerComputeProvider(ComputeProviderIdParallel, construct) },
+		"the person's gcp": func() { registerComputeProvider(ComputeProviderIdGcp, construct) },
+		"the person's aws": func() { registerComputeProvider(ComputeProviderIdAws, construct) },
+		"no constructor":   func() { registerComputeProvider(ComputeProviderIdSaygm, nil) },
+		"twice":            func() { registerComputeProvider(ComputeProviderIdEngy, construct) },
 	} {
 		func() {
 			defer func() {
@@ -485,6 +487,9 @@ func TestComputeProviderSettingsRefuseWhatNoRegistryRuns(t *testing.T) {
 		},
 		"web search's adapter": func(settings *ComputeProviderSettings) {
 			settings.ProviderEnvironments[ComputeProviderIdParallel] = []string{"local"}
+		},
+		"an adapter for the person's cloud": func(settings *ComputeProviderSettings) {
+			settings.ProviderEnvironments[ComputeProviderIdGcp] = []string{"local"}
 		},
 		"a payment of no method": func(settings *ComputeProviderSettings) {
 			settings.Payments[ComputeProviderIdEngy] = &ComputeProviderPayment{Method: 9}

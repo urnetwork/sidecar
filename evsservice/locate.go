@@ -121,6 +121,11 @@ func (self *RecordLocator) ReadRecord(ctx context.Context, metadataCluster sidec
 // The log page of repo's ref from the pack that holds it, ErrBlobNotFound when none does. A reader asks this once
 // log/ has answered 404.
 func (self *RecordLocator) ReadLogPage(ctx context.Context, metadataCluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, page uint64) ([]byte, error) {
+	return self.readLogPage(ctx, metadataCluster, repoId, refId, page, sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount)
+}
+
+// Checks the advertised page length before reading its range from the container.
+func (self *RecordLocator) readLogPage(ctx context.Context, metadataCluster sidecar.BlobCluster, repoId, refId sidecar.Id, page uint64, maxByteCount int64) ([]byte, error) {
 	refKey := PidxRefPrefix(repoId, refId)
 	for attempt := range 2 {
 		fresh := 0 < attempt
@@ -133,6 +138,9 @@ func (self *RecordLocator) ReadLogPage(ctx context.Context, metadataCluster side
 			for _, logPage := range entry.GetLogPages() {
 				if logPage.GetPage() != page {
 					continue
+				}
+				if maxByteCount < int64(logPage.GetLength()) {
+					return nil, fmt.Errorf("%w: a packed page of %d bytes", ErrEvsLogPageInvalid, logPage.GetLength())
 				}
 				pageBytes, err := self.readContainer(ctx, metadataCluster, repoId, entry, int64(logPage.GetOffset()), int64(logPage.GetLength()))
 				if errors.Is(err, sidecar.ErrBlobNotFound) && !fresh {
