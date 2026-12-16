@@ -504,7 +504,8 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	workspaceCap := args.WorkspaceByteCount
 	if workspaceCap == 0 {
-		workspaceCap = settings.WorkspaceDesktopByteCount
+		// the desktop's, or the browser's on the js legs (harness_workspace_js.go)
+		workspaceCap = harnessLegWorkspaceByteCount(settings)
 	}
 	workspaceParent := args.WorkspaceParent
 	if workspaceParent == "" {

@@ -5,7 +5,8 @@
 //
 //	indexer          an IndexerSet designates a mail indexer whose designation covers this user's mail: a network
 //	                 scope's, a member scope's of this device's member, or in a personal network either (§7.9, §15.6;
-//	                 mail_indexer.go's covers row)
+//	                 mail_indexer.go's covers row); on Community, a store indexer, which holds the network store and so
+//	                 is its one receiver (§15.4, D-MAIL-15, D-MAIL-17)
 //	foreground-only  receivers, but no mail indexer that this device can show: some device of the network may hold the
 //	                 receiver's listen on smtp/25/mx and register it (policy's grant, and MailReceiverEligible where
 //	                 the config is bound), so mail arrives only while one runs. A designation whose sealed services
@@ -56,6 +57,10 @@ func (self *MailClient) ReceiverCoverage(ctx context.Context) (MailCoverage, err
 	binding, _, state, err := self.state()
 	if err != nil {
 		return MailCoverageNone, err
+	}
+	if storage := self.storageState(); storage != nil && storage.Mode == string(StorageModeNetwork) {
+		// a store indexer holds the network store, whose holder is the network's one receiver (D-MAIL-17)
+		return MailCoverageIndexer, nil
 	}
 	var config *ConfigState
 	if binding.Config != nil {
