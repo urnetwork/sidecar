@@ -547,7 +547,7 @@ func (self *SshKeys) pendingRegistration(owner *SidecarIdentity, expected *proto
 		if match != nil || header == nil || header.GetNotAfterMs() != pending.notAfterMs ||
 			!bytes.Equal(header.GetNetworkId(), owner.NetworkId.Bytes()) ||
 			!bytes.Equal(signed.GetSignerId(), owner.SidecarId.Bytes()) || !proto.Equal(register, expected) ||
-			bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, owner.IdentityPublicKey) != nil {
+			bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, owner.IdentityPublicKey) != nil {
 			return nil, ErrSshKeyRefused
 		}
 		match = pending
