@@ -232,6 +232,13 @@ var metadataListAdditions = []metadataListAddition{
 		question: "storage-plan-renewal-handback",
 		block:    "network_acl_head with its network; {acl_}v",
 		list:     "network_acl_head with its network, and the renewal's hand-back receipt until a later renewal replaces it or the head is deleted; {acl_}v",
+	}, {
+		// acl-no-document-tag-owners-second-half (QD-1801, QD-1754): api-7's rows gain the direct-admission list a base
+		// projects for a network with no document once an Owner or Admin activates implicit_tag_owners; the seal of the
+		// reviewed inventory rides ServiceSettings in config heads, which evs holds as ciphertext
+		question: "acl-no-document-tag-owners-second-half",
+		block:    "their AclRows (has_document; the compute block's projected fields",
+		list:     "their AclRows (has_document; with no document and implicit_tag_owners on, the direct-admission list, the ordinary tag ids of the implicit tag inventory an Owner or Admin reviewed, which an Owner's or Admin's own device admits a tagged sidecar under (QD-1587, QD-1754, QD-1801); the compute block's projected fields",
 	},
 }
 

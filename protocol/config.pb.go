@@ -1741,10 +1741,14 @@ type ServiceSettings struct {
 	RecordCost     RecordCostMode `protobuf:"varint,8,opt,name=record_cost,json=recordCost,proto3,enum=urnetwork.sidecar.RecordCostMode" json:"record_cost,omitempty"` // on (owner decision 302)
 	RecordRequired bool           `protobuf:"varint,9,opt,name=record_required,json=recordRequired,proto3" json:"record_required,omitempty"`                           // false; read from M6 and never set through MCP: each member's
 	// ur install-harness writes fail-closed hooks (§16.7; owner decision 305)
-	TeamScopes    []*bridge.TeamScopeRow `protobuf:"bytes,10,rep,name=team_scopes,json=teamScopes,proto3" json:"team_scopes,omitempty"`        // Team scopes' first bindings, in label order (QD-1163)
-	AuthFeatures  uint32                 `protobuf:"varint,11,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TeamScopes   []*bridge.TeamScopeRow `protobuf:"bytes,10,rep,name=team_scopes,json=teamScopes,proto3" json:"team_scopes,omitempty"`        // Team scopes' first bindings, in label order (QD-1163)
+	AuthFeatures uint32                 `protobuf:"varint,11,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
+	// QD-1587's reviewed inventory (QD-1754, QD-1801): the 32-byte commitment to the head's tags file an Owner's or
+	// Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
+	// to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
+	ImplicitTagInventorySha256 []byte `protobuf:"bytes,12,opt,name=implicit_tag_inventory_sha256,json=implicitTagInventorySha256,proto3" json:"implicit_tag_inventory_sha256,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *ServiceSettings) Reset() {
@@ -1852,6 +1856,13 @@ func (x *ServiceSettings) GetAuthFeatures() uint32 {
 		return x.AuthFeatures
 	}
 	return 0
+}
+
+func (x *ServiceSettings) GetImplicitTagInventorySha256() []byte {
+	if x != nil {
+		return x.ImplicitTagInventorySha256
+	}
+	return nil
 }
 
 // An empty selector matches all.
@@ -3850,7 +3861,7 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x11holder_sidecar_id\x18\b \x01(\fR\x0fholderSidecarId\"\x97\x01\n" +
 	"\x18ServiceDirectorySettings\x128\n" +
 	"\x04runs\x18\x01 \x01(\x0e2$.urnetwork.sidecar.DirectoryRunsModeR\x04runs\x12A\n" +
-	"\aworkers\x18\x02 \x01(\x0e2'.urnetwork.sidecar.DirectoryWorkersModeR\aworkers\"\xc9\x04\n" +
+	"\aworkers\x18\x02 \x01(\x0e2'.urnetwork.sidecar.DirectoryWorkersModeR\aworkers\"\x8c\x05\n" +
 	"\x0fServiceSettings\x12<\n" +
 	"\tteam_mail\x18\x01 \x01(\x0e2\x1f.urnetwork.sidecar.TeamMailModeR\bteamMail\x12&\n" +
 	"\x0fstale_leaf_days\x18\x02 \x01(\rR\rstaleLeafDays\x12?\n" +
@@ -3868,7 +3879,8 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\vteam_scopes\x18\n" +
 	" \x03(\v2\x1f.urnetwork.sidecar.TeamScopeRowR\n" +
 	"teamScopes\x12#\n" +
-	"\rauth_features\x18\v \x01(\rR\fauthFeatures\"\xcb\x01\n" +
+	"\rauth_features\x18\v \x01(\rR\fauthFeatures\x12A\n" +
+	"\x1dimplicit_tag_inventory_sha256\x18\f \x01(\fR\x1aimplicitTagInventorySha256\"\xcb\x01\n" +
 	"\x0eVersioningRule\x12\x14\n" +
 	"\x05kinds\x18\x01 \x03(\rR\x05kinds\x12\x19\n" +
 	"\brepo_ids\x18\x02 \x03(\fR\arepoIds\x12\x1b\n" +
