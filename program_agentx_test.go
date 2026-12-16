@@ -582,12 +582,12 @@ func TestAgentxPreparedMembersPreflightBeforeReads(t *testing.T) {
 	prepared := &agentxPreparedMembers{sessions: []agentxPreparedSession{{agent: "alpha", body: closed}}}
 	settings := DefaultProgramSettings()
 	settings.ExpandedMaxByteCount = 2*agentxTarBlockSize + 7*3*agentxTarBlockSize + 1024
-	if _, _, err := agentxDefinitionAllowance(testProgramDefinition(), prepared, settings); err != nil {
+	if _, _, err := agentxDefinitionAllowance(testProgramDefinition(), prepared, nil, settings); err != nil {
 		t.Fatalf("prepared size must independently fit the preflight: %v", err)
 	}
 	withoutSession := *settings
 	withoutSession.ExpandedMaxByteCount -= 3 * agentxTarBlockSize
-	if _, _, err := agentxDefinitionAllowance(program, &agentxPreparedMembers{}, &withoutSession); err != nil {
+	if _, _, err := agentxDefinitionAllowance(program, &agentxPreparedMembers{}, nil, &withoutSession); err != nil {
 		t.Fatalf("the definition must independently fit the same payload allowance: %v", err)
 	}
 	data, err := encodeAgentxPreparedDefinition(program, testAgentxWrittenTime(), prepared, settings)
