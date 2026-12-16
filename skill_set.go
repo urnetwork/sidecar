@@ -61,6 +61,12 @@ var skillProgramsText string
 // The programs' area (DESIGN-COMPUTE §29): its directory and the exact name a reader takes.
 const SkillProgramsName = "sidecar-programs"
 
+//go:embed skill/sidecar-connections/SKILL.md
+var skillConnectionsText string
+
+// The connected services' area (DESIGN-COMPUTE §25): its directory and the exact name a reader takes.
+const SkillConnectionsName = "sidecar-connections"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -99,6 +105,11 @@ var sidecarSkills = []SidecarSkill{
 		Name:       SkillProgramsName,
 		WhenToRead: "for the program list and pages, and the actions that are the person's",
 		source:     skillProgramsText,
+	},
+	{
+		Name:       SkillConnectionsName,
+		WhenToRead: "for connected service accounts, features, and approvals",
+		source:     skillConnectionsText,
 	},
 	{
 		Name:       SupportSkillName,

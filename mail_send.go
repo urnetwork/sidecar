@@ -415,6 +415,13 @@ func mailSendOwnRecipient(row NetworkLabelRow, address string) (MailRecipient, b
 // queued while a person's decision is awaited. ErrMailSendUncertain can follow partial delivery of a reserved use.
 // A retry can reconcile it. A completed send reports each recipient's outcome or returns the existing send receipt.
 func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		// members alone through the receiver; internet mail waits for storage-mail-remote-send (M9)
+		return remote.sendMail(ctx, args)
+	}
 	if args != nil && 1 < args.Uses && args.Action.RunId == nil {
 		// a decision binds its run: a template with none would serve every send of this device's that names none
 		return nil, fmt.Errorf("%w: uses asked by no run", ErrMailSendInvalid)

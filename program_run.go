@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Running a program (DESIGN-COMPUTE §29.4, §29.9, R-PROG-11, D-PROG-5; PROG-M13-05): Run again starts a new run from
 // the program's newest manifest in the member's vault, never from its history.
@@ -421,38 +421,7 @@ func (self *Sidecar) ProgramRun() (*ProgramRun, error) {
 	return NewProgramRun(&ProgramRunSources{
 		Program:    store.Get,
 		Harness:    self.Harness,
-		Ceilings:   self.programRunCeilings,
+		Ceilings:   self.programCeilingsSource(),
 		SupportLog: self.settings.SupportLog,
 	}, self.settings.Program)
-}
-
-// The tightest day and month caps an agent of this device spends under now: its defaults or the compute block's per
-// agent, the device's ceiling, and the subject's, member's and network's the block sets (ComputeBudgetsFor), the
-// raises in force aside. ErrComputePolicyUnread where the device has read no head.
-func (self *Sidecar) programRunCeilings(ctx context.Context) (*ProgramRunCeilings, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	now := self.clock.Now()
-	// the per-agent defaults and rows bind every agent alike, so a fresh id stands for the agent the run would start
-	agentId := NewId()
-	call, err := self.computeBudgetCall(&agentId, now)
-	if err != nil {
-		return nil, err
-	}
-	ceilings := &ProgramRunCeilings{}
-	tighten := func(ceiling *uint64, capNanoUsd uint64) {
-		if capNanoUsd != 0 && (*ceiling == 0 || capNanoUsd < *ceiling) {
-			*ceiling = capNanoUsd
-		}
-	}
-	for _, budget := range ComputeBudgetsFor(call, self.settings.Budget, now) {
-		switch budget.Period {
-		case ComputeBudgetPeriodDay:
-			tighten(&ceilings.DayNanoUsd, budget.CapNanoUsd)
-		case ComputeBudgetPeriodMonth:
-			tighten(&ceilings.MonthNanoUsd, budget.CapNanoUsd)
-		}
-	}
-	return ceilings, nil
 }
