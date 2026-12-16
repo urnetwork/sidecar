@@ -32,9 +32,20 @@
 //	         mode (EvsWriteEffect.Tainted, AgentId; §11.6's Records, §16.5's evs_write row; QD-851), as the caller read
 //	         them when the action was asked; Lookup compares neither, since a version is the action's by its signer and
 //	         content alone
-//	restart  NewEvsEffectLookup reads only the stored CanonicalAction (repo_id, path, content_sha256, base_version), so
-//	         a restart reconciles a reserved use with no caller alive; none is uncertain there, since an attempt the
-//	         last run sent may still commit
+//	restart  NewEvsEffectLookup reads only the stored CanonicalAction (repo_id, path, content_sha256, base_version) and
+//	         the write queue's entry under the use's effect key, so a restart reconciles a reserved use with no caller
+//	         alive; none is uncertain there, since an attempt the last run sent may still commit
+//	queue    on Community, where another device holds the store (§11.11's queue row; D-MCP-36; §16.6's step 5): the
+//	         effect writes through Write under its use's effect key (EvsWriteArgs.EffectKey, the key in hex), so a push
+//	         made while the holder is away, or behind a change made before it, waits in the write queue held to
+//	         base_version, and Run answers *EvsEffectQueuedError, the use uncertain until Lookup finds it delivered. Run
+//	         and the restart's Lookup ask QueueLookup first: waiting is uncertain; committed is done at the version
+//	         delivery committed; a conflict or a refusal is not_done unless the path's history shows the action's
+//	         version after all, an earlier attempt of the use having committed before the queued push met it as a
+//	         conflict. A history the holder's absence refuses (EVS_HOLDER_OFFLINE) leaves the push to the queue. A run
+//	         with no key, a standing grant's, sends nothing while the holder is away (not_done), and the spend refuses
+//	         an effect whose holder is away before its Reserve (HolderAway; record_gate_spend.go's step 3). Elsewhere,
+//	         hosted, on an island and on the holder, nothing queues and the effect writes through WritePaths
 //
 // §16.6 says "with content_sha256", which format 1 seals only for versionless files (format 2's): a format-1 version's
 // sealed fields hold its git oid. So a live effect, and WriteAtTip, which hold the content, compare its oid with the
@@ -56,6 +67,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -78,7 +90,35 @@ var (
 	// A git-mode write whose push may yet commit: the receive path answered `remote outcome pending`, which the
 	// history resolves.
 	ErrEvsGitOutcomePending = errors.New("evs: the git-mode write's outcome is pending")
+	// An effect's push waits in the write queue under its use's effect key (the file header's queue row): what an
+	// *EvsEffectQueuedError matches. The use stays uncertain until Lookup finds it delivered.
+	ErrEvsEffectQueued = errors.New("evs: the effect's push waits in the write queue")
 )
+
+// An effect's push the write queue holds (the file header's queue row): its queue_id and the queue's count, which
+// §16.5's queued answer carries.
+type EvsEffectQueuedError struct {
+	Queued EvsQueued
+}
+
+// ErrEvsEffectQueued and the queue_id, nothing of the path's (I-13).
+func (self *EvsEffectQueuedError) Error() string {
+	return fmt.Sprintf("%s: queued:%s", ErrEvsEffectQueued, self.Queued.QueueId)
+}
+
+// ErrEvsEffectQueued.
+func (self *EvsEffectQueuedError) Unwrap() error {
+	return ErrEvsEffectQueued
+}
+
+// The *EvsEffectQueuedError err holds, and false for any other error.
+func EvsEffectQueuedOf(err error) (*EvsEffectQueuedError, bool) {
+	var queued *EvsEffectQueuedError
+	if errors.As(err, &queued) {
+		return queued, true
+	}
+	return nil, false
+}
 
 // What Lookup looks for: one write or removal of a path made on base_version.
 type EvsLookupArgs struct {
@@ -375,6 +415,19 @@ type EvsWriteEffect struct {
 	// The setting the write asks for its version (EvsWriteOptions.Versioning): "" the path's own, "on" or "off", which
 	// the action's field 37 carries at version 2 (§16.8). A git-mode ref takes "" alone.
 	Versioning string
+	// Whether the store's holder answers (HolderAway, §16.6's step 3): Sidecar.StoreHolderAway on a Sidecar; nil asks
+	// nothing, as for a hosted store.
+	Holder func() error
+}
+
+var _ SidecarEffectHolder = (*EvsWriteEffect)(nil)
+
+// SidecarEffectHolder's: Holder's answer, nil where none is set.
+func (self *EvsWriteEffect) HolderAway() error {
+	if self.Holder == nil {
+		return nil
+	}
+	return self.Holder()
 }
 
 // What Lookup asks of the effect: its content by git oid, which the live effect can compute.
@@ -404,8 +457,8 @@ func evsGitBlobOidOf(content BlobSource) (EvsGitOid, error) {
 	return EvsGitBlobOid(reader, content.Size())
 }
 
-// Runs the write under §16.6's rule: see the file header. effectKey is not kept anywhere, since the path's versions
-// are the effect's own record.
+// Runs the write under §16.6's rule: see the file header. The path's versions are the effect's own record; on
+// Community the write queue keeps a push it holds under effectKey too (the file header's queue row).
 func (self *EvsWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	if self.Repo == nil {
 		return nil, fmt.Errorf("%w: %w: no repo", ErrSidecarEffectNotDone, ErrEvsLookupInvalid)
@@ -414,7 +467,34 @@ func (self *EvsWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 	}
+	queueKey := evsEffectQueueKey(effectKey)
+	if queueKey == "" {
+		// a standing grant's run keeps no key a queued push could be found by: nothing is sent while the holder is away
+		if err := self.HolderAway(); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
+	} else {
+		entry, ok, err := self.Repo.client.QueueLookup(queueKey)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return self.queuedOutcome(ctx, args, entry)
+		}
+	}
 	found, err := self.Repo.Lookup(ctx, args)
+	if _, offline := EvsHolderOfflineOf(err); offline {
+		switch {
+		case queueKey == "":
+			// a standing grant's run, the holder lost since HolderAway answered: nothing of this run was sent
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		case self.Repo.client.queueApplies():
+			// the holder lost after the use was reserved: the write below meets it too and leaves the push to the write
+			// queue, held to base_version, where an attempt of an earlier run that committed meanwhile makes it a
+			// conflict at delivery, which queuedOutcome's Lookup then finds the action's
+			found, err = &EvsLookupResult{State: EvsLookupNone}, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -424,9 +504,13 @@ func (self *EvsWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 	case EvsLookupOther:
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, ErrEvsPathMoved)
 	}
-	effectRef, writeErr := self.write(ctx)
+	effectRef, writeErr := self.write(ctx, queueKey)
 	if writeErr == nil && effectRef != nil {
 		return effectRef, nil
+	}
+	if _, queued := EvsEffectQueuedOf(writeErr); queued {
+		// uncertain until delivered (§16.6's step 5)
+		return nil, writeErr
 	}
 	// after a refusal, or a git-mode commit whose version the local tier did not name: look again
 	found, err = self.Repo.Lookup(ctx, args)
@@ -451,25 +535,63 @@ func (self *EvsWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 	return nil, writeErr
 }
 
-// One write: WritePaths on a file-mode ref, WriteAtTip on a git-mode one. A nil reference with no error is a git-mode
-// commit whose version Lookup then finds.
-func (self *EvsWriteEffect) write(ctx context.Context) ([]byte, error) {
-	base := self.BaseVersion
-	write := &EvsPathWrite{Path: self.Path, Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base}
-	if !self.Remove {
-		write.Content = self.Content
-		// each plan takes the version's setting from the one asked, on its own read of the path
-		write.Options = &EvsWriteOptions{Versioning: self.Versioning}
+// The outcome of a push the write queue holds under the use's key: waiting answers *EvsEffectQueuedError, uncertain
+// until delivered; committed is done at the version delivery committed; a conflict or a refusal is not_done unless
+// Lookup finds the action's version after all (the file header's queue row).
+func (self *EvsWriteEffect) queuedOutcome(ctx context.Context, args *EvsLookupArgs, entry *EvsQueueEntry) ([]byte, error) {
+	switch entry.State {
+	case EvsQueueWaiting:
+		return nil, &EvsEffectQueuedError{Queued: EvsQueued{QueueId: entry.QueueId, Count: entry.Count}}
+	case EvsQueueCommitted:
+		if effectRef := evsQueueEntryEffectRef(entry); effectRef != nil {
+			return effectRef, nil
+		}
 	}
-	result, err := self.Repo.WritePaths(ctx, &EvsWritePathsArgs{
-		RefName: self.RefName, Writes: []*EvsPathWrite{write}, AgentId: self.AgentId, Tainted: self.Tainted,
-		LimitedUse: self.LimitedUse,
-	})
-	if err == nil {
-		return EvsEffectRef(result.PushId, result.PathVersions[0]), nil
+	found, err := self.Repo.Lookup(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case found.State == EvsLookupFound:
+		return found.EffectRef(), nil
+	case entry.State == EvsQueueConflict:
+		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, ErrEvsPathMoved)
+	case entry.State == EvsQueueRefused:
+		return nil, fmt.Errorf("%w: the queued push was refused: %s", ErrSidecarEffectNotDone, entry.Code)
+	}
+	return nil, fmt.Errorf("%w: a delivered push the path's versions do not show", ErrEvsLookupUnknown)
+}
+
+// The key the write queue keeps an effect's push under (EvsWriteArgs.EffectKey): the use's effect key in hex, "" for
+// none.
+func evsEffectQueueKey(effectKey []byte) string {
+	if len(effectKey) == 0 {
+		return ""
+	}
+	return hex.EncodeToString(effectKey)
+}
+
+// The effect reference of a file change delivery committed, nil for any other entry.
+func evsQueueEntryEffectRef(entry *EvsQueueEntry) []byte {
+	if entry.State != EvsQueueCommitted || entry.Kind != EvsQueueKindFile || entry.PushId == nil || len(entry.PathVersions) != 1 {
+		return nil
+	}
+	return EvsEffectRef(*entry.PushId, entry.PathVersions[0])
+}
+
+// One write: Write where the write queue applies (the file header's queue row), WritePaths elsewhere, each on a
+// file-mode ref, WriteAtTip on a git-mode one. A nil reference with no error is a git-mode commit whose version Lookup
+// then finds; a push the queue holds answers *EvsEffectQueuedError.
+func (self *EvsWriteEffect) write(ctx context.Context, queueKey string) ([]byte, error) {
+	var effectRef []byte
+	var err error
+	if self.Repo.client.queueApplies() {
+		effectRef, err = self.writeQueueing(ctx, queueKey)
+	} else {
+		effectRef, err = self.writePaths(ctx)
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
-		return nil, err
+		return effectRef, err
 	}
 	if self.LimitedUse {
 		// a commit through the local tier carries no limited_use bit yet (CONN-M13-07): nothing was sent
@@ -487,6 +609,51 @@ func (self *EvsWriteEffect) write(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	return EvsEffectRef(written.PushId, written.PathVersion), nil
+}
+
+// The write through WritePaths, held to base_version, its content read from its source by each plan.
+func (self *EvsWriteEffect) writePaths(ctx context.Context) ([]byte, error) {
+	base := self.BaseVersion
+	write := &EvsPathWrite{Path: self.Path, Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base}
+	if !self.Remove {
+		write.Content = self.Content
+		// each plan takes the version's setting from the one asked, on its own read of the path
+		write.Options = &EvsWriteOptions{Versioning: self.Versioning}
+	}
+	result, err := self.Repo.WritePaths(ctx, &EvsWritePathsArgs{
+		RefName: self.RefName, Writes: []*EvsPathWrite{write}, AgentId: self.AgentId, Tainted: self.Tainted,
+		LimitedUse: self.LimitedUse,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return EvsEffectRef(result.PushId, result.PathVersions[0]), nil
+}
+
+// The write through Write, held to base_version under the use's queue key, so the push waits in the write queue while
+// the holder is away or behind a change made before it: its content read through once into the write's own blob,
+// which the queue keeps as it keeps any write's (owner decision 815).
+func (self *EvsWriteEffect) writeQueueing(ctx context.Context, queueKey string) ([]byte, error) {
+	base := self.BaseVersion
+	args := &EvsWriteArgs{
+		RefName: self.RefName, AgentId: self.AgentId, Tainted: self.Tainted, LimitedUse: self.LimitedUse, Path: self.Path,
+		Mode: self.Mode, Remove: self.Remove, IfBaseVersion: &base, EffectKey: queueKey,
+	}
+	if !self.Remove {
+		reader := NewBlobReader(self.Content)
+		defer reader.Close()
+		args.Content = reader
+		args.Size = self.Content.Size()
+		args.Versioning = self.Versioning
+	}
+	result, err := self.Repo.Write(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	if result.Queued != nil {
+		return nil, &EvsEffectQueuedError{Queued: *result.Queued}
+	}
+	return EvsEffectRef(result.PushId, result.PathVersion), nil
 }
 
 // Whether a write's error refused every attempt it made for good, so none can still commit: a refusal before
@@ -511,9 +678,11 @@ func evsWriteRefusedForGood(err error) bool {
 // The kinds whose effect is an evs write the gate reconciles through Lookup: §16.5's agent-config writes and deletes.
 var evsEffectKinds = []SidecarActionKind{SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete}
 
-// The Lookup the gate reconciles an evs kind's reserved use by at restart (§16.6's restart row): the stored
-// CanonicalAction's repo_id, path, content_sha256 and base_version, on main. done with the effect's reference,
-// not_done when another version holds the path, uncertain while the path stands at base_version.
+// The Lookup the gate reconciles an evs kind's reserved use by at restart (§16.6's restart row): the write queue's
+// entry under the effect key, then the stored CanonicalAction's repo_id, path, content_sha256 and base_version, on
+// main. A push waiting in the queue is uncertain and one delivery committed done; else done with the effect's
+// reference, not_done when another version holds the path or the queue ended the push in a conflict or a refusal,
+// uncertain while the path stands at base_version.
 func NewEvsEffectLookup(client *EvsClient) SidecarEffectLookup {
 	return func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
 		action := &protocol.CanonicalAction{}
@@ -524,6 +693,24 @@ func NewEvsEffectLookup(client *EvsClient) SidecarEffectLookup {
 		if err != nil {
 			return nil, err
 		}
+		ended := false
+		entry, queued, err := client.QueueLookup(evsEffectQueueKey(effectKey))
+		if err != nil {
+			return nil, err
+		}
+		if queued {
+			switch entry.State {
+			case EvsQueueWaiting:
+				// uncertain until delivered (§16.6's step 5)
+				return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
+			case EvsQueueCommitted:
+				if effectRef := evsQueueEntryEffectRef(entry); effectRef != nil {
+					return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: effectRef}, nil
+				}
+			case EvsQueueConflict, EvsQueueRefused:
+				ended = true
+			}
+		}
 		found, err := client.Repo(repoId).Lookup(ctx, args)
 		if err != nil {
 			return nil, err
@@ -532,6 +719,10 @@ func NewEvsEffectLookup(client *EvsClient) SidecarEffectLookup {
 		case EvsLookupFound:
 			return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: found.EffectRef()}, nil
 		case EvsLookupOther:
+			return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
+		}
+		if ended {
+			// the queue's push, the use's last attempt, can never commit
 			return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
 		}
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
