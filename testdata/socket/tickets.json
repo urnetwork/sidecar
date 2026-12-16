@@ -1,5 +1,5 @@
 {
-  "comment": "Section 9.6 by a separate implementation: Ed25519 from RFC 8032's text, checked against its tests 1 and 3, and protobuf written by hand from the field numbers. Synthetic ids and keys. Bytes are lowercase hex. A ticket's signed_bytes is what its signature covers, and received is the SignedSocketTicket as StreamOpen.ticket carries it. reencodes_apart marks an encoding no marshal writes, which verifies only over the bytes received.",
+  "comment": "Section 9.6 by a separate implementation: Ed25519 from RFC 8032's text, checked against its tests 1 and 3, and protobuf written by hand from the field numbers. Synthetic ids and keys. Bytes are lowercase hex. A ticket's signed_bytes is what its signature covers, and received is the SignedSocketTicket as StreamOpen.ticket carries it. reencodes_apart marks an encoding no marshal writes, which verifies only over the bytes received. A mac's tag is HMAC-SHA256 under ticket_key over \"urnetwork-sidecar-v1/socket-ticket\", 0x00 and the named ticket's bytes (D-SOCK-23), by Python's hmac, and its received is that ticket's received with field 4 appended.",
   "now_millis": 1893456000000,
   "keys": [
     {
@@ -314,6 +314,29 @@
       "name": "513 bytes",
       "received": "0a8d026b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b12ac010a10a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a11210a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a21a0c746c732f3434332f626c6f672210a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a32a10a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a43210a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a53a10a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a64080e896d68d3748b0d298d68d3750075a20b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b11a40fd503e9a51462f9955192254c16d834429a7df98f48d58dd24ef0d7f39bdc543d25d780c19a6208520ea02ef2b28ddbfb6d6bfbd517b1a283165c1ff4fe7ae09",
       "refusal": "malformed"
+    }
+  ],
+  "macs": [
+    {
+      "name": "a tls name, primary, under its lease key",
+      "ticket": "a tls name, primary",
+      "ticket_key": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+      "mac": "fd3a1eb27d7f225f6560aab72188aa1b8105fa0481adbc1aaed38a4ae8d2935b",
+      "received": "0a0c736f636b2d323033302d303112ac010a10a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a11210a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a21a0c746c732f3434332f626c6f672210a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a32a10a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a43210a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a53a10a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a64080e896d68d3748b0d298d68d3750075a20b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b11a40fd503e9a51462f9955192254c16d834429a7df98f48d58dd24ef0d7f39bdc543d25d780c19a6208520ea02ef2b28ddbfb6d6bfbd517b1a283165c1ff4fe7ae092220fd3a1eb27d7f225f6560aab72188aa1b8105fa0481adbc1aaed38a4ae8d2935b"
+    },
+    {
+      "name": "an application token path, backup, under its lease key",
+      "ticket": "an application token path, backup",
+      "ticket_key": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "mac": "f95977b12dbf99faad2440415a19e37528f03ae66d0a67ab2d6fcb35c58fb92a",
+      "received": "0a0c736f636b2d323033302d303112b9010a10a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a11210a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a22210a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a32a10a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a43210a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a53a10a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a64080e896d68d3748b0d298d68d3750095a10b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b260016880c5f2d78d377220c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c11a404fa5278e4213246e43ca59448ee18cdaac9182e2e6a16e62056f7b7c09b3651d3c83e50021a2a270a137445bd8394212108c0dd4af2327c10dc59f0dcd93cc0e2220f95977b12dbf99faad2440415a19e37528f03ae66d0a67ab2d6fcb35c58fb92a"
+    },
+    {
+      "name": "the widest token path, under its lease key",
+      "ticket": "the widest token path",
+      "ticket_key": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "mac": "180215d7fdeb5224a76daa2d991129e7daed8d107e75786ceac06e2a8418f97c",
+      "received": "0a0c736f636b2d323033302d303112bf020a10a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a11210a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a22210a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a32a10a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a43210a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a53a10a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a640feffffffffffffffff0148ffffffffffffffffff0150ffffffffffffffffff015a20b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1600168ffffffffffffffffff01728001c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c11a407424045e8bcabc520d55b4c65947377b0534aeec35eaad8af1668672590ea728970f726b49d82bbb05f6fa38a3fd5c6c03ca622f362ab4b36d5aac6b3b4c6d072220180215d7fdeb5224a76daa2d991129e7daed8d107e75786ceac06e2a8418f97c"
     }
   ]
 }

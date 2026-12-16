@@ -167,6 +167,7 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: SocketSuiteCaseHolderPick, run: caseSocketHolderPick},
 		{name: SocketSuiteCaseCountLiveNames, run: caseSocketCountLiveNames},
 		{name: SocketSuiteCaseStatedExpiry, run: caseSocketLeaseKeepsTheStatedExpiry},
+		{name: SocketSuiteCaseLeaseTicketKey, run: caseSocketLeaseKeepsItsTicketKey},
 	}
 }
 
@@ -2625,4 +2626,186 @@ func caseSocketLeaseKeepsTheStatedExpiry(env *socketSuiteEnv) error {
 		}
 	}
 	return nil
+}
+
+const SocketSuiteCaseLeaseTicketKey = "a lease keeps its ticket_key while it is of the same listen, and a lost or new one takes a fresh key"
+
+// A page's fresh ticket_keys (D-SOCK-23), one per registration.
+func socketSuiteTicketKeys(count int) [][]byte {
+	ticketKeys := make([][]byte, count)
+	for index := range ticketKeys {
+		ticketKeys[index] = socketSuiteBytes(sidecar.SocketTicketKeyByteCount)
+	}
+	return ticketKeys
+}
+
+// One unbounded page of a client's whole set, its fresh keys given in order.
+func (self *socketSuiteEnv) applyKeyed(networkId connect.Id, clientId connect.Id, setVersion uint64, ticketKeys [][]byte, registrations ...*sidecar.SocketRegistration) (*socketsservice.SocketStorePageResult, error) {
+	return self.store.ApplyPage(self.ctx, &socketsservice.SocketStorePage{
+		NetworkId:        networkId,
+		ListenerClientId: clientId,
+		SetVersion:       setVersion,
+		Registrations:    registrations,
+		TicketKeys:       ticketKeys,
+	})
+}
+
+// Each lease keeps a ticket_key (owner decision 821, D-SOCK-23): the first put takes the page's fresh key, which the
+// outcome, the listing, a pick and LeaseTicketKeys all read back; a heartbeat's page with other fresh keys keeps it; a
+// new listen of the name takes a fresh one; a lease that lapsed takes a fresh one at its next put; a page with no key
+// writes none for a new lease; another listener of the name keeps its own; and LeaseTicketKeys answers nil for a
+// listener with no live lease.
+func caseSocketLeaseKeepsItsTicketKey(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	clientId := socketSuiteId()
+	otherClientId := socketSuiteId()
+	absentClientId := socketSuiteId()
+	registration := socketSuiteRegistration("")
+	nameKey := registration.NameKey()
+	other := socketSuiteRegistration("")
+	other.NameToken = registration.NameToken
+	other.SealedName = registration.SealedName
+	otherKeys := socketSuiteTicketKeys(1)
+	if _, err := env.applyKeyed(networkId, otherClientId, 1, otherKeys, other); err != nil {
+		return err
+	}
+
+	// what each read says the client's lease holds, which must agree
+	read := func(want []byte, wantListenId connect.Id) error {
+		listeners, err := env.store.ListListeners(env.ctx, networkId, nameKey)
+		if err != nil {
+			return err
+		}
+		listed := map[connect.Id][]byte{}
+		for _, listener := range listeners {
+			listed[listener.Candidate.ListenerClientId] = listener.TicketKey
+		}
+		if !bytes.Equal(listed[clientId], want) || !bytes.Equal(listed[otherClientId], otherKeys[0]) {
+			return fmt.Errorf("the listing reads %x and %x, want %x and %x", listed[clientId], listed[otherClientId], want, otherKeys[0])
+		}
+		leaseKeys, err := env.store.LeaseTicketKeys(env.ctx, networkId, nameKey, []connect.Id{absentClientId, clientId, otherClientId})
+		if err != nil {
+			return err
+		}
+		if len(leaseKeys) != 3 || leaseKeys[0] != nil {
+			return fmt.Errorf("%d lease keys, the absent listener's %v", len(leaseKeys), leaseKeys)
+		}
+		if want == nil {
+			if leaseKeys[1] != nil {
+				return fmt.Errorf("a lease with no key reads %x", leaseKeys[1].TicketKey)
+			}
+		} else if leaseKeys[1] == nil || !bytes.Equal(leaseKeys[1].TicketKey, want) || leaseKeys[1].ListenId != wantListenId {
+			return fmt.Errorf("LeaseTicketKeys reads %+v, want %x of %s", leaseKeys[1], want, wantListenId)
+		}
+		if leaseKeys[2] == nil || !bytes.Equal(leaseKeys[2].TicketKey, otherKeys[0]) || leaseKeys[2].ListenId != *other.ListenId {
+			return fmt.Errorf("the other listener's lease key reads %+v", leaseKeys[2])
+		}
+		for range 8 {
+			pick, err := env.pick(networkId, nameKey, socketSuiteId(), mathrand.Uint32(), mathrand.Uint32())
+			if err != nil {
+				return err
+			}
+			for _, picked := range []*socketsservice.SocketStoreListener{pick.Primary, pick.Backup} {
+				if picked != nil && picked.Candidate.ListenerClientId == clientId && !bytes.Equal(picked.TicketKey, want) {
+					return fmt.Errorf("a pick reads %x, want %x", picked.TicketKey, want)
+				}
+			}
+		}
+		return nil
+	}
+	put := func(setVersion uint64, ticketKeys [][]byte, registration *sidecar.SocketRegistration) ([]byte, error) {
+		result, err := env.applyKeyed(networkId, clientId, setVersion, ticketKeys, registration)
+		if err != nil {
+			return nil, err
+		}
+		if result.Stale || len(result.Outcomes) != 1 || result.Outcomes[0].Taken || result.Outcomes[0].Fenced {
+			return nil, fmt.Errorf("a put of set %d: %+v", setVersion, result)
+		}
+		return result.Outcomes[0].TicketKey, nil
+	}
+
+	firstKeys := socketSuiteTicketKeys(1)
+	written, err := put(1, firstKeys, registration)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(written, firstKeys[0]) {
+		return fmt.Errorf("the first put holds %x, want the page's %x", written, firstKeys[0])
+	}
+	if err := read(firstKeys[0], *registration.ListenId); err != nil {
+		return fmt.Errorf("after the first put: %w", err)
+	}
+
+	// a heartbeat's page, its fresh key unused; the other listener's heartbeat too, which keeps its own
+	env.clock.Advance(15 * time.Second)
+	if written, err = put(2, socketSuiteTicketKeys(1), registration); err != nil {
+		return err
+	}
+	if _, err := env.applyKeyed(networkId, otherClientId, 2, socketSuiteTicketKeys(1), other); err != nil {
+		return err
+	}
+	if !bytes.Equal(written, firstKeys[0]) {
+		return fmt.Errorf("a heartbeat holds %x, want the first %x", written, firstKeys[0])
+	}
+	if err := read(firstKeys[0], *registration.ListenId); err != nil {
+		return fmt.Errorf("after a heartbeat: %w", err)
+	}
+
+	// a new listen of the name
+	relisten := socketSuiteRegistration("")
+	relisten.NameToken = registration.NameToken
+	relisten.SealedName = registration.SealedName
+	relistenKeys := socketSuiteTicketKeys(1)
+	if written, err = put(3, relistenKeys, relisten); err != nil {
+		return err
+	}
+	if !bytes.Equal(written, relistenKeys[0]) {
+		return fmt.Errorf("a new listen holds %x, want its page's %x", written, relistenKeys[0])
+	}
+	if err := read(relistenKeys[0], *relisten.ListenId); err != nil {
+		return fmt.Errorf("after a new listen: %w", err)
+	}
+
+	// the lease lapses, as Redis losing it would end it: the next put of the same listen takes a fresh key; the other
+	// listener's heartbeat keeps its lease alive meanwhile
+	env.clock.Advance(env.settings.Lease - 15*time.Second)
+	if _, err := env.applyKeyed(networkId, otherClientId, 3, socketSuiteTicketKeys(1), other); err != nil {
+		return err
+	}
+	env.clock.Advance(15 * time.Second)
+	if leaseKeys, err := env.store.LeaseTicketKeys(env.ctx, networkId, nameKey, []connect.Id{clientId}); err != nil || len(leaseKeys) != 1 || leaseKeys[0] != nil {
+		return fmt.Errorf("a lapsed lease's key reads %v, %v", leaseKeys, err)
+	}
+	lostKeys := socketSuiteTicketKeys(1)
+	if written, err = put(4, lostKeys, relisten); err != nil {
+		return err
+	}
+	if !bytes.Equal(written, lostKeys[0]) {
+		return fmt.Errorf("a lease taken again holds %x, want its page's fresh %x", written, lostKeys[0])
+	}
+	if err := read(lostKeys[0], *relisten.ListenId); err != nil {
+		return fmt.Errorf("after a lapse: %w", err)
+	}
+
+	// a page with no key for a new listen writes none, and the next keyed page gives it one
+	unkeyed := socketSuiteRegistration("")
+	unkeyed.NameToken = registration.NameToken
+	unkeyed.SealedName = registration.SealedName
+	if written, err = put(5, nil, unkeyed); err != nil {
+		return err
+	}
+	if len(written) != 0 {
+		return fmt.Errorf("an unkeyed put holds %x", written)
+	}
+	if err := read(nil, *unkeyed.ListenId); err != nil {
+		return fmt.Errorf("after an unkeyed put: %w", err)
+	}
+	healKeys := socketSuiteTicketKeys(1)
+	if written, err = put(6, healKeys, unkeyed); err != nil {
+		return err
+	}
+	if !bytes.Equal(written, healKeys[0]) {
+		return fmt.Errorf("a keyless lease's next put holds %x, want %x", written, healKeys[0])
+	}
+	return read(healKeys[0], *unkeyed.ListenId)
 }

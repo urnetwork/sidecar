@@ -3,7 +3,8 @@
 // §9.6's listener admission (R-SOCK-1, R-SOCK-4, D-SOCK-4, D-SOCK-12, D-SOCK-14, I-3, I-4, I-5): what a listener runs on
 // every StreamOpen of its target before a byte of it reaches AcceptSocket (FI-11), in step order, each refusal exact:
 //
-//	1  the ticket verifies under a key from the registration answers                          invalid
+//	1  the ticket's MAC verifies under a ticket_key this listen's registration answers gave   invalid
+//	   (D-SOCK-23), and its evidence under a service key they published
 //	2  it names this client as its listener, and this listen; a listen that ended is retry,   invalid; retry
 //	   as a racing ticket after an unlisten (the tcp_migrate_req analog)
 //	3  its dialer is the Required session's source, always (D-SOCK-12); a sidecar passed       invalid
@@ -96,8 +97,11 @@ type socketAdmissionRequest struct {
 
 // What a listener admits against, read once per open.
 type socketAdmissionInputs struct {
-	// The registrar's newest answer: ticket keys, the service's clock offset, urnetwork-edge and §20's stop.
+	// The registrar's newest answer: the service's evidence keys, its clock offset, urnetwork-edge and §20's stop.
 	admission *socketAdmissionState
+	// The ticket_keys this listen's leases hold now, a ticket's MAC under one of which admits (§9.6's step 1,
+	// D-SOCK-23): the registrar's listenTicketKeys. None admits nothing.
+	listenTicketKeys [][]byte
 	// This generation's client, which a ticket must name as its listener.
 	clientId Id
 	// This listener's own sidecar, the subject of its own standing on an edge name.
@@ -190,8 +194,8 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 	}
 	nowMillis := admission.serverNowMillis(self.clock.Now())
 
-	// 1: the service's signature
-	ticket, err := VerifySocketTicket(request.ticketBytes, admission.ticketKeys, nowMillis)
+	// 1: the MAC under this listen's lease key, then the service's evidence
+	ticket, err := AdmitSocketTicket(request.ticketBytes, inputs.listenTicketKeys, admission.ticketKeys, nowMillis)
 	if err != nil {
 		return socketAdmissionRefusal(protocol.StreamRejectCode_SR_INVALID)
 	}

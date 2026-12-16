@@ -192,7 +192,21 @@ func testSocketAnswer(call *socketRegistrarCall, status SocketRegistrationStatus
 		SetVersion:       call.args.SetVersion,
 		ServerTimeMillis: uint64(testSocketNow.UnixMilli()),
 		TicketKeys:       []*SocketTicketKey{{KeyId: "key-1", PublicKey: make([]byte, ed25519.PublicKeySize), ExpireTimeMillis: 1 << 50}},
+		LeaseTicketKeys:  testSocketLeaseKeys(call.args.Registrations, statuses),
 	}
+}
+
+// A service's lease keys for registrations answered statuses: each ok entry's testSocketLeaseKey of its name key, and
+// none for any other.
+func testSocketLeaseKeys(registrations []*SocketRegistration, statuses []SocketRegistrationStatus) [][]byte {
+	leaseKeys := make([][]byte, len(registrations))
+	for index, registration := range registrations {
+		leaseKeys[index] = []byte{}
+		if statuses[index] == SocketRegistrationStatusOk {
+			leaseKeys[index] = testSocketLeaseKey(string(registration.NameKey()))
+		}
+	}
+	return leaseKeys
 }
 
 // Runs the round due at now to its end, every page answered ok, and returns its calls.
@@ -617,6 +631,116 @@ func TestSocketRegistrarRegistersBothPathsThroughARotation(t *testing.T) {
 	}
 }
 
+// Each lease's ticket_key (owner decision 821, D-SOCK-23): the registrar keeps the key each ok answer gives, by lease,
+// so a blinded name in a K_sock overlap holds both paths' keys; a heartbeat that gives the same key changes nothing; a
+// fresh one, after Redis lost the lease, takes over while the one before serves TicketKeyOverlap, 60 s, and no longer;
+// a key of another length, or a list of another length than the statuses, is none given; a path the entry stops
+// sending loses its key; and an entry the answer ends holds none.
+func TestSocketRegistrarKeepsEachLeasesTicketKey(t *testing.T) {
+	settings := DefaultSidecarSocketSettings()
+	settings.HeartbeatInterval = 1 * time.Hour
+	state := newTestSocketState(settings, 0.5)
+	signer := newTestSocketSigner("a")
+	rotatedAt := testSocketNow.Add(-1 * time.Minute)
+	ring := newTestSocketRing(t, "k2", "k1", rotatedAt.UnixMilli())
+	state.setRing(ring)
+	entry := addTestSocketEntry(t, state, signer, ring, testSocketArgs("db/primary"), testSocketNow)
+	state.rowsStale = false
+	currentPath, _ := ring.Current().TokenPath("db/primary")
+	previousPath, _ := ring.Previous().TokenPath("db/primary")
+	checkKeys := func(now time.Time, want ...[]byte) {
+		t.Helper()
+		got := state.listenTicketKeys(entry.listenId, now)
+		if len(got) != len(want) {
+			t.Fatalf("%d keys, want %d", len(got), len(want))
+		}
+		for _, key := range want {
+			if !slices.ContainsFunc(got, func(held []byte) bool { return bytes.Equal(held, key) }) {
+				t.Fatalf("a key missing")
+			}
+		}
+	}
+	if keys := state.listenTicketKeys(entry.listenId, testSocketNow); len(keys) != 0 {
+		t.Fatalf("%d keys before any answer", len(keys))
+	}
+
+	// both paths' leases, each its own key
+	runTestSocketRound(t, state, testSocketNow)
+	checkKeys(testSocketNow, testSocketLeaseKey(string(currentPath)), testSocketLeaseKey(string(previousPath)))
+
+	// the same key again at a heartbeat changes nothing
+	state.hint(nil)
+	runTestSocketRound(t, state, testSocketNow.Add(1*time.Second))
+	checkKeys(testSocketNow.Add(1*time.Second), testSocketLeaseKey(string(currentPath)), testSocketLeaseKey(string(previousPath)))
+
+	// a fresh key for the current path's lease, which Redis lost: the old one serves 60 s beside it
+	freshAt := testSocketNow.Add(2 * time.Second)
+	state.hint(nil)
+	call, _ := state.next(freshAt)
+	if call == nil || len(call.args.Registrations) != 2 {
+		t.Fatal("no round with both paths")
+	}
+	answer := testSocketAnswer(call, SocketRegistrationStatusOk)
+	fresh := testSocketLeaseKey("fresh")
+	for index, registration := range call.args.Registrations {
+		if bytes.Equal(registration.NameToken, currentPath) {
+			answer.LeaseTicketKeys[index] = fresh
+		}
+	}
+	state.finish(call, answer, nil, freshAt, freshAt)
+	checkKeys(freshAt, fresh, testSocketLeaseKey(string(currentPath)), testSocketLeaseKey(string(previousPath)))
+	checkKeys(freshAt.Add(settings.TicketKeyOverlap-time.Millisecond), fresh, testSocketLeaseKey(string(currentPath)), testSocketLeaseKey(string(previousPath)))
+	checkKeys(freshAt.Add(settings.TicketKeyOverlap), fresh, testSocketLeaseKey(string(previousPath)))
+
+	// a key of another length, and a list of another length, are none given
+	for _, mutate := range []func(answer *SocketRegistrationsResult){
+		func(answer *SocketRegistrationsResult) {
+			for index := range answer.LeaseTicketKeys {
+				answer.LeaseTicketKeys[index] = make([]byte, SocketTicketKeyByteCount-1)
+			}
+		},
+		func(answer *SocketRegistrationsResult) {
+			answer.LeaseTicketKeys = append(answer.LeaseTicketKeys, testSocketLeaseKey("extra"))
+			for index := range answer.Statuses {
+				answer.LeaseTicketKeys[index] = testSocketLeaseKey("shifted")
+			}
+		},
+	} {
+		state.hint(nil)
+		call, _ = state.next(freshAt.Add(3 * time.Second))
+		if call == nil {
+			t.Fatal("no round")
+		}
+		answer = testSocketAnswer(call, SocketRegistrationStatusOk)
+		mutate(answer)
+		state.finish(call, answer, nil, freshAt.Add(3*time.Second), freshAt.Add(3*time.Second))
+		checkKeys(freshAt.Add(settings.TicketKeyOverlap), fresh, testSocketLeaseKey(string(previousPath)))
+	}
+
+	// after the overlap the previous path's lease, which the entry no longer sends, loses its key at the next answer
+	overlapEnd := rotatedAt.Add(10 * time.Minute)
+	state.hint(nil)
+	calls := runTestSocketRound(t, state, overlapEnd)
+	if len(calls[0].args.Registrations) != 1 {
+		t.Fatalf("%d registrations after the overlap", len(calls[0].args.Registrations))
+	}
+	// and this answer gave the current path's first key again, which replaced the fresh one, now serving its overlap
+	answerAt := overlapEnd
+	checkKeys(answerAt, testSocketLeaseKey(string(currentPath)), fresh)
+	checkKeys(answerAt.Add(settings.TicketKeyOverlap), testSocketLeaseKey(string(currentPath)))
+
+	// an answer that ends the entry leaves no key for its listen
+	state.hint(nil)
+	call, _ = state.next(answerAt.Add(1 * time.Second))
+	if call == nil {
+		t.Fatal("no round")
+	}
+	state.finish(call, testSocketAnswer(call, SocketRegistrationStatusRevoked), nil, answerAt.Add(1*time.Second), answerAt.Add(1*time.Second))
+	if keys := state.listenTicketKeys(entry.listenId, answerAt.Add(1*time.Second)); len(keys) != 0 {
+		t.Fatalf("%d keys for an ended listen", len(keys))
+	}
+}
+
 // Holds a registration's claim to §9.5: a Signed by the identity key, purpose socket-registration, over the network,
 // the name or token path, the listen id, the protocol and the app mode.
 func checkTestSocketClaim(t testing.TB, signer *testSocketSigner, registration *SocketRegistration, name string, tokenPath []byte) {
@@ -958,6 +1082,7 @@ func TestDefaultSocketSettingsMatchDesign(t *testing.T) {
 		DialQuotaMaxWait:        30 * time.Second,
 		ListenDrainTimeout:      30 * time.Second,
 		ListenPositionWait:      2 * time.Second,
+		TicketKeyOverlap:        60 * time.Second,
 		ListenGrantLandTimeout:  30 * time.Second,
 		ReceiverMaxStreams:      16,
 	}
@@ -1159,6 +1284,7 @@ func (self *testSocketServiceCall) answerAll(status SocketRegistrationStatus) {
 		Statuses:         statuses,
 		SetVersion:       self.args.SetVersion,
 		ServerTimeMillis: uint64(testSocketNow.UnixMilli()),
+		LeaseTicketKeys:  testSocketLeaseKeys(self.args.Registrations, statuses),
 	}
 }
 
@@ -1242,6 +1368,7 @@ func (self *testSocketServiceCall) answerOf(status SocketRegistrationStatus) *So
 		Statuses:         statuses,
 		SetVersion:       self.args.SetVersion,
 		ServerTimeMillis: uint64(testSocketNow.UnixMilli()),
+		LeaseTicketKeys:  testSocketLeaseKeys(self.args.Registrations, statuses),
 	}
 }
 

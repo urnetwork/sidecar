@@ -9,15 +9,20 @@
 //   - A ur/ ticket names the dialer's sidecar too, dialer_sidecar_id, the caller's token's ur_sidecar_id, which its
 //     listener reads as the stream's subject (QD-989, owner decision 560); no other ticket names one, edges naming
 //     no sidecar.
-//   - It lives TicketLifetime, 30 s, and is signed by the newest key that signs, through
-//     sidecar.SignSocketTicket, which refuses one past §9.6's bounds, so a Find never hands out a ticket a
-//     listener must refuse. The bytes it signs are the bytes it returns.
-//   - A failed ticket counts only once it verifies under a key the service publishes, is unexpired, names this
-//     Find's group, and names the caller as its dialer, one of its K for an edge, so only holders report and a
-//     report cannot be replayed past the ticket's life. An edge reports only accept timeouts (§9.6).
+//   - It lives TicketLifetime, 30 s, and is MACed under the picked lease's ticket_key, which admits it (owner
+//     decision 821, D-SOCK-23), and signed as evidence by the newest key that signs, through
+//     sidecar.IssueSocketTicket, which refuses one past §9.6's bounds, so a Find never hands out a ticket a
+//     listener must refuse. The bytes it signs and MACs are the bytes it returns. A lease that holds no key, one
+//     written before keys were kept, is given no ticket.
+//   - A failed ticket counts only once its evidence verifies under a key the service publishes, it is unexpired,
+//     names this Find's group, and names the caller as its dialer, one of its K for an edge, and then its MAC
+//     verifies under the ticket_key its listener's live lease of the same listen holds now: a lease the store lost,
+//     or one of a later listen or a fresh key, leaves it unverified (§9.6's dialer paragraph, D-SOCK-23). So only
+//     holders report, a report cannot be replayed past the ticket's life, and the Ed25519 evidence alone moves no
+//     listener's exclusion or ejection. An edge reports only accept timeouts (§9.6).
 //
 // No key is created, derived or unwrapped here, so nothing calls testHookSecret: the signing key comes from
-// SocketTicketKeys. Safe for concurrent use.
+// SocketTicketKeys, and each lease key from the store, which registrations.go drew. Safe for concurrent use.
 
 package socketsservice
 
@@ -42,6 +47,9 @@ const socketTicketIdByteCount = 16
 
 // No key signs: the engine is not ready, and a Find answers unavailable.
 var errSocketNoSigningKey = errors.New("no socket ticket key signs")
+
+// The picked lease holds no ticket_key to MAC a ticket under (D-SOCK-23): one written before keys were kept.
+var errSocketNoLeaseKey = errors.New("socket lease holds no ticket key")
 
 // One of the edge's K clients for listenerClientId: ids[h(listener_client_id) mod K], h the first 8 bytes of
 // SHA-256 of the id, so the same listener always maps to the same client of the same K (§9.6, §13.6).
@@ -103,6 +111,9 @@ func (self *SocketsService) signTicket(args *socketTicketArgs) ([]byte, error) {
 	if !signs {
 		return nil, errSocketNoSigningKey
 	}
+	if !socketLeaseKeyed(args.listener) {
+		return nil, errSocketNoLeaseKey
+	}
 	ticketId, err := newSocketTicketId()
 	if err != nil {
 		return nil, err
@@ -129,7 +140,7 @@ func (self *SocketsService) signTicket(args *socketTicketArgs) ([]byte, error) {
 		ticket.DialerSidecarId = args.dialerSidecarId.Bytes()
 	}
 	testHookBarrier("sockets.find.sign.before", "")
-	signedTicket, err := sidecar.SignSocketTicket(keyId, privateKey, ticket)
+	signedTicket, err := sidecar.IssueSocketTicket(keyId, privateKey, args.listener.TicketKey, ticket)
 	if err != nil {
 		return nil, err
 	}
@@ -141,9 +152,15 @@ func (self *SocketsService) signTicket(args *socketTicketArgs) ([]byte, error) {
 	return ticketBytes, nil
 }
 
+// Whether listener's lease holds a ticket_key a ticket can be MACed under (D-SOCK-23).
+func socketLeaseKeyed(listener *SocketStoreListener) bool {
+	return listener != nil && len(listener.TicketKey) == sidecar.SocketTicketKeyByteCount
+}
+
 // The failed tickets of a Find that count: each verified under a published key, unexpired at now, for this
-// Find's group in networkId, held by the caller, and for an edge an accept timeout. Each is counted into
-// failure_reports_total by its reason, or as dropped.
+// Find's group in networkId, held by the caller, for an edge an accept timeout, and MACed under the ticket_key its
+// listener's live lease of the same listen holds now, which one store read gives for all of them (D-SOCK-23). Each is
+// counted into failure_reports_total by its reason, or as dropped: a store that does not answer drops them all.
 func (self *SocketsService) failedTicketReports(
 	caller *socketCaller,
 	edgeClientIds []connect.Id,
@@ -177,6 +194,13 @@ func (self *SocketsService) failedTicketReports(
 		}
 		return false
 	}
+	// the evidence and the ticket's own fields first, then one read of the named leases' keys for every survivor
+	type socketFailedCandidate struct {
+		failed           *sidecar.SocketFailedTicket
+		listenerClientId connect.Id
+		listenId         connect.Id
+	}
+	candidates := []*socketFailedCandidate{}
 	for _, failed := range failedTickets {
 		ticket, err := sidecar.VerifySocketTicket(failed.Ticket, verifyKeys, nowMillis)
 		counts := err == nil &&
@@ -198,8 +222,35 @@ func (self *SocketsService) failedTicketReports(
 			continue
 		}
 		seenTicketIds[string(ticket.GetTicketId())] = true
-		self.metrics.failureReportCount.Add(1, string(failed.Reason))
-		reports = append(reports, &SocketStoreReport{ListenerClientId: listenerClientId, ListenId: listenId})
+		candidates = append(candidates, &socketFailedCandidate{failed: failed, listenerClientId: listenerClientId, listenId: listenId})
+	}
+	if len(candidates) == 0 {
+		return reports
+	}
+	listenerClientIds := make([]connect.Id, 0, len(candidates))
+	for _, candidate := range candidates {
+		listenerClientIds = append(listenerClientIds, candidate.listenerClientId)
+	}
+	leaseKeys, err := func() ([]*SocketStoreLeaseKey, error) {
+		ctx, done := self.storeContext()
+		defer done()
+		return self.store.LeaseTicketKeys(ctx, networkId, name.nameKey(), listenerClientIds)
+	}()
+	if err != nil || len(leaseKeys) != len(candidates) {
+		for range candidates {
+			self.metrics.failureReportCount.Add(1, socketFailureReasonDropped)
+		}
+		return reports
+	}
+	for index, candidate := range candidates {
+		leaseKey := leaseKeys[index]
+		if leaseKey == nil || leaseKey.ListenId != candidate.listenId || !sidecar.SocketTicketMacHolds(candidate.failed.Ticket, leaseKey.TicketKey) {
+			// a lost lease, a later listen or a fresh key: unverified
+			self.metrics.failureReportCount.Add(1, socketFailureReasonDropped)
+			continue
+		}
+		self.metrics.failureReportCount.Add(1, string(candidate.failed.Reason))
+		reports = append(reports, &SocketStoreReport{ListenerClientId: candidate.listenerClientId, ListenId: candidate.listenId})
 	}
 	return reports
 }

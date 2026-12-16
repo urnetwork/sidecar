@@ -415,12 +415,13 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}
 	}
 	verdict := self.admission.admit(ctx, request, &socketAdmissionInputs{
-		admission: self.component.registrar.admission(),
-		clientId:  generation.identity.ClientId,
-		sidecarId: generation.identity.SidecarId,
-		policy:    policy,
-		inflight:  inflight,
-		serving:   serving,
+		admission:        self.component.registrar.admission(),
+		listenTicketKeys: self.component.registrar.listenTicketKeys(self.admission.listenId, self.admission.clock.Now()),
+		clientId:         generation.identity.ClientId,
+		sidecarId:        generation.identity.SidecarId,
+		policy:           policy,
+		inflight:         inflight,
+		serving:          serving,
 	})
 	if verdict.code != protocol.StreamRejectCode_SR_UNSPECIFIED {
 		return &StreamRejectError{Code: verdict.code}

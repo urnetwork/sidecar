@@ -34,6 +34,13 @@
 // Each answer that refuses nothing leaves the newest ticket keys, the service's clock offset, the urnetwork-edge
 // network id and §20's stop for admission (§9.6's steps 1, 3, 4 and 5).
 //
+// Lease keys (owner decision 821, D-SOCK-23). Each ok status comes with its lease's ticket_key, which the service drew
+// for the listen and gives again at each heartbeat, a fresh one once Redis lost the lease. The registrar keeps each
+// lease's newest key and, for TicketKeyOverlap after an answer replaced it, the one before, by row: a blinded name in a
+// K_sock rotation's overlap holds two leases, one per token path, and a key of a path the entry no longer sends is
+// dropped. listenTicketKeys gives admission what a ticket's MAC may verify under (§9.6's step 1); an entry the service
+// gave no key admits nothing.
+//
 // socketRegistrarState is the logic, with every input, the time included, an argument, and nothing that locks, waits,
 // signs or calls out, so its tests step it by hand. socketRegistrar wraps it with the lock, the run loop, the making
 // of rows and the delivery of verdicts, which happen outside the lock. Nothing here logs a name (I-13). Safe for
@@ -172,6 +179,63 @@ type socketRegistrarEntry struct {
 	acknowledgedAcme []*SocketAcmeName
 	acmeAttachment   uint64
 	acmeChanged      chan struct{}
+	// each lease's ticket_keys, by its row's name key (D-SOCK-23)
+	ticketKeys map[string]*socketLeaseTicketKeys
+}
+
+// One lease's ticket_keys as the registration answers gave them (§9.6, D-SOCK-23): the newest, and the one it replaced
+// with when, which a ticket may still be under for TicketKeyOverlap.
+type socketLeaseTicketKeys struct {
+	newest     []byte
+	previous   []byte
+	replacedAt time.Time
+}
+
+// Keeps ticketKey, an ok answer's for the row under nameKey, received at receivedAt. A key of another length than
+// SocketTicketKeyByteCount is none given, and what was held stands.
+func (self *socketRegistrarEntry) keepTicketKey(nameKey []byte, ticketKey []byte, receivedAt time.Time) {
+	if len(ticketKey) != SocketTicketKeyByteCount {
+		return
+	}
+	if self.ticketKeys == nil {
+		self.ticketKeys = map[string]*socketLeaseTicketKeys{}
+	}
+	leaseKeys := self.ticketKeys[string(nameKey)]
+	switch {
+	case leaseKeys == nil:
+		self.ticketKeys[string(nameKey)] = &socketLeaseTicketKeys{newest: bytes.Clone(ticketKey)}
+	case !bytes.Equal(leaseKeys.newest, ticketKey):
+		// a lease Redis lost, or a new listen of the name: the old key serves its overlap
+		leaseKeys.previous = leaseKeys.newest
+		leaseKeys.replacedAt = receivedAt
+		leaseKeys.newest = bytes.Clone(ticketKey)
+	}
+}
+
+// Drops the keys of every lease the entry no longer sends at nowMs: a path whose rows were made again, and a
+// previous path past its K_sock overlap or refused, whose lease the service lets lapse.
+func (self *socketRegistrarEntry) pruneTicketKeys(nowMs int64) {
+	sent := self.sendRows(nowMs)
+	for nameKey := range self.ticketKeys {
+		if !slices.ContainsFunc(sent, func(row *socketRegistrarRow) bool {
+			return string(row.nameKey) == nameKey
+		}) {
+			delete(self.ticketKeys, nameKey)
+		}
+	}
+}
+
+// What a ticket for this listen may be MACed under at now (§9.6's step 1): each lease's newest key, and its previous
+// one until TicketKeyOverlap after it was replaced. Copies.
+func (self *socketRegistrarEntry) admissionTicketKeys(now time.Time, overlap time.Duration) [][]byte {
+	ticketKeys := [][]byte{}
+	for _, leaseKeys := range self.ticketKeys {
+		ticketKeys = append(ticketKeys, bytes.Clone(leaseKeys.newest))
+		if leaseKeys.previous != nil && now.Before(leaseKeys.replacedAt.Add(overlap)) {
+			ticketKeys = append(ticketKeys, bytes.Clone(leaseKeys.previous))
+		}
+	}
+	return ticketKeys
 }
 
 // One registration of an entry: its key and what proves it.
@@ -398,9 +462,10 @@ func signSocketRegistrationClaim(networkId Id, sign socketSignFunction, entry *s
 	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 }
 
-// What the newest answer that refused nothing gave for admitting tickets (§9.6): the keys a ticket verifies under
-// (step 1), the service's clock against this device's (step 4), the urnetwork-edge network (steps 3 and 6) and §20's
-// stop (step 5). A copy, which a listener reads without the registrar's lock.
+// What the newest answer that refused nothing gave for admitting tickets (§9.6): the service keys a ticket's evidence
+// verifies under (step 1, beside the lease's ticket_key, which each entry keeps), the service's clock against this
+// device's (step 4), the urnetwork-edge network (steps 3 and 6) and §20's stop (step 5). A copy, which a listener reads
+// without the registrar's lock.
 type socketAdmissionState struct {
 	// Identifies the authenticated response these keys and the edge id came from.
 	revision uint64
@@ -569,6 +634,15 @@ func (self *socketRegistrarState) dropEntry(entry *socketRegistrarEntry) {
 	entry.wakeAcme()
 	delete(self.entries, entry.listenId)
 	delete(self.listenIdsByName, entry.name)
+}
+
+// See socketRegistrar.listenTicketKeys.
+func (self *socketRegistrarState) listenTicketKeys(listenId Id, now time.Time) [][]byte {
+	entry := self.entries[listenId]
+	if entry == nil {
+		return [][]byte{}
+	}
+	return entry.admissionTicketKeys(now, self.settings.TicketKeyOverlap)
 }
 
 // Unlistens: the entry leaves the set, which goes at once without it (§9.5). False when it was not there.
@@ -1028,6 +1102,11 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 	self.failureCount = 0
 	self.staleCount = 0
 	self.updateAdmission(result, sentAt, receivedAt)
+	// a list of another length cannot say which key is which lease's: none is taken, and what was held stands
+	leaseTicketKeys := result.LeaseTicketKeys
+	if len(leaseTicketKeys) != len(result.Statuses) {
+		leaseTicketKeys = nil
+	}
 	effects := []*socketRegistrarEffect{}
 	for index, sendRow := range call.rows {
 		entry := sendRow.entry
@@ -1042,6 +1121,10 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 			continue
 		}
 		status := result.Statuses[index]
+		if status == SocketRegistrationStatusOk && leaseTicketKeys != nil {
+			entry.keepTicketKey(sendRow.row.nameKey, leaseTicketKeys[index], receivedAt)
+			entry.pruneTicketKeys(receivedAt.UnixMilli())
+		}
 		switch {
 		case status == SocketRegistrationStatusOk && previous:
 		case status == SocketRegistrationStatusOk:
@@ -1502,6 +1585,14 @@ func (self *socketRegistrar) admission() *socketAdmissionState {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.state.admission.clone()
+}
+
+// The ticket_keys a ticket for listenId may be MACed under at now (§9.6's step 1, D-SOCK-23), copies; none for a listen
+// the registrar does not hold or the service gave no key, which admits nothing.
+func (self *socketRegistrar) listenTicketKeys(listenId Id, now time.Time) [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.state.listenTicketKeys(listenId, now)
 }
 
 // Ends the loop and answers every Listen still waiting for its verdict. The service's leases lapse in 45 s (§9.5).

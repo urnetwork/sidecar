@@ -319,6 +319,7 @@ fields:
   SignedSocketTicket.key_id: sock-2
   SignedSocketTicket.ticket: sock-2
   SignedSocketTicket.signature: sock-2
+  SignedSocketTicket.mac: sock-2
   # protocol/tls.proto
   TlsEdgeOpen.client_ip: tls-2
   TlsEdgeOpen.client_port: tls-2

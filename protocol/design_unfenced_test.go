@@ -1307,7 +1307,6 @@ var testOwner821Fields = []struct {
 	track   string
 }{
 	{"Hello", testFenceField{name: "session_proof", number: 8, typeName: "bytes"}, "", "sig-session-proof"},
-	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 }
 
 // Check the future shape against the written fence first. The ordinary two-way comparison then holds the
