@@ -27,7 +27,7 @@ import (
 var ErrHarnessToolOff = errors.New("the tool's feature is off on this host")
 
 // A skill a tool comes with (§28.4's support): its SKILL.md, which the system message of an agent whose tools hold any
-// of its tools lists after recURd's, once, and which the tool budget counts once.
+// of its tools lists after the sidecar skill's, once, and which the tool budget counts once.
 type HarnessToolSkill struct {
 	Name string
 	Text string
