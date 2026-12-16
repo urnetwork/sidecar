@@ -1,6 +1,7 @@
 // ur burner against a fake daemon: create printing the address and the first burner's copy, a creation waiting on a
 // person printing ur approve and exiting 1, ls, pause and resume, and burn only after a yes on the terminal through a
-// confirmed call.
+// confirmed call; and burner.rotate, a remote-mode app's, plain as create is, answering the rotation or its hold, with
+// burner.ls carrying the chain.
 
 package main
 
@@ -22,6 +23,20 @@ type testUrBurnerClient struct {
 	burned     []string
 	paused     map[string]bool
 	burnerWait *sidecar.Id
+	rotations  []*sidecar.MailBurnerRotateArgs
+}
+
+func (self *testUrBurnerClient) RotateBurner(ctx context.Context, args *sidecar.MailBurnerRotateArgs) (*sidecar.MailBurnerRotated, error) {
+	self.burnerLock.Lock()
+	defer self.burnerLock.Unlock()
+	if self.burnerWait != nil {
+		return nil, &sidecar.ApprovalPendingError{ApprovalId: *self.burnerWait}
+	}
+	self.rotations = append(self.rotations, args)
+	return &sidecar.MailBurnerRotated{
+		Address: "example@kite-0042.acme.root.example", Label: "kite-0042", PreviousAddress: "example@otter-4821.acme.root.example",
+		PreviousLabel: "otter-4821", EndsMillis: 1794312000000,
+	}, nil
 }
 
 func (self *testUrBurnerClient) CreateBurner(ctx context.Context, args *sidecar.MailBurnerCreateArgs) (*sidecar.MailBurnerCreated, error) {
@@ -53,7 +68,10 @@ func (self *testUrBurnerClient) PauseBurner(ctx context.Context, addressOrLabel 
 }
 
 func (self *testUrBurnerClient) Burners(ctx context.Context) ([]*sidecar.MailBurnerInfo, error) {
-	return []*sidecar.MailBurnerInfo{{Label: "otter-4821", State: protocol.MailBurnerState_MAIL_BURNER_PAUSED, CreatedMillis: 1794312000000}}, nil
+	return []*sidecar.MailBurnerInfo{{
+		Label: "otter-4821", State: protocol.MailBurnerState_MAIL_BURNER_PAUSED, CreatedMillis: 1794312000000, Name: "example",
+		Successor: "kite-0042", RotatedMillis: 1794312000000, EndsMillis: 1796904000000,
+	}}, nil
 }
 
 // A daemon target whose network's mail makes burners.
@@ -116,6 +134,47 @@ func TestUrBurnerBurnIsConfirmedOnTheTerminal(t *testing.T) {
 	for _, method := range urBurnerMethods(target) {
 		if method.Name == urMethodBurnerBurn && !method.Confirm {
 			t.Error("burn is not a Confirm method")
+		}
+	}
+}
+
+// burner.rotate is plain, as burner.create is, since the daemon's gate holds it (I-8): it answers the new address, the
+// old one and its end, or the approval it waits on; burner.ls carries each burner's chain.
+func TestUrBurnerRotateAnswersTheRotationOrItsHold(t *testing.T) {
+	target := &testUrBurnerTarget{client: &testUrBurnerClient{paused: map[string]bool{}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
+	ctx := context.Background()
+	reply := &urBurnerReply{}
+	if err := control.Call(ctx, urMethodBurnerRotate, &urBurnerParams{Burner: "example@otter-4821.acme.root.example", StopNow: true}, false, reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Address != "example@kite-0042.acme.root.example" || reply.Label != "kite-0042" || reply.PreviousLabel != "otter-4821" ||
+		reply.PreviousAddress != "example@otter-4821.acme.root.example" || reply.EndsMs != 1794312000000 || reply.ApprovalId != nil {
+		t.Fatalf("the rotation %+v", reply)
+	}
+	if len(target.client.rotations) != 1 || target.client.rotations[0].Address != "example@otter-4821.acme.root.example" || !target.client.rotations[0].StopNow {
+		t.Fatalf("the core's rotation %+v", target.client.rotations)
+	}
+	approvalId := sidecar.NewId()
+	target.client.burnerWait = &approvalId
+	held := &urBurnerReply{}
+	if err := control.Call(ctx, urMethodBurnerRotate, &urBurnerParams{Burner: "kite-0042"}, false, held); err != nil {
+		t.Fatal(err)
+	}
+	if held.ApprovalId == nil || *held.ApprovalId != approvalId || held.Address != "" {
+		t.Fatalf("a held rotation %+v", held)
+	}
+	list := &urBurnerListReply{}
+	if err := control.Call(ctx, urMethodBurnerList, &urBurnerParams{}, false, list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Burners) != 1 || list.Burners[0].Successor != "kite-0042" || list.Burners[0].Name != "example" || list.Burners[0].EndsMs != 1796904000000 {
+		t.Fatalf("burner.ls %+v", list.Burners)
+	}
+	for _, method := range urBurnerMethods(target) {
+		if method.Name == urMethodBurnerRotate && method.Confirm {
+			t.Error("rotate is a Confirm method")
 		}
 	}
 }
