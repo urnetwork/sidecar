@@ -133,14 +133,14 @@ func TestMailReceiverMoveFindsTheCutInTheEngineRecords(t *testing.T) {
 		migration *SidecarMigration
 		moved     bool
 	}{
-		{migration(source, SidecarMigrationRunning, SidecarMigrationStepCopied, true), false},
-		{migration(source, SidecarMigrationRunning, SidecarMigrationStepCut, true), true},
-		{migration(source, SidecarMigrationDone, SidecarMigrationStepFreed, true), true},
-		{migration(source, SidecarMigrationRunning, SidecarMigrationStepMerged, true), true},
-		{migration(source, SidecarMigrationFailed, SidecarMigrationStepCut, true), false},
-		{migration(source, SidecarMigrationRunning, SidecarMigrationStepCut, false), false},
-		{migration(source, SidecarMigrationRunning, SidecarMigrationStepSkipped, true), false},
-		{migration(other, SidecarMigrationRunning, SidecarMigrationStepCut, true), false},
+		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepCopied, true), moved: false},
+		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepCut, true), moved: true},
+		{migration: migration(source, SidecarMigrationDone, SidecarMigrationStepFreed, true), moved: true},
+		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepMerged, true), moved: true},
+		{migration: migration(source, SidecarMigrationFailed, SidecarMigrationStepCut, true), moved: false},
+		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepCut, false), moved: false},
+		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepSkipped, true), moved: false},
+		{migration: migration(other, SidecarMigrationRunning, SidecarMigrationStepCut, true), moved: false},
 	}
 	for i, c := range cases {
 		if moved := mailMovedOutOf([]*SidecarMigration{c.migration}, source); moved != c.moved {
