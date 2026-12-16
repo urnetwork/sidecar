@@ -1085,7 +1085,7 @@ func testWireReport(
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
-	t.Log("owner decision 821: SessionProof, newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
+	t.Log("owner decision 821: newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
 	testReportWireFindings(
 		t, differences, slices.Concat(fences.computeFindings, computeDifferences), unbuilt, testComputeFencesReportOnly,
 	)
@@ -1279,30 +1279,27 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		},
 		{
 			name: "declaring a planned owner decision 821 field with its exception still listed",
-			want: "Hello.session_proof is declared and not written",
+			want: "SignedSocketTicket.mac is declared and not written",
 			mutate: func(fileProtos testFileProtos) {
-				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "Hello")
-				message.Field = append(message.Field, testNewField("session_proof", 8, bytesKind))
+				message := testPlantedMessage(t, fileProtos, "protocol/socket.proto", "SignedSocketTicket")
+				message.Field = append(message.Field, testNewField("mac", 4, bytesKind))
 			},
 		},
 		{
-			name: "declaring the pending owner decision 821 message in a compute file",
-			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			name: "renumbering a field of the session proof (sig-session-proof)",
+			want: "SessionProof.exporter is 6, and its fence writes 5",
 			mutate: func(fileProtos testFileProtos) {
-				file := fileProtos["protocol/compute.proto"]
-				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("SessionProof")})
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "SessionProof")
+				testPlantedField(t, message, "exporter").Number = proto.Int32(6)
 			},
 		},
 		{
-			name: "declaring an enum with the pending owner decision 821 name in a compute file",
-			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			name: "HelloResult without the session proof Hello carries",
+			want: "HelloResult.session_proof is written and not declared",
 			mutate: func(fileProtos testFileProtos) {
-				file := fileProtos["protocol/compute.proto"]
-				file.EnumType = append(file.EnumType, &descriptorpb.EnumDescriptorProto{
-					Name: proto.String("SessionProof"),
-					Value: []*descriptorpb.EnumValueDescriptorProto{
-						{Name: proto.String("SESSION_PROOF_TEST_UNSPECIFIED"), Number: proto.Int32(0)},
-					},
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "HelloResult")
+				message.Field = slices.DeleteFunc(message.Field, func(field *descriptorpb.FieldDescriptorProto) bool {
+					return field.GetName() == "session_proof"
 				})
 			},
 		},

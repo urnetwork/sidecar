@@ -195,6 +195,7 @@ seals:
 sealed_messages:
   Hello: "peers only, over a Required session: an edge's opens need no Hello (§6.4)"
   HelloResult: "peers only, as Hello"
+  SessionProof: "peers only, as Hello: the body of the Signed in Hello.session_proof and HelloResult.session_proof, by the sender's identity key over its own session's exporter; an edge sends none and runs no Hello, so no server builds or decodes one (§6.4's session proof, §2.6's sidecar session row; D-PROTO-28)"
   HeadCheck: "peers only, over a Required session (§6.4)"
   HeadCheckResult: "peers only, as HeadCheck"
   HeadCheckProofRequest: "peers only, as HeadCheck"
