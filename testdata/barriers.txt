@@ -161,6 +161,16 @@ barrier certs.revoke.after certsservice/revoke.go
 barrier certs.revoke.before certsservice/revoke.go
 barrier certs.run_order.before certsservice/run.go
 barrier certs.run_order.issued certsservice/run.go
+barrier cloud.create.admit cloud_wizard.go
+barrier cloud.create.boot cloud_wizard.go
+barrier cloud.create.create cloud_wizard.go
+barrier cloud.create.designate cloud_wizard.go
+barrier cloud.create.enroll cloud_wizard.go
+barrier cloud.create.evidence cloud_wizard.go
+barrier cloud.create.invite cloud_wizard.go
+barrier cloud.delete.vm cloud_wizard.go
+barrier cloud.stack.write.after cloud_stack.go
+barrier cloud.stack.write.before cloud_stack.go
 barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
@@ -1253,6 +1263,8 @@ secret by_jwt api_token_source.go
 secret cache_salt infer_cache_salt.go
 secret calendar_link_secret calendar_link_store.go
 secret close api_routes_core.go
+secret cloud_device_key cloud_key.go
+secret cloud_invite cloud_invite.go
 secret commit_secret mls_treekem.go
 secret compute_payer_hash_key controller/compute_payer.go
 secret compute_promo_hash_key controller/compute_payer.go
