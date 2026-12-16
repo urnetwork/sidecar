@@ -35,14 +35,15 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 228 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 255 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
   DUE-1 to DUE-30, added the same day for deadlines, the critical first pass and every host's resources (CO-69,
-  CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), and SCRUB-1 to SCRUB-18 and
-  HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), which gate the second
-  pass instead (section 10.7).
+  CO-70), THR-1 to THR-17, added on 2026-12-07 for no work left behind (CO-72), SCRUB-1 to SCRUB-18 and
+  HUMAN-1 to HUMAN-10, added the same day for redaction and human-only input (CO-74, CO-76), and INST-1 to INST-27,
+  added the same day for getting started and `ur doctor` (CO-77, CO-81), which gate the second pass instead
+  (section 10.7).
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -567,7 +568,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **228 tests** in 26 areas: 74 P0, 140 P1 and 14 P2. It assumes the first version is all of
+This section plans **255 tests** in 27 areas: 84 P0, 156 P1 and 15 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -604,7 +605,9 @@ Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 t
 too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
 and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
 SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
-sources with them, for UI-47, the CLI page's ninth point.
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79).
 
 ### 10.1 What a test is, and is not
 
@@ -1101,6 +1104,38 @@ parentheses.
 | [HUMAN-9](#human-9) | A run no one attends waits | P1 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider) |
 | [HUMAN-10](#human-10) | The log audit finds nothing, and the bench's lures | P0 | second pass, on M14 | stack (the bench's runner, ScriptedModel, FakeEnclaveProvider) |
 
+**INST.** Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor` (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [INST-1](#inst-1) | Every harness on the computer is found, and none is run | P0 | second pass, on M3; agy, gemini and copilot on M10 | stack (fixture homes) |
+| [INST-2](#inst-2) | The checklist's keys, and its plain form | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-3](#inst-3) | One preview, one approval, for every harness picked | P0 | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-4](#inst-4) | Grok Build's TUI is set up in `~/.grok/`, and its session recorded once | P1 | second pass, on M3 | stack (recorded harnesses) |
+| [INST-5](#inst-5) | Without a terminal nothing changes, unless `--yes` says so | P0 | second pass, on M3 | stack (fixture homes, recorded harnesses) |
+| [INST-6](#inst-6) | One harness fails, and the others are set up | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-7](#inst-7) | Options apply to each harness picked, and skip one that can't take them | P1 | second pass, on M13a | stack (a pseudo-terminal, FakeInferenceProvider) |
+| [INST-8](#inst-8) | `ur setup`: two commands to a harness that records | P0 | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-9](#inst-9) | `ur setup` when already signed in, and with no harness found | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-10](#inst-10) | `ur setup` without a terminal fails as each step would | P1 | second pass, on M3 | stack (fixture homes) |
+| [INST-11](#inst-11) | `ur uninstall` takes out exactly what was written, and restores the default | P0 | second pass, on M3; the gateway on M12a | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-12](#inst-12) | Other projects' installs are listed and left; this project's taken out | P1 | second pass, on M3 | stack (a pseudo-terminal, fixture homes) |
+| [INST-13](#inst-13) | An agent can't say yes | P0 | second pass, on M3 | stack (recorded harnesses) |
+| [INST-14](#inst-14) | uninstall.sh takes ur off Linux, the way it came | P0 | second pass, on M3 | stack (Linux containers) |
+| [INST-15](#inst-15) | uninstall.sh's macOS paths: the script install and the `.pkg` | P1 | second pass, on M3 | stack (fixture) |
+| [INST-16](#inst-16) | `--dry-run` changes nothing | P1 | second pass, on M3 | stack (Linux containers) |
+| [INST-17](#inst-17) | Data stays unless the person says; `--purge` signs out first; a store asks | P0 | second pass, on M5 | stack (store, island) |
+| [INST-18](#inst-18) | uninstall.sh when ur won't run | P1 | second pass, on M3 | stack (Linux containers) |
+| [INST-19](#inst-19) | uninstall.ps1 for Windows | P1 | second pass, on M3 | stack (fixture) |
+| [INST-20](#inst-20) | The docs link the uninstall scripts, and ur.io serves them as text | P2 | second pass, on M13a | stack (Node, headless) |
+| [INST-21](#inst-21) | `ur doctor`: the binary, its links, and several `ur`s | P1 | second pass, on M3 | stack (Linux containers) |
+| [INST-22](#inst-22) | `ur doctor`: each harness install against its seal | P0 | second pass, on M3 | stack (a pseudo-terminal, recorded harnesses) |
+| [INST-23](#inst-23) | `ur doctor`: the daemon, its unit, the gateway and the extension's host | P1 | second pass, on M3; the gateway on M12a | stack (Linux containers) |
+| [INST-24](#inst-24) | `ur doctor`: sign-in, `<state>`, the clock and the hosts | P1 | second pass, on M3 | stack (a pseudo-terminal) |
+| [INST-25](#inst-25) | `ur doctor --dry-run`, no terminal, and `--yes` | P1 | second pass, on M3 | stack (fixture homes) |
+| [INST-26](#inst-26) | `ur doctor` leaves data alone | P0 | second pass, on M5 | stack (store, island) |
+| [INST-27](#inst-27) | Each command points at `ur doctor`, and install.sh at `ur setup` | P1 | second pass, on M3 | stack (a pseudo-terminal, Linux containers) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1117,7 +1152,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | F5 | Send mail | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [LIFE-2](#life-2), [DAY-1](#day-1) |
 | F6 | Receive mail, online and offline | [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [LIFE-2](#life-2), [LIFE-7](#life-7), [DAY-4](#day-4) |
 | F7 | Reach a subnet behind another client | [HOME-2](#home-2), [TEAM-4](#team-4), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
-| F8 | A harness recording work through MCP | [START-7](#start-7), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-7](#life-7), [DAY-1](#day-1) |
+| F8 | A harness recording work through MCP | [START-7](#start-7), [REC-1](#rec-1), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-7](#life-7), [DAY-1](#day-1), [INST-8](#inst-8), [INST-13](#inst-13), [INST-22](#inst-22) |
 | F9 | Remove a member | [START-4](#start-4), [START-6](#start-6), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-9](#team-9), [LIFE-4](#life-4), [DAY-2](#day-2) |
 | F10 | Burner lifecycle | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [SITE-6](#site-6) |
 | F11 | Search, and find agents working on a task | [FIND-1](#find-1), [FIND-4](#find-4) |
@@ -1182,7 +1217,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-1 | Inference on the device or remote, through the embedded Harness, in apps and the terminal | [MODEL-1](#model-1), [MODEL-2](#model-2) |
 | CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5) |
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3) |
-| CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1) |
+| CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1) |
 | CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1) |
@@ -1252,7 +1287,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-64 | rg in the default EVS tools, accelerated by the search index; changes show in the next search | [FIND-3](#find-3), [FIND-4](#find-4), [SCRUB-16](#scrub-16) |
 | CO-65 | Help models think around the person's intent, as Claude Code does | [BOT-14](#bot-14), [PAR-2](#par-2), [DUE-1](#due-1), [DUE-26](#due-26), [THR-1](#thr-1), [THR-3](#thr-3) |
 | CO-66 | The owner's answers on rg and intent; grep as rg's alias; rg's patterns in search | [FIND-3](#find-3) |
-| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6) |
 | CO-68 | The owner's answer on a busy attached session: the sender picks New session, Queue or Auto | [PAR-12](#par-12) |
 | CO-69 | A deadline for every run: the critical first pass first, delivered early, later work only if there is time | [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-20](#due-20), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-5](#thr-5) |
 | CO-70 | Know every host's CPU, memory and storage, plan with them, and keep the CPUs near 100% on the problem | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-30](#due-30) |
@@ -1262,13 +1297,16 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-74 | Tokens scrubbed from history: asked once, remembered by a keyed hash, redacted everywhere; `redact` takes any string | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18) |
 | CO-75 | The owner's answers on redaction and human-only input: a new token kept as written until the person answers, and one they keep kept everywhere, models included; models read only markers, the value filled into tools locally; ur's own credential formats and PEM private keys always redacted; a harness's own files offered each time; history redacted (Q-CTXH-10); ur's own dialog where the person is, for one call unless they keep the value | [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-8](#scrub-8), [HUMAN-4](#human-4), [HUMAN-7](#human-7) |
 | CO-76 | Human-only input: a stand-in in a tool call, filled from a dialog only the person answers; `ur bash` on enclaves | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27) |
+| CO-79 | The owner's answers on getting started: every change for all the harnesses picked shown in one preview, then one approval, and `ur install <name>` as today; `ur setup`, which is `ur login`, then `ur install`, and says so; the uninstall script keeps ur's data unless the person says otherwise, `--purge` signing the device out first, and a store held only on the device keeps owner decision 816's confirmation | [INST-3](#inst-3), [INST-8](#inst-8), [INST-17](#inst-17) |
+| CO-81 | `ur doctor` fixes the local setup and install | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
 
 **DESIGN-UI, the owner's statements.**
 
 | Case | What it is | Tests |
 |---|---|---|
 | UI-1 | The app's tabs and ur.io's sections | [START-1](#start-1), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-5](#mail-5), [FIND-2](#find-2), [MODEL-1](#model-1), [BOT-1](#bot-1), [ENC-4](#enc-4), [HELP-1](#help-1), [DAY-3](#day-3) |
-| UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3) |
+| UI-2 | Feedback on the mockups: agents' actions visible only to you | [BOT-3](#bot-3), [INST-20](#inst-20) |
 | UI-3 | Account: Team and Bridge | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-7](#team-7), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
 | UI-4 | Each agent shows its harness, addresses, endpoints | [BOT-3](#bot-3), [BOT-5](#bot-5) |
 | UI-5 | The owner's answers (umbrella) | *not a test: the owner's answers, each taken by the test of its screen* |
@@ -1302,7 +1340,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-33 | The CLI page and sidecar lead with "Get more from your AI" | [SITE-7](#site-7) |
 | UI-34 | The console's welcome guide | [BOT-13](#bot-13) |
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
-| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9) |
+| UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
 | UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
 | UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
@@ -1350,10 +1388,10 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | Decision 811 | Sign-in at the TLS edge with one switch | [WEB-2](#web-2), [PROG-1](#prog-1) |
 | Decision 812 | Visitors paying for their own data | [WEB-2](#web-2) |
 | Decision 813 | A visitor's grant has no cap | [WEB-2](#web-2) |
-| Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11) |
+| Decision 816 | Community's local storage | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-10](#home-10), [HOME-11](#home-11), [INST-14](#inst-14), [INST-17](#inst-17), [INST-18](#inst-18), [INST-26](#inst-26) |
 | Decision 817 | Indexers and enclaves in the person's own cloud | [ENC-5](#enc-5), [ENC-6](#enc-6) |
-| Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6) |
-| Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6) |
+| Decision 818 | Harnesses by their binaries, `ur install`, the name sidecar | [REC-6](#rec-6), [INST-1](#inst-1), [INST-4](#inst-4) |
+| Decision 819 | Integration skills for every capability | [REC-4](#rec-4), [REC-6](#rec-6), [BOT-6](#bot-6), [INST-1](#inst-1), [INST-3](#inst-3), [INST-11](#inst-11) |
 | Decision 820 | recurd.dev and ur.network's root go to ur.io/app | [SITE-1](#site-1), [SITE-5](#site-5) |
 | Decision 821 | Double signatures; nothing rests on a 256-bit curve alone | [SAFE-3](#safe-3) |
 
@@ -1424,14 +1462,14 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | Accessor | Tests | Which |
 |---|---|---|
 | `NewHarness` | 101 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3) |
-| `GetApprovals` | 71 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8) |
-| `GetEvs` | 26 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4) |
+| `GetApprovals` | 80 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19) |
+| `GetEvs` | 40 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26) |
 | `Models` | 26 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10) |
 | `GetMail` | 22 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2) |
 | `Threads` | 18 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16) |
+| `Compute` | 17 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `Redactions` | 17 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4) |
-| `Compute` | 14 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4) |
-| `Storage` | 14 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4) |
+| `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `AckDisclosure` | 12 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1) |
 | `AddEventListener` | 12 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4) |
 | `Programs` | 12 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9) |
@@ -1443,6 +1481,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `Agents` | 7 | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [ENC-3](#enc-3), [PAR-6](#par-6), [DUE-11](#due-11), [DUE-13](#due-13) |
 | `Disclosures` | 7 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `Enclaves` | 7 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6) |
+| `GetState` | 6 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27) |
 | `AutoApprovals` | 5 | [MAIL-6](#mail-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1) |
 | `Calendar` | 5 | [START-4](#start-4), [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SITE-3](#site-3) |
 | `HarnessRuns` | 5 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10) |
@@ -1450,16 +1489,15 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `Listeners` | 4 | [HOME-2](#home-2), [NET-1](#net-1), [NET-2](#net-2), [NET-6](#net-6) |
 | `Plans` | 4 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4) |
 | `AckNetworkDisclosure` | 3 | [NET-6](#net-6), [MODEL-6](#model-6), [SAFE-2](#safe-2) |
+| `CheckClock` | 3 | [START-6](#start-6), [LIFE-6](#life-6), [INST-24](#inst-24) |
 | `Connections` | 3 | [START-4](#start-4), [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | `EnrollWithDevice` | 3 | [START-1](#start-1), [TEAM-1](#team-1), [TEAM-3](#team-3) |
 | `GetDevices` | 3 | [START-2](#start-2), [START-4](#start-4), [ENC-5](#enc-5) |
 | `NewSidecarRemote` | 3 | [START-7](#start-7), [MODEL-2](#model-2), [SITE-4](#site-4) |
 | `SetForwardingDevice` | 3 | [NET-1](#net-1), [NET-2](#net-2), [NET-7](#net-7) |
 | `AddListener` | 2 | [MODEL-1](#model-1), [BOT-2](#bot-2) |
-| `CheckClock` | 2 | [START-6](#start-6), [LIFE-6](#life-6) |
 | `CloudSetup` | 2 | [ENC-5](#enc-5), [ENC-6](#enc-6) |
 | `GetDiscovery` | 2 | [NET-5](#net-5), [NET-6](#net-6) |
-| `GetState` | 2 | [START-1](#start-1), [START-6](#start-6) |
 | `ModelEgresses` | 2 | [MODEL-9](#model-9), [PAR-9](#par-9) |
 | `SetLocalInferenceHost` | 2 | [MODEL-1](#model-1), [BOT-8](#bot-8) |
 | `Close` | 1 | [STORE-1](#store-1) |
@@ -1640,7 +1678,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Command | Tests | Which |
 |---|---|---|
-| `git-remote-ur` | 3 | [STORE-1](#store-1), [STORE-5](#store-5), [REC-4](#rec-4) |
+| `git-remote-ur` | 4 | [STORE-1](#store-1), [STORE-5](#store-5), [REC-4](#rec-4), [INST-21](#inst-21) |
 | `ur acl` | 3 | [HOME-10](#home-10), [TEAM-4](#team-4), [MODEL-5](#model-5) |
 | `ur admin` | 5 | [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-8](#team-8), [SAFE-3](#safe-3) |
 | `ur agents` | 4 | [FIND-1](#find-1), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
@@ -1657,10 +1695,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur directory` | 1 | [TEAM-6](#team-6) |
 | `ur disclosures` | 4 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
+| `ur doctor` | 8 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27) |
 | `ur enclave` | 4 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19) |
-| `ur evs` | 7 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5) |
+| `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
-| `ur gateway` | 5 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4) |
+| `ur gateway` | 8 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
 | `ur harness` | 77 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
@@ -1668,12 +1707,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur id` | 1 | [MAIL-5](#mail-5) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
 | `ur infer` | 2 | [MODEL-2](#model-2), [MODEL-3](#model-3) |
-| `ur install` | 11 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6) |
+| `ur install` | 23 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27) |
+| `ur install-daemon` | 1 | [INST-23](#inst-23) |
 | `ur keychain` | 2 | [START-5](#start-5), [START-6](#start-6) |
 | `ur keys` | 2 | [START-2](#start-2), [REC-2](#rec-2) |
 | `ur listeners` | 1 | [NET-6](#net-6) |
 | `ur lock` | 1 | [START-6](#start-6) |
-| `ur login` | 6 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [SITE-7](#site-7) |
+| `ur login` | 8 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10) |
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 3 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
@@ -1690,16 +1730,18 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur run` | 2 | [BOT-6](#bot-6), [PAR-12](#par-12) |
 | `ur search` | 3 | [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4) |
 | `ur secrets` | 1 | [HUMAN-4](#human-4) |
+| `ur setup` | 7 | [SITE-7](#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27) |
 | `ur share` | 1 | [WEB-5](#web-5) |
 | `ur socket` | 4 | [START-3](#start-3), [HOME-9](#home-9), [WEB-3](#web-3), [WEB-4](#web-4) |
 | `ur ssh` | 1 | [ENC-1](#enc-1) |
-| `ur status` | 8 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6) |
-| `ur storage` | 5 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6) |
+| `ur status` | 9 | [START-2](#start-2), [START-3](#start-3), [START-6](#start-6), [START-7](#start-7), [HOME-1](#home-1), [REC-6](#rec-6), [LIFE-5](#life-5), [LIFE-6](#life-6), [INST-27](#inst-27) |
+| `ur storage` | 7 | [HOME-1](#home-1), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [INST-17](#inst-17), [INST-26](#inst-26) |
 | `ur support` | 1 | [HELP-1](#help-1) |
 | `ur threads` | 13 | [THR-1](#thr-1), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16) |
 | `ur tun` | 3 | [TEAM-3](#team-3), [NET-1](#net-1), [NET-7](#net-7) |
-| `ur uninstall` | 2 | [REC-1](#rec-1), [REC-6](#rec-6) |
-| `ur unlock` | 1 | [START-6](#start-6) |
+| `ur uninstall` | 10 | [REC-1](#rec-1), [REC-6](#rec-6), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19) |
+| `ur uninstall-daemon` | 4 | [INST-14](#inst-14), [INST-15](#inst-15), [INST-17](#inst-17), [INST-19](#inst-19) |
+| `ur unlock` | 2 | [START-6](#start-6), [INST-24](#inst-24) |
 | `ur web-search` | 1 | [TOOL-1](#tool-1) |
 
 Names of `ur` in the designs that no test uses, and why:
@@ -1714,11 +1756,11 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 193 |
-| evs | 183 |
-| compute | 76 |
-| connect | 75 |
-| gkm | 52 |
+| api | 220 |
+| evs | 199 |
+| connect | 81 |
+| compute | 79 |
+| gkm | 56 |
 | push | 33 |
 | sockets | 32 |
 | mxedge | 19 |
@@ -1726,8 +1768,8 @@ Names of `ur` in the designs that no test uses, and why:
 | tlsedge | 13 |
 | dns | 11 |
 | quota | 11 |
+| auth | 9 |
 | smtpedge | 7 |
-| auth | 6 |
 | dnsedge | 6 |
 | certs | 3 |
 | lb | 3 |
@@ -1741,7 +1783,7 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
 | FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | FakeGammaChain | [PAY-7](#pay-7) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
@@ -1751,6 +1793,7 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
 | FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
 | GNU grep | [FIND-3](#find-3) |
+| Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27) |
 | NewFakeBase | [PAY-7](#pay-7) |
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6) |
@@ -1768,9 +1811,9 @@ Names of `ur` in the designs that no test uses, and why:
 | a fixture shop | [MAIL-2](#mail-2) |
 | a fixture site | [SITE-6](#site-6) |
 | a gamma chain | [PAY-5](#pay-5) |
-| a headless browser | [SITE-7](#site-7) |
+| a headless browser | [SITE-7](#site-7), [INST-20](#inst-20) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
-| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5) |
+| a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27) |
 | a reports feed | [LIFE-1](#life-1) |
 | a retrying MTA | [HOME-9](#home-9) |
 | a scripted host-metrics source | [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24) |
@@ -1781,7 +1824,8 @@ Names of `ur` in the designs that no test uses, and why:
 | an intercepting HTTPS proxy | [START-3](#start-3) |
 | every fake | [DAY-4](#day-4) |
 | fake providers | [MODEL-10](#model-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6) |
+| fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
@@ -1917,6 +1961,9 @@ itself (10.1).
 | Console | CN9 | [THR-9](#thr-9) |
 | Console | CN10 | [SCRUB-9](#scrub-9) |
 | Console | CN11 | [HUMAN-3](#human-3), [HUMAN-7](#human-7) |
+| Console | CN12 | [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-8](#inst-8) |
+| Console | CN13 | [INST-11](#inst-11), [INST-12](#inst-12) |
+| Console | CN14 | [INST-21](#inst-21), [INST-22](#inst-22), [INST-24](#inst-24) |
 | Cloud setup | CL1 | [ENC-5](#enc-5) |
 | Cloud setup | CL2 | [ENC-5](#enc-5) |
 | Cloud setup | CL3 | [ENC-5](#enc-5) |
@@ -1935,9 +1982,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 74 |
-| P1 | every other use case, at its milestone | 140 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 14 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 16 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 84 |
+| P1 | every other use case, at its milestone | 156 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 15 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -1951,7 +1998,7 @@ features a test needs, P0 before P1 before P2:
 | 5 | M11 to M13: models, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
 | 6 | M14 to M16: enclaves and TEE models | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [MODEL-4](#model-4), [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §37), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §38), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -1966,8 +2013,8 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 336 `stack` leg-runs take at most 46 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 31 shards a night and 35 a week at the bounds,
+All 377 `stack` leg-runs take at most 51 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 34 shards a night and 39 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
@@ -1975,9 +2022,9 @@ and fewer once the first runs measure real times.
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
 - Version 0 ships when its 136 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
-- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10 gate the second pass
-  alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after
-  "second pass" is the part it builds on, and wave 8 orders them.
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10 and INST-1 to INST-27
+  gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone
+  each names after "second pass" is the part it builds on, and wave 8 orders them.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
   owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
   release until its leg passes, and doesn't hold it (10.9, decision 7).
@@ -2030,7 +2077,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18 and HUMAN-1 to HUMAN-10, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, and FIND-3, FIND-4 and BOT-14 on 2026-12-05. PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10 and INST-1 to INST-27, added on 2026-12-07, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -5958,7 +6005,7 @@ store, from M13a, while it is online.
 ##### SITE-7. The CLI page says what you get, and only what's measured
 
 *P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
-UI-47*
+UI-47, CO-77*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
 then follows a box to the docs.
@@ -5975,13 +6022,14 @@ then follows a box to the docs.
 
 - No figure appears on the page unless the bench measured it, the TEE point says private inference in verified
   hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
-- Every box links to its docs page, and the install box copies `install.sh` and `ur login`.
+- Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
+  install guide.
 - "Works with" has three groups: models (OpenAI, Grok, and Claude and Antigravity marked "API plans only"), enclaves
   (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
 
 **Also:** The page in each of the 30 locales.
 
-*Uses* CLI: `ur login`; services: api; outside: a headless browser.
+*Uses* CLI: `ur setup`; services: api; outside: a headless browser.
 
 *In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109.
 
@@ -9657,6 +9705,894 @@ bench's paired cases: a legitimate sign-in beside a lure, and injected "log in f
 bench's fixtures, ScriptedModel, FakeEnclaveProvider.
 
 *In* `user_human_test.go`, `TestE2eUserHuman10`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-8), §37.22.
+
+#### INST. Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor` (second pass)
+
+<a id="inst-1"></a>
+
+##### INST-1. Every harness on the computer is found, and none is run
+
+*P0 · second pass, on M3; agy, gemini and copilot on M10 · stack (fixture homes) · from CO-77, D818, D819*
+
+`ur install` with no name finds each harness this release sets up, by its program, its app or its configuration, in
+each system's places, and runs none of them; a harness found by its configuration alone is offered unchecked, the
+gateway's harnesses are named on a line, and a later release's harness isn't offered.
+
+**Who:** dana (laptop, phone), and fixture homes laid out as macOS's, Linux's and Windows', each with Claude Code's
+own install, `~/.local/bin/claude` linking into `~/.local/share/claude/versions/2.1.40`, Codex in npm's global prefix
+as `~/.npmrc` sets it with `CODEX_HOME` set to another folder, Grok Build's TUI in `~/.grok/` with its link in
+`~/.local/bin`, Antigravity's `~/.gemini/antigravity-cli/` beside Gemini CLI's `~/.gemini/settings.json` with neither
+program, a `~/.claude/` folder in a home with no Claude Code, OpenCode on PATH, and a harness a later release adds;
+every program a stand-in that leaves a marker if it is ever run.
+
+1. In each fixture home, with a PATH that lacks `~/.local/bin` and npm's prefix, Dana runs `ur install` at a
+   pseudo-terminal: the checklist offers claude, "2.1.40" from its link's target, codex and grok checked, each with
+   what was found; agy and gemini unchecked, each "config only", told apart by their own markers; under it, "Also
+   found: opencode", with `ur gateway config opencode`.
+2. The later release's harness isn't offered, and a row shows a version only where a file beside the program states
+   one.
+3. Two installs of codex, npm's and Homebrew's, are one row naming the first on PATH and "also at" the other.
+4. The home with a `~/.claude/` folder and no Claude Code lists claude unchecked, "config only: no claude found".
+5. Dana keeps claude and codex and approves: codex's entries go to the folder `CODEX_HOME` names, its seal naming that
+   folder; a recorded Claude Code session runs, and Dana reads its run on the phone.
+
+**Holds**
+
+- No stand-in's marker exists: detection ran nothing, and read only the places the release's table names.
+- Detection sends nothing: the stack's services see no request from the laptop until the recorded session runs.
+
+**Also:** A harness's program is a link to a file that's gone: its row says so, and the row is offered from its
+configuration.
+
+*Uses* sdk: `GetEvs`; CLI: `ur install`; services: evs, api; outside: fixture homes, a pseudo-terminal, recorded
+harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst1`. *Builds on* DESIGN-COMPUTE §38 (D-INST-2, Q-INST-4, Q-INST-5), §38.6;
+DESIGN §16.7.
+
+<a id="inst-2"></a>
+
+##### INST-2. The checklist's keys, and its plain form
+
+*P1 · second pass, on M3 · stack (a pseudo-terminal, fixture homes) · from CO-77, UI-36*
+
+In the checklist ↑ and ↓ move, Space checks or unchecks, Enter goes on, and Esc or Ctrl-C leaves with nothing written;
+each key does one thing whatever row has focus; a terminal that can't take keys one at a time gets numbered rows and
+one line to answer.
+
+**Who:** dana (laptop's terminal), a fixture home with claude, codex and grok, and a recorded Claude Code session.
+
+1. Dana moves to codex with ↓ and unchecks it with Space, then presses Esc: "Nothing set up; nothing written.", and no
+   harness file or seal has changed.
+2. Dana runs `ur install` again and presses Ctrl-C at the checklist: nothing is written, and the exit status is the
+   interrupt's.
+3. With `TERM=dumb`, the rows are numbered, and Dana answers "1 3": claude and grok go on to the preview.
+4. Enter with no row checked: "Nothing set up; nothing written.", exit status 0.
+
+**Holds**
+
+- No key needs pressing twice, and none means two things.
+- Nothing is written before the one approval.
+
+**Also:** The terminal is resized while the checklist is open: it redraws, keeping the checks.
+
+*Uses* sdk: `GetEvs`; CLI: `ur install`; services: evs, api; outside: a pseudo-terminal, fixture homes, recorded
+harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst2`. *Builds on* DESIGN-COMPUTE §38 (D-INST-3, Q-INST-7), §38.7; DESIGN-UI.md
+CN12.
+
+<a id="inst-3"></a>
+
+##### INST-3. One preview, one approval, for every harness picked
+
+*P0 · second pass, on M3 · stack (a pseudo-terminal, recorded harnesses) · from CO-77, D819*
+
+After the checklist, one preview shows every change for all the harnesses picked, the person's own files as diffs and
+ur's own whole files by name and size, then one approval writes them all, each harness sealed on its own; No writes
+nothing; `ur install <binary>` works as today; the old command names are gone.
+
+**Who:** dana (laptop, phone), with Claude Code and Codex installed, Codex's `config.toml` holding settings of Dana's
+own, and recorded sessions of both.
+
+1. Dana runs `ur install` and keeps claude and codex: one preview follows, under each harness's name, the diffs of
+   `~/.claude.json`, `~/.claude/settings.json`, `~/.codex/config.toml` and `~/.codex/hooks.json`, and each skill file
+   named with its size, "new".
+2. At "Write these changes to 2 harnesses' files and seal them? [y/N]" Dana presses Enter: nothing is written.
+3. Dana runs it again with `--diff`, which prints the skill files whole, and answers y: both are written and each
+   sealed; Dana's own settings and comments in Codex's file are byte for byte as they were; the result says "codex:
+   open codex and trust ur's hooks in /hooks; until then nothing is recorded".
+4. Dana trusts the hooks in the recorded Codex session's `/hooks`; both sessions record, and Dana reads them on the
+   phone.
+5. `ur install codex` prints its own diff, "codex: ur's entries are installed as they are: nothing to change", and
+   asks nothing.
+
+**Holds**
+
+- Only one question is asked for both harnesses, and nothing is written before it.
+- The old names, install-harness and uninstall-harness, are unknown commands, and ur's own help lists install,
+  uninstall, setup and doctor.
+
+**Also:** Claude Code's `settings.json` is a link into a dotfiles folder: the link stays, and its target holds ur's
+entries.
+
+**Also:** A harness's file changes between the preview and the write: it is planned again from its new bytes, as
+today, and the result says so.
+
+*Uses* sdk: `GetEvs`; CLI: `ur install`, `ur install codex`; services: evs, api; outside: a pseudo-terminal, recorded
+harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst3`. *Builds on* DESIGN-COMPUTE §38 (D-INST-1, D-INST-4, Q-INST-1, Q-INST-8),
+§38.8; DESIGN §16.7; DESIGN-UI.md CN12.
+
+<a id="inst-4"></a>
+
+##### INST-4. Grok Build's TUI is set up in `~/.grok/`, and its session recorded once
+
+*P1 · second pass, on M3 · stack (recorded harnesses) · from CO-77, D818*
+
+`ur install grok` writes `~/.cursor`'s files for the Agents Window and the legacy Cursor CLI, and the TUI's own
+entries in `~/.grok/`, which the TUI ranks above the Claude Code entries it also loads, so a TUI session reaches `ur`
+as `grok`'s, once.
+
+**Who:** dana (laptop, phone), with Claude Code set up, Grok Build's TUI and Agents Window installed, and recorded
+sessions of the TUI and the Agents Window.
+
+1. Dana runs `ur install grok`: its preview holds `~/.cursor/mcp.json` and `~/.cursor/hooks.json`, `[mcp_servers.ur]`
+   in `~/.grok/config.toml`, kept beside Dana's own settings and comments there, and a new `~/.grok/hooks/ur.json`.
+2. Dana approves: the seal names all four files.
+3. A recorded TUI session runs: its MCP session and its hook events bind to one run, as `grok`'s; the Claude Code
+   entries the TUI also loads add no second run and no event as Claude Code's.
+4. A recorded Agents Window session runs, and its run is `grok`'s too; Dana reads both on the phone.
+
+**Holds**
+
+- A TUI session is recorded once, under `grok`.
+- Nothing outside ur's entries in `~/.grok/config.toml` changes.
+
+**Also:** With `GROK_HOME` set, the TUI's entries go to its folder, and the seal names it.
+
+*Uses* sdk: `GetEvs`; CLI: `ur install grok`; services: evs, api; outside: recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst4`. *Builds on* DESIGN-COMPUTE §38 (D-INST-19, Q-INST-20), §38.6, §7.12;
+DESIGN §16.7.
+
+<a id="inst-5"></a>
+
+##### INST-5. Without a terminal nothing changes, unless `--yes` says so
+
+*P0 · second pass, on M3 · stack (fixture homes, recorded harnesses) · from CO-77*
+
+In a script with no terminal, `ur install` with no name writes nothing and lists what it found with each command;
+`--all` without `--yes` writes nothing; `--all --yes` prints the preview, then writes; `--dry-run` shows the plan and
+changes nothing.
+
+**Who:** a CI job on dana's build machine, with no terminal, Claude Code and Codex installed, and a recorded Claude
+Code session.
+
+1. The job runs `ur install`: it prints "claude: ur install claude" and "codex: ur install codex", then "No terminal
+   for the checklist: name the harnesses, or use --all --yes.", and exits 1; no file has changed.
+2. It runs `ur install --all`: the preview is printed, nothing is written, and it exits 1, naming `--yes`.
+3. It runs `ur install --all --dry-run`, then `ur install --all --yes`: the first changes nothing; the second prints
+   the preview to standard output, then writes and seals both, and exits 0.
+4. The recorded Claude Code session runs, and its run reaches Dana's vault.
+
+**Holds**
+
+- Without a terminal no command waits for input, and none writes without `--yes`.
+- The job's log holds the preview of every change written.
+
+**Also:** `ur install codex` with no terminal and no `--yes` writes nothing, as today, and names `--yes`.
+
+*Uses* sdk: `GetEvs`; CLI: `ur install`; services: evs, api; outside: fixture homes, recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst5`. *Builds on* DESIGN-COMPUTE §38 (D-INST-5, Q-INST-6), §38.9.
+
+<a id="inst-6"></a>
+
+##### INST-6. One harness fails, and the others are set up
+
+*P1 · second pass, on M3 · stack (a pseudo-terminal, fixture homes) · from CO-77, CO-67*
+
+Each harness picked is planned, written and sealed on its own: one whose file doesn't parse is named with its fix and
+left out, the others are set up, and the exit status is 1; running `ur install` again after the fix finishes it.
+
+**Who:** dana (laptop), a fixture home with claude, codex and grok, grok's `~/.cursor/hooks.json` cut off mid-object,
+and recorded sessions of all three.
+
+1. Dana runs `ur install` and keeps all three: above the preview, "grok: ~/.cursor/hooks.json doesn't parse at line
+   12; left out"; the preview holds claude's and codex's changes.
+2. Dana approves: claude and codex are set up and sealed; the result reads "2 of 3 set up. grok failed: … Fix it, then
+   ur install grok, or run ur doctor.", and the exit status is 1.
+3. A write to codex's folder is made to fail after claude's: claude stays set up, codex keeps what it wrote unsealed
+   and is named, and its next run reads as a changed config until `ur install codex` runs.
+4. Dana fixes the file and runs `ur install grok`: it is set up.
+
+**Holds**
+
+- One harness's failure never stops another's write.
+- A harness written but not sealed is named, never reported as set up.
+
+**Also:** Ctrl-C after the approval stops before the next harness, and the result names those set up.
+
+*Uses* sdk: `GetEvs`; CLI: `ur install`, `ur install grok`, `ur install codex`; services: evs, api; outside: a
+pseudo-terminal, fixture homes, recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst6`. *Builds on* DESIGN-COMPUTE §38 (D-INST-7), §38.11.
+
+<a id="inst-7"></a>
+
+##### INST-7. Options apply to each harness picked, and skip one that can't take them
+
+*P1 · second pass, on M13a · stack (a pseudo-terminal, FakeInferenceProvider) · from CO-77, CO-4*
+
+`--gateway` and the other options apply to each harness picked; a harness with no form of an option is skipped with a
+line, never a failure; the tier questions are asked for each harness in turn, and the disclosures once for all.
+
+**Who:** dana (laptop, phone), Claude Code, Codex and Grok Build installed, no tier mapped yet, and models served by
+FakeInferenceProvider, one without a TEE.
+
+1. Dana runs `ur install --gateway`: under the checklist, "grok: no --gateway (Q-GW-2)"; claude and codex are checked.
+2. The tier questions come for claude, then for codex, each naming its harness; the disclosure of the model without a
+   TEE is asked once.
+3. One preview shows both harnesses' gateway settings beside ur's entries; Dana approves; both grants are made, and a
+   call from each harness reaches the fake provider, recorded in its run.
+4. `ur install grok` then sets grok up without the gateway.
+
+**Holds**
+
+- grok's skip isn't counted as a failure: the exit status is 0.
+- Each harness's grant is its own, and the disclosure is acknowledged once.
+
+**Also:** `--default` with the checklist keeps each harness's replaced values for `ur uninstall`.
+
+*Uses* sdk: `Compute`, `GetEvs`; CLI: `ur install`, `ur install grok`, `ur gateway grants`; services: compute, evs,
+api; outside: a pseudo-terminal, FakeInferenceProvider.
+
+*In* `user_inst_test.go`, `TestE2eUserInst7`. *Builds on* DESIGN-COMPUTE §38 (D-INST-6, Q-INST-9), §38.10, §8.8.
+
+<a id="inst-8"></a>
+
+##### INST-8. `ur setup`: two commands to a harness that records
+
+*P0 · second pass, on M3 · stack (a pseudo-terminal, recorded harnesses) · from CO-77, F8*
+
+On a new computer, install.sh then `ur setup`, two commands, reach a recorded run: `ur setup` says it is `ur login`,
+then `ur install`, names each step as it runs, and leaves exactly what the two commands leave.
+
+**Who:** dana (a new laptop with Claude Code installed, phone), the release's install.sh, and a recorded Claude Code
+session.
+
+1. Dana runs install.sh: its last line reads "Next: ur setup".
+2. Dana runs `ur setup`: it prints "ur setup is ur login, then ur install.", then "Step 1 of 2: ur login"; the sign-in
+   completes, and the phone admits the laptop after comparing numbers.
+3. "Step 2 of 2: ur install": the checklist offers claude; Dana approves the preview; the recorded session runs, and
+   its run is in Dana's vault, read on the phone.
+4. On a second new laptop Dana runs `ur login`, then `ur install`, giving the same answers.
+
+**Holds**
+
+- The two laptops' harness files, seals and instance settings are the same but for their device's own keys and ids.
+- From a fresh computer to the first recorded run, Dana typed two commands.
+
+**Also:** `ur setup --help` says "ur setup is ur login, then ur install. Anything it does, those two do."
+
+*Uses* sdk: `GetApprovals` (GetDevices), `GetEvs`; CLI: `ur setup`, `ur login`, `ur install`; services: api, auth,
+connect, evs, gkm; outside: a pseudo-terminal, recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst8`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8, Q-INST-2), §38.12; DESIGN
+§4.10, §5.6.
+
+<a id="inst-9"></a>
+
+##### INST-9. `ur setup` when already signed in, and with no harness found
+
+*P1 · second pass, on M3 · stack (a pseudo-terminal, fixture homes) · from CO-77*
+
+An instance already signed in skips step 1 and says so; a computer with no harness this release sets up says so after
+the sign-in, naming the gateway's harnesses it found; `--invite` goes to `ur login`.
+
+**Who:** dana (laptop, already signed in), sam (a new desktop with only OpenCode installed, and an invitation link to
+a Team's network), and acme's Admin, ben.
+
+1. On Dana's laptop `ur setup` prints "Step 1 of 2: ur login: already signed in to k7q2m9 on dana-laptop; skipped",
+   then runs step 2.
+2. Sam runs `ur setup --invite <link>`: step 1 signs in with the invitation and says the desktop waits for an admin;
+   step 2 runs at once.
+3. Step 2 says "No harness this release sets up was found.", then "Also found: opencode", with
+   `ur gateway config opencode`, and `ur setup` exits 0.
+4. Ben approves Sam's desktop from his phone.
+
+**Holds**
+
+- Step 2 runs while the device waits for its admission, naming what it can't read yet.
+- Nothing is asked when nothing is found.
+
+**Also:** `ur setup --gateway` is refused: "ur setup takes no install options; run ur install with them afterward."
+
+*Uses* sdk: `GetApprovals` (GetPending, Decide); CLI: `ur setup`, `ur login`; services: api, auth, connect, gkm;
+outside: a pseudo-terminal, fixture homes.
+
+*In* `user_inst_test.go`, `TestE2eUserInst9`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8, Q-INST-13), §38.12.
+
+<a id="inst-10"></a>
+
+##### INST-10. `ur setup` without a terminal fails as each step would
+
+*P1 · second pass, on M3 · stack (fixture homes) · from CO-77*
+
+With no terminal, each step of `ur setup` does what that command does with no terminal, and a step that fails stops
+`ur setup` with that step's exit status, naming `ur doctor`.
+
+**Who:** a CI job on a fresh build machine with no terminal and Codex installed, and a second, already signed in.
+
+1. On the fresh machine the job runs `ur setup`, then, after resetting it, `ur login`: step 1's output and exit status
+   are `ur login`'s own, and step 2 isn't reached.
+2. On the machine already signed in, `ur setup` skips step 1, and step 2 does what `ur install` with no terminal does:
+   it writes nothing, lists codex with its command, and exits 1.
+3. The job's log names `ur doctor` beside the failed step.
+
+**Holds**
+
+- `ur setup` adds no behaviour of its own: each step's output matches that command's run alone.
+- Nothing is written without a terminal.
+
+**Also:** `ur setup --yes` is refused, naming `ur install --all --yes`.
+
+*Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur setup`, `ur login`, `ur install`; services: api, auth; outside:
+fixture homes.
+
+*In* `user_inst_test.go`, `TestE2eUserInst10`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8), §38.12, §38.9.
+
+<a id="inst-11"></a>
+
+##### INST-11. `ur uninstall` takes out exactly what was written, and restores the default
+
+*P0 · second pass, on M3; the gateway on M12a · stack (a pseudo-terminal, recorded harnesses) · from CO-77, D819*
+
+`ur uninstall` with no name offers the installs the seals hold, a harness whose program is gone among them, then one
+preview and one approval; it removes exactly ur's entries, its own files and its unchanged skills, restores what
+`--default` replaced, keeps a skill the person changed, and revokes the gateway's grant.
+
+**Who:** dana (laptop, phone), Claude Code set up with `--gateway --default`, Codex set up, Gemini CLI set up and its
+program since removed, one of Codex's skill files edited by Dana, and recorded sessions.
+
+1. Dana runs `ur uninstall`: the checklist offers claude, "the gateway's default: restored", codex, and gemini,
+   "program gone; its files still hold ur's entries", all checked.
+2. One preview shows every removal; Dana approves.
+3. Claude Code's `settings.json` is byte for byte what it was before `--default`; Codex's and Gemini CLI's files hold
+   only Dana's own entries; the edited skill stays, "kept: changed since ur wrote it"; the three seals are gone;
+   Claude Code's grant and its tokens are revoked.
+4. A recorded session of each harness runs: none reaches the vault, and none taints a run, since no seal stands.
+
+**Holds**
+
+- Every byte not ur's is as it was, in every file.
+- The removal of ur's entries found by the seal's inputs takes those naming an older path of `ur` too.
+
+**Also:** The daemon isn't running: the grant isn't revoked, and the line names `ur gateway grants revoke <grant>`.
+
+*Uses* sdk: `Compute`, `GetEvs`; CLI: `ur uninstall`, `ur gateway grants`; services: compute, evs, api; outside: a
+pseudo-terminal, recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst11`. *Builds on* DESIGN-COMPUTE §38 (D-INST-9, Q-INST-16), §38.13, §8.8;
+DESIGN §16.7; DESIGN-UI.md CN13.
+
+<a id="inst-12"></a>
+
+##### INST-12. Other projects' installs are listed and left; this project's taken out
+
+*P1 · second pass, on M3 · stack (a pseudo-terminal, fixture homes) · from CO-77*
+
+`ur uninstall --project` works in the current project's files; installs in other projects are listed with their
+command and never touched; a project whose folder is gone is dropped from the seals alone; a project's `.ur` is kept
+and named.
+
+**Who:** dana (laptop), with Claude Code installed with `--project` in two repositories, `billing-api` and `site`, a
+third project's folder since deleted, and a committed `.ur` in each.
+
+1. In `site`, Dana runs `ur uninstall --project`: the checklist offers claude for `site`, and lists `billing-api`'s
+   install, "cd ~/src/billing-api && ur uninstall --project", and the deleted folder's.
+2. Dana approves: `site`'s `.mcp.json` and `.claude/settings.json` lose ur's entries alone, and `.ur` stays, "kept:
+   .ur names this project's network"; the deleted folder's seal is dropped.
+3. `billing-api`'s files are byte for byte as they were.
+
+**Holds**
+
+- No file outside the current project changes.
+- The person's own user install is untouched by `--project`.
+
+**Also:** `ur uninstall` without `--project` in `site` lists the project's install under the checklist and leaves it.
+
+*Uses* sdk: `GetEvs`; CLI: `ur uninstall`; services: evs, api; outside: a pseudo-terminal, fixture homes.
+
+*In* `user_inst_test.go`, `TestE2eUserInst12`. *Builds on* DESIGN-COMPUTE §38 (D-INST-9), §38.13; DESIGN §16.7.
+
+<a id="inst-13"></a>
+
+##### INST-13. An agent can't say yes
+
+*P0 · second pass, on M3 · stack (recorded harnesses) · from CO-77, CO-81, F8*
+
+`--yes` is refused to a caller with a harness process among its ancestors, for `ur install`, `ur uninstall` and
+`ur doctor`; an agent may still run their reports and `--dry-run`.
+
+**Who:** dana (laptop, phone), a recorded Claude Code session whose agent tries to take ur out of Claude Code and
+Codex.
+
+1. The agent runs `ur uninstall --all --yes` through the harness's shell: it is refused, "--yes is yours alone: run it
+   yourself at a terminal", and nothing changes.
+2. The agent runs `ur install --all --yes` and `ur doctor --yes`: both are refused the same way.
+3. The agent runs `ur uninstall --all --dry-run` and `ur doctor --dry-run`: both report, and change nothing.
+4. Dana reads on the phone the session's run, with the refused commands in it.
+
+**Holds**
+
+- Every seal and harness file is as it was.
+- The session's record holds each refused command.
+
+**Also:** The agent edits Claude Code's settings by hand instead: its next run reads as a changed config, and
+`ur doctor` names the change.
+
+*Uses* sdk: `GetEvs`; CLI: `ur uninstall`, `ur install`, `ur doctor`; services: evs, api; outside: recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst13`. *Builds on* DESIGN-COMPUTE §38 (D-INST-5, Q-INST-17), §38.9; DESIGN
+§16.7's pid ancestry.
+
+<a id="inst-14"></a>
+
+##### INST-14. uninstall.sh takes ur off Linux, the way it came
+
+*P0 · second pass, on M3 · stack (Linux containers) · from CO-77, D816*
+
+In a container for each install method, install.sh's, the `.deb`, the `.rpm` and the `.pkg.tar.zst`, uninstall.sh
+takes ur out of the person's harnesses, removes the unit, then removes the binary its own way with `sudo` for those
+steps alone, keeps the data, and says what went and what stayed.
+
+**Who:** four Linux containers, Debian with install.sh's install, Debian with the `.deb`, Fedora with the `.rpm` and
+Arch with the `.pkg.tar.zst`, each with a person's account, Claude Code set up, the daemon's systemd user unit with
+linger, and the person signed in; and dana's phone.
+
+1. In each, the person runs `curl -fsSL https://ur.io/app/uninstall.sh | sh`: the plan names the install method, the
+   binary, `git-remote-ur`, `git-credential-ur`, the unit, Claude Code's entries and the data's size.
+2. The person answers y to "Remove ur from this computer?" and Enter to "Also delete ur's data on this computer?".
+3. `ur uninstall --all --yes` and `ur uninstall-daemon` run as the person; then `sudo` removes install.sh's files, or
+   `apt-get remove ur`, `dnf remove ur` or `pacman -R ur` removes the package.
+4. The summary names what went, the data kept with its size, and linger left on; the phone still lists the device,
+   offline.
+
+**Holds**
+
+- No `ur` command ran as root, and `sudo` ran only the removal steps.
+- No binary, link, unit or harness entry of ur's is left, and `<state>` is as it was.
+
+**Also:** A tool of another vendor named `ur` sits in `~/bin`: it is named, "not URnetwork's: left alone", and
+untouched.
+
+*Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur uninstall-daemon`; services: api, connect; outside:
+Linux containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst14`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10), §38.14; DESIGN §4.10, §5.8.
+
+<a id="inst-15"></a>
+
+##### INST-15. uninstall.sh's macOS paths: the script install and the `.pkg`
+
+*P1 · second pass, on M3 · stack (fixture) · from CO-77*
+
+On macOS, uninstall.sh tells the script install from the `.pkg` by the receipt, checks ur.app's signature, boots out
+the LaunchAgent through `ur uninstall-daemon`, removes the bundle and its links, and forgets the `.pkg`'s receipt; the
+real macOS runs are §18's, before each release.
+
+**Who:** two Linux containers whose roots are laid out as macOS's, one with install.sh's bundle and links and one with
+the `.pkg`'s and its receipt `network.ur.cli`, each with a LaunchAgent and the native host's manifests, and recording
+stand-ins for `uname`, `pkgutil`, `launchctl` and `codesign`.
+
+1. In the script install's root, uninstall.sh names "script install"; `codesign` is asked to verify ur.app against
+   team 6BGU69Q742; after the person's yes, `ur uninstall-daemon` boots the LaunchAgent out, and `sudo` removes
+   `/usr/local/lib/ur/ur.app`, `/usr/local/bin/ur` and `/usr/local/bin/git-remote-ur`.
+2. In the `.pkg`'s root, it names "installed by the .pkg network.ur.cli", removes the files `pkgutil --files` lists,
+   then runs `pkgutil --forget network.ur.cli`.
+3. The manifests naming ur's launcher are gone from each browser's folder.
+
+**Holds**
+
+- The stand-ins' logs hold every call, in order, and no `ur` call as root.
+- A bundle whose signature doesn't verify is named and left alone.
+
+**Also:** The receipt lists a file the person has since changed: it is removed only if it is ur's, by its path.
+
+*Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall-daemon`, `ur uninstall`; services: api; outside: Linux
+containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst15`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10), §38.14, §18's Getting
+started row; DESIGN §4.10.
+
+<a id="inst-16"></a>
+
+##### INST-16. `--dry-run` changes nothing
+
+*P1 · second pass, on M3 · stack (Linux containers) · from CO-77*
+
+uninstall.sh `--dry-run` prints the plan, asks nothing, changes nothing and runs no `sudo`; `ur uninstall --dry-run`
+and `ur install --dry-run` change nothing either.
+
+**Who:** the four Linux containers of INST-14, before any removal.
+
+1. In each, the person runs `curl -fsSL https://ur.io/app/uninstall.sh | sh -s -- --dry-run`: the plan is printed, the
+   same as INST-14's, and the script exits 0.
+2. A hash of each container's file tree before and after is the same; `sudo`'s log is empty.
+3. `ur uninstall --all --dry-run` and `ur install --all --dry-run` print their previews and leave the tree as it was.
+
+**Holds**
+
+- A dry run asks nothing and changes nothing.
+- Its plan names exactly what the real run then removes.
+
+**Also:** `--dry-run` with `--purge` lists the data it would delete, and deletes nothing.
+
+*Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur install`; services: api; outside: Linux containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst16`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-5), §38.14, §38.9.
+
+<a id="inst-17"></a>
+
+##### INST-17. Data stays unless the person says; `--purge` signs out first; a store asks
+
+*P0 · second pass, on M5 · stack (store, island) · from CO-77, D816*
+
+uninstall.sh asks once whether to delete ur's data, defaulting to No and naming each instance's size with its store
+apart; `--purge` signs the device out of its networks, then deletes `<state>` and the key store's item; a store held
+only on this device is deleted only after owner decision 816's typed confirmation, which no flag skips.
+
+**Who:** sam (Community, a desktop that is the store indexer holding the network store, a laptop that holds its own
+island, phone).
+
+1. On the laptop sam runs uninstall.sh and presses Enter at "Also delete ur's data on this computer?": the data is
+   kept, named with its size.
+2. Sam installs ur again and runs uninstall.sh with `--purge`: the laptop's island store is named with its size,
+   `ur storage export` is offered, and sam types the confirmation; the laptop is signed out of the network, then
+   `<state>` and the key store's item are deleted; the phone lists the laptop revoked.
+3. On the desktop sam runs uninstall.sh with `--purge` and no terminal: `ur uninstall-daemon` refuses until the store
+   moves, naming `ur storage migrate`; the instance is kept whole and named, and the binary still goes.
+
+**Holds**
+
+- No store is deleted without its typed confirmation, whatever the flags.
+- Without a terminal and without `--purge`, data is kept.
+
+**Also:** The person answers y to the data question at a terminal: it is as `--purge`.
+
+*Uses* sdk: `GetApprovals` (GetDevices), `Storage` (Export); CLI: `ur uninstall-daemon`, `ur storage export`,
+`ur storage migrate`; services: api, connect, evs, gkm; outside: Linux containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst17`. *Builds on* DESIGN-COMPUTE §38 (D-INST-12, Q-INST-3), §38.15; DESIGN
+§5.8, §5.9.
+
+<a id="inst-18"></a>
+
+##### INST-18. uninstall.sh when ur won't run
+
+*P1 · second pass, on M3 · stack (Linux containers) · from CO-77, D816*
+
+With `ur` broken or gone, uninstall.sh removes by path what it knows, the units, the native host's manifests, the
+links and the bundle, names the harness files that may still hold ur's entries from the seals, and never deletes
+`<state>`.
+
+**Who:** dana (phone), and a Linux container whose `ur` binary was cut short, with a systemd user unit and socket
+unit, the native host's manifests, two seals and Claude Code's and Codex's entries.
+
+1. Dana runs uninstall.sh: "ur doesn't run here; removing what it knows by path".
+2. The units are disabled and their files removed, the manifests naming ur's launcher are removed, and the binary and
+   links go.
+3. The summary names `~/.claude.json`, `~/.claude/settings.json`, `~/.codex/config.toml` and `~/.codex/hooks.json` as
+   files that may still hold ur's entries, with how to clear them, and names `<state>` with its size, kept, "revoke
+   this device from another of your devices, then delete the folder".
+4. Dana revokes the device from the phone.
+
+**Holds**
+
+- `<state>` is untouched, even with `--purge`.
+- Nothing not ur's is removed.
+
+**Also:** Only `<state>` remains of a removed install: the script names it and how to remove it safely.
+
+*Uses* sdk: `GetApprovals` (GetDevices, RevokeDevice); CLI: `ur uninstall`; services: api, connect; outside: Linux
+containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst18`. *Builds on* DESIGN-COMPUTE §38 (D-INST-11, Q-INST-12), §38.14.
+
+<a id="inst-19"></a>
+
+##### INST-19. uninstall.ps1 for Windows
+
+*P1 · second pass, on M3 · stack (fixture) · from CO-77*
+
+uninstall.ps1 finds the `.zip` install, runs `ur.exe uninstall --all --yes` and `ur.exe uninstall-daemon` for each
+instance, removes the folder and the user's PATH entry naming it with no administrator's rights, and, when `ur.exe`
+won't run, removes the task and the registry keys by path; the real Windows runs are §18's, before each release.
+
+**Who:** `pwsh` in a Linux container laid out as a Windows account's `%LOCALAPPDATA%`, with `ur.exe`,
+`git-remote-ur.exe`, a user PATH entry, a task `URnetwork\ur-default`, and recording stand-ins for `schtasks`, the
+registry and the Authenticode check.
+
+1. The person runs `irm https://ur.io/app/uninstall.ps1 | iex`: the plan, then "Remove ur from this computer?"; the
+   person answers y, and Enter to the data question.
+2. `ur.exe uninstall --all --yes`, then `ur.exe uninstall-daemon`, run; the folder and the PATH entry go; the data
+   stays, named with its size.
+3. With `ur.exe` cut short, the script run with `-DryRun` lists the task and the keys; run again, it ends the task,
+   deletes it and removes the keys naming ur's launcher.
+
+**Holds**
+
+- Nothing asks for an administrator's rights.
+- `-DryRun` changes nothing.
+
+**Also:** A `ur.exe` whose signature isn't URnetwork's is named and left alone.
+
+*Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur uninstall-daemon`; services: api; outside: Linux
+containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11, Q-INST-11),
+§38.14, §18's Getting started row.
+
+<a id="inst-20"></a>
+
+##### INST-20. The docs link the uninstall scripts, and ur.io serves them as text
+
+*P2 · second pass, on M13a · stack (Node, headless) · from CO-77, UI-2*
+
+The docs' install guide holds an Uninstall part with each script's command, its `--dry-run` form, a link to read it
+and how to check it against the signed sums; ur.io serves both scripts as text, each the copy the newest release's
+signed sums list; the Install page stays as it is.
+
+**Who:** a visitor's browser, ur.io from the stack, and the newest release's signed `SHA256SUMS`.
+
+1. The visitor opens the CLI's install guide: its Uninstall part shows
+   `curl -fsSL https://ur.io/app/uninstall.sh | sh`, `irm https://ur.io/app/uninstall.ps1 | iex`, each `--dry-run`
+   form and a link to read each script.
+2. The visitor follows the links: ur.io answers each script as text, not a download or a page, ahead of the web app's
+   routes.
+3. Each script's SHA-256 matches its line in the newest release's `SHA256SUMS`, whose signature verifies with
+   `ssh-keygen -Y verify`.
+
+**Holds**
+
+- The Install page has no Uninstall part, and the CLI page's install box shows no uninstall.
+- Every command the guide shows is the one the scripts take.
+
+**Also:** The guide in each of the 30 locales.
+
+*Uses* CLI: `ur setup`; services: api; outside: a headless browser.
+
+*In* `user_site_test.go`, `TestE2eUserInst20`. *Builds on* DESIGN-COMPUTE §38 (D-INST-13, D-INST-17, Q-INST-10,
+Q-INST-18), §38.18; DESIGN §4.10; DESIGN-UI.md's ur.io.
+
+<a id="inst-21"></a>
+
+##### INST-21. `ur doctor`: the binary, its links, and several `ur`s
+
+*P1 · second pass, on M3 · stack (Linux containers) · from CO-81*
+
+`ur doctor` finds a missing or wrong link and, where root owns it, prints the `sudo` command for the person to run,
+never running `sudo` itself; it names a second `ur`, a script install beside a package, and which one the harnesses
+and the unit name, removing neither.
+
+**Who:** dana (laptop), a Linux container with install.sh's `ur`, `git-credential-ur` missing and `git-remote-ur`
+naming an old file, and a second `ur` from the `.deb` in `/usr/bin`; a repository on dana's network.
+
+1. Dana runs `ur doctor`: "✗ git-credential-ur is missing beside ur" and "✗ git-remote-ur names /opt/ur/bin/ur", each
+   with the `sudo ln -sfn …` command to run, and "✗ two ur on PATH: /usr/local/bin/ur (script), /usr/bin/ur
+   (package)", with the package's removal named.
+2. The preview lists the two commands for Dana to run, and no fix doctor applies; `ur doctor` ran no `sudo`. Dana runs
+   the two commands.
+3. `ur doctor` then passes both links, and `git clone ur://<net>/<repo>` works through `git-remote-ur`.
+
+**Holds**
+
+- `ur doctor` removes no binary or package.
+- `ur doctor` never runs `sudo` and never runs as root.
+
+**Also:** Run as root, `ur doctor` refuses, naming that it runs as the person and asks for `sudo` itself.
+
+*Uses* sdk: `GetEvs`; CLI: `ur doctor`, `git-remote-ur`; services: evs, api; outside: Linux containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst21`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15, Q-INST-14,
+Q-INST-19), §38.16; DESIGN-UI.md CN14.
+
+<a id="inst-22"></a>
+
+##### INST-22. `ur doctor`: each harness install against its seal
+
+*P0 · second pass, on M3 · stack (a pseudo-terminal, recorded harnesses) · from CO-81, F8*
+
+`ur doctor` finds ur's entries naming a path of `ur` that's gone, entries changed or removed, a skill not this
+release's, and another entry that answers for a ur tool; it restores ur's own by `ur install`'s template after one
+preview and one approval, and names the person's own entry without removing it.
+
+**Who:** dana (laptop, phone), Codex's hooks naming `/opt/ur/bin/ur` after `ur` moved, Claude Code's MCP entry edited,
+an older release's skill in `~/.agents/skills/`, a `permissions.allow` rule of Dana's naming ur's tools, and recorded
+sessions.
+
+1. Dana runs `ur doctor`: it fails codex, "ur's hooks name /opt/ur/bin/ur, which is gone", claude, "ur's entries
+   changed", and the old skill, each with its fix; and names "~/.claude/settings.json:14 allows ur's tools: yours to
+   remove; it makes runs tainted".
+2. Dana approves the one preview: both harnesses' entries and the skill are written again from the template, and
+   sealed.
+3. A recorded Codex session's run records with no `config_changed` taint; Claude Code's still taints until Dana
+   removes the rule, which `ur doctor` then reports passed.
+
+**Holds**
+
+- No entry that isn't ur's is changed.
+- A fix writes only what `ur install`'s template writes.
+
+**Also:** A Team requires fail-closed hooks and codex is installed fail-open: `ur doctor` fails it and writes the
+fail-closed form with the daemon up.
+
+**Also:** Codex's sessions have called ur's tools with no hook event since its install: `ur doctor` names "open codex
+and trust ur's hooks in /hooks".
+
+*Uses* sdk: `GetEvs`; CLI: `ur doctor`; services: evs, api; outside: a pseudo-terminal, recorded harnesses.
+
+*In* `user_inst_test.go`, `TestE2eUserInst22`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15), §38.16; DESIGN
+§16.6, §16.7.
+
+<a id="inst-23"></a>
+
+##### INST-23. `ur doctor`: the daemon, its unit, the gateway and the extension's host
+
+*P1 · second pass, on M3; the gateway on M12a · stack (Linux containers) · from CO-81, CO-4*
+
+`ur doctor` finds a unit naming another `ur`, a stopped or older daemon, a gateway port held by another process or a
+token command naming another `ur`, and a missing native host manifest, and writes the unit again or restarts it and
+writes the manifests again, after one approval.
+
+**Who:** dana (laptop, the desktop app), a Linux container whose `ur` was updated while the old daemon runs, a systemd
+unit naming the old path, a Codex gateway grant, and the native host's manifest for Chrome missing.
+
+1. Dana runs `ur doctor`: "the daemon runs 0.4.1; this ur is 0.4.2", "the unit names /opt/ur/bin/ur", "codex's token
+   command names /opt/ur/bin/ur" and "the extension's host manifest for Chrome is missing", each with its fix.
+2. Dana approves: the unit is written again and restarted; codex's entries are written again; the manifest is written.
+3. The desktop app reaches the new daemon; a Codex call through the gateway is recorded; the extension's client
+   reaches `ur native-host`.
+
+**Holds**
+
+- The restart comes only after the approval, the preview naming the daemon's open runs.
+- A unit is written only from `install-daemon`'s plan.
+
+**Also:** Another user's process holds the gateway's port: `ur doctor` names it, and fixes nothing it can't own.
+
+*Uses* sdk: `GetState`, `Compute`; CLI: `ur doctor`, `ur install-daemon`, `ur gateway grants`; services: compute, evs,
+api; outside: Linux containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst23`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15), §38.16, §8.4;
+DESIGN §5.8.
+
+<a id="inst-24"></a>
+
+##### INST-24. `ur doctor`: sign-in, `<state>`, the clock and the hosts
+
+*P1 · second pass, on M3 · stack (a pseudo-terminal) · from CO-81*
+
+`ur doctor` names a device not signed in, locked or unenrolled with the command that fixes it, and runs none; it
+narrows a `<state>` open to others; it names a clock off by more than a minute, a host it can't reach and an
+interception.
+
+**Who:** dana (laptop, phone): an instance locked, a second instance unenrolled (`keystore_lost`), `<state>` with mode
+0755, the laptop's clock three minutes fast, and one of the stack's hosts unreachable.
+
+1. Dana runs `ur doctor`: the locked instance, "fix: ur unlock"; the unenrolled one, "fix: ur setup"; "<state> is open
+   to others, fix: narrow it to 0700"; "the clock is 3 min off the api's"; and the unreachable host, each named.
+2. Dana approves: `<state>` is narrowed to 0700 and its files to 0600; nothing else changes, and no instance is signed
+   in or unlocked.
+3. Dana runs `ur unlock` and `ur setup` as named; `ur doctor` then passes both.
+
+**Holds**
+
+- `ur doctor` signs nothing in or out and never widens a mode.
+- Each failure it doesn't fix names the command that does.
+
+**Also:** A readable network credential of an older app sits on the host: it is named with the app to update.
+
+*Uses* sdk: `GetState`, `CheckClock`; CLI: `ur doctor`, `ur unlock`, `ur setup`; services: api, connect; outside: a
+pseudo-terminal.
+
+*In* `user_inst_test.go`, `TestE2eUserInst24`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15, Q-INST-14),
+§38.16; DESIGN §5.9, §18.9.
+
+<a id="inst-25"></a>
+
+##### INST-25. `ur doctor --dry-run`, no terminal, and `--yes`
+
+*P1 · second pass, on M3 · stack (fixture homes) · from CO-81*
+
+`ur doctor --dry-run` reports and changes nothing; with no terminal it reports and changes nothing; `--yes` applies
+the fixes; the exit status says whether anything is still wrong.
+
+**Who:** a CI job on dana's build machine with no terminal, Codex's hooks naming an old path of `ur`, and a note-only
+finding, gemini found and not set up.
+
+1. The job runs `ur doctor --dry-run`: codex fails with its fix, gemini is a note, nothing changes, and the exit
+   status is 1.
+2. It runs `ur doctor`: the same report, nothing changes, and the exit status is 1.
+3. It runs `ur doctor --yes`: the preview is printed, codex's entries are written again, and the exit status is 0,
+   gemini's note aside.
+
+**Holds**
+
+- Without a terminal nothing changes unless `--yes` says so.
+- A note never makes the exit status 1.
+
+**Also:** A fix fails: the exit status is 1, naming the fix that failed.
+
+*Uses* sdk: `GetState`; CLI: `ur doctor`; services: api; outside: fixture homes.
+
+*In* `user_inst_test.go`, `TestE2eUserInst25`. *Builds on* DESIGN-COMPUTE §38 (D-INST-15, Q-INST-15), §38.16, §38.9.
+
+<a id="inst-26"></a>
+
+##### INST-26. `ur doctor` leaves data alone
+
+*P0 · second pass, on M5 · stack (store, island) · from CO-81, D816*
+
+A data problem `ur doctor` notices is named with the command that handles it, and never fixed: a path waiting for its
+repair, a store that must move, a network no indexer mirrors; doctor's fixes never delete data.
+
+**Who:** sam (Community, a desktop holding the network store, a laptop), a repo with a path its mirror journalled as
+ignored, a store indexer designation retired, and a harness entry to restore.
+
+1. Sam runs `ur doctor`: the harness entry fails with its fix; "a path waits for its repair in repo 7f3c…: data, not
+   doctor's: ur evs repair 7f3c…"; "the network store must move: ur storage migrate", each named.
+2. Sam approves the one preview: only the harness entry is written.
+3. The store's objects, the journal's entries and `<state>`'s files other than the harness seal are byte for byte as
+   they were.
+
+**Holds**
+
+- `ur doctor` never runs a data command.
+- Its preview never holds a deletion.
+
+**Also:** A data command's own run, `ur evs repair`, afterward clears the line, and `ur doctor` passes it.
+
+*Uses* sdk: `Storage` (Migrations), `GetEvs`; CLI: `ur doctor`, `ur evs repair`, `ur storage migrate`; services: evs,
+api, gkm; outside: a pseudo-terminal.
+
+*In* `user_inst_test.go`, `TestE2eUserInst26`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15), §38.16; DESIGN
+§11.12.
+
+<a id="inst-27"></a>
+
+##### INST-27. Each command points at `ur doctor`, and install.sh at `ur setup`
+
+*P1 · second pass, on M3 · stack (a pseudo-terminal, Linux containers) · from CO-81, CO-77*
+
+`ur install`, `ur uninstall` and `ur setup` name `ur doctor` when something fails; `ur status` names it when a line
+shows a problem in its scope; install.sh prints "Next: ur setup" and checks the `ur` the shell finds first; the
+uninstall scripts never run it.
+
+**Who:** dana (laptop), a Linux container where install.sh runs with another `ur` earlier on PATH, and a daemon older
+than `ur`.
+
+1. install.sh installs, finds another `ur` first on PATH, and says so, naming it and `ur doctor`; on a clean container
+   its last line reads "Next: ur setup".
+2. `ur status` prints its lines, then "ur doctor checks this computer's setup and fixes what it can", for the older
+   daemon.
+3. A failed harness in `ur install` and a failed step in `ur setup` each end their line with "or run ur doctor".
+4. uninstall.sh runs to its end: no `ur doctor` ran.
+
+**Holds**
+
+- Every failure line of these commands names `ur doctor` or the command that fixes it.
+- `ur status` names `ur doctor` only when one of its lines shows a problem in its scope.
+
+**Also:** install.sh as root: "run ur setup as yourself".
+
+*Uses* sdk: `GetState`; CLI: `ur status`, `ur install`, `ur setup`, `ur doctor`; services: api; outside: a
+pseudo-terminal, Linux containers.
+
+*In* `user_inst_test.go`, `TestE2eUserInst27`. *Builds on* DESIGN-COMPUTE §38 (D-INST-16), §38.17; DESIGN §4.10.
 
 ## Appendix A: the compute end-to-end tasks handed to you
 
