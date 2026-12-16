@@ -202,8 +202,9 @@ const (
 	testHarnessBashSlowResult = `{"timed_out":true,"stdout":"partial <out>","stderr":"partial err"}`
 	testHarnessBashQuick      = `printf 'quick done'; printf 'warned' >&2; exit 3`
 	testHarnessBashQuickText  = `{"exit_code":3,"timed_out":false,"stdout":"quick done","stderr":"warned"}`
-	testHarnessBashRangeText  = "timeout_s must be a whole number of seconds from 1 to 86400"
-	testHarnessBashAnswer     = "The slow check timed out after its partial output; the quick one exited 3."
+	// bash's schema answers a timeout_s of 0 before bash reads it (DESIGN-COMPUTE §31.5)
+	testHarnessBashRangeText = `Arguments member "timeout_s" must be at least 1.`
+	testHarnessBashAnswer    = "The slow check timed out after its partial output; the quick one exited 3."
 )
 
 // An enclave agent's model calls bash with timeout_s 1 on a command that writes to both streams and then waits on a
@@ -211,7 +212,7 @@ const (
 // model reads the output so far marked timed_out. The call returned only once the command's whole group was killed and
 // every holder of its pipes had exited, since the process's Wait returns only then, so nothing it started outlives it.
 // The model then calls bash on a quick command, which answers its exit code and both streams on time, and a timeout_s
-// of 0, which is refused before anything runs. The run reads as the container's, and the agent's first request
+// of 0, which bash's schema refuses before anything runs. The run reads as the container's, and the agent's first request
 // declared bash with its schema. A Harness with no container refuses the enclave profile, and an enclave's Harness
 // the local one.
 func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
