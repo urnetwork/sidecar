@@ -5,7 +5,8 @@
 // every error a handler or a check returns into an McpError before go-sdk sees it: one of its own, a JSON-RPC error
 // the server already made (mcp.go's newMcpError), a sidecar sentinel it maps to a constant text, or else a constant
 // "the tool failed". No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
-// a secret among them.
+// a secret among them. On Community an *EvsHolderOfflineError, the store's holder away, answers UNAVAILABLE, retryable,
+// EVS_HOLDER_OFFLINE, its data naming the holder (§16.5's offline row, D-MCP-36).
 
 package mcp
 
@@ -45,6 +46,9 @@ type McpError struct {
 	// The requests rule's maxExpiry, ms, which the refusal of an expires past it carries in its data beside the
 	// constant text, so the agent can ask an end within it (owner decision 687). 0 for every other error.
 	MaxExpiryMillis int64
+	// The store's holder an EVS_HOLDER_OFFLINE refusal names in its data beside the constant text (§16.5's offline
+	// row, D-MCP-36): the person's own device, ids and its name. Nil for every other error.
+	Offline *McpHolderOffline
 }
 
 // The text, which is constant.
@@ -54,10 +58,20 @@ func (self *McpError) Error() string {
 
 // The wire error go-sdk answers with.
 func (self *McpError) wire() *jsonrpc.Error {
-	if self.Drop == nil && self.MaxExpiryMillis == 0 {
+	if self.Drop == nil && self.MaxExpiryMillis == 0 && self.Offline == nil {
 		return newMcpError(self.Code, self.Message, self.Retryable)
 	}
-	data, _ := json.Marshal(&McpErrorData{Retryable: self.Retryable, Drop: self.Drop, MaxExpiryMillis: self.MaxExpiryMillis})
+	errorData := McpErrorData{Retryable: self.Retryable, Drop: self.Drop, MaxExpiryMillis: self.MaxExpiryMillis}
+	var data []byte
+	if self.Offline == nil {
+		data, _ = json.Marshal(&errorData)
+	} else {
+		// McpErrorData's fields, then the holder
+		data, _ = json.Marshal(&struct {
+			McpErrorData
+			Offline *McpHolderOffline `json:"offline"`
+		}{McpErrorData: errorData, Offline: self.Offline})
+	}
 	return &jsonrpc.Error{Code: self.Code, Message: self.Message, Data: data}
 }
 
@@ -82,7 +96,20 @@ var (
 	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: run ur unlock in your own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
+	// EVS_HOLDER_OFFLINE (§16.5's offline row, D-MCP-36): on Community another device holds the network's store and
+	// cannot be reached, and the call needs it; the same call answers once it is back, never waited out here
+	errMcpHolderOffline = NewMcpError(McpCodeUnavailable, sidecar.EvsHolderOfflineCode+": the device that holds this "+
+		"network's store is offline: send the same call again once it is back", true)
 )
+
+// errMcpHolderOffline naming the holder offline names in its data (McpError.Offline).
+func mcpHolderOfflineError(offline *sidecar.EvsHolderOfflineError) *McpError {
+	refusal := *errMcpHolderOffline
+	if offline != nil {
+		refusal.Offline = mcpHolderOffline(offline.HolderId, offline.Holder, offline.Since)
+	}
+	return &refusal
+}
 
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
 // constant text, or "the tool failed". nil for nil.
@@ -98,6 +125,10 @@ func mcpWireError(err error) error {
 	if errors.As(err, &wire) {
 		// the server's own, whose text is constant (mcp.go, limits.go)
 		return wire
+	}
+	if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
+		// any call that met the Community store's holder away, retryable and naming it
+		return mcpHolderOfflineError(offline).wire()
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):

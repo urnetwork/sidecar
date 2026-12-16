@@ -7,6 +7,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,7 +113,17 @@ func TestStorageMigrateTakesOnlyAConfirmedAct(t *testing.T) {
 
 func TestStorageMigrateWholeMoveFailsClosed(t *testing.T) {
 	engine := storageMigrateTestEngine(t, sidecartest.NewFakeStore().Root())
-	if _, err := engine.ProposeWhole(t.Context(), storageMigrateTestProposal(sidecar.NewId())); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) {
+	if _, err := engine.ProposeWhole(t.Context(), storageMigrateTestProposal(sidecar.NewId())); err == nil {
+		t.Fatal("a whole move whose source names no Genesis")
+	}
+	proposal := storageMigrateTestProposal(sidecar.NewId(), sidecar.NewId())
+	proposal.Source.GenesisSha256 = bytes.Repeat([]byte{5}, 32)
+	proposed, err := engine.ProposeWhole(t.Context(), proposal)
+	if err != nil || !proposed.Whole || proposed.State != sidecar.SidecarMigrationPending ||
+		!bytes.Equal(proposed.Destinations[0].GenesisSha256, proposal.Source.GenesisSha256) {
+		t.Fatalf("a whole move's record: %+v, %v", proposed, err)
+	}
+	if _, err := engine.Start(t.Context(), proposed.MigrationId, sidecar.Id{}, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) {
 		t.Fatalf("a whole move: %v", err)
 	}
 }

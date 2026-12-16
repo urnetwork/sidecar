@@ -238,3 +238,47 @@ func TestComputeBlockRecordHoldsTheBlockAlone(t *testing.T) {
 		t.Errorf("a record with an unknown key: %v", err)
 	}
 }
+
+// PROG-M13-14: programs.share reads anyone, team or off (§29.12; QD-1521), the block's other keys untouched; an unknown
+// value, an unknown key beside share, a programs key naming no share, a share given twice and a value of the wrong type
+// are refused with their field path and never their value.
+func TestComputeBlockProgramsShareParse(t *testing.T) {
+	for text, want := range map[string]protocol.ProgramsShareMode{
+		"anyone": protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
+		"team":   protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM,
+		"off":    protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF,
+	} {
+		block := testComputeBlockParsed(t, `{"compute": {"search": {"enabled": false}, "programs": {"share": "`+text+`"}}}`)
+		if block.Programs == nil || block.Programs.Share != want || block.Search == nil || *block.Search.Enabled {
+			t.Errorf("%s read as %+v", text, block.Programs)
+		}
+		record, err := ParseAclComputeRecord([]byte(`{"compute": {"programs": {"share": "` + text + `"}}}`))
+		if err != nil || record.Programs == nil || record.Programs.Share != want {
+			t.Errorf("%s in a block-alone record: %+v, %v", text, record, err)
+		}
+	}
+	if block := testComputeBlockParsed(t, `{"compute": {"search": {"enabled": true}}}`); block.Programs != nil {
+		t.Errorf("a block naming no programs key: %+v", block.Programs)
+	}
+	for source, want := range map[string]string{
+		`{"compute": {"programs": {"share": "everyone"}}}`:                          "compute.programs.share: invalid acl policy: an unknown programs share",
+		`{"compute": {"programs": {"share": "Team"}}}`:                              "compute.programs.share: invalid acl policy: an unknown programs share",
+		`{"compute": {"programs": {"share": "unspecified"}}}`:                       "an unknown programs share",
+		`{"compute": {"programs": {"share": 2}}}`:                                   "compute.programs.share:",
+		`{"compute": {"programs": {"share": ["team"]}}}`:                            "compute.programs.share:",
+		`{"compute": {"programs": {"share": "team", "audience": "team"}}}`:          "compute.programs: invalid acl policy: an unknown key",
+		`{"compute": {"programs": {"share": "team", "share": "off"}}}`:              "a key given twice",
+		`{"compute": {"programs": {}}}`:                                             "compute.programs: invalid acl policy: programs with no share",
+		`{"compute": {"programs": "off"}}`:                                          "compute.programs: invalid acl policy: not an object",
+		`{"compute": {"programs": {"share": "off"}, "programs": {"share": "off"}}}`: "a key given twice",
+		`{"compute": {"program": {"share": "off"}}}`:                                "compute: invalid acl policy: an unknown key",
+	} {
+		_, err := ParseAclPolicy([]byte(source))
+		if err == nil || !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", source, err, want)
+		}
+		if err != nil && (strings.Contains(err.Error(), "everyone") || strings.Contains(err.Error(), "Team")) {
+			t.Errorf("%s: a refusal repeats its value: %v", source, err)
+		}
+	}
+}

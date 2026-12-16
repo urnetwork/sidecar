@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Program progress · Design review</title>
+<style>
+/* Sidecar design/mocks/ui-app.html supplies the palette, faces, card and chip vocabulary. */
+:root {
+  color-scheme:dark; --bg:#101010; --card:#1c1c1c; --card-2:#252525; --card-3:#2e2e2e;
+  --rule:#3a3a3a; --ink:#f8f8f8; --ink-2:#cdd1d6; --muted:#8e939b; --pink:#ed8fff;
+  --blue:#6b8cff; --green:#87fb67; --coral:#ff6c58; --amber:#f5c242;
+  font-family:"PP Neue Montreal",system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink);
+  background:#0a0a0a; font-size:16px; line-height:1.45;
+}
+* { box-sizing:border-box }
+body { margin:0; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+[hidden] { display:none !important }
+:focus-visible { outline:3px solid var(--pink); outline-offset:2px }
+button,input,select,summary { font:inherit; color:inherit }
+button,select,summary { cursor:pointer }
+button,input,select { background:var(--card-2); border:1px solid var(--rule); border-radius:10px }
+button,input,select,summary { min-height:48px; min-width:48px }
+button { padding:8px 12px; text-align:start }
+button:hover,summary:hover,select:hover { border-color:var(--muted) }
+select,input { padding:8px 12px; max-width:100% }
+.review { max-width:1060px; margin:auto; padding:16px clamp(14px,3vw,36px) }
+.review h1 { font:700 clamp(22px,3vw,34px)/1.1 "ABC Gravity Extended",system-ui,sans-serif; margin:0 }
+.review p { font-size:.9rem; color:var(--ink-2); margin:8px 0 }
+.tools { display:flex; flex-wrap:wrap; gap:8px 16px; margin-block:12px 4px }
+.tools label { display:grid; gap:3px; color:var(--ink-2); font-size:.85rem }
+.tools select { color:var(--ink) }
+output { display:block; min-height:1.5em; font-size:.85rem; color:var(--ink-2) }
+.review-note { border-top:1px solid var(--rule) }
+.preview { container:app / inline-size; margin:auto; background:var(--bg); border-block:1px solid var(--rule); max-width:1060px }
+.content { margin:auto; padding:16px; max-width:640px; min-width:0 }
+.content h2 { font-size:1.45rem; margin:0 0 10px }
+.content h3 { font-size:1rem; margin:16px 0 6px }
+.card,.rows { background:var(--card); border:1px solid var(--rule); border-radius:14px; padding:12px }
+.region { margin-block:12px }
+.words,.minor { color:var(--ink-2) }
+.minor { font-size:.88rem }
+.row { display:flex; align-items:center; gap:10px; min-height:48px; border-bottom:1px solid var(--rule); padding:6px 0; min-width:0 }
+.row:last-child { border-bottom:0 }
+.step-copy { min-width:0; flex:1 }
+.step-title { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.state { color:var(--ink-2); font-size:.87rem; white-space:nowrap }
+.failed,.blocked { color:var(--coral) }
+.blocked { color:var(--amber) }
+.activity { display:inline-flex; align-items:center; gap:7px; white-space:nowrap }
+.dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); position:relative; flex:none }
+.dot.working { background:var(--green) }
+.dot.working::after { content:""; position:absolute; inset:-3px; border-radius:50%; background:var(--green); animation:pulse 1.8s ease-out infinite }
+.dot.waiting { background:transparent; border:1.5px solid currentColor }
+.dot.offline::after { content:""; position:absolute; inset:3px -2px; background:var(--bg); border-top:1.5px solid var(--ink-2); transform:rotate(-45deg) }
+@keyframes pulse { from {opacity:.5;transform:scale(.5)} 75%,to {opacity:0;transform:scale(1.6)} }
+.attention,.pill { display:inline-flex; align-items:center; gap:6px; background:var(--card-2); border-radius:999px; padding:5px 12px; font-size:.9rem }
+.attention { color:var(--amber) }
+.session { display:inline-block; border-radius:999px; background:var(--card-2); padding:6px 12px; font-size:.88rem; margin-bottom:6px }
+.bar { display:flex; gap:2px; height:8px; overflow:hidden; border-radius:4px; background:var(--card-3); margin:6px 0 }
+.bar > span { display:flex; flex:1; height:100%; background:var(--card-3) }
+.bar > span > i { display:block; height:100%; background:var(--blue) }
+.bar > span > i.fail-fill { background:var(--coral) }
+.bar.striped { background:repeating-linear-gradient(135deg,var(--card-3) 0 5px,var(--muted) 5px 7px,var(--card-3) 7px 12px) }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:8px }
+.primary { width:100%; text-align:center; background:var(--blue); color:var(--bg); border:0; font-weight:650 }
+.list { display:flex; flex-direction:column }
+.fold { display:none }
+.step-link { display:block; width:100%; background:transparent; padding:6px; border:0; border-bottom:1px solid var(--rule); border-radius:0 }
+.step-link .row { border:0 }
+.work-card { display:block; width:100%; color:inherit }
+.work-card .row { min-height:32px }
+.note { margin:4px 0 0 }
+.async { display:grid; align-items:center; min-height:64px; padding:8px 10px; background:var(--card-2); border-radius:10px; margin-bottom:8px }
+.async .skeleton { height:12px; width:65%; border-radius:6px; background:linear-gradient(90deg,rgba(255,255,255,.05) 25%,rgba(255,255,255,.11) 50%,rgba(255,255,255,.05) 75%); background-size:200% 100%; animation:shimmer 1.4s ease infinite }
+@keyframes shimmer { to {background-position:-200% 0} }
+.counts { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.9rem }
+.strip { display:flex; gap:4px; width:100%; margin:12px 0 }
+.cell { display:flex; flex:1; flex-direction:column; justify-content:center; align-items:stretch; gap:4px; padding:4px; text-align:center; font-size:.79rem }
+.cell[aria-pressed=true] { outline:2px solid var(--ink) }
+.band { display:flex; height:8px; border-radius:3px; overflow:hidden; background:var(--card-3) }
+.band i { display:block; min-width:1px }
+.band .todo { background:var(--card-3) } .band .doing { background:var(--green) } .band .done { background:var(--blue) }
+.band .failed { background:var(--coral) } .band .blocked { background:var(--amber) } .band .skipped { background:var(--muted) }
+.fields { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 }
+.fields label { flex:1; min-width:8rem; font-size:.875rem } .fields :is(input,select) { display:block; width:100% }
+.item-list { overflow-y:auto; height:240px; padding:0 4px; border-block:1px solid var(--rule); overscroll-behavior:contain }
+.item-row { height:60px; display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--rule) }
+.menu { margin:8px auto; max-width:520px; background:var(--card-2); border:1px solid var(--rule); border-radius:12px; padding:5px; font:menu; color:var(--ink) }
+.menu [role=menuitem],.menu-status { display:flex; align-items:center; gap:8px; background:transparent; border:0; border-radius:5px; min-height:32px; padding:6px; width:100%; font:inherit }
+.menu [role=menuitem]:is(:hover,:focus-visible) { background:var(--card-3) }
+.menu .menu-name { flex:1; overflow-wrap:anywhere }
+.menu .menu-words { text-align:end }
+.menu-status { color:var(--ink-2) }
+@container app (max-width:599.98px) {
+  .list.medium .step { order:var(--compact-order) }
+  .list.medium .step[data-collapsed=true] { display:none }
+  .list.medium .fold { display:block; order:var(--compact-order); background:transparent; border:0; border-bottom:1px solid var(--rule) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot.working::after,.async .skeleton { animation:none }
+  .dot.working::after { display:none } .async .skeleton { background:rgba(255,255,255,.08) }
+}
+</style>
+</head>
+<body>
+<header class="review">
+  <h1>Program progress</h1>
+  <p>Local design review · Synthetic examples. These controls select fixtures for the screen excerpts below. Routes outside the excerpt appear in the review log.</p>
+  <div class="tools">
+    <label>Screen <select id="view"><option value="plan">T25 · A program’s plan</option><option value="card">T26 · A plan in the run</option><option value="items">T27 · A step’s items</option><option value="menu">D4 · Programs submenu</option></select></label>
+    <label>Fixture <select id="scenario"></select></label>
+    <label id="availability-label">Status read <select id="availability"><option value="ready">Ready</option><option value="loading">Loading</option><option value="error">Error</option></select></label>
+  </div>
+  <output id="route" aria-live="polite"></output>
+</header>
+<main id="preview" class="preview" aria-label="Product view excerpt"><div id="screen" class="content"></div></main>
+<footer class="review review-note">
+  <p id="context"></p>
+  <p>Program behavior follows DESIGN-UI · UI-27/28. Layout follows mmm/DESIGNSTYLE.md. Geometry and colors here illustrate the existing mock vocabulary. Native chrome and final token assignments belong to the platform drawings.</p>
+</footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const view = $('view'), scenario = $('scenario'), availability = $('availability'), screen = $('screen');
+const states = ['To do','Doing','Done','Failed','Skipped','Blocked'];
+const stateClass = state => state.toLowerCase().replace(' ', '');
+const el = (tag, cls, value) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (value !== undefined) node.textContent = value;
+  return node;
+};
+function action(label, callback, cls) {
+  const button = el('button', cls, label);
+  button.type = 'button';
+  button.addEventListener('click', callback);
+  return button;
+}
+function route(destination) { $('route').value = 'Fixture destination · ' + destination; }
+const scenarios = {
+  plan:[['medium','13 steps'],['small','12 steps'],['hundred','100 steps'],['waiting','Waiting on approval'],['open','Open-ended'],['none','No goal'],['stopped','Stopped'],['failed','Run failed'],['ended','Ended'],['done','Done']],
+  card:[['medium','13 steps · changes only'],['small','12 steps · full checklist']],
+  items:[['large','10,000 known items'],['four','4 known items']],
+  menu:[['overflow','21 eligible'],['twenty','20 eligible'],['loading','Loading'],['empty','Empty'],['error','Error'],['signedout','Signed out']]
+};
+const remembered = {plan:'medium',card:'medium',items:'large',menu:'overflow'};
+const context = {
+  plan:'T25 uses the available window width. Below 600 CSS pixels this Android-scale sample groups a medium plan. At wider widths it shows every step in its original order. The tier boundary is always 12/13 steps.',
+  card:'T26 is the in-run plan card and the bar beneath the session pill. The checklist and changes come from a paired report fixture. Open the card to inspect the same plan.',
+  items:'T27 uses a synthetic whole-step strip projection and a local fixture page source. Each group has known identities and counts. Activating one opens its items. Product SDK group navigation is pending.',
+  menu:'D4 uses the existing Programs submenu. Arrow keys, Home and End move within the menu. Selecting a program opens T14. Overflow opens T13. Desktop row height follows the native host.'
+};
+let folded = new Set(), selectedGroup = null, itemState = '', query = '', itemScroll = 0;
+let lastFocus = null, returnFromWide = null, compactWindow = null;
+document.addEventListener('focusin', event => { lastFocus=event.target; });
+new ResizeObserver(([entry]) => {
+  const compact = entry.contentRect.width < 600;
+  if (compact === compactWindow) return;
+  compactWindow=compact;
+  if (!lastFocus || !screen.contains(lastFocus)) return;
+  if (compact && returnFromWide && lastFocus === returnFromWide.row) {
+    returnFromWide.toggle.focus({preventScroll:true}); returnFromWide=null; return;
+  }
+  if (!compact && lastFocus.classList.contains('fold')) {
+    const row = document.getElementById(lastFocus.getAttribute('aria-controls').split(' ')[0]);
+    returnFromWide = {row,toggle:lastFocus}; row.focus({preventScroll:true}); return;
+  }
+  if (compact && lastFocus.matches('.step[data-collapsed=true]')) {
+    screen.querySelector('.fold[aria-controls~="' + lastFocus.id + '"]')?.focus({preventScroll:true});
+  }
+}).observe($('preview'));
+function selectView(which, fixture) {
+  view.value = which;
+  if (fixture) remembered[which] = fixture;
+  scenario.replaceChildren(...scenarios[which].map(([value,label]) => new Option(label,value)));
+  scenario.value = remembered[which];
+  availability.value = 'ready';
+  $('availability-label').hidden = which === 'menu';
+  $('route').value = '';
+  render();
+}
+view.onchange = () => selectView(view.value);
+scenario.onchange = () => {
+  remembered[view.value] = scenario.value;
+  folded.clear(); selectedGroup = null; itemState = ''; query = ''; itemScroll = 0;
+  $('route').value = ''; render();
+};
+availability.onchange = render;
+function gotoView(which, fixture) {
+  selectView(which,fixture);
+  screen.querySelector('h2').focus();
+}
+function heading(text) {
+  const title = el('h2', '', text);
+  title.tabIndex = -1;
+  return title;
+}
+function busy(name, age) {
+  const group = el('span','activity');
+  const dot = el('i','dot ' + name.toLowerCase());
+  dot.setAttribute('aria-hidden','true');
+  group.append(dot, document.createTextNode(name + (age ? ' · ' + age : '')));
+  return group;
+}
+function statusSlot(activity, attention, age) {
+  const slot = el('div','async');
+  if (availability.value === 'loading') {
+    slot.setAttribute('aria-busy','true');
+    slot.setAttribute('role','status');
+    slot.setAttribute('aria-label','Loading program activity');
+    slot.append(el('span','skeleton'));
+  } else if (availability.value === 'error') {
+    slot.setAttribute('role','status'); slot.textContent = 'Something went wrong.';
+  } else {
+    const row = el('div','actions');
+    row.style.margin = '0';
+    row.append(busy(activity,age));
+    if (attention) row.append(action('Needs you (' + attention + ')', () => route('oldest pending approval · request 1'), 'attention'));
+    slot.append(row);
+  }
+  return slot;
+}
+const stepNames = ['Read new mail','Sort by product','Draft replies','Review attachments','Send approved replies','Prepare the digest','Check reply addresses','Group related messages','Review the summary','Collect receipts','Archive replies','Check unresolved requests','Publish the summary'];
+const exampleStates = ['Done','Doing','Done','Blocked','To do','Failed','Skipped','To do','To do','To do','To do','To do','To do'];
+function planFixture(key) {
+  const size = key === 'small' ? 12 : key === 'hundred' ? 100 : 13;
+  const steps = Array.from({length:size}, (_,i) => ({
+    id:i, title:stepNames[i] || 'Review mail batch ' + (i + 1),
+    state:key === 'done' ? 'Done' : exampleStates[i] || 'To do'
+  }));
+  return {key,steps,goal:'Answer this week’s support mail'};
+}
+function activePlan(key) {
+  const plan = planFixture(key);
+  if (key === 'open') {
+    plan.goal = 'Answer support mail as it arrives';
+    plan.steps = plan.steps.slice(0,7);
+    for (const [i,state] of ['Doing','To do','Blocked','Doing','To do','Done','Done'].entries()) plan.steps[i].state = state;
+  } else if (key === 'none') plan.steps = [];
+  return plan;
+}
+const terminal = new Set(['Done','Failed','Skipped']);
+const isEnded = key => ['stopped','failed','ended','done'].includes(key);
+const groupedItemCount = 10000;
+const itemStates = ['Done','Done','Done','Done','Done','Doing','To do','Failed','Blocked','Skipped'];
+function countsFor(items) {
+  const counts = Object.fromEntries(states.map(state => [state,0]));
+  for (const item of items) counts[item.state]++;
+  return counts;
+}
+function knownItem(i, state = itemStates[i % itemStates.length]) {
+  return {id:i, name:'Message ' + String(i+1).padStart(5,'0'),state,
+    note:state === 'Failed' ? 'Attachment unavailable' : state === 'Blocked' ? 'Needs approval to send' : ''};
+}
+// A complete, synthetic fixture source. The renderer consumes counts, group membership and bounded windows.
+function fixtureItems(total) {
+  const items = Array.from({length:total},(_,i) =>
+    total === 4 ? knownItem(i,['Done','Doing','Failed','Blocked'][i]) : knownItem(i));
+  const groups = Array.from({length:4},(_,i) => {
+    const start = Math.floor(i * total / 4), end = Math.floor((i+1) * total / 4);
+    return {start,end,counts:countsFor(items.slice(start,end))};
+  });
+  return {total,groups,counts:countsFor(items),matching(group,state,search) {
+    const text = search.trim().toLowerCase();
+    const matches = items.filter(item => (!group || item.id >= group.start && item.id < group.end) &&
+      (!state || item.state === state) && (!text || item.name.toLowerCase().includes(text)));
+    return {length:matches.length,page:(start,size) => matches.slice(start,start+size)};
+  }};
+}
+const itemSources = {large:fixtureItems(groupedItemCount),four:fixtureItems(4)};
+const itemProjection = itemSources.large.counts;
+const itemFinished = [...terminal].reduce((sum,state) => sum + itemProjection[state],0);
+function countText(value) { return value.toLocaleString('en'); }
+function bar(segments, spoken, striped, continuous) {
+  const track = el('div', 'bar' + (striped ? ' striped' : ''));
+  track.setAttribute('role','img'); track.setAttribute('aria-label',spoken);
+  if (striped) return track;
+  if (continuous) track.style.gap = '0';
+  for (const segment of segments) {
+    const slot = el('span'), fill = el('i', segment.failed ? 'fail-fill' : '');
+    slot.style.flexGrow = segment.weight === undefined ? 1 : segment.weight;
+    fill.style.width = (segment.fill*100) + '%'; slot.append(fill); track.append(slot);
+  }
+  return track;
+}
+function isItems(step) { return step.id === 1 && step.state === 'Doing'; }
+function planBar(plan) {
+  const box = el('div'), key = plan.key, indefinite = key === 'open' || key === 'none';
+  const finished = plan.steps.filter(step => terminal.has(step.state)).length;
+  const failed = plan.steps.filter(step => step.state === 'Failed').length;
+  const eta = !indefinite && !isEnded(key) && key !== 'waiting';
+  let words = finished + ' of ' + plan.steps.length + (failed ? ' · ' + failed + ' failed' : '') + (eta ? ' · about 10 min left' : '');
+  let spoken = finished + ' of ' + plan.steps.length + ' steps done' + (failed ? ', ' + failed + ' failed' : '') + (eta ? ', about 10 minutes left' : '');
+  if (key === 'open') { words = '5 open · 31 done in 24 h'; spoken = '5 open, no end set, 31 done in 24 hours'; }
+  if (key === 'none') { words = 'No goal · 2 agents running'; spoken = words; }
+  if (isEnded(key)) {
+    const label = {stopped:'Stopped',failed:'Failed',ended:'Ended',done:'Done'}[key];
+    words = key === 'done' ? label : label + ' at ' + finished + ' of ' + plan.steps.length;
+    spoken = words + (failed ? ', ' + failed + ' failed' : '');
+  }
+  let segments = plan.steps.map(step => ({fill:terminal.has(step.state) ? 1 : isItems(step) ? itemFinished/groupedItemCount : 0, failed:step.state === 'Failed'}));
+  const medium = segments.length > 12;
+  if (medium) {
+    const partial = segments.reduce((sum,segment) => sum+segment.fill,0);
+    segments = [{weight:partial-failed,fill:1},{weight:failed,fill:1,failed:true},{weight:segments.length-partial,fill:0}].filter(segment => segment.weight>0);
+  }
+  box.append(bar(segments,spoken,indefinite,medium),el('span','words',words));
+  return box;
+}
+function stepRow(step, isLink) {
+  const row = el('span','row');
+  const detail = el('span','step-copy');
+  detail.append(el('span','step-title',step.title));
+  let secondary = 'mail-agent';
+  if (step.state === 'Blocked') secondary += ' · Needs approval to send';
+  if (isItems(step)) secondary += ' · ' + countText(itemFinished) + ' of ' + countText(groupedItemCount) + ' items · ' + countText(itemProjection.Failed) + ' failed · ' + countText(itemProjection.Blocked) + ' blocked';
+  detail.append(el('span','minor',secondary));
+  row.append(detail,el('span','state ' + stateClass(step.state),step.state));
+  if (!isLink) return row;
+  const button = action('',() => gotoView('items','large'),'step-link');
+  button.append(row);
+  return button;
+}
+function planList(plan) {
+  const medium = plan.steps.length>12;
+  const list = el('div','list rows' + (medium ? ' medium' : ''));
+  const buckets = new Map(), order = ['To do','Done','Failed','Skipped'];
+  let nextTodo = 0;
+  for (const step of plan.steps) {
+    const row = stepRow(step,isItems(step)); row.classList.add('step');
+    row.id = 'step-' + step.id;
+    if (row.tagName !== 'BUTTON') row.tabIndex=-1;
+    let rank = step.state === 'Doing' || step.state === 'Blocked' ? 0 : 1;
+    const overflowTodo = step.state === 'To do' && ++nextTodo > 3;
+    if (medium && (overflowTodo || terminal.has(step.state))) {
+      rank = 3 + 2 * order.indexOf(step.state);
+      row.dataset.collapsed = !folded.has(step.state);
+      if (!buckets.has(step.state)) buckets.set(step.state,[]);
+      buckets.get(step.state).push(row);
+    }
+    row.style.setProperty('--compact-order',rank);
+    list.append(row);
+  }
+  for (const state of order) {
+    const rows = buckets.get(state);
+    if (!rows) continue;
+    const toggle = action(state + ' (' + rows.length + ')',() => {
+      if (folded.has(state)) folded.delete(state); else folded.add(state);
+      toggle.setAttribute('aria-expanded',folded.has(state));
+      for (const row of rows) row.dataset.collapsed = !folded.has(state);
+    },'fold');
+    toggle.setAttribute('aria-expanded',folded.has(state));
+    toggle.setAttribute('aria-controls',rows.map(row => row.id).join(' '));
+    toggle.style.setProperty('--compact-order',2 + 2*order.indexOf(state));
+    list.append(toggle);
+  }
+  return list;
+}
+function renderPlan(key) {
+  const plan = activePlan(key);
+  screen.append(heading(key === 'none' ? 'No goal reported' : plan.goal));
+  const activity = isEnded(key) || key === 'open' ? 'Idle' : key === 'none' ? 'Offline' : key === 'waiting' ? 'Waiting' : 'Working';
+  screen.append(planBar(plan),el('p','minor','Reported by the program'),statusSlot(activity,key === 'waiting' ? 1 : 0,activity === 'Idle' ? 'active 5 min ago' : activity === 'Offline' ? 'last seen 20 min ago' : ''));
+  if (plan.steps.length) {
+    if (key === 'medium') screen.append(el('p','minor','1 added'));
+    screen.append(el('h3','','Steps'),planList(plan));
+  }
+  screen.append(el('h3','','Earlier goals'),el('p','minor','Review Monday’s mail · Done'));
+  screen.append(action('Steer',() => route('Steer message to the entry agent · mail-agent'),'primary'));
+}
+function renderCard(key) {
+  const plan = activePlan(key);
+  screen.append(heading('Bot'),el('span','session',plan.goal + ' · 62%'));
+  const underPill = action('',() => gotoView('plan',key),'step-link');
+  underPill.append(planBar(plan)); screen.append(underPill,statusSlot('Working',0));
+  const card = action('',() => gotoView('plan',key),'card work-card');
+  card.append(el('strong','','2 done, 1 added'));
+  // IDs 0 and 2 just became Done, ID 1's item counts changed, and the last ID was added.
+  const delta = plan.steps.filter(step => [0,1,2,plan.steps.length-1].includes(step.id));
+  for (const step of plan.steps.length <=12 ? plan.steps : delta) card.append(stepRow(step,false));
+  screen.append(card);
+}
+function countsLine(counts) {
+  const group = el('div','counts');
+  for (const state of states) group.append(el('span','state '+stateClass(state),state + ' ' + countText(counts[state])));
+  return group;
+}
+function renderItems(key) {
+  const source = itemSources[key];
+  const finished = [...terminal].reduce((sum,state) => sum+source.counts[state],0);
+  const label = countText(finished) + ' of ' + countText(source.total) + ' items · ' + countText(source.counts.Failed) + ' failed';
+  const weights = [{weight:finished-source.counts.Failed,fill:1},{weight:source.counts.Failed,fill:1,failed:true},{weight:source.total-finished,fill:0}].filter(segment => segment.weight>0);
+  screen.append(heading('Sort by product'),bar(weights,label,false,true),el('p','note',label),countsLine(source.counts),statusSlot('Working',1));
+  const strip = el('div','strip'); strip.setAttribute('role','group'); strip.setAttribute('aria-label','Items by state');
+  const groupDetail = el('div','minor'); groupDetail.setAttribute('aria-live','polite');
+  const fields = el('div','fields'), filterLabel = el('label','','State'), searchLabel = el('label','','Search by name');
+  const filter = el('select'); filter.setAttribute('aria-label','State'); filter.append(new Option('All states',''));
+  for (const state of ['Failed','Blocked','Doing','To do','Done','Skipped']) filter.append(new Option(state,state));
+  filter.value = itemState; filterLabel.append(filter);
+  const search = el('input'); search.type = 'search'; search.value = query; searchLabel.append(search);
+  fields.append(filterLabel,searchLabel);
+  const list = el('div','item-list'); list.tabIndex = 0; list.setAttribute('role','list'); list.setAttribute('aria-label','Items');
+  let matches, lastStart = -1;
+  function paint() {
+    const start = Math.max(0,Math.floor(list.scrollTop/60)-3);
+    if (start === lastStart) return;
+    lastStart = start;
+    const page = matches.page(start,12), rows = document.createDocumentFragment();
+    const pad = height => { const space = el('div'); space.style.height = height+'px'; space.setAttribute('aria-hidden','true'); rows.append(space); };
+    pad(start*60);
+    for (const item of page) {
+      const row = el('div','item-row'); row.setAttribute('role','listitem');
+      row.setAttribute('aria-setsize',matches.length); row.setAttribute('aria-posinset',rows.childElementCount+start);
+      const copy = el('span','step-copy'); copy.append(el('span','step-title',item.name));
+      if (item.note) copy.append(el('span','minor',item.note));
+      row.append(copy,el('span','state '+stateClass(item.state),item.state)); rows.append(row);
+    }
+    pad(Math.max(0,matches.length-start-page.length)*60);
+    list.replaceChildren(rows);
+  }
+  function refresh(restoreScroll) {
+    matches = source.matching(selectedGroup===null ? null : source.groups[selectedGroup],itemState,query);
+    lastStart = -1;
+    if (!restoreScroll) { itemScroll=0; list.scrollTop=0; }
+    paint();
+    if (restoreScroll && itemScroll) { list.scrollTop=itemScroll; paint(); }
+    for (const [i,cell] of [...strip.children].entries()) cell.setAttribute('aria-pressed',selectedGroup===i);
+    list.setAttribute('aria-label','Items · ' + countText(matches.length));
+    groupDetail.replaceChildren();
+    if (selectedGroup !== null) {
+      const group = source.groups[selectedGroup];
+      groupDetail.append(el('strong','',countText(group.start+1)+'–'+countText(group.end)),countsLine(group.counts));
+    }
+  }
+  source.groups.forEach((group,i) => {
+    const one = group.end-group.start === 1;
+    const title = one ? knownItem(group.start).name : countText(group.start+1) + '–' + countText(group.end);
+    const cell = action('',() => {
+      selectedGroup=i; itemState=''; query=''; search.value=''; filter.value=''; refresh(false); list.focus();
+    },'cell');
+    const band = el('span','band'); band.setAttribute('aria-hidden','true');
+    const included = states.filter(state => group.counts[state]>0);
+    for (const state of included) { const part = el('i',stateClass(state)); part.style.flexGrow=group.counts[state]; band.append(part); }
+    cell.append(band,el('span','',one ? included[0] : title));
+    cell.setAttribute('aria-label',title + ', ' + included.map(state => state + ' ' + countText(group.counts[state])).join(', '));
+    cell.title = cell.getAttribute('aria-label');
+    strip.append(cell);
+  });
+  filter.onchange=() => { selectedGroup=null; itemState=filter.value; refresh(false); };
+  search.oninput=() => { selectedGroup=null; query=search.value; refresh(false); };
+  list.onscroll=() => { itemScroll=list.scrollTop; paint(); };
+  screen.append(strip,groupDetail,fields,list); refresh(true);
+}
+function renderMenu(key) {
+  if (key === 'signedout') {
+    $('context').textContent = 'Signed-out D1 omits Programs. This excerpt has no D4 submenu to draw.';
+    screen.append(heading('D1')); screen.firstChild.hidden=true;
+    return;
+  }
+  screen.append(heading('Programs'));
+  const menu = el('div','menu'); menu.setAttribute('role','menu'); menu.setAttribute('aria-label','Programs');
+  screen.append(menu);
+  if (['loading','empty','error'].includes(key)) {
+    const copy = {loading:'Loading',empty:'No programs running',error:"Couldn't load your programs."};
+    const status=el('div','menu-status',copy[key]); status.setAttribute('role','menuitem'); status.setAttribute('aria-disabled','true');
+    status.tabIndex=0;
+    menu.append(status); return;
+  }
+  const total = key==='twenty' ? 20 : 21;
+  const rows = Array.from({length:total},(_,i) => {
+    const active = i<5 ? 'Working' : i<13 ? 'Waiting' : 'Idle';
+    return {id:i,name:i===0 ? 'Support mail' : 'Weekly report ' + String(i).padStart(2,'0'),attention:i===0,busy:active,
+      words:i===0 ? '5 open' : active==='Idle' ? '3 open' : '12 of 20'};
+  });
+  rows.sort((a,b) => Number(b.attention)-Number(a.attention) ||
+    ['Working','Waiting','Idle'].indexOf(a.busy)-['Working','Waiting','Idle'].indexOf(b.busy) || a.name.localeCompare(b.name,'en'));
+  const activate = (row,destination) => {
+    row.setAttribute('role','menuitem'); row.tabIndex=menu.children.length ? -1 : 0;
+    row.addEventListener('click',() => route(destination)); menu.append(row);
+  };
+  for (const program of rows.slice(0,20)) {
+    const row = el('button'); row.type='button';
+    row.append(busy(program.busy),el('span','menu-name',program.name + ' —'),el('span','menu-words',program.words + (program.attention ? ' · needs you (1)' : '')));
+    activate(row,'T14 · ' + program.name);
+  }
+  if (total>20) activate(el('button','',String(total-20)+' more'),'T13 · Programs');
+  menu.onkeydown = event => {
+    const entries = [...menu.children], index = entries.indexOf(document.activeElement);
+    const next = {ArrowDown:(index+1)%entries.length,ArrowUp:(index-1+entries.length)%entries.length,Home:0,End:entries.length-1}[event.key];
+    if (event.key === 'Escape') { scenario.focus(); route('D1 · close Programs submenu'); return; }
+    if (next === undefined) return;
+    event.preventDefault(); entries.forEach((entry,i) => entry.tabIndex=i===next ? 0 : -1); entries[next].focus();
+  };
+}
+function render() {
+  screen.replaceChildren(); $('context').textContent = context[view.value];
+  ({plan:renderPlan,card:renderCard,items:renderItems,menu:renderMenu})[view.value](scenario.value);
+}
+selectView('plan','medium');
+</script>
+</body>
+</html>
