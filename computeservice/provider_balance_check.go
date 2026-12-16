@@ -19,6 +19,10 @@
 //	          so one slow account, store or sink cannot spend another account's time, and a run whose worst case
 //	          passes the host task's time is refused before any read
 //
+//	deliver   NewComputeProviderBalanceGauges, the host's delivery to the monitor: by provider, the days the newest
+//	          reading lasts and whether the check pages, the decision the monitor's compute-provider-balance-low
+//	          reads as it is made here, an unreadable account paging without a days value
+//
 // The host (server's taskworker) builds the job over its registry, compute_gamma.yml and Postgres, and installs Run
 // in work.ComputeJobDeps; until it does, the job's chain does not start (work/provider_balance_check.go).
 
@@ -30,6 +34,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -383,4 +388,48 @@ func (self *ComputeProviderBalanceJob) publish(ctx context.Context, occurrence t
 		failure = errors.Join(failure, fmt.Errorf("compute_provider_balance could not deliver %s's observation", check.Provider))
 	}
 	return failure
+}
+
+// The gauges the balance check's delivery sets, which the monitor's compute-provider-balance-low reads (SIGNALS.md
+// §32.2).
+const (
+	// The days the provider's newest reading lasts at its forecast, set only by a reading.
+	ComputeProviderBalanceDaysMetric = "urnetwork_compute_provider_balance_days"
+	// 1 where the check pages for the provider, under its method's page line or unreadable after its tries; 0 where
+	// it does not.
+	ComputeProviderBalancePageMetric = "urnetwork_compute_provider_balance_page"
+)
+
+// The host's delivery to the monitor over its metrics: each observation sets the provider's page gauge to the check's
+// decision and, where it read a balance, the provider's days gauge, so the monitor pages on the decision as the check
+// made it and never reads an unreadable account as zero days. An observation of an occurrence older than the
+// provider's newest is ignored, and one of the same occurrence replaces it. Safe for concurrent use.
+func NewComputeProviderBalanceGauges(metrics sidecar.Metrics) func(context.Context, ComputeProviderBalanceObservation) error {
+	days := metrics.Gauge(ComputeProviderBalanceDaysMetric, "the days a compute provider's newest balance read lasts at its forecast", "provider")
+	page := metrics.Gauge(ComputeProviderBalancePageMetric, "whether the hourly balance check pages for a compute provider, 1 or 0", "provider")
+	var stateLock sync.Mutex
+	newest := map[ComputeProviderId]time.Time{}
+	return func(ctx context.Context, observation ComputeProviderBalanceObservation) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, known := ComputeProviderKindOf(observation.Provider); !known || observation.Occurrence.IsZero() {
+			return fmt.Errorf("%w: an observation names a known provider and its occurrence", ErrGammaTreasuryConfig)
+		}
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		if observation.Occurrence.Before(newest[observation.Provider]) {
+			return nil
+		}
+		newest[observation.Provider] = observation.Occurrence
+		if observation.Lasts != nil {
+			days.Set(float64(*observation.Lasts)/float64(24*time.Hour), string(observation.Provider))
+		}
+		paging := 0.0
+		if observation.PageClass != "" {
+			paging = 1
+		}
+		page.Set(paging, string(observation.Provider))
+		return nil
+	}
 }

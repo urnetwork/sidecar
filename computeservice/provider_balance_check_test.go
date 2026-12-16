@@ -584,3 +584,55 @@ func TestProviderBalanceRunRequiresCatalogCoverage(t *testing.T) {
 		t.Fatalf("registry failure: %v, writes %+v, observations %+v", err, f.db.entries, f.observations)
 	}
 }
+
+// The monitor's gauges take the check's decision as it was made: a low reading pages with its days, an unreadable
+// account pages without changing the days its last reading set, a recovery clears the page, a replay of the same
+// occurrence replaces it, and an older occurrence delivered late changes nothing.
+func TestProviderBalanceGaugesCarryTheDecision(t *testing.T) {
+	metrics := sidecartest.NewFakeMetrics(sidecartest.DefaultFakeMetricsSettings())
+	deliver := computeservice.NewComputeProviderBalanceGauges(metrics)
+	hour := sidecartest.DefaultClockStart().UTC().Truncate(time.Hour)
+	chutes := string(computeservice.ComputeProviderIdChutes)
+	observe := func(occurrence time.Time, lasts *time.Duration, page string) {
+		t.Helper()
+		if err := deliver(t.Context(), computeservice.ComputeProviderBalanceObservation{
+			Provider: computeservice.ComputeProviderIdChutes, Method: computeservice.ComputeProviderPaymentApiKey,
+			Occurrence: occurrence, CheckedAt: occurrence.Add(time.Minute), Lasts: lasts, TopUpTo: 14 * 24 * time.Hour, PageClass: page,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gauges := func() (float64, float64) {
+		return metrics.Value(computeservice.ComputeProviderBalanceDaysMetric, chutes), metrics.Value(computeservice.ComputeProviderBalancePageMetric, chutes)
+	}
+	twoDays, tenDays := 48*time.Hour, 240*time.Hour
+	observe(hour, &twoDays, "compute-provider-balance-low")
+	if days, page := gauges(); days != 2 || page != 1 {
+		t.Fatalf("low: days %v, page %v", days, page)
+	}
+	observe(hour.Add(time.Hour), nil, "compute-provider-balance-low")
+	if days, page := gauges(); days != 2 || page != 1 {
+		t.Fatalf("unreadable: days %v, page %v", days, page)
+	}
+	observe(hour.Add(2*time.Hour), &tenDays, "")
+	if days, page := gauges(); days != 10 || page != 0 {
+		t.Fatalf("recovered: days %v, page %v", days, page)
+	}
+	observe(hour.Add(time.Hour), &twoDays, "compute-provider-balance-low")
+	if days, page := gauges(); days != 10 || page != 0 {
+		t.Fatalf("an older occurrence changed the gauges: days %v, page %v", days, page)
+	}
+	observe(hour.Add(2*time.Hour), &twoDays, "compute-provider-balance-low")
+	if days, page := gauges(); days != 2 || page != 1 {
+		t.Fatalf("a replay of the newest occurrence: days %v, page %v", days, page)
+	}
+	if err := deliver(t.Context(), computeservice.ComputeProviderBalanceObservation{Provider: "unknown", Occurrence: hour}); err == nil {
+		t.Error("accepted an unknown provider")
+	}
+	if err := deliver(t.Context(), computeservice.ComputeProviderBalanceObservation{Provider: computeservice.ComputeProviderIdChutes}); err == nil {
+		t.Error("accepted an observation without its occurrence")
+	}
+	if violations := metrics.Violations(); len(violations) != 0 {
+		t.Errorf("metric rules broken: %v", violations)
+	}
+}
