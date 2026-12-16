@@ -87,6 +87,9 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
+	// the design's bound. Non-positive takes the default.
+	ToolRefusalByteCount int
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
@@ -247,6 +250,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
+		ToolRefusalByteCount:    1024,
 		QuestionGuidedCallCount: 3,
 		QuestionLeanCallCount:   5,
 		QuestionRecordByteCount: 512 * 1024,
