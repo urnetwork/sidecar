@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // The harness config hashes (§16.6's taint row, §16.7, D-MCP-5, I-9; QD-103, plan-MCP-config-hash-scope): what
-// `ur install-harness` sealed, and the daemon's check that a harness's config still holds it, which the run binder
+// `ur install` sealed, and the daemon's check that a harness's config still holds it, which the run binder
 // calls at each run's start and SessionStart and every Ingest.ConfigCheckInterval (hook_coverage.go). A changed config
 // lapses coverage: every run of the harness is tainted config_changed.
 //
@@ -264,7 +264,7 @@ type HarnessConfigHashesArgs struct {
 	RecordRequired func() bool
 }
 
-// The daemon's config check over the seals `ur install-harness` wrote.
+// The daemon's config check over the seals `ur install` wrote.
 type HarnessConfigHashes struct {
 	args *HarnessConfigHashesArgs
 }
@@ -292,7 +292,7 @@ func (self *HarnessConfigHashes) Check(ctx context.Context, harness string, cwd 
 	if self.args.RecordRequired != nil && self.args.RecordRequired() {
 		for _, seal := range seals {
 			if !seal.RecordRequired {
-				// installed fail-open while a Team requires the fail-closed form, until ur install-harness runs again
+				// installed fail-open while a Team requires the fail-closed form, until ur install runs again
 				return true, nil
 			}
 		}
@@ -463,22 +463,14 @@ func ReadHarnessSeals(stateDirectory string, byteCount int64) ([]*HarnessSeal, i
 	return seals, unreadable, nil
 }
 
-// What the fail-closed form does for a seal naming a supported harness.
+// What the fail-closed form does for a seal naming a supported harness: its descriptor's failClosedNote, such as
+// Claude Code's "fail-closed: the harness stops while the daemon cannot take its events" or, for a harness that
+// documents no fail-closed setting, "fail-closed only while each hook runs".
 func HarnessFailClosedNote(seal *HarnessSeal) string {
 	if _, known := harnessInstallAdapters[seal.Harness]; !known || !seal.RecordRequired {
 		return ""
 	}
-	switch seal.Harness {
-	case codexHookHarness:
-		return "fail-closed only while each hook runs: Codex documents no fail-closed setting"
-	case geminiHookHarness:
-		return "fail-closed only while each hook runs: Gemini CLI documents no fail-closed setting"
-	case agyHookHarness:
-		return "fail-closed only while each hook runs: Antigravity documents no fail-closed setting"
-	case copilotHookHarness:
-		return "fail-closed only while each hook runs: Copilot CLI documents no fail-closed setting"
-	}
-	return "fail-closed: the harness stops while the daemon cannot take its events"
+	return mcpHarnesses[seal.Harness].failClosedNote
 }
 
 // Whether one seal's files no longer hold what it sealed: see the file header.

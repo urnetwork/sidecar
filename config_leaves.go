@@ -37,8 +37,8 @@ type configLeaves struct {
 // admitted and not revoked, its member a member, neither parked nor suspended.
 func (self *ConfigState) leafLive(sidecarId Id, acl *AclState) bool {
 	row := self.sidecars[sidecarId]
-	// a paired device (bit 5) holds no leaf: it is admitted for reach alone (§7.9's pair row)
-	if row == nil || !configRowMemberDevice(row) || configRowPaired(row) || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
+	// a paired device (bit 5) is no member device, so it holds no leaf: it is admitted for reach alone (§7.9's pair row)
+	if row == nil || !configRowMemberDevice(row) || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
 		return false
 	}
 	if memberId, _ := configRowMember(row); self.members[memberId] == nil {

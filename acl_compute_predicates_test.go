@@ -140,7 +140,20 @@ func TestAutoCapableRequiresEnclaveRowShape(t *testing.T) {
 		edit func(*bridge.SidecarRow)
 		want bool
 	}{
-		{name: "agents admission", want: true},
+		{name: "at admission", want: true},
+		{name: "no admission time", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = 0
+		}},
+		{name: "negative admission time", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = -1
+		}},
+		{name: "one millisecond before admission", edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = nowMs + 1
+		}},
+		{name: "one millisecond before expiry", want: true, edit: func(row *bridge.SidecarRow) {
+			row.AdmittedTimeMs = nowMs - 1
+			row.NotAfter = nowMs + 1
+		}},
 		{name: "reversed tags", want: true, edit: func(row *bridge.SidecarRow) {
 			row.TagIds[0], row.TagIds[1] = row.TagIds[1], row.TagIds[0]
 		}},
@@ -202,6 +215,9 @@ func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	bare := net.device("bare projected bit 3", net.member)
 	net.admitDevice(net.sponsorDevice, bare, 0)
+	future := net.incarnation("projected enclave before admission")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.enclaveAdmission(future, net.member, testConfigId("future projected enclave")))
 	valid := net.incarnation("projected enclave before revocation")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
 		net.enclaveAdmission(valid, net.member, testConfigId("projected enclave")))
@@ -214,10 +230,13 @@ func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
 	state := net.log.State()
 	rows := state.Rows()
 	for _, row := range rows.GetSidecars() {
-		if Id(row.GetSidecarId()) == bare.sidecarId {
+		switch Id(row.GetSidecarId()) {
+		case bare.sidecarId:
 			row.Capabilities = testPredicateBit3
 			row.NotAfter = net.timeMs + testConfigHourMs
-			break
+		case future.sidecarId:
+			// Keep the interval nonempty but beyond both states selected below.
+			row.AdmittedTimeMs = row.GetNotAfter() - 1
 		}
 	}
 	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
@@ -236,6 +255,13 @@ func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
 		}
 		if !state.AuthFeatureOn(AuthFeatureEnclaves) || acl.AutoCapable(bare.sidecarId, net.member, state.timeMs) {
 			t.Errorf("state %d must deny the bare bit-3 row with the feature on", state.n)
+		}
+		later := state.SidecarRow(future.sidecarId)
+		if later.GetAdmittedTimeMs() <= state.timeMs || later.GetAdmittedTimeMs() >= later.GetNotAfter() {
+			t.Fatalf("state %d does not hold a future admission interval", state.n)
+		}
+		if acl.AutoCapable(future.sidecarId, net.member, state.timeMs) {
+			t.Errorf("state %d grants automatic approval before admission", state.n)
 		}
 		if !acl.AutoCapable(net.sponsorDevice.sidecarId, net.member, state.timeMs) {
 			t.Errorf("state %d lost the ordinary member device", state.n)

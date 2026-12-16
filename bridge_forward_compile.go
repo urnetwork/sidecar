@@ -434,12 +434,18 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		}
 	}
 	self.wantedGenerations = self.wantedGenerations[:0]
+	// the bindings one fetch asks for, each with the identity key it is verified under: no more than fetchBindings
+	// fetches, and none with nothing to fetch them from, since each key is read from the key store, which keeps few in
+	// memory, and a network of 1,000 devices none of whose bindings are held waits for about 1,000
 	bindingWants := []forwarderBindingWant{}
 	for _, wait := range compiled.Waits {
 		switch wait.Kind {
 		case BridgeCompileWaitGeneration:
 			self.wantedGenerations = append(self.wantedGenerations, wait.Generation)
 		case BridgeCompileWaitBinding:
+			if self.args.Binding == nil || self.settings.BindingFetchMaxCount <= len(bindingWants) {
+				continue
+			}
 			if identityKey := state.IdentityKey(wait.SidecarId); 0 < len(identityKey) {
 				bindingWants = append(bindingWants, forwarderBindingWant{sidecarId: wait.SidecarId, identityKey: identityKey})
 			}
@@ -691,21 +697,49 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 		if err := self.records.trimHeads(self.settings.HeadCacheCount); err != nil {
 			self.log.Warningf("[forward]%s older heads were not dropped: %v", self.args.NetworkId, err)
 		}
+		// the compile and the key store's look-ups go on with the head as recorded, its keys in the key store, as a
+		// compile of a stored head does: the reader's keys/ files are let go here rather than held through the
+		// compile and past it as signingHead
+		if head, err = forwarderHeadWithoutKeys(head); err != nil {
+			return nil, err
+		}
 	}
 	return head, nil
 }
 
+// head without its keys/<hex hash> files, every other file shared with it and read from nothing.
+func forwarderHeadWithoutKeys(head *ConfigHead) (*ConfigHead, error) {
+	files := make(map[string]*configHeadFile, len(head.files))
+	for path, file := range head.files {
+		if _, isKey := configHeadSigningKeyHash(path); !isKey {
+			files[path] = file
+		}
+	}
+	return newConfigHead(files, head)
+}
+
 // The head's files the Forwarder records, read whole, after moving its keys/<hex hash> files one at a time to its key
-// store, which keeps them on disk and at most SidecarSigningKeySettings.MemoryKeyCount in memory (D-TEAM-44): a
+// store, which keeps them on disk and at most ForwarderSettings.SigningKeys' MemoryKeyCount in memory (D-TEAM-44): a
 // 1,984-byte key a device makes the keys most of a team's head, 9.9 MB at 3,000 devices, which no compile holds in
 // memory. A key the store holds already is not written again, and a file that is no key of its name is kept nowhere,
 // as a look-up refuses it. An error is a read's, ErrConfigHeadUnavailable for a file kept on disk, or the store's.
+//
+// The keys are made durable together (QD-1837): each record is swapped in whole at its Commit but written through the
+// store's batch (ForwarderBatchStore), and one sync of the store follows the last, before the caller commits the head
+// record that leaves them out, so the head is never durable before its keys and a head of 1,667 new keys costs one
+// drive flush, not 3,334. The sync runs even when every key was held: a recording a kill or a failed sync cut between
+// its keys and their sync left keys that read but may not be durable. A power cut there may tear a key's record
+// instead, which then does not read; the head's own bytes replace it here, as the head is read again to be recorded.
+//
+// Each file is read as the head holds it, not copied (fileBytes): the record's encoding and the key store's write copy
+// what they keep, and a key the store writes to disk is not put in its memory (keepBatched), so a head of 1,667 keys
+// passes through one key at a time rather than settling in memory.
 func (self *Forwarder) keepHeadKeys(head *ConfigHead) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	for _, path := range head.Paths() {
 		keyHash, isKey := configHeadSigningKeyHash(path)
 		if !isKey {
-			data, err := head.ReadFile(path)
+			data, err := head.fileBytes(path)
 			if err != nil {
 				return nil, err
 			}
@@ -713,22 +747,26 @@ func (self *Forwarder) keepHeadKeys(head *ConfigHead) (map[string][]byte, error)
 			continue
 		}
 		held, err := self.signingKeys.holds(keyHash)
-		if err != nil {
-			return nil, err
-		}
-		if held {
+		if err == nil && held {
 			continue
 		}
-		data, err := head.ReadFile(path)
+		if err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[forward]%s a kept signing key did not read and is written again: %v", self.args.NetworkId, err)
+		}
+		data, err := head.fileBytes(path)
 		if err != nil {
 			return nil, err
 		}
 		if !signingKeyHashes(data, keyHash) {
 			continue
 		}
-		if _, err := self.signingKeys.Keep(data); err != nil {
+		if err := self.signingKeys.keepBatched(keyHash, data); err != nil {
 			return nil, err
 		}
+	}
+	testHookBarrier("bridge_forward.compile.head_keys", self.args.NetworkId.String())
+	if err := forwarderSyncBatch(self.args.Store); err != nil {
+		return nil, err
 	}
 	return files, nil
 }

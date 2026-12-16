@@ -74,6 +74,8 @@ const (
 	DaemonMethodListenersPrompt     = "listeners.prompt"
 	DaemonMethodListenersMap        = "listeners.map"
 	DaemonMethodListenersWatch      = "listeners.watch"
+	DaemonMethodListenersPlanRule   = "listeners.plan_rule"
+	DaemonMethodListenersAddRule    = "listeners.add_rule"
 )
 
 var (
@@ -361,6 +363,8 @@ func (self *DaemonListeners) Methods() []*DaemonMethod {
 		{Name: DaemonMethodListenersUnhide, Network: true, Confirm: true, Handler: self.unhide},
 		{Name: DaemonMethodListenersConfirm, Network: true, Confirm: true, Handler: self.confirm},
 		{Name: DaemonMethodListenersMap, Network: true, Confirm: true, Handler: self.mapIt},
+		{Name: DaemonMethodListenersPlanRule, Network: true, Handler: self.planRule},
+		{Name: DaemonMethodListenersAddRule, Network: true, Confirm: true, Handler: self.addRule},
 	}
 }
 

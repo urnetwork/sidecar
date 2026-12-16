@@ -120,11 +120,9 @@ type MailPlace struct {
 // The code of a *MailOnReceiverError, as a tool, the sdk and the cli name it (§16.5, D-MCP-41).
 const MailOnReceiverCode = "MAIL_ON_RECEIVER"
 
-// What errors.Is matches a *MailOnReceiverError by.
-var ErrMailOnReceiver = errors.New("mail: the mail is on the receiver")
-
 // A mail call on a device whose store holds no mail repos and which is not paired with the receiver (D-MAIL-19): the
-// mail is on the receiver, whose pairing, or a store indexer, would let this device read it. Its text names the code
+// mail is on the receiver, whose pairing, or a store indexer, would let this device read it. errors.Is matches it to
+// ErrMailOnReceiver (mail_client.go), which Enable answers bare where it names no receiver. Its text names the code
 // alone, never the receiver (I-13).
 type MailOnReceiverError struct {
 	// The receiver the smtp/25/mx list shows, nil where it shows none: "another of your devices, offline".

@@ -24,13 +24,13 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// §14.5's eighteen jobs, the seventeen of its table that taskworker runs and compute_model_mirror (CO-49): each
+// §14.5's fifteen jobs after CA-152 and three queued retirement names. Each is
 // registered or listed unbuilt, never both and never neither, with a known area, a group of §14.4's or none, and a
 // cadence its settings give.
 func TestComputeJobDesignIsRegisteredOrUnbuilt(t *testing.T) {
 	design := ComputeJobDesign(nil)
 	if len(design) != 18 {
-		t.Fatalf("the table holds %d jobs, §14.5 eighteen", len(design))
+		t.Fatalf("the table holds %d jobs, want fifteen and three retirements", len(design))
 	}
 	names := map[string]bool{}
 	taskNames := map[string]bool{}
@@ -103,8 +103,8 @@ func TestComputeJobDesignTakesItsSettings(t *testing.T) {
 	for name, interval := range map[string]time.Duration{
 		ComputeJobOpRecover: time.Minute, ComputeJobAutoRenew: time.Minute, ComputeJobSuspend: time.Minute,
 		ComputeJobSearchTickets: time.Minute, ComputeJobDirectSettle: time.Minute, ComputeJobEnclaveMeter: 10 * time.Minute,
-		ComputeJobGammaMint: 5 * time.Minute, ComputeJobGammaSpend: 5 * time.Minute, ComputeJobSearchPurge: 5 * time.Minute,
-		ComputeJobProviderPrices: time.Hour, ComputeJobCanary: time.Hour, ComputeJobSearchOutcomes: time.Hour,
+		ComputeJobSearchPurge:    5 * time.Minute,
+		ComputeJobProviderPrices: time.Hour, ComputeJobSearchOutcomes: time.Hour,
 		ComputeJobPromoLapse: time.Hour,
 	} {
 		if jobs[name].Cadence != ComputeJobCadenceEvery || jobs[name].Interval != interval {
@@ -120,8 +120,10 @@ func TestComputeJobDesignTakesItsSettings(t *testing.T) {
 	if job := jobs[ComputeJobReconcile]; job.Cadence != ComputeJobCadenceDaily || job.TimeOfDay != 4*time.Hour {
 		t.Errorf("compute_reconcile: %+v", job)
 	}
-	if job := jobs[ComputeJobGammaWatch]; job.Cadence != ComputeJobCadenceLoop || job.Interval <= 0 {
-		t.Errorf("compute_gamma_watch: %+v", job)
+	for _, retired := range []string{ComputeJobGammaWatch, "compute_payout"} {
+		if jobs[retired] != nil || RegisteredJob(retired) != nil {
+			t.Errorf("CA-152 retired %s", retired)
+		}
 	}
 	if job := jobs[ComputeJobModelMirror]; job.Cadence != ComputeJobCadenceQueued || job.Group != "" || job.MaxTime != model.DefaultComputeModelMirrorSettings().CopyTimeout {
 		t.Errorf("compute_model_mirror: %+v", job)
@@ -355,5 +357,127 @@ func TestComputeModelMirrorJobRunsOnceAFile(t *testing.T) {
 	}
 	if _, err := job.Run(context.Background(), []byte(`{"name":"no sha"}`)); !errors.Is(err, ErrComputeJobArgs) {
 		t.Errorf("args naming no file: %v", err)
+	}
+}
+
+// The hour's balance check uses the providers' migration group, a stable once key, and its own cadence.
+func TestProviderBalanceJobSchedule(t *testing.T) {
+	checkUnconfigured := func() {
+		t.Helper()
+		for _, job := range ComputeJobDesign(nil) {
+			if job.Name == ComputeJobProviderBalance {
+				if job.Cadence != ComputeJobCadenceQueued {
+					t.Errorf("unconfigured worker schedules %+v", job)
+				}
+				return
+			}
+		}
+		t.Error("unconfigured worker did not bind the balance task")
+	}
+	checkUnconfigured()
+	removeEmpty := InstallComputeJobDeps(&ComputeJobDeps{})
+	checkUnconfigured()
+	removeEmpty()
+	remove := InstallComputeJobDeps(&ComputeJobDeps{ProviderBalanceRun: func(ctx context.Context) error {
+		t.Fatal("building the schedule called the provider job")
+		return nil
+	}})
+	defer remove()
+	if DefaultComputeJobSettings().ProviderBalanceInterval != time.Hour {
+		t.Fatal("the provider balance check must default to hourly")
+	}
+	for _, interval := range []time.Duration{0, -time.Minute, 35 * time.Minute} {
+		settings := DefaultComputeJobSettings()
+		settings.ProviderBalanceInterval = interval
+		want := interval
+		if want <= 0 {
+			want = time.Hour
+		}
+		count := 0
+		for _, job := range ComputeJobDesign(settings) {
+			if job.Name == "compute_provider_balance" {
+				count++
+				if job.Owner != "GAMMA" || job.Group != ComputeJobGroupProviders || job.Cadence != ComputeJobCadenceEvery ||
+					job.Interval != want || ComputeJobTaskName(job.Name) != "compute.provider_balance" {
+					t.Errorf("balance chain: %+v", job)
+				}
+			}
+		}
+		if count != 1 {
+			t.Errorf("%d balance schedules", count)
+		}
+	}
+}
+
+// Dispatch through the registered job, including disallowed arguments, cancellation and a host replacement.
+func TestProviderBalanceJobRequiresInstalledRun(t *testing.T) {
+	job := RegisteredJob(ComputeJobProviderBalance)
+	if job == nil {
+		t.Fatal("no balance job")
+	}
+	run := func(ctx context.Context, args []byte, want error) {
+		t.Helper()
+		next, err := job.Run(ctx, args)
+		if next != nil || !errors.Is(err, want) {
+			t.Fatalf("continuation %q, error %v, want %v", next, err, want)
+		}
+	}
+	removeFirst := InstallComputeJobDeps(&ComputeJobDeps{})
+	defer removeFirst()
+	run(t.Context(), nil, ErrComputeJobDepsNotInstalled)
+	calls := 0
+	failed := errors.New("synthetic delivery failure")
+	remove := InstallComputeJobDeps(&ComputeJobDeps{ProviderBalanceRun: func(ctx context.Context) error {
+		if ctx != t.Context() {
+			t.Fatal("lost the scheduler context")
+		}
+		calls++
+		if calls == 1 {
+			return failed
+		}
+		return nil
+	}})
+	defer remove()
+	removeFirst()
+	run(t.Context(), []byte("unrecognized"), ErrComputeJobArgs)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	run(ctx, nil, context.Canceled)
+	run(t.Context(), nil, failed)
+	run(t.Context(), nil, nil)
+	remove()
+	run(t.Context(), nil, ErrComputeJobDepsNotInstalled)
+	if calls != 2 {
+		t.Fatalf("%d dispatches", calls)
+	}
+}
+
+// Old once-keyed ticks can finish even on a worker that links no compute tables.
+func TestProviderBalanceRetiresOnlyOldTicks(t *testing.T) {
+	want := map[string]string{
+		"compute_gamma_mint":  "compute.gamma_mint",
+		"compute_gamma_spend": "compute.gamma_spend",
+		"compute_canary":      "compute.canary",
+	}
+	for _, job := range ComputeJobDesign(nil) {
+		taskName, retired := want[job.Name]
+		if !retired {
+			continue
+		}
+		delete(want, job.Name)
+		registered := RegisteredJob(job.Name)
+		if registered == nil || ComputeJobTaskName(job.Name) != taskName || job.Cadence != ComputeJobCadenceQueued ||
+			job.Interval != 0 || job.Group != "" {
+			t.Fatalf("retirement binding: %+v", job)
+		}
+		if next, err := registered.Run(t.Context(), nil); err != nil || next != nil {
+			t.Errorf("%s returned %q, %v", taskName, next, err)
+		}
+		if next, err := registered.Run(t.Context(), []byte("unrecognized")); !errors.Is(err, ErrComputeJobArgs) || next != nil {
+			t.Errorf("%s with unexpected args returned %q, %v", taskName, next, err)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("unbound retirements: %v", want)
 	}
 }

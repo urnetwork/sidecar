@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sync"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -29,6 +30,23 @@ var (
 	ErrProgramConfirmationRequired = errors.New("a program change requires the person's confirmation")
 	ErrProgramVersionConflict      = errors.New("program version conflicts with its history")
 )
+
+// A read that crossed other work rather than found the vault unavailable: a sync that moved the definition view as it
+// was read, or, with lock set, a state lock other work held for a moment. The reader waits lock out with nothing held
+// and reads again (Daemon.listProgramFavorites); a caller that does not reads it as ErrProgramVaultUnavailable.
+type programReadCrossed struct {
+	lock *sync.Mutex
+}
+
+// The vault's error, with what the read crossed.
+func (self *programReadCrossed) Error() string {
+	return ErrProgramVaultUnavailable.Error() + ": the read crossed other work"
+}
+
+// ErrProgramVaultUnavailable, so the crossed read fails closed wherever it is not read again.
+func (self *programReadCrossed) Unwrap() error {
+	return ErrProgramVaultUnavailable
+}
 
 // A definition as written in the member's vault.
 type ProgramVersion struct {
@@ -117,7 +135,7 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -126,10 +144,10 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	default:
 		return nil, ErrProgramConfirmationRequired
 	}
-	if err := program.Validate(&self.settings); err != nil {
+	if err := program.validateDefinition(&self.settings); err != nil {
 		return nil, err
 	}
-	body, err := programBodyOf(&program, args.Replaces)
+	body, err := programBodyOf(&program, args.Replaces, &self.settings)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +319,9 @@ func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 	return versions, nil
 }
 
-// Reads the complete verified definition view of the current member's vault at the local reader's revision.
+// Reads the complete verified definition view of the current member's vault at the local reader's revision. A sync
+// that began or moved the revision once the view was read (one marks the log incomplete as it reads) leaves this read
+// a *programReadCrossed, which reads as ErrProgramVaultUnavailable: read it again, and its sync waits that one out.
 func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	var view programDefinitionView
 	scope, newest, err := self.versions(ctx, nil, &view)
@@ -318,7 +338,7 @@ func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefin
 	sameView := current != nil && current == view.log && current.complete && current.searchRevision == view.revision
 	reader.stateLock.Unlock()
 	if !sameView {
-		return nil, ErrProgramVaultUnavailable
+		return nil, &programReadCrossed{}
 	}
 	if current, err := self.readableVaultScope(); err != nil || current != scope {
 		return nil, ErrProgramVaultUnavailable
@@ -515,7 +535,9 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 					break
 				}
 			}
-			if log.pins != nil && !mayHaveMissingEntries {
+			if log.pinIndex != nil {
+				mayHaveMissingEntries = mayHaveMissingEntries || log.pinIndex.retainedGap
+			} else if log.pins != nil && !mayHaveMissingEntries {
 				for writer, pin := range log.pins.writerHeads {
 					if chain := log.writerChains[writer]; chain == nil || chain.head < pin.Seq {
 						mayHaveMissingEntries = true
@@ -869,15 +891,19 @@ func programRootBefore(a *programHistoryEntry, b *programHistoryEntry) bool {
 }
 
 // Encodes a validated definition, including the manifest digest and the predecessor's entry id.
-func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error) {
-	hash, err := ProgramManifestSha256(program)
+func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*protocol.ProgramBody, error) {
+	work, err := programWorkBytes(program, settings)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := programManifestSha256WithWork(program, work)
 	if err != nil {
 		return nil, err
 	}
 	body := &protocol.ProgramBody{
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
-		Favorite: program.Favorite, ManifestSha256: hash[:],
+		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work,
 	}
 	if replaces != nil {
 		body.Replaces = replaces.Bytes()
@@ -905,17 +931,52 @@ func programBodyOf(program *Program, replaces *Id) (*protocol.ProgramBody, error
 	return body, nil
 }
 
+// The field carrying canonical work in the ProgramBody wire format.
+const programWorkField = 15
+
+// Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field: a repeated
+// field would otherwise merge to its last value, and an empty one would read as absent.
+func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, error) {
+	present := false
+	for len(stored) != 0 {
+		number, wireType, size := protowire.ConsumeField(stored)
+		if size < 0 {
+			return false, ErrProgramInvalid
+		}
+		if number == programWorkField {
+			if present || wireType != protowire.BytesType {
+				return false, ErrProgramInvalid
+			}
+			_, _, tagSize := protowire.ConsumeTag(stored)
+			work, _ := protowire.ConsumeBytes(stored[tagSize:size])
+			if len(work) == 0 || settings.DeclaredWorkMaxByteCount < len(work) {
+				return false, ErrProgramInvalid
+			}
+			present = true
+		}
+		stored = stored[size:]
+	}
+	return present, nil
+}
+
 // Reads a program version and its verified record provenance.
 func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*ProgramVersion, error) {
+	if entry.BodyInvalid {
+		return nil, ErrProgramInvalid
+	}
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	hasWork, err := programStoredWorkPresent(entry.Body, settings)
 	body := &protocol.ProgramBody{}
-	if entry.BodyInvalid || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
+	if err != nil || proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
 		return nil, ErrProgramInvalid
 	}
 	header := entry.Header.Header
 	source := RecordSource(header.GetSource())
 	switch source {
 	case RecordSourceObserved:
-		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() {
+		if body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() || hasWork {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -993,10 +1054,19 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 	for _, input := range body.GetInputs() {
 		program.Inputs = append(program.Inputs, ProgramInput{Name: input.GetName(), Kind: input.GetKind(), Prompt: input.GetPrompt()})
 	}
-	if err := program.Validate(settings); err != nil {
+	// A stored declaration must already be in its one canonical form, so the body and the digest name the same bytes.
+	work := body.GetWorkJson()
+	if len(work) != 0 {
+		plan, canonical, err := decodeProgramDeclaredWork(work, settings.declaredWorkSettings())
+		if err != nil || !bytes.Equal(canonical, work) {
+			return nil, ErrProgramInvalid
+		}
+		program.DeclaredWork = plan
+	}
+	if err := program.validateDefinition(settings); err != nil {
 		return nil, err
 	}
-	hash, err := ProgramManifestSha256(program)
+	hash, err := programManifestSha256WithWork(program, work)
 	if err != nil || !bytes.Equal(hash[:], body.GetManifestSha256()) {
 		return nil, ErrProgramInvalid
 	}

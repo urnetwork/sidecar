@@ -3,6 +3,7 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -174,6 +175,81 @@ func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("an unplaced repo: %d", recorder.Code)
 	}
+}
+
+// 5c's recheck of a migration's take: the attempt goes on only while repo/ is still the open arrival that admitted
+// it, under the same valid migration id. A replacement arrival, an arrival with no valid migration id on either side,
+// and an arrival activated or completed under the attempt are refused 503 UNAVAILABLE, recording nothing, and the
+// retry meets the route's own answer (404 for an active repo, 409 MOVED naming the mode for a moved one). A recovery's
+// re-seed of an active repo is unaffected.
+func TestMigrationReseedRepoRecheckRequiresTheSameArrival(t *testing.T) {
+	arrival := &protocol.EvsRepoObject{
+		Format:      sidecar.EvsRepoFormat1,
+		State:       protocol.EvsRepoState_EVS_REPO_ARRIVING,
+		MigrationId: testId("first migration").Bytes(),
+	}
+	attempt := &pushAttempt{reseed: &reseedAttempt{arrival: arrival}}
+	view := &PushView{Repo: cloneEvsRepoObject(arrival), InstanceFormat: sidecar.EvsRepoFormat1}
+	if refusal := attempt.checkReseedRepo(view); refusal != nil {
+		t.Fatalf("the admitted arrival was refused: %v", refusal)
+	}
+	requireRefusedUnrecorded := func(refusal *EvsCheckRefusal, what string) {
+		t.Helper()
+		if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE || refusal.Fate != EvsRefusalNothing {
+			t.Fatalf("%s must be refused 503 without a recorded outcome: %v", what, refusal)
+		}
+	}
+	for _, invalidId := range [][]byte{nil, {1}, make([]byte, len(sidecar.Id{}))} {
+		invalid := cloneEvsRepoObject(arrival)
+		invalid.MigrationId = invalidId
+		for _, pair := range [][2]*protocol.EvsRepoObject{{arrival, invalid}, {invalid, arrival}, {invalid, invalid}} {
+			check := &pushAttempt{reseed: &reseedAttempt{arrival: pair[0]}}
+			refusal := check.checkReseedRepo(&PushView{Repo: pair[1], InstanceFormat: sidecar.EvsRepoFormat1})
+			requireRefusedUnrecorded(refusal, fmt.Sprintf("an arrival with migration id bytes of length %d", len(invalidId)))
+		}
+	}
+
+	view.Repo.MigrationId = testId("next migration").Bytes()
+	requireRefusedUnrecorded(attempt.checkReseedRepo(view), "a replacement arrival")
+
+	view.Repo.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
+	view.Repo.MigrationId = nil
+	requireRefusedUnrecorded(attempt.checkReseedRepo(view), "an arrival activated under the attempt")
+	recovery := &pushAttempt{reseed: &reseedAttempt{}}
+	if refusal := recovery.checkReseedRepo(view); refusal != nil {
+		t.Fatalf("an ordinary recovery of the active repo was refused: %v", refusal)
+	}
+
+	view.Repo.State = protocol.EvsRepoState_EVS_REPO_MOVED
+	view.Repo.MigrationId = arrival.GetMigrationId()
+	view.Repo.MovedTo = protocol.EvsStoreMode_EVS_STORE_ISLAND
+	requireRefusedUnrecorded(attempt.checkReseedRepo(view), "an arrival completed under the attempt")
+}
+
+// The take row's gate refuses an arrival whose repo/ names no valid migration id, which the place row never writes:
+// a store's fault, 503 UNAVAILABLE before the call's body is judged, nothing recorded and nothing committed, a
+// well-formed push included.
+func TestMigrateRefusesAnArrivalWithNoValidMigrationId(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	body := fixture.reseedBody(plan)
+	for _, invalidId := range [][]byte{nil, make([]byte, len(sidecar.Id{}))} {
+		fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: invalidId})
+		for _, call := range []*protocol.EvsReseedRequest{{}, body} {
+			recorder := fixture.migrate(call)
+			requireRefusal(t, recorder, http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+			if refusalOf(t, recorder).GetRecorded() {
+				t.Fatalf("an arrival with migration id bytes of length %d was recorded", len(invalidId))
+			}
+		}
+	}
+	if head := fixture.head(); !head.Absent() {
+		t.Fatalf("an arrival with no valid migration id took version %d", head.Version())
+	}
+	// the same push commits once the arrival names its migration
+	fixture.arriving()
+	fixture.requireCommitted(fixture.migrate(body), 1)
 }
 
 func TestMigrateFilesAndServesTheSignedBoundary(t *testing.T) {

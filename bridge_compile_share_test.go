@@ -210,8 +210,7 @@ func TestAnAliasInForceIsAShareLinkOfTheSendersTable(t *testing.T) {
 	shareId, far, hostKey, aliases := world.acceptedShare()
 	// with no binding of the far host, the entries wait for it and carry no link
 	compiled, rules := testBridgeCompile(t, world.compileView(), &BridgeCompileLocal{SidecarId: world.hostId})
-	wait := BridgeCompileWait{Kind: BridgeCompileWaitShareBinding, SidecarId: far, NetworkId: world.other}
-	copy(wait.IdentityPublicKey[:], hostKey)
+	wait := BridgeCompileWait{Kind: BridgeCompileWaitShareBinding, SidecarId: far, NetworkId: world.other, IdentityPublicKey: string(hostKey)}
 	if !slices.Contains(compiled.Waits, wait) {
 		t.Fatalf("the waits: %v", compiled.Waits)
 	}

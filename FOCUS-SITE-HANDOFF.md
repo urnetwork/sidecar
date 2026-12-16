@@ -13,13 +13,16 @@ The owner also asked for minimal messages and pages (UI-43): a headline, the few
 Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
 
 1. **The headline:** "Get more from your AI".
-2. **Six points:**
-   - "10x value from API tokens by pairing smaller models with a larger mentor"
-   - "5x fewer deviations: a goal-focused harness keeps models focused on delivering value"
+2. **Nine points:**
+   - "36× value on file work, projected, by pairing smaller models with a larger mentor", its number the model picker's, projected until the bench measures it (CO-90; DESIGN-COMPUTE §40.16)
+   - "Fewer deviations: a goal-focused harness keeps models focused on delivering value", with no number
    - "Zero lock-in: mix and match any model and coordinate across machines, including private inference in verified hardware"
    - "Zero extra charge for privacy: end-to-end encryption tools built in: file storage, email, private models"
    - "Instant results: continuously deploy and support users"
    - "Full audit trail: every action is logged in your encrypted storage for review and compliance"
+   - "Zero waits: maximum parallel scheduler keeps deliveries on time" (UI-44; DESIGN-COMPUTE §34's scheduler, so it goes live with the second pass)
+   - "No work left behind: open questions and unmerged work stay in view until you finish or drop them" (UI-46; DESIGN-COMPUTE §36's open threads, so it goes live with the second pass)
+   - "Secrets stay secret: sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history" (UI-47; DESIGN-COMPUTE §37's human-only input and redaction, so it goes live with the second pass)
 3. **Works with:**
    - Models: OpenAI, Grok, Claude\* and Antigravity\*, with the footnote "\* API plans only".
    - Enclaves: AWS and GCP.
@@ -36,7 +39,7 @@ Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch 
 
 ## Rules
 
-- **Figures:** no number goes on a page until the harness bench has measured it (Q-UI-109). Until then, the 10x and 5x points read without their numbers; after that, they're rounded and footnoted. SITE-7 checks this.
+- **Figures:** the mentor point's number is the model picker's highest tag for a combination with a mentor, labeled projected until the bench measures it, then measured, as it is. It is rounded down, never "up to", and footnoted with the pair, the baseline (Opus 5.5 working alone in sidecar), the prices' date and what it is made of, a local worker marked local and free (CO-90, Q-PICK-4, CO-92; DESIGN-COMPUTE §40.16). No other point carries a number. SITE-7 checks this.
 - **TEE:** say "private inference in verified hardware", never "complete privacy".
 - **Audits:** never say sidecar is "audited" (Q-OB-29). "Audit trail" is the feature, not a claim.
 - **engy:** its first-version models have no TEE, so every name in "Works with" says what it is.
@@ -47,4 +50,4 @@ Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch 
 - README.md and design/pitch6 already lead with the focus.
 - The console's welcome says "Get more from your AI" (DESIGN-COMPUTE.md §7.11).
 - The heading is drawn as waves of light inside the letters on desktop layouts (781 px and wider), and stays the site's plain white heading in the mobile layout (780 px and under). At the top of the page the light is turned up, and it eases back as the painting opens. Its colors are white, light blue, light yellow and magenta (the owner's pick, 2026-12-05); the letters' outline is thin; and where the light blends with the painting, the painting is drawn bent: the brighter the light, the further from straight under it the painting is taken from. First merged as 58b5c2d56 (`site/ripple-heading-1205`), now as shipped in f4317734e. Its values are named constants in `ur.io/react/src/components/rippleHeadingRenderer.js`.
-- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.
+- Settled (2026-12-08): the number's baseline is Opus 5.5 working alone in sidecar (DESIGN-COMPUTE §40.8), and "Fewer deviations" carries no number.

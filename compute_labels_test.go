@@ -87,6 +87,8 @@ func TestComputeLabelsFromSignedSourcesArePlain(t *testing.T) {
 		{name: labeler.Catalog(nil), text: "none"},
 		{name: labeler.Provider(1), text: "chutes"},
 		{name: labeler.Provider(8), text: "parallel"},
+		{name: labeler.Provider(9), text: "gcp"},
+		{name: labeler.Provider(10), text: "aws"},
 		{name: labeler.Provider(0), text: "none"},
 		{name: labeler.Agent(&agentId, &memberId), text: "limiter-fix"},
 		{name: labeler.Agent(nil, &memberId), text: "none"},

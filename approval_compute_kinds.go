@@ -1,5 +1,6 @@
 // DESIGN-COMPUTE.md §16.3's outward actions, kinds 19 to 26 appended to §5.4's list, and 27, support_send, beside them
-// (approval_compute_support.go) (D-CACL-2, D-CACL-5;
+// (approval_compute_support.go), then 28 and 29, a program's, and 30, mail_unsubscribe, a person's confirmed one-click
+// unsubscribe (QD-1753; mail_unsubscribe.go), which takes version 5's fields 3, 5 and 44 (D-CACL-2, D-CACL-5;
 // CACL-M11-04), each through Sidecar.Authorize, each at CanonicalAction version 5 alone, which an approver, spender or
 // gate that does not know the version refuses whole. record.proto's SidecarActionKind holds the same values, which
 // record_kind_test.go checks, and sidecarGateKinds lists each, so every kind reaches the gate.
@@ -71,11 +72,14 @@ const (
 	SidecarActionCalendarWrite SidecarActionKind = 25
 	// An agent's write or send to a connected service from a tainted run (§25.10).
 	SidecarActionServiceWrite SidecarActionKind = 26
+	// A person's confirmed one-click unsubscribe from a list that mailed them (DESIGN.md §15.9's Mail tools item 1;
+	// QD-1753): one POST of RFC 8058's fixed form to the list's https URL, bound to the stored message.
+	SidecarActionMailUnsubscribe SidecarActionKind = 30
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionProgramSchedule
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionMailUnsubscribe
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -233,6 +237,16 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 		Kind:     SidecarActionProgramSchedule,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		// mail_unsubscribe (QD-1753): the SHA-256 that binds the stored message, the list's host in punycode and the
+		// whole https URL the POST goes to. Never automatic: no field 70
+		Kind: SidecarActionMailUnsubscribe,
+		Required: []protoreflect.FieldNumber{
+			canonicalActionFieldBodySha256, canonicalActionFieldHost, canonicalActionFieldUrl,
+		},
+		Versions: []uint32{canonicalActionVersionCompute},
+		Domains:  []protoreflect.FieldNumber{canonicalActionFieldHost},
 	},
 }
 
