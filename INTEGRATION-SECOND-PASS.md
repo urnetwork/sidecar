@@ -520,16 +520,16 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [FL-1](DESIGN-SECOND-PASS.md#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | **P0** | second pass, on M11 | stack (hosted) |
-| [FL-2](DESIGN-SECOND-PASS.md#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | **P0** | second pass, on M11 | stack (hosted) |
-| [FL-3](DESIGN-SECOND-PASS.md#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
-| [FL-4](DESIGN-SECOND-PASS.md#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | **P0** | second pass, on M12a | stack (hosted, store) |
-| [FL-5](DESIGN-SECOND-PASS.md#fl-5) | A Team's floor holds back what its members' harnesses read through ur | P1 | second pass, on M12a | stack (hosted, store) |
-| [FL-6](DESIGN-SECOND-PASS.md#fl-6) | With TEE only on, an agent's message to support asks every time | P1 | second pass, on M13b | stack (hosted) |
-| [FL-7](DESIGN-SECOND-PASS.md#fl-7) | `ur install claude` says who reads what Claude Code reads through ur | **P0** | M3; agy, gemini and copilot on M10 | stack (fixture homes) |
-| [FL-8](DESIGN-SECOND-PASS.md#fl-8) | The checklist's one preview names each harness's company | P1 | second pass, on M3 | stack (fixture homes) |
-| [FL-9](DESIGN-SECOND-PASS.md#fl-9) | Each lab's disclosure names the setting that keeps work out of its training | **P0** | M11; plans at M12a | stack (hosted) |
-| [FL-10](DESIGN-SECOND-PASS.md#fl-10) | Where your words go names your own plans and your own harnesses | P2 | second pass, on M13a | stack (Node, headless) |
+| [FL-1](INTEGRATION.md#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | **P0** | second pass, on M11 | stack (hosted) |
+| [FL-2](INTEGRATION.md#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | **P0** | second pass, on M11 | stack (hosted) |
+| [FL-3](INTEGRATION.md#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
+| [FL-4](INTEGRATION.md#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | **P0** | second pass, on M12a | stack (hosted, store) |
+| [FL-5](INTEGRATION.md#fl-5) | A Team's floor holds back what its members' harnesses read through ur | P1 | second pass, on M12a | stack (hosted, store) |
+| [FL-6](INTEGRATION.md#fl-6) | With TEE only on, an agent's message to support asks every time | P1 | second pass, on M13b | stack (hosted) |
+| [FL-7](INTEGRATION.md#fl-7) | `ur install claude` says who reads what Claude Code reads through ur | **P0** | M3; agy, gemini and copilot on M10 | stack (fixture homes) |
+| [FL-8](INTEGRATION.md#fl-8) | The checklist's one preview names each harness's company | P1 | second pass, on M3 | stack (fixture homes) |
+| [FL-9](INTEGRATION.md#fl-9) | Each lab's disclosure names the setting that keeps work out of its training | **P0** | M11; plans at M12a | stack (hosted) |
+| [FL-10](INTEGRATION.md#fl-10) | Where your words go names your own plans and your own harnesses | P2 | second pass, on M13a | stack (Node, headless) |
 
 ### Entry 21: Where TEE work runs: who holds the machine, which seller (CO-113, CO-116)
 
