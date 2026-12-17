@@ -187,12 +187,14 @@ func TestComputeDirectScriptsReadOnlyDeclaredKeys(t *testing.T) {
 
 // The mismatch record is registered (QD-1476): BAL's part of MG-C1 ends with its steps, in their order, then
 // compute_charge's overrun column (QD-1713), then entries 23's and 25's steps (computeTierLedgerMigrations;
-// tier-ledger-schema-1216), so every database built from the registered groups
+// tier-ledger-schema-1216), then the storage warnings' columns (computeStorageSuspendMigrations;
+// tier-storage-suspend-warnings), so every database built from the registered groups
 // holds compute_direct_mismatch and the index its refusal reads; its table holds the nine columns compute-1's words
 // name, each classified with the ledger's (TestComputeSchemaHoldsNoContentColumn reads them with the rest).
 func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 	declared := append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...)
 	declared = append(declared, computeTierLedgerMigrations()...)
+	declared = append(declared, computeStorageSuspendMigrations()...)
 	part := ComputeMigrationPart(ComputeMigrationGroupC1, ComputeMigrationOwnerBal)
 	if len(declared) == 0 || len(part) < len(declared) {
 		t.Fatalf("BAL's part holds %d steps, the record and the overrun column %d", len(part), len(declared))
@@ -203,7 +205,7 @@ func TestComputeDirectMismatchRecordIsBalsLastSteps(t *testing.T) {
 			t.Errorf("BAL's part does not end with the record's steps and the overrun column, at step %s", step.Id)
 		}
 	}
-	if overrun := part[len(part)-1-len(computeTierLedgerMigrations())]; overrun.Id != "compute_charge_overrun" {
+	if overrun := part[len(part)-1-len(computeTierLedgerMigrations())-len(computeStorageSuspendMigrations())]; overrun.Id != "compute_charge_overrun" {
 		t.Errorf("BAL's part holds %s before entry 23's steps, not compute_charge's overrun column", overrun.Id)
 	}
 	match := testCreateTablePattern.FindStringSubmatch(declared[0].Sql)

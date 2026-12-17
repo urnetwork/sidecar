@@ -8,6 +8,10 @@
 //	            it lands
 //	promo       the unexpired promotional credit left, which pays no search (§9.11)
 //	state       §9.9's, as compute_suspend last set it; a network with no account reads active, version 0
+//	storage_delete_time  while the account is suspended, the earliest its hosted store, where it holds one, may be
+//	            deleted (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; ComputeStorageDeleteTime), from which a device counts
+//	            the days left and asks an Owner or Billing admin to add credit or move the data to local islands; the
+//	            device shows it where its quota limits name hosted bytes. nil outside a suspension
 //
 // From low on, §9.9's notice also names the enclaves a suspension would stop and the days the network's indexer
 // enclave's reserve and grace leave, which ENC's rates give (ComputeEnclaveRates); none registered names none.
@@ -43,6 +47,8 @@ type ComputeBalanceState struct {
 	// nil where it has none (§9.9).
 	AtRiskEnclaveIds []operator.Id
 	IndexerDaysLeft  *int64
+	// While the account is suspended: the earliest its hosted store may be deleted (§48.11); nil otherwise.
+	StorageDeleteTime *time.Time
 }
 
 // networkId's balance now (see the file header).
@@ -79,6 +85,16 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
+		}
+		if state.State == model.ComputeAccountStateSuspended {
+			suspended, err := model.ComputeStorageSuspendedInTx(env, ctx, tx, networkId, false)
+			if err != nil {
+				return err
+			}
+			if suspended != nil {
+				deleteTime := ComputeStorageDeleteTime(settings, suspended, now)
+				state.StorageDeleteTime = &deleteTime
+			}
 		}
 		return nil
 	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)

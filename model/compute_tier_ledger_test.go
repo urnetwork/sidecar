@@ -67,8 +67,9 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 			t.Errorf("the step %s does not follow %s", id, order[i-1])
 		}
 	}
-	if index["compute_paygo"] != len(steps)-1 {
-		t.Errorf("compute_paygo is not BAL's last step")
+	// entry 23's steps end BAL's part but for the storage warnings' columns after them (tier-storage-suspend-warnings)
+	if index["compute_paygo"] != len(steps)-1-len(computeStorageSuspendMigrations()) {
+		t.Errorf("compute_paygo is not entry 23's last step")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {
@@ -265,6 +266,8 @@ func TestComputeTierLedgerSettingsDefaults(t *testing.T) {
 		{"StorageChargeInterval", settings.StorageChargeInterval, time.Hour},
 		{"StorageRetentionTime", settings.StorageRetentionTime, 720 * time.Hour},
 		{"ReserveEstimateAboveNanoUsd", settings.ReserveEstimateAboveNanoUsd, usd(1)},
+		// §48.11's "When the balance runs out" (Q-TIER-22): deleted 30 days after suspension
+		{"StorageSuspendDeleteAfter", settings.StorageSuspendDeleteAfter, 30 * day},
 		// §48.13 and §48.17
 		{"MonthReserveTime", settings.MonthReserveTime, 30 * day},
 		{"MonthReserveWarning", settings.MonthReserveWarning, 3 * day},
@@ -275,6 +278,10 @@ func TestComputeTierLedgerSettingsDefaults(t *testing.T) {
 		if f.got != f.want {
 			t.Errorf("%s defaults to %v, want %v", f.name, f.got, f.want)
 		}
+	}
+	// §48.11: warnings at 14, 7 and 1 days before the deletion (Q-TIER-22)
+	if !slices.Equal(settings.StorageSuspendWarningLeadDays, []int{14, 7, 1}) {
+		t.Errorf("the storage deletion's warnings default to %v", settings.StorageSuspendWarningLeadDays)
 	}
 	// §48.4's order, each tier's price and grant (CO-121, Q-TIER-1, Q-TIER-12)
 	want := []ComputeTierPlanSettings{

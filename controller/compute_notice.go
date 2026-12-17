@@ -46,12 +46,16 @@ const (
 	// The network was deleted: its unspent purchased credit refunded where the market allows, the rest forfeited
 	// (§9.12).
 	ComputeNoticeClosed ComputeNoticeKind = "closed"
+	// A suspended network's hosted storage is deleted LeadDays from now, at DeleteTime, unless credit is added or the
+	// data moved to local islands (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; compute_storage_suspend.go).
+	ComputeNoticeStorageDelete ComputeNoticeKind = "storage_delete"
 )
 
 // Every kind, in this file's order.
 var computeNoticeKinds = []ComputeNoticeKind{
 	ComputeNoticeTopUpFailed, ComputeNoticeTopUpOff, ComputeNoticeAuthenticationRequired, ComputeNoticeCardDetached,
 	ComputeNoticeMonthlyFailed, ComputeNoticeLow, ComputeNoticeGrace, ComputeNoticeSuspended, ComputeNoticeClosed,
+	ComputeNoticeStorageDelete,
 }
 
 // Every kind a notice may be.
@@ -78,6 +82,11 @@ type ComputeNotice struct {
 	// A closure's: what went back to the card, and what was forfeited.
 	RefundedNanoUsd  int64
 	ForfeitedNanoUsd int64
+	// A hosted storage deletion's warning: its lead in days, the earliest the deletion may come, and the logical stored
+	// bytes it deletes, a count, never a name.
+	LeadDays        int
+	DeleteTime      *time.Time
+	StoredByteCount int64
 }
 
 // The host's notices and hints (see the file header). Implementations are safe for concurrent use.

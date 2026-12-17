@@ -8,7 +8,9 @@
 //	        held, the balance the states read, promo, §9.9's state by its word and the account's version, both
 //	        auto-renew modes with whether threshold is off and why, whether this caller may buy (§9.10) and whether
 //	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, and from low on the
-//	        enclaves a suspension would stop and the indexer enclave's days left
+//	        enclaves a suspension would stop and the indexer enclave's days left; while suspended, when its hosted
+//	        store, where it holds one, may first be deleted (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22), which the
+//	        devices count down
 //
 // The figures are ids and typed numbers only (I-13): no card, customer or subscription id, the payer an opaque member
 // id. Times are Unix milliseconds.
@@ -43,6 +45,8 @@ type ComputeBalanceAnswer struct {
 	AtRiskEnclaveIds []operator.Id         `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                `json:"indexer_days_left,omitempty"`
 	UpdateTimeMs     int64                 `json:"update_time_ms"`
+	// Unix milliseconds; absent outside a suspension.
+	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms,omitempty"`
 }
 
 // The answer of a balance, its auto-renew and the caller's rights.
@@ -62,6 +66,10 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 	}
 	if !balance.UpdateTime.IsZero() {
 		answer.UpdateTimeMs = balance.UpdateTime.UnixMilli()
+	}
+	if balance.StorageDeleteTime != nil {
+		deleteTimeMs := balance.StorageDeleteTime.UnixMilli()
+		answer.StorageDeleteTimeMs = &deleteTimeMs
 	}
 	return answer
 }

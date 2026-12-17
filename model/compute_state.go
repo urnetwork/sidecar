@@ -121,7 +121,8 @@ func ComputeAccountReviewInTx(env operator.Env, ctx context.Context, tx operator
 }
 
 // Sets networkId's state and floor in tx, its version raised by one and update_time now; where the state changes, its
-// state_time is now. The account as it stands after.
+// state_time is now and its hosted storage's warnings are forgotten (compute_storage_suspend.go). The account as it
+// stands after.
 func ComputeAccountStateSetInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, state ComputeAccountState, floorNanoUsd int64, now time.Time) (*ComputeAccount, error) {
 	if !state.Valid() || floorNanoUsd < 0 || computeLuaMaxExactInteger < floorNanoUsd {
 		return nil, fmt.Errorf("%w: a state and a floor of zero or more", ErrComputeLotArgs)
@@ -129,6 +130,8 @@ func ComputeAccountStateSetInTx(env operator.Env, ctx context.Context, tx operat
 	accounts, err := computeAccountQuery(ctx, tx, `
 		UPDATE compute_account SET
 			state_time = CASE WHEN state = $2 THEN state_time ELSE $4 END,
+			storage_warned_lead_days = CASE WHEN state = $2 THEN storage_warned_lead_days END,
+			storage_warned_time = CASE WHEN state = $2 THEN storage_warned_time END,
 			state = $2,
 			negative_floor_nano_usd = $3,
 			version = version + 1,

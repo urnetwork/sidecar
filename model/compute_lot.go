@@ -127,7 +127,9 @@ func ComputeAccountForUpdateInTx(env operator.Env, ctx context.Context, tx opera
 }
 
 // Moves networkId's settled balance by settledDelta in tx, raises its version by one and sets update_time; state, where
-// given, becomes its state. first_charge_day is the booking's alone. The account as it stands after.
+// given, becomes its state, and where that changes the state, its state_time is now and its hosted storage's warnings
+// are forgotten, as ComputeAccountStateSetInTx does, so a chargeback's suspension dates its hosted storage's deletion
+// from itself. first_charge_day is the booking's alone. The account as it stands after.
 func ComputeAccountMoveInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, settledDelta int64, state *ComputeAccountState, now time.Time) (*ComputeAccount, error) {
 	var stateArg *int16
 	if state != nil {
@@ -142,6 +144,9 @@ func ComputeAccountMoveInTx(env operator.Env, ctx context.Context, tx operator.D
 			settled_nano_usd = settled_nano_usd + $2,
 			version = version + 1,
 			update_time = $3,
+			state_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN state_time ELSE $3 END,
+			storage_warned_lead_days = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_warned_lead_days END,
+			storage_warned_time = CASE WHEN $4::smallint IS NULL OR state = $4::smallint THEN storage_warned_time END,
 			state = coalesce($4::smallint, state)
 		WHERE network_id = $1
 		RETURNING `+computeAccountColumns,

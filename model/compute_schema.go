@@ -525,7 +525,7 @@ func ComputeLedgerMigrations() []*operator.Migration {
 				ALTER TABLE compute_op ADD COLUMN costliest_nano_usd bigint
 			`,
 		},
-	}, append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...)...)
+	}, append(append(append(ComputeDirectMismatchMigrations(), computeChargeOverrunMigrations()...), computeTierLedgerMigrations()...), computeStorageSuspendMigrations()...)...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct
@@ -643,6 +643,29 @@ func computeTierLedgerMigrations() []*operator.Migration {
 					update_time timestamptz NOT NULL,
 					PRIMARY KEY (network_id)
 				)
+			`,
+		},
+	}
+}
+
+// §48.11's "When the balance runs out" (DESIGN-SECOND-PASS.md, D-TIER-25, Q-TIER-22; tier-storage-suspend-warnings),
+// after entry 23's steps: the warnings a suspended network's hosted storage is owed before its deletion, sent from the
+// longest lead down, so the account holds the shortest lead sent so far and when it went out, for the suspension that
+// state_time dates. Both NULL until the first warning, and set NULL again whenever the account's state changes, so a
+// top-up forgets them and a later suspension warns afresh. A reading: §48.17 names no column for them, and compute-3's
+// row names the account and its state (§9.9), of which these are the notices owed.
+func computeStorageSuspendMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_account_storage_warned_lead_days",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN storage_warned_lead_days integer
+			`,
+		},
+		{
+			Id: "compute_account_storage_warned_time",
+			Sql: `
+				ALTER TABLE compute_account ADD COLUMN storage_warned_time timestamptz
 			`,
 		},
 	}

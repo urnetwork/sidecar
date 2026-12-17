@@ -294,6 +294,12 @@ type ComputeLedgerSettings struct {
 	// Before an upload, push or copy that would raise the storage reserve by more than this, `ur` and the apps show its
 	// estimate once: 1 credit (Q-TIER-34).
 	ReserveEstimateAboveNanoUsd int64
+	// §48.11's "When the balance runs out" (D-TIER-25, Q-TIER-22): a suspended network's hosted storage is deleted
+	// StorageSuspendDeleteAfter (30 days) after its suspension, its billing contacts and devices warned
+	// StorageSuspendWarningLeadDays (14, 7 and 1 days) before, and never before the shortest warning has had its whole
+	// lead.
+	StorageSuspendDeleteAfter     time.Duration
+	StorageSuspendWarningLeadDays []int
 	// §48.13's month reserve: 30 days of the shape's price, renewed at the period's end, the sponsor's devices and the
 	// billing contacts told MonthReserveWarning (3 days) before when available cannot cover the next (D-TIER-6).
 	MonthReserveTime    time.Duration
@@ -556,6 +562,9 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		MonthReserveTime:            30 * day,
 		MonthReserveWarning:         3 * day,
 		ReserveRetention:            400 * day,
+
+		StorageSuspendDeleteAfter:     30 * day,
+		StorageSuspendWarningLeadDays: []int{14, 7, 1},
 
 		DisputeNetworkDayMaxCount: 10,
 		DisputePageNetworkCount:   3,
