@@ -17,11 +17,15 @@ import (
 // the chosen month's reserve using the verified offer. The person's cloud
 // bills the owner directly and has no compute balance reserve.
 type EnclaveIndexerQuote struct {
-	Tier             string
-	Provider         string
-	Label            string
-	Shape            string
-	MonthlyNanoUsd   uint64
+	Tier     string
+	Provider string
+	Label    string
+	Shape    string
+	// A monthly estimate and the exact amount held for 30 days can differ.
+	MonthlyNanoUsd uint64
+	HourNanoUsd    int64
+	// The indexer reserves by default. A declined reserve must be zero.
+	ReserveOptOut    bool
 	ReserveNanoUsd   uint64
 	ReserveFunded    bool
 	PersistentVolume bool
@@ -126,9 +130,20 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 	}
 	switch {
 	case quote.Provider == EnclaveProviderCathedral && quote.Label == "" && quote.PinnedHost && !quote.OwnAccount &&
-		(quote.Shape == "cpu-1" || quote.Shape == "cpu-2s") && quote.ReserveNanoUsd > 0:
-		offer.CreditFirst = !quote.ReserveFunded
-		offer.Interruption += " The indexer can also stop when both the balance and its reserve run out."
+		(quote.Shape == "cpu-1" || quote.Shape == "cpu-2s") && quote.HourNanoUsd > 0:
+		if quote.ReserveOptOut {
+			if quote.ReserveNanoUsd != 0 {
+				return nil, ErrEnclaveIndexerUnavailable
+			}
+			offer.Interruption += " Without a reserve, the indexer can stop when the balance runs out."
+		} else {
+			amount, err := DefaultComputeEnclaveMonthSettings().Quote(quote.HourNanoUsd)
+			if err != nil || quote.ReserveNanoUsd != uint64(amount) {
+				return nil, ErrEnclaveIndexerUnavailable
+			}
+			offer.CreditFirst = !quote.ReserveFunded
+			offer.Interruption += " The indexer can also stop when both the balance and its reserve run out."
+		}
 	case EnclaveCloudKnown(quote.Provider) && quote.OwnAccount && quote.ReserveNanoUsd == 0 &&
 		quote.Shape == "cpu-2" && quote.Label != "":
 	default:

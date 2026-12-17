@@ -22,7 +22,7 @@ func testIndexerSetup(t *testing.T) (*testEnclaveNet, *EnclaveIndexer, *EnclaveI
 	clock.now = time.UnixMilli(net.timeMs)
 	quote := &EnclaveIndexerQuote{
 		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: "cpu-1",
-		MonthlyNanoUsd: 4_380_000_000, ReserveNanoUsd: 4_320_000_000, ReserveFunded: true,
+		MonthlyNanoUsd: 4_380_000_000, HourNanoUsd: 6_000_000, ReserveNanoUsd: 4_320_000_000, ReserveFunded: true,
 		PinnedHost: true, Disclosure: "An indexer on the dedicated host.",
 	}
 	return net, &EnclaveIndexer{
@@ -150,5 +150,28 @@ func TestIndexerSetupCathedralHasNoTrustLabel(t *testing.T) {
 		if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
 			t.Fatal("Cathedral offered with label", label, err)
 		}
+	}
+}
+
+// The 30-day reserve is calculated from the verified hourly rate. It must
+// never be substituted with the estimated calendar month or charged on opt-out.
+func TestIndexerSetupExactReserveAndOptOut(t *testing.T) {
+	_, setup, quote := testIndexerSetup(t)
+	quote.ReserveNanoUsd = quote.MonthlyNanoUsd
+	if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("estimate silently reserved", err)
+	}
+	quote.ReserveOptOut = true
+	if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("nonzero reserve on opt-out", err)
+	}
+	quote.ReserveNanoUsd, quote.ReserveFunded = 0, false
+	offer, err := setup.Offer(t.Context())
+	if err != nil || offer.CreditFirst || !offer.Quote.ReserveOptOut || !strings.Contains(offer.Interruption, "Without a reserve") {
+		t.Fatal("explicit opt-out", offer, err)
+	}
+	quote.ReserveOptOut = false
+	if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("default indexer without its reserve", err)
 	}
 }
