@@ -241,7 +241,7 @@ func detail(tag Tag, worker Model, mentor Model) string {
 	price := base.NanoUsdPerPass / current.NanoUsdPerPass
 	behavior := current.Behavioral / base.Behavioral
 	line := "More done for what it spends"
-	if price > behavior {
+	if price >= behavior {
 		line = "Mostly price"
 	}
 	if worker.Route == "local" && mentor.Id == "" {
@@ -275,7 +275,14 @@ func detail(tag Tag, worker Model, mentor Model) string {
 	line += "."
 	for _, model := range []Model{worker, mentor} {
 		if model.Route == "plan" {
-			return line + " On your " + model.Provider + " plan, no charge per task within its limits."
+			name := model.Provider
+			switch name {
+			case "chatgpt":
+				name = "ChatGPT"
+			case "grok":
+				name = "Grok"
+			}
+			return line + " On your " + name + " plan, no charge per task within its limits."
 		}
 	}
 	return line
