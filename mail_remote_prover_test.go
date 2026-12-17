@@ -7,8 +7,8 @@
 // R a phone and E proving, R files the sent copy and or/ queued and E proves the message R answered, its outcomes
 // filed at R, so every device reads them by send_result; where neither proves, the send fails closed with nothing
 // reserved, kept or queued; and R refuses a filing for a send not filed, a proved send's route once it proves itself,
-// and an outward send no gate passed. FS-148's send case on T2's paired islands waits for storage-mail-receiver's
-// Community mail world (sidecartest/fault).
+// and an outward send no gate passed. FS-148's send case on T2's paired islands, through SMTP's stub edge, is
+// sidecartest/fault/fs148_send_test.go.
 
 package sidecar
 
@@ -40,8 +40,8 @@ func (self mailRemoteProverTestChecker) Check(ctx context.Context, message *Smtp
 	return &SmtpSendCheck{}, nil
 }
 
-// E's remote sender: each Send reads the outcomes standing at R, reads the message whole, files sent at each domain
-// through the filing it was made over, and tells the test.
+// E's remote sender: each Send reads the outcomes standing at R, reads the message whole, files sent at each of its
+// recipients' domains through the filing it was made over, and tells the test.
 type mailRemoteProverTestSender struct {
 	filing    MailRemoteFiling
 	stateLock sync.Mutex
@@ -64,9 +64,16 @@ func (self *mailRemoteProverTestSender) Send(ctx context.Context, message *SmtpO
 		return nil, err
 	}
 	result := &SmtpSendResult{EffectKey: bytes.Clone(message.EffectKey)}
-	for _, outcome := range earlier {
+	for _, recipient := range message.Recipients {
+		_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
+		if !ok {
+			return nil, ErrSmtpSendInvalid
+		}
+		if slices.ContainsFunc(result.Domains, func(outcome *SmtpDomainOutcome) bool { return outcome.Domain == domain }) {
+			continue
+		}
 		result.Domains = append(result.Domains, &SmtpDomainOutcome{
-			Domain: outcome.Domain, Outcome: SmtpOutcomeSent, Mode: SmtpModeBdat, TlsLevel: SmtpTlsLevelDane, UpdateTime: testMailRemoteProverTime,
+			Domain: domain, Outcome: SmtpOutcomeSent, Mode: SmtpModeBdat, TlsLevel: SmtpTlsLevelDane, UpdateTime: testMailRemoteProverTime,
 		})
 	}
 	if err := self.filing.WriteOutcomes(ctx, message.EffectKey, result.Domains); err != nil {
@@ -251,8 +258,8 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 
 // FS-148's phone-receiver case, ungated (QD-1683): R proves nothing, so E proves its own send. R files the sent copy,
 // the member part and or/ queued under E's key naming the send, and no o/ entry; E proves the message R answered, Bcc
-// gone, from R's bounce address, its outcomes filed at R; E and R read sent at each domain by send_result. A retry
-// proves nothing again.
+// gone, from R's bounce address, its first attempt reading R's filing's queued outcomes as none (no attempt's live
+// claim), its outcomes filed at R; E and R read sent at each domain by send_result. A retry proves nothing again.
 func TestMailRemoteProverPairedProvesItsOwnSend(t *testing.T) {
 	ctx := context.Background()
 	pair := newMailRemoteProverTestPair(t, false, true)
@@ -285,8 +292,8 @@ func TestMailRemoteProverPairedProvesItsOwnSend(t *testing.T) {
 		!bytes.Contains(body, []byte(MailOutboxMessageId(result.SendId, "acme.root.example"))) {
 		t.Fatalf("the message E proved: %q", body)
 	}
-	if len(earlier) != 2 || earlier[0].Outcome != SmtpOutcomeQueued {
-		t.Fatalf("R filed %+v before E proved", earlier)
+	if len(earlier) != 0 {
+		t.Fatalf("E's first attempt read R's filing as an attempt's outcomes: %+v", earlier)
 	}
 	if outbox := testMailSendOutbox(t, pair.receiver); len(outbox) != 0 {
 		t.Fatalf("R queued %d o/ entries for a send E proves", len(outbox))

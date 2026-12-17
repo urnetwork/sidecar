@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -90,7 +91,8 @@ func (self *MailClient) remoteProver() (*mailRemoteProver, error) {
 	if factory == nil {
 		return nil, ErrMailRemoteSendInternet
 	}
-	sender, err := factory(&mailRemoteFiler{client: self})
+	filer := &mailRemoteFiler{client: self, unattempted: map[string]bool{}}
+	sender, err := factory(filer)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +100,7 @@ func (self *MailClient) remoteProver() (*mailRemoteProver, error) {
 	prover := &mailRemoteProver{
 		client:   self,
 		sender:   sender,
+		filer:    filer,
 		settings: self.remoteSettings(),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -109,8 +112,10 @@ func (self *MailClient) remoteProver() (*mailRemoteProver, error) {
 
 // A paired desktop's prover of its own sends (see the file header's prove and retries rows). Safe for concurrent use.
 type mailRemoteProver struct {
-	client   *MailClient
-	sender   MailRemoteSender
+	client *MailClient
+	sender MailRemoteSender
+	// the filing sender was made over
+	filer    *mailRemoteFiler
 	settings *MailRemoteSettings
 
 	ctx     context.Context
@@ -172,8 +177,11 @@ func (self *mailRemoteProver) start(message *SmtpOutboundMessage, blob *Blob) bo
 		return true
 	}
 	self.proving[key] = true
+	// filed by this call and never attempted: the receiver's queued outcomes are its filing's (mailRemoteFiler)
+	self.filer.unattemptedSend(message.EffectKey, true)
 	self.workers.Go(func() {
 		defer func() {
+			self.filer.unattemptedSend(message.EffectKey, false)
 			self.stateLock.Lock()
 			delete(self.proving, key)
 			self.stateLock.Unlock()
@@ -189,6 +197,8 @@ func (self *mailRemoteProver) run(message *SmtpOutboundMessage) {
 	domainCount := smtpDomainCount(message.Recipients)
 	for attempt := 1; ; attempt += 1 {
 		result, err := self.sender.Send(self.ctx, message)
+		// from here or/ holds what this device's attempts wrote, whatever this one reached
+		self.filer.unattemptedSend(message.EffectKey, false)
 		if self.ctx.Err() != nil {
 			return
 		}
@@ -237,9 +247,37 @@ func (self *mailRemoteProver) close() {
 
 // A proved send's filing at the receiver (MailRemoteFiling): outcomes, file_outcomes and file_dsn to the receiver the
 // client's place names at each call. A local place answers ErrMailRemoteNotFiled: the receiver's or/ is no longer this
-// device's to write through.
+// device's to write through. Until a send's first attempt returns, the queued outcomes or/ holds for it are the
+// receiver's filing's, which no attempt wrote, so outcomes reads them as none: an SmtpSender reading them would take
+// them for another attempt's live claim, wait for its takeover and send as a resend (smtp_sender.go's replay). Safe
+// for concurrent use.
 type mailRemoteFiler struct {
 	client *MailClient
+
+	stateLock sync.Mutex
+	// the effect keys of sends filed and not yet attempted here
+	unattempted map[string]bool
+}
+
+// Marks the send under effectKey filed and not yet attempted, or attempted (or ended) where unattempted is false.
+func (self *mailRemoteFiler) unattemptedSend(effectKey []byte, unattempted bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unattempted == nil {
+		self.unattempted = map[string]bool{}
+	}
+	if unattempted {
+		self.unattempted[string(effectKey)] = true
+	} else {
+		delete(self.unattempted, string(effectKey))
+	}
+}
+
+// Whether the send under effectKey is filed and not yet attempted here.
+func (self *mailRemoteFiler) isUnattempted(effectKey []byte) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.unattempted[string(effectKey)]
 }
 
 // The call's way to the receiver now.
@@ -283,6 +321,10 @@ func (self *mailRemoteFiler) ReadOutcomes(ctx context.Context, effectKey []byte)
 	_, outcomes, err := mailDecodeSendOutcomes(wire.Record)
 	if err != nil {
 		return nil, fmt.Errorf("%w: a record that does not parse", ErrMailRemoteRefused)
+	}
+	if self.isUnattempted(effectKey) {
+		// the filing's queued outcomes, no attempt's (see the type)
+		outcomes = slices.DeleteFunc(outcomes, func(outcome *SmtpDomainOutcome) bool { return outcome.Outcome == SmtpOutcomeQueued })
 	}
 	return outcomes, nil
 }
