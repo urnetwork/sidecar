@@ -2136,7 +2136,7 @@ func TestFakeEnclaveProviderOfAnotherSlug(t *testing.T) {
 	if world.adapter.Id() != computeservice.ComputeProviderIdHippius || reference.Provider().Id() != computeservice.ComputeProviderIdReference {
 		t.Fatalf("the providers are %s and %s", world.adapter.Id(), reference.Provider().Id())
 	}
-	if catalog, err := world.adapter.Catalog(ctx); err != nil || catalog.Provider != computeservice.ComputeProviderIdHippius || len(catalog.Shapes) != 3 {
+	if catalog, err := world.adapter.Catalog(ctx); err != nil || catalog.Provider != computeservice.ComputeProviderIdHippius || len(catalog.Shapes) != 5 {
 		t.Fatalf("the catalog %+v: %v", catalog, err)
 	}
 	if _, err := world.adapter.InstanceKeys(ctx, "a model"); !errors.Is(err, computeservice.ErrComputeNotOffered) {
