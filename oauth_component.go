@@ -85,20 +85,21 @@ type ServiceComponentArgs struct {
 
 // See the file header.
 type ServiceComponent struct {
-	humanInput  *HumanInput
-	settings    *OauthSettings
-	store       func() (*ConnectionStore, error)
-	client      func() (*ConnectionClient, error)
-	policy      func() (*ComputePolicyView, error)
-	disclosures *ConnectDisclosureCheck
-	definitions func() (ServiceDefinitionSource, error)
-	secrets     func() (*SecretMatcher, error)
-	secretMatch *SecretMatchSettings
-	entries     ServiceEffectEntries
-	safety      *SafetySettings
-	clock       Clock
-	log         Logger
-	rates       *serviceRates
+	humanInput    *HumanInput
+	humanProvider func() *HumanInput
+	settings      *OauthSettings
+	store         func() (*ConnectionStore, error)
+	client        func() (*ConnectionClient, error)
+	policy        func() (*ComputePolicyView, error)
+	disclosures   *ConnectDisclosureCheck
+	definitions   func() (ServiceDefinitionSource, error)
+	secrets       func() (*SecretMatcher, error)
+	secretMatch   *SecretMatchSettings
+	entries       ServiceEffectEntries
+	safety        *SafetySettings
+	clock         Clock
+	log           Logger
+	rates         *serviceRates
 	// connection_request's cards waiting for the person and each run's requests (oauth_request.go)
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
@@ -149,8 +150,10 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 // One call as the component sees it: who makes it, its run's taint and marks, the run's gate, and the person where one
 // can answer.
 type ServiceToolEnv struct {
-	AgentId Id
-	RunId   Id
+	// A native run owns the broker whose grants it clears at the end.
+	bindHumanInput func(*HumanInput)
+	AgentId        Id
+	RunId          Id
 	// Whether the run reads tainted now. Required.
 	Tainted func() bool
 	// The run's taint reasons, field 48's; nil for none read.
@@ -305,11 +308,10 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 		settings = DefaultOauthSettings()
 	}
 	component, err := NewServiceComponent(&ServiceComponentArgs{
-		HumanInput: sidecar.humanInputProvider(),
-		Settings:   settings,
-		Store:      sidecar.ConnectionStore,
-		Client:     sidecar.ConnectionClient,
-		Policy:     sidecar.ComputePolicy,
+		Settings: settings,
+		Store:    sidecar.ConnectionStore,
+		Client:   sidecar.ConnectionClient,
+		Policy:   sidecar.ComputePolicy,
 		Disclosures: NewConnectDisclosureCheck(func() (ConnectDisclosureSource, error) {
 			check, err := sidecar.ComputeDisclosureCheck()
 			if err != nil {
@@ -330,6 +332,9 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The owner-bound repository is a compute component. Its lookup
+	// cannot succeed until the Sidecar has published the entire set.
+	component.humanProvider = sidecar.humanInputProvider
 	component.unregisterLookup = sidecar.RegisterEffectLookup(SidecarActionServiceWrite, component.Lookup)
 	return component, nil
 }
@@ -345,4 +350,13 @@ func (self *ServiceComponent) close() {
 // none.
 func (self *Sidecar) ServiceComponent() (*ServiceComponent, error) {
 	return sidecarComputeComponent[ServiceComponent](self, serviceComponentName)
+}
+
+// Resolve only at call time, after enrollment and startup. A caller with
+// a self-contained broker can also supply it directly at construction.
+func (self *ServiceComponent) humanBroker() *HumanInput {
+	if self.humanProvider != nil {
+		return self.humanProvider()
+	}
+	return self.humanInput
 }

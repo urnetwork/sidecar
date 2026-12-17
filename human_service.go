@@ -56,9 +56,9 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		return nil, nil, nil
 	}
 	if !arguments.human {
-		return nil, self.humanInput.echoesForRun(env.RunId), nil
+		return nil, arguments.input.echoesForRun(env.RunId), nil
 	}
-	if self.humanInput == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
+	if arguments.input == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
 		return nil, nil, ErrHumanInputUnavailable
 	}
 	_, fields, err := humanServiceBody(call.Body, nil)
@@ -67,7 +67,7 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	}
 	destination := humanServiceDestination(call.Host, call.RepoId)
 	request := HumanInputRequest{RunId: env.RunId, AgentId: env.AgentId, Tool: "service_call", Tainted: env.CountsTainted || env.Tainted(), Destination: destination, Call: call.Method + " " + target.String() + "\n" + call.Body}
-	values, err := self.humanInput.resolve(ctx, request, fields)
+	values, err := arguments.input.resolve(ctx, request, fields)
 	if err != nil {
 		return nil, nil, err
 	}
