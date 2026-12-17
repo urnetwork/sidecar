@@ -466,19 +466,19 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [UPD-1](DESIGN-SECOND-PASS.md#upd-1) | A script install updates itself after one yes | **P0** | M6 | stack (Linux containers) |
-| [UPD-2](DESIGN-SECOND-PASS.md#upd-2) | Both signatures, or nothing | **P0** | M6 | stack (Linux containers) |
-| [UPD-3](DESIGN-SECOND-PASS.md#upd-3) | No older release, and a withheld one noticed | **P0** | M6 | stack (Linux containers) |
-| [UPD-4](DESIGN-SECOND-PASS.md#upd-4) | A bad release goes back, and a cut-off update leaves `ur` working | **P0** | M6 | stack (Linux containers) |
-| [UPD-5](DESIGN-SECOND-PASS.md#upd-5) | A package install updates through its own manager | **P0** | M6 | stack (Linux containers) |
-| [UPD-6](DESIGN-SECOND-PASS.md#upd-6) | Each other install's own way, named | P1 | M6 | stack (Linux containers); device (macOS, Windows) |
-| [UPD-7](DESIGN-SECOND-PASS.md#upd-7) | When the release keys change | P1 | M6 | stack (Linux containers) |
-| [UPD-8](DESIGN-SECOND-PASS.md#upd-8) | A check names no one | **P0** | M6 | stack (Linux containers) |
-| [UPD-9](DESIGN-SECOND-PASS.md#upd-9) | Turning the checks off | P1 | M6 | stack (Linux containers) |
-| [UPD-10](DESIGN-SECOND-PASS.md#upd-10) | Only the person updates `ur`, never root or an agent | **P0** | M6 | stack (Linux containers) |
-| [UPD-11](DESIGN-SECOND-PASS.md#upd-11) | install.sh's layout, and harnesses on the stable path | P1 | M6 | stack (Linux containers) |
-| [UPD-12](DESIGN-SECOND-PASS.md#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
-| [UPD-13](DESIGN-SECOND-PASS.md#upd-13) | Every download stops at a size it can't pass | **P0** | M6 | stack (Linux containers) |
+| [UPD-1](INTEGRATION.md#upd-1) | A script install updates itself after one yes | **P0** | M6 | stack (Linux containers) |
+| [UPD-2](INTEGRATION.md#upd-2) | Both signatures, or nothing | **P0** | M6 | stack (Linux containers) |
+| [UPD-3](INTEGRATION.md#upd-3) | No older release, and a withheld one noticed | **P0** | M6 | stack (Linux containers) |
+| [UPD-4](INTEGRATION.md#upd-4) | A bad release goes back, and a cut-off update leaves `ur` working | **P0** | M6 | stack (Linux containers) |
+| [UPD-5](INTEGRATION.md#upd-5) | A package install updates through its own manager | **P0** | M6 | stack (Linux containers) |
+| [UPD-6](INTEGRATION.md#upd-6) | Each other install's own way, named | P1 | M6 | stack (Linux containers); device (macOS, Windows) |
+| [UPD-7](INTEGRATION.md#upd-7) | When the release keys change | P1 | M6 | stack (Linux containers) |
+| [UPD-8](INTEGRATION.md#upd-8) | A check names no one | **P0** | M6 | stack (Linux containers) |
+| [UPD-9](INTEGRATION.md#upd-9) | Turning the checks off | P1 | M6 | stack (Linux containers) |
+| [UPD-10](INTEGRATION.md#upd-10) | Only the person updates `ur`, never root or an agent | **P0** | M6 | stack (Linux containers) |
+| [UPD-11](INTEGRATION.md#upd-11) | install.sh's layout, and harnesses on the stable path | P1 | M6 | stack (Linux containers) |
+| [UPD-12](INTEGRATION.md#upd-12) | `ur doctor` and the uninstall script know the layout | P1 | second pass, on M3 | stack (Linux containers) |
+| [UPD-13](INTEGRATION.md#upd-13) | Every download stops at a size it can't pass | **P0** | M6 | stack (Linux containers) |
 
 ### Entry 18: Google AI plans through the person's own Antigravity (CO-108)
 
