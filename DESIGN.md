@@ -2594,10 +2594,10 @@ compute-5:
   ttl: "not stored; relayed within 10 minutes; tunnel counts in metrics only"
   owner: DESIGN-COMPUTE §14.6 (§5.7, §11.7)
 compute-6:
-  service: compute (the broker) and api (the auto-renew and budget raise routes); taskworker (compute_auto_renew)
-  store: compute_auto_renew and compute_budget_raise (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
-  sees: "auto-renew settings and budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4)"
-  why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)
+  service: compute (the broker) and api (the pay as you go and budget raise routes); taskworker (compute_auto_renew)
+  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup and compute_paygo_usage (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
+  sees: "auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4)"
+  why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)
   ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
 compute-7:
