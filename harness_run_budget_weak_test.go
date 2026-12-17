@@ -47,10 +47,13 @@ func newHarnessRunBudgetWeakWorld(t *testing.T) (*harnessStrengthTestWorld, *har
 	chargeNanoUsd := worstCase / 2
 	callCount := atomic.Int64{}
 	script := func(ctx context.Context, call *InferCall, emit InferEmit) error {
-		id := fmt.Sprintf("ls-%d", callCount.Add(1))
-		name, args := "ls", "{}"
+		// Distinct limits on one empty directory yield the same result without
+		// repeating a call. The progress floor and the loop guard are independent.
+		limit := callCount.Add(1)
+		id := fmt.Sprintf("ls-%d", limit)
+		name, args := "ls", fmt.Sprintf(`{"limit":%d}`, limit)
 		if harnessToolsLoadDeclared(call.Request, harnessToolUr) != nil {
-			name, args = harnessToolUr, `{"command":"ls"}`
+			name, args = harnessToolUr, fmt.Sprintf(`{"command":"ls --limit %d"}`, limit)
 		}
 		emit(&InferEvent{Kind: InferEventStart})
 		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: name}})

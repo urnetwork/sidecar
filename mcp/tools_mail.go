@@ -380,6 +380,8 @@ type mcpMailSendOut struct {
 	Recipients []*mcpMailRecipientOut `json:"recipients"`
 	// Whether the sent copy was kept in the member's mailbox.
 	SentCopy bool `json:"sent_copy"`
+	// Comparison with the local copy only. Never a reason to send again.
+	SentCopyCheck string `json:"sent_copy_check,omitempty"`
 }
 
 // mail_aliases takes nothing but the network.
@@ -869,6 +871,11 @@ func mcpMailSendOutOf(sent *sidecar.MailSendResult) *mcpMailSendOut {
 		out.MessageId = sent.SendId.String()
 	}
 	out.SentCopy = sent.SentCopy
+	out.SentCopyCheck = sent.SentCopyCheck()
+	if out.SentCopyCheck == "" {
+		// Older clients and previously recorded receipts have no comparison.
+		out.SentCopyCheck = "unavailable"
+	}
 	accepted := 0
 	for _, recipient := range sent.Recipients {
 		if recipient == nil {

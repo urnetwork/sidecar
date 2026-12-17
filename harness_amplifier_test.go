@@ -243,7 +243,7 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 // Empty settings keep the previous canonical bytes (TestProgramManifestShaGolden).
 func TestHarnessAmplifierProgramBinding(t *testing.T) {
 	program := testProgramDefinition()
-	spec := &program.Agents[0].Spec
+	spec := &program.Agents[1].Spec
 	prior, err := ProgramManifestSha256(program)
 	if err != nil {
 		t.Fatal(err)
