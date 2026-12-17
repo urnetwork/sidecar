@@ -10,11 +10,10 @@
 //	devices  the member's bit-5 paired devices as Peers lists them at each pass (Sidecar.PairedPeers, where this device
 //	         holds an island), never this device's own sidecar: a device unpaired between the mail and its wake is
 //	         not woken (§7.9's unpairing ends remote mail at once)
-//	polls    NotePoll marks each paired device's remote mail call as it arrives. A device that called within
+//	polls    NotePoll marks each successful remote mail call at its start. A device that called within
 //	         PollQuietInterval has its view open and is not woken, and a call that arrived after the newest mail it
 //	         waits for read that mail, so the wake is dropped. The receiver's route, mail_remote_server.go, calls
-//	         MailClient.notePairedMailPoll for each call that passed its peer, judge and receiver checks, before
-//	         serving it, so a refused call marks nothing
+//	         beginPoll before serving it and records it on success, so a refused call marks nothing
 //	woken    the paired device's side (MailClient.WakeRemote): the app's push handler, for a wake of the evs class,
 //	         has the core ask the receiver for changes once, as its mail view's poll does, dropping the remote cache's
 //	         views where the revision moved; the sdk's SidecarMailInbox.Wake then reads the inbox's state, from which
@@ -28,8 +27,8 @@
 //	         earlier values across restarts as §6.8 asks of a holder. Send hands it to the island's Push
 //	         (storage_backend_wake.go), whose hint reaches a device whose hints stream is open and wakes one whose
 //	         stream is closed through POST /sidecar/hint, with that route's per-item refusals and rate
-//	bound    DeviceMaxCount devices are kept, the one named longest ago forgotten past it; a hint is lossy, and the
-//	         next mail after it covers it
+//	bound    DeviceMaxCount devices are kept, the one named longest ago forgotten past it. Its wait still applies
+//	         to new entries, so turning over a full table cannot wake a device again within its interval.
 //
 // Every bound is a MailRemoteWakeSettings field (QD-702). The barriers mail_remote_wake.send.before and .after sit
 // around each send. Nothing here logs a sidecar id, a topic or a version (I-13). Safe for concurrent use.
@@ -60,7 +59,7 @@ var (
 )
 
 // Sends one content-free wake to sidecarIds: an EVS_HEAD_CHANGED hint on topic at version, through the island's
-// Push. The receiver's own is Sidecar.mailRemoteWakeSend.
+// Push. The receiver's own is MailClient.mailRemoteWakeSend.
 type MailRemoteWakeSend func(ctx context.Context, sidecarIds []Id, topic string, version uint64) error
 
 // What NewMailRemoteWake takes.
@@ -102,9 +101,11 @@ type MailRemoteWakeStats struct {
 // One paired device: when it was last woken and last called, and the newest mail it waits for.
 type mailRemoteWakeDevice struct {
 	// its element of MailRemoteWake.named
-	element    *list.Element
-	lastWakeAt time.Time
-	lastPollAt time.Time
+	element   *list.Element
+	wakeAfter time.Time
+	// The last wake still eligible for a send through the holder's batch. A poll clears it.
+	wakeVersion uint64
+	lastPollAt  time.Time
 	// the wake's sequence at its last call, which a filing's sequence is compared with
 	pollSeq uint64
 	// whether new mail waits for a wake, the sequence of the newest filing it waits for and that filing's topic
@@ -138,6 +139,8 @@ type MailRemoteWake struct {
 	devices    map[Id]*mailRemoteWakeDevice
 	// the devices by when they were last named, the front the newest
 	named *list.List
+	// The latest deadline evicted from the bounded table.
+	forgottenUntil time.Time
 	// the version the last wake carried
 	version uint64
 	stats   MailRemoteWakeStats
@@ -236,21 +239,38 @@ func (self *MailRemoteWake) MailFiled(mailboxId Id) {
 	}
 }
 
-// A paired device's remote mail call arrived, before it is served: its view is open, and what is filed before now is
-// what the call reads. The zero id and this device's own are ignored.
+// Records a successful poll. The zero id and this device's own are ignored.
 func (self *MailRemoteWake) NotePoll(sidecarId Id) {
+	self.beginPoll(sidecarId)()
+}
+
+// Captures a call's position before it reads the mailbox. Invoke the result on success only.
+// A call finishing late cannot cover mail filed after it started or move a newer poll back.
+func (self *MailRemoteWake) beginPoll(sidecarId Id) func() {
 	if self == nil || sidecarId == (Id{}) || sidecarId == self.ownSidecarId {
-		return
+		return func() {}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed {
-		return
-	}
 	self.seq += 1
-	device := self.deviceWithLock(sidecarId)
-	device.lastPollAt = self.clock.Now()
-	device.pollSeq = self.seq
+	seq := self.seq
+	at := self.clock.Now()
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return
+		}
+		device := self.deviceWithLock(sidecarId)
+		if seq > device.pollSeq {
+			device.lastPollAt = at
+			device.pollSeq = seq
+			if device.filedSeq < seq {
+				device.wakeVersion = 0
+			}
+			self.changeWithLock()
+		}
+	}
 }
 
 // The device sidecarId, kept or made and named now; past DeviceMaxCount the one named longest ago is forgotten.
@@ -265,10 +285,13 @@ func (self *MailRemoteWake) deviceWithLock(sidecarId Id) *mailRemoteWakeDevice {
 			break
 		}
 		self.named.Remove(back)
+		if due := self.dueWithLock(self.devices[back.Value.(Id)]); self.forgottenUntil.Before(due) {
+			self.forgottenUntil = due
+		}
 		delete(self.devices, back.Value.(Id))
 		self.stats.ForgottenCount += 1
 	}
-	device := &mailRemoteWakeDevice{}
+	device := &mailRemoteWakeDevice{wakeAfter: self.forgottenUntil}
 	device.element = self.named.PushFront(sidecarId)
 	self.devices[sidecarId] = device
 	return device
@@ -276,10 +299,7 @@ func (self *MailRemoteWake) deviceWithLock(sidecarId Id) *mailRemoteWakeDevice {
 
 // When device may be woken: an Interval after its last wake and PollQuietInterval after its last call.
 func (self *MailRemoteWake) dueWithLock(device *mailRemoteWakeDevice) time.Time {
-	due := time.Time{}
-	if !device.lastWakeAt.IsZero() {
-		due = device.lastWakeAt.Add(self.settings.Interval)
-	}
+	due := device.wakeAfter
 	if !device.lastPollAt.IsZero() {
 		if quiet := device.lastPollAt.Add(self.settings.PollQuietInterval); due.Before(quiet) {
 			due = quiet
@@ -316,9 +336,19 @@ func (self *MailRemoteWake) nextPass() (bool, time.Time) {
 // time on the clock between them.
 func (self *MailRemoteWake) run() {
 	defer close(self.done)
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+		self.filed = false
+		clear(self.devices)
+		self.named.Init()
+		self.changeWithLock()
+	}()
 	var timer <-chan time.Time
 	timerAt := time.Time{}
-	for {
+	// A filing can arrive while a send waits. Check cancellation even on the immediate-pass path.
+	for self.ctx.Err() == nil {
 		passNow, next := self.nextPass()
 		if passNow {
 			self.pass()
@@ -375,7 +405,7 @@ func (self *MailRemoteWake) pass() {
 func (self *MailRemoteWake) take(peers []Id) ([]*mailRemoteWakeGroup, uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed {
+	if self.closed || self.ctx.Err() != nil {
 		return nil, 0
 	}
 	now := self.clock.Now()
@@ -412,7 +442,7 @@ func (self *MailRemoteWake) take(peers []Id) ([]*mailRemoteWakeGroup, uint64) {
 			self.stats.SeenCount += 1
 		case !now.Before(self.dueWithLock(device)):
 			device.pending = false
-			device.lastWakeAt = now
+			device.wakeAfter = now.Add(self.settings.Interval)
 			topicIds[device.topic] = append(topicIds[device.topic], sidecarId)
 		}
 	}
@@ -431,6 +461,9 @@ func (self *MailRemoteWake) take(peers []Id) ([]*mailRemoteWakeGroup, uint64) {
 	groups := []*mailRemoteWakeGroup{}
 	for _, topic := range slices.Sorted(maps.Keys(topicIds)) {
 		sidecarIds := topicIds[topic]
+		for _, id := range sidecarIds {
+			self.devices[id].wakeVersion = version
+		}
 		slices.SortFunc(sidecarIds, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
 		groups = append(groups, &mailRemoteWakeGroup{topic: topic, sidecarIds: sidecarIds})
 	}
@@ -456,12 +489,15 @@ func (self *MailClient) notePairedMail() {
 	wake.MailFiled(mailboxId)
 }
 
-// A paired device's remote mail call arrived: what the receiver's route (mail_remote_server.go) calls for each call
-// that passed its checks, before serving it.
-func (self *MailClient) notePairedMailPoll(sidecarId Id) {
-	if wake := self.pairedMailWake(); wake != nil {
-		wake.NotePoll(sidecarId)
+// Checks each queued send and retry against current membership, the latest poll and the client's lifetime.
+func (self *MailRemoteWake) stillNeeded(sidecarId Id, version uint64) bool {
+	if self.ctx.Err() != nil || !slices.Contains(self.peers(), sidecarId) {
+		return false
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	device := self.devices[sidecarId]
+	return !self.closed && device != nil && device.wakeVersion == version
 }
 
 // What a paired device's wake found (MailClient.WakeRemote).
@@ -507,7 +543,7 @@ func (self *MailClient) pairedMailWake() *MailRemoteWake {
 	}
 	wake, err := NewMailRemoteWake(ctx, &MailRemoteWakeArgs{
 		Peers:        self.sidecar.mailRemoteWakePeers,
-		Send:         self.sidecar.mailRemoteWakeSend,
+		Send:         self.mailRemoteWakeSend,
 		OwnSidecarId: self.sidecarId,
 		Settings:     self.settings.RemoteWake,
 		Clock:        self.clock,

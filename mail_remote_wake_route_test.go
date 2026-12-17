@@ -204,3 +204,111 @@ func TestMailRemoteWakeRemoteAsksTheReceiverOnce(t *testing.T) {
 		t.Fatalf("once unpaired: %v", err)
 	}
 }
+
+// A refused request from an admitted peer does not show that its mail view read anything.
+func TestMailRemoteWakeRefusedBodyDoesNotSuppressMail(t *testing.T) {
+	pair, wake, _, sends := newMailRemoteWakeRoutePair(t)
+	if _, err := mailRemoteTestPost(t.Context(), pair.handler, pair.peer, MailRemoteCallUnread, []byte("{")); err == nil {
+		t.Fatal("an invalid request succeeded")
+	}
+	mailRemoteWakeRouteFiled(t, pair, wake)
+	if ids, _ := sends.list(); len(ids) != 1 || !slices.Equal(ids[0], []Id{pair.paired.device}) {
+		t.Fatalf("after an invalid request: %v", ids)
+	}
+}
+
+// The storage batch checks the current pairing and view again, including after a failed call.
+func TestMailRemoteWakeRechecksTheBatchAndRetry(t *testing.T) {
+	clock := newTestConfigClock()
+	settings := DefaultSidecarStorageSettings()
+	unpaired, reading, sleeping := NewId(), NewId(), NewId()
+	var peerLock sync.Mutex
+	peers := []Id{unpaired, reading, sleeping}
+	calls := make(chan []*SidecarHintItem, 2)
+	store, err := NewStorageWake(t.Context(), &StorageWakeArgs{
+		Clock:    clock,
+		Settings: settings,
+		Send: func(ctx context.Context, items []*SidecarHintItem) ([]*SidecarHintItemResult, error) {
+			calls <- items
+			return nil, errors.New("retry")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	push := NewStorageWakePush(NewStorageHintRouter(clock, StorageHintRouterSettingsOf(settings)), store, settings)
+	var wake *MailRemoteWake
+	wake, err = NewMailRemoteWake(t.Context(), &MailRemoteWakeArgs{
+		Clock: clock,
+		Peers: func() []Id {
+			peerLock.Lock()
+			defer peerLock.Unlock()
+			return slices.Clone(peers)
+		},
+		Send: func(ctx context.Context, ids []Id, topic string, version uint64) error {
+			return wake.hintPaired(ctx, push, ids, topic, version)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wake.Close)
+	wake.MailFiled(NewId())
+	mailRemoteWakeRouteAwait(t, wake, "the batch", func(stats MailRemoteWakeStats) bool { return stats.WakeCount == 3 })
+	advance := func(by time.Duration) {
+		t.Helper()
+		select {
+		case wait := <-clock.armed:
+			if wait != by {
+				t.Fatalf("wait %s, want %s", wait, by)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("no wait armed")
+		}
+		clock.Advance(by)
+	}
+	peerLock.Lock()
+	peers = []Id{reading, sleeping}
+	peerLock.Unlock()
+	wake.NotePoll(reading)
+	advance(settings.Hints.WakeBatchInterval)
+	select {
+	case items := <-calls:
+		if len(items) != 1 || items[0].SidecarId != sleeping {
+			t.Fatalf("first batch: %+v", items)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("no first batch")
+	}
+	wake.NotePoll(sleeping)
+	advance(settings.Hints.WakeRetryInterval)
+	timeout := time.After(30 * time.Second)
+	for {
+		stats, changed := store.Stats()
+		if stats.SkippedCount == 3 && stats.FailedCount == 1 && stats.PendingCount == 0 {
+			return
+		}
+		select {
+		case items := <-calls:
+			t.Fatalf("sent after the poll: %+v", items)
+		case <-changed:
+		case <-timeout:
+			t.Fatalf("retry did not finish: %+v", stats)
+		}
+	}
+}
+
+// A successful poll covers only what was filed before the read began.
+func TestMailRemoteWakePollInFlightDoesNotCoverNewMail(t *testing.T) {
+	pair, wake, clock, sends := newMailRemoteWakeRoutePair(t)
+	device := pair.paired.device
+	wake.NotePoll(device)
+	finish := wake.beginPoll(device)
+	mailRemoteWakeRouteFiled(t, pair, wake)
+	finish()
+	mailRemoteWakeRoutePassAfter(t, wake, clock, DefaultMailRemoteWakeSettings().PollQuietInterval)
+	if ids, _ := sends.list(); len(ids) != 1 || !slices.Equal(ids[0], []Id{device}) {
+		t.Fatalf("new mail during a read: %v", ids)
+	}
+}

@@ -408,3 +408,64 @@ func TestMailRemoteWakeClosedWakesNoOne(t *testing.T) {
 	none.NotePoll(phone)
 	none.Close()
 }
+
+// A new filing queued behind a blocked send must not keep the worker alive after cancellation.
+func TestMailRemoteWakeCloseDropsAFilingBehindASend(t *testing.T) {
+	phone := sidecar.NewId()
+	sending := make(chan struct{})
+	wake, err := sidecar.NewMailRemoteWake(t.Context(), &sidecar.MailRemoteWakeArgs{
+		Peers: func() []sidecar.Id { return []sidecar.Id{phone} },
+		Send: func(ctx context.Context, _ []sidecar.Id, _ string, _ uint64) error {
+			close(sending)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox := sidecar.NewId()
+	wake.MailFiled(mailbox)
+	select {
+	case <-sending:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first send did not start")
+	}
+	wake.MailFiled(mailbox)
+	ended := make(chan struct{})
+	go func() {
+		wake.Close()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the worker did not stop after cancellation")
+	}
+	stats, _ := wake.Stats()
+	if stats.FiledCount != 2 || stats.FailedCount != 1 || stats.PendingCount != 0 || stats.PassCount != 1 {
+		t.Fatalf("after close: %+v", stats)
+	}
+}
+
+// More paired devices than available slots must not defeat the quiet period or the wake interval.
+func TestMailRemoteWakeEvictionPreservesTheWait(t *testing.T) {
+	settings := sidecar.DefaultMailRemoteWakeSettings()
+	settings.DeviceMaxCount = 1
+	ids := mailRemoteWakeTestSorted(sidecar.NewId(), sidecar.NewId())
+	world := mailRemoteWakeTestNew(t, settings, ids...)
+	world.wake.NotePoll(ids[1])
+	world.filed(t)
+	if sends := world.sendList(); len(sends) != 0 {
+		t.Fatalf("while polling: %+v", sends)
+	}
+	world.passAt(t, world.start.Add(settings.PollQuietInterval))
+	world.filed(t)
+	if sends := world.sendList(); len(sends) != 1 || !slices.Equal(sends[0].sidecarIds, ids[1:]) {
+		t.Fatalf("within one interval: %+v", sends)
+	}
+	world.passAt(t, world.start.Add(settings.PollQuietInterval+settings.Interval))
+	if sends := world.sendList(); len(sends) != 2 {
+		t.Fatalf("after the interval: %+v", sends)
+	}
+}

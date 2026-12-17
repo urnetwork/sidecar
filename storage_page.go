@@ -47,6 +47,6 @@ func (self *Sidecar) mailRemoteWakePeers() []Id {
 }
 
 // See mailRemoteWakePeers: no island to send through.
-func (self *Sidecar) mailRemoteWakeSend(ctx context.Context, sidecarIds []Id, topic string, version uint64) error {
+func (self *MailClient) mailRemoteWakeSend(ctx context.Context, sidecarIds []Id, topic string, version uint64) error {
 	return ErrMailRemoteWakeNoIsland
 }

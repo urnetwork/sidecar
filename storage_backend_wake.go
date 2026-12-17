@@ -561,6 +561,13 @@ func (self *StorageWakePush) hint(ctx context.Context, clientIds []connect.Id, h
 
 // See Push and the file header's pick.
 func (self *StorageWakePush) HintSidecars(ctx context.Context, sidecarIds []connect.Id, hint *ClientHint) error {
+	return self.hintSidecars(ctx, sidecarIds, hint, nil)
+}
+
+// Delivers the hint now and checks any pending wake again before each attempt.
+func (self *StorageWakePush) hintSidecars(ctx context.Context, sidecarIds []connect.Id, hint *ClientHint,
+	stillNeeded func(context.Context, Id, Id) bool,
+) error {
 	self.keepRouterTargets()
 	if err := self.router.HintSidecars(ctx, sidecarIds, hint); err != nil {
 		return err
@@ -569,7 +576,7 @@ func (self *StorageWakePush) HintSidecars(ctx context.Context, sidecarIds []conn
 		return nil
 	}
 	for _, sidecarId := range self.router.streamlessSidecars(sidecarIds) {
-		self.queueWake(Id{}, sidecarId, hint, nil)
+		self.queueWake(Id{}, sidecarId, hint, stillNeeded)
 	}
 	return nil
 }
@@ -764,9 +771,8 @@ func (self *Sidecar) StorageWake(settings *SidecarStorageSettings) *StorageWake 
 
 // The engines this Sidecar opens a store it holds with, and the wake their Push asks api through: StorageWakeEngines
 // over engines with this Sidecar's StorageWake. The storage component opens each store's service with the engines and
-// closes the wake with the store (storage_component.go's openStore and closeStore). Every store takes them, an island
-// too: an island's only subscriber is its holder, which is never asked for, so only a store other devices lease from,
-// the network store, ever calls api.
+// closes the wake with the store (storage_component.go's openStore and closeStore). An island's only subscriber
+// is its holder, but its paired mail readers also use the wake.
 func (self *Sidecar) storageWakeEngines(engines SidecarStorageEngines, settings *SidecarStorageSettings) (SidecarStorageEngines, *StorageWake) {
 	wake := self.StorageWake(settings)
 	return StorageWakeEngines(engines, wake, settings), wake
@@ -774,7 +780,7 @@ func (self *Sidecar) storageWakeEngines(engines SidecarStorageEngines, settings 
 
 // The receiver's paired wake (mail_remote_wake.go): the host Push of the island this device holds, nil while it holds
 // none or holds the network store, where every device reads the mail itself and evs hints its subscribers (§15.4).
-func (self *Sidecar) mailRemoteWakePush() Push {
+func (self *Sidecar) mailRemoteWakePush() *StorageWakePush {
 	storage := self.storageComponent()
 	if storage == nil {
 		return nil
@@ -787,7 +793,8 @@ func (self *Sidecar) mailRemoteWakePush() Push {
 	if service == nil || network || service.Host() == nil {
 		return nil
 	}
-	return service.Host().Push
+	push, _ := service.Host().Push.(*StorageWakePush)
+	return push
 }
 
 // MailRemoteWakeArgs.Peers for this Sidecar: its island's bit-5 paired devices under its member, a refused one left
@@ -807,16 +814,24 @@ func (self *Sidecar) mailRemoteWakePeers() []Id {
 // MailRemoteWakeSend for this Sidecar: MailRemoteWakeHint through its island's Push, which hints a device whose hints
 // stream is open and asks api, through this island's StorageWake and POST /sidecar/hint, to wake one whose stream is
 // closed. ErrMailRemoteWakeNoIsland while it holds none.
-func (self *Sidecar) mailRemoteWakeSend(ctx context.Context, sidecarIds []Id, topic string, version uint64) error {
-	push := self.mailRemoteWakePush()
-	if push == nil {
+func (self *MailClient) mailRemoteWakeSend(ctx context.Context, sidecarIds []Id, topic string, version uint64) error {
+	push := self.sidecar.mailRemoteWakePush()
+	wake := self.pairedMailWake()
+	if push == nil || wake == nil {
 		return ErrMailRemoteWakeNoIsland
 	}
+	return wake.hintPaired(ctx, push, sidecarIds, topic, version)
+}
+
+// A device may unpair or poll while the wake waits for the storage batch or a retry.
+func (self *MailRemoteWake) hintPaired(ctx context.Context, push *StorageWakePush, sidecarIds []Id, topic string, version uint64) error {
 	ids := make([]connect.Id, 0, len(sidecarIds))
 	for _, sidecarId := range sidecarIds {
 		ids = append(ids, connect.Id(sidecarId))
 	}
-	return push.HintSidecars(ctx, ids, MailRemoteWakeHint(topic, version))
+	return push.hintSidecars(ctx, ids, MailRemoteWakeHint(topic, version), func(_ context.Context, _, sidecarId Id) bool {
+		return self.stillNeeded(sidecarId, version)
+	})
 }
 
 // The hint a paired wake sends: EVS_HEAD_CHANGED on the member's mailbox topic at version, and nothing else, no body
