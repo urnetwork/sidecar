@@ -158,6 +158,8 @@ func (self Comparison) Measurement() (Measurement, bool) {
 
 // The fixed §18.1 and §31.4 comparison contracts. Scoring never takes these settings from the run evidence.
 type scoreSettings struct {
+	// Shared by the release audit and any candidate that changes the weak prompt (§42.8).
+	WeakPromptWordCount int
 	// Number of independently seeded rounds per strength before the first decision.
 	RoundCount int
 	// Maximum allowed weak score loss under the historical rule, in whole percentage points.
@@ -175,6 +177,7 @@ type scoreSettings struct {
 // The same defaults govern every comparison.
 func defaultScoreSettings() scoreSettings {
 	return scoreSettings{
+		WeakPromptWordCount:            300,
 		RoundCount:                     3,
 		MaxScoreLossPercentagePoints:   1,
 		MaxPairedRoundCount:            6,

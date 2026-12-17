@@ -35,9 +35,6 @@ type AuditFinding struct {
 	Decision *SettingDecision
 }
 
-// The word allowance excludes the profile's skill, supplied instructions and program.
-const weakPromptBudget = 300
-
 // The same scan covers both strengths. Ordinary lower-case permission words are not emphasis.
 var effortText = regexp.MustCompile(`\b(?:IMPORTANT|MUST|(?i:think harder|be thorough|take care|check (?:your work )?again|(?:show|write out|explain|reveal) your reasoning))\b`)
 
@@ -84,6 +81,7 @@ func (self *ReleaseAudit) scanSource(name string, data []byte) error {
 			switch value.Names[0].Name {
 			case "harnessWeakPrompt":
 				self.WeakPromptWords = count
+				weakPromptBudget := defaultScoreSettings().WeakPromptWordCount
 				if count > weakPromptBudget {
 					self.Findings = append(self.Findings, AuditFinding{Source: name, Note: fmt.Sprintf("weak prompt exceeds %d words by %d", weakPromptBudget, count-weakPromptBudget)})
 				}
