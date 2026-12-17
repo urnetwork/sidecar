@@ -175,3 +175,25 @@ func TestIndexerSetupExactReserveAndOptOut(t *testing.T) {
 		t.Fatal("default indexer without its reserve", err)
 	}
 }
+
+// The IT admin can sign heads but cannot approve a mail indexer on
+// behalf of the network. The same device can do so after promotion.
+func TestIndexerSetupRequiresOwnerOrAdmin(t *testing.T) {
+	net, setup, _ := testIndexerSetup(t)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, ItAdmins: [][]byte{net.member.Bytes()},
+	})
+	setup.DeviceId = net.sponsorDevice.sidecarId
+	if !net.log.State().IsConfigWriter(setup.DeviceId) {
+		t.Fatal("IT admin is missing its config writer role")
+	}
+	if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("an IT admin was offered network mail setup", err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{net.member.Bytes()},
+	})
+	if _, err := setup.Offer(t.Context()); err != nil {
+		t.Fatal("an Admin was refused network mail setup", err)
+	}
+}

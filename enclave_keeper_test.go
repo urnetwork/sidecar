@@ -49,7 +49,8 @@ func newTestKeeperWorld(t *testing.T, indexer bool, provider string) *testKeeper
 	hash := EnclaveBootstrapSha256(bootstrap)
 	clock := newMailReceiverTestClock()
 	current := file.Incarnations[0]
-	current.Bootstrap, current.SidecarId, current.StepMs = bootstrap, &args.SidecarId, clock.Now().UnixMilli()
+	guestId := testConfigId("admitted guest")
+	current.Bootstrap, current.SidecarId, current.StepMs = bootstrap, &guestId, clock.Now().UnixMilli()
 	first, err := store.Read(ctx, file.EnclaveId)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +72,7 @@ func newTestKeeperWorld(t *testing.T, indexer bool, provider string) *testKeeper
 	world.keeper = &EnclaveKeeper{
 		Store: store, Clock: clock,
 		Observe: func(ctx context.Context, target EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error) {
-			if target.EnclaveId != file.EnclaveId || target.SidecarId != args.SidecarId || target.Incarnation != current.Incarnation {
+			if target.EnclaveId != file.EnclaveId || target.SidecarId != guestId || target.Incarnation != current.Incarnation {
 				t.Fatal("lookup addressed the wrong incarnation")
 			}
 			return world.facts, nil

@@ -41,8 +41,8 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 	store := world.storeOf(t, world.phone)
 	ctx := t.Context()
 	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
-	_, bootstrap := testEnclaveBootstrap(t)
-	file.Incarnations[0].SidecarId = &bootstrap.SidecarId
+	guestId := testConfigId("the admitted guest")
+	file.Incarnations[0].SidecarId = &guestId
 	world.vault.writer = world.phone
 	first, err := store.Read(ctx, file.EnclaveId)
 	if err != nil {
@@ -52,7 +52,7 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	device := newSidecarBase(nil, cheapKeychainSettings())
-	want := EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, SidecarId: bootstrap.SidecarId, Incarnation: file.Incarnations[0].Incarnation}
+	want := EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, SidecarId: guestId, Incarnation: file.Incarnations[0].Incarnation}
 	status := EnclaveRemovalStatus{Known: true}
 	key := sha256.Sum256([]byte("test removal"))
 	var calls []string
@@ -142,6 +142,11 @@ func TestEnclaveRemoveRefusesChangedIncarnation(t *testing.T) {
 	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
 	_, bootstrap := testEnclaveBootstrap(t)
 	file.Incarnations[0].SidecarId = &bootstrap.SidecarId
+	if _, err := enclaveRemovalPlan(file, world.settings); !errors.Is(err, ErrEnclaveSettingsConflict) {
+		t.Fatalf("addressed removal to the sponsor's device: %v", err)
+	}
+	guestId := testConfigId("original admitted guest")
+	file.Incarnations[0].SidecarId = &guestId
 	read, err := store.Read(t.Context(), file.EnclaveId)
 	if err != nil {
 		t.Fatal(err)
@@ -151,14 +156,6 @@ func TestEnclaveRemoveRefusesChangedIncarnation(t *testing.T) {
 	}
 	otherId := NewId()
 	file.Incarnations[0].SidecarId = &otherId
-	if _, err := enclaveRemovalPlan(file, world.settings); !errors.Is(err, ErrEnclaveSettingsConflict) {
-		t.Fatalf("admission did not match bootstrap: %v", err)
-	}
-	bootstrap.SidecarId = otherId
-	file.Incarnations[0].Bootstrap, err = NewEnclaveBootstrap(bootstrap, world.settings.Formats)
-	if err != nil {
-		t.Fatal(err)
-	}
 	plan, err := enclaveRemovalPlan(file, world.settings)
 	if err != nil {
 		t.Fatal(err)

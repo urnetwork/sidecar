@@ -57,7 +57,7 @@ func testIndexerReplacement(t *testing.T) (*EnclaveIndexerHandoff, *mailReceiver
 	world.receiver.listener = world.listener
 	world.receiver.keyPass(world.ctx, world.listener, false)
 	_, args := testEnclaveBootstrap(t)
-	args.NetworkId, args.SidecarId, args.EnclaveId = net.log.State().NetworkId(), next.sidecarId, designation.EnclaveId
+	args.NetworkId, args.SidecarId, args.EnclaveId = net.log.State().NetworkId(), net.owner.sidecarId, designation.EnclaveId
 	args.Role, args.Incarnation = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 2
 	bootstrap, err := NewEnclaveBootstrap(args, gate.Settings.Formats)
 	if err != nil {
