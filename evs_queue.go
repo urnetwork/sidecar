@@ -30,6 +30,13 @@
 //	         path's newest queued change, else is held to the newest version of the path this device knows, its read
 //	         record's or the one it last wrote (IfVersion), so a newer version at the holder answers PATH_CONFLICT at
 //	         delivery (D-SDK-37), and a path this device knows nothing of is written as an online Write writes it
+//	join     a file write may join a waiting file change instead of waiting behind it, so the holder takes both in one
+//	         push (QD-1885: a desktop's or/ records join its away-send's o/ entry; evs_queue_join.go): only a change of
+//	         the same store, repo and ref that no delivery round has picked, with no attempt sent, kept whole and not
+//	         owned by a foreground caller. A path it writes takes the new write under its own base, the content it
+//	         held released; a new path joins with the base the write carries. The joined writes are named in the
+//	         record (joining) before their content is kept, and applied after; the replaced contents (released) leave
+//	         the cache last; so a kill leaves the change as it was or as joined, and the next load drops the rest
 //	index    queue/p/<key>: a path's newest waiting change and the version this device last wrote it at; queue/k/<key>:
 //	         an effect key's change; each key an HMAC under the queue's own key (queue/key), so no path or effect key
 //	         shows in a name (I-13). A load rebuilds both from the records
@@ -195,6 +202,10 @@ type evsQueueRecord struct {
 	MadeMs   int64             `json:"made_ms"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
+	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join
+	// replaced, named as it is applied and cleared once they leave the cache (the file header's join row)
+	Joining  []*evsQueueWrite   `json:"joining,omitempty"`
+	Released []*evsQueueContent `json:"released,omitempty"`
 	// each attempt sent and not yet resolved, kept before its statement's first POST
 	Attempts []*evsQueueAttempt `json:"attempts,omitempty"`
 	// deliveries that failed with no final answer
@@ -371,6 +382,11 @@ type evsQueue struct {
 	// ended changes kept, by state
 	conflicts int
 	refused   int
+
+	// the change a delivery round picked (pick), which no join rewrites until the round lets it go, and closed as it
+	// does (release)
+	picked     *Id
+	pickedDone chan struct{}
 
 	// a change was queued, or the holder's state moved: the delivery loop's wake
 	wake chan struct{}
@@ -565,6 +581,10 @@ func (self *evsQueue) loadWithLock() error {
 				return err
 			}
 			continue
+		}
+		// a join a kill or a failure cut short: the change as it was, or as joined, the rest out of the cache
+		if err := self.settleJoinWithLock(store, record); err != nil {
+			return err
 		}
 		if self.key == nil {
 			return fmt.Errorf("%w: a change kept with no key", ErrEvsQueueInvalid)
@@ -1207,12 +1227,17 @@ func evsQueueChunkPrefix(queueId Id, index uint32) []byte {
 	return binary.BigEndian.AppendUint32(bytes.Clone(queueId[:]), index)
 }
 
-// Removes a record's staged chunks from the cache.
+// Removes a record's staged chunks from the cache, a join's included (the file header's join row).
 func (self *evsQueue) dropContent(record *evsQueueRecord) error {
 	contents := []*evsQueueContent{record.Body}
-	for _, write := range record.Writes {
+	for _, write := range slices.Concat(record.Writes, record.Joining) {
 		contents = append(contents, write.Content)
 	}
+	return self.dropContents(record.RepoId, append(contents, record.Released...), nil)
+}
+
+// Removes contents' chunks from repoId's cache, all but those kept names.
+func (self *evsQueue) dropContents(repoId Id, contents []*evsQueueContent, kept map[string]bool) error {
 	cache := self.client.mirrorCache()
 	cache.lock.Lock()
 	defer cache.lock.Unlock()
@@ -1225,7 +1250,10 @@ func (self *evsQueue) dropContent(record *evsQueueRecord) error {
 		}
 		for _, segmentId := range content.Chunks {
 			name := evsCacheSegmentName(segmentId)
-			if err := cache.removeWithLock(record.RepoId, name, cache.objectPage(record.RepoId, name)); err != nil {
+			if kept[name] {
+				continue
+			}
+			if err := cache.removeWithLock(repoId, name, cache.objectPage(repoId, name)); err != nil {
 				return err
 			}
 		}
@@ -1351,6 +1379,43 @@ func (self *evsQueue) contentBlob(repoId Id, queueId Id, content *evsQueueConten
 func (self *evsQueue) oldest(source *evsCacheStoreRef) (*evsQueueRecord, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	return self.oldestWithLock(source)
+}
+
+// oldest for a delivery round, the record it answers picked until release, so no join rewrites the change while the
+// round delivers it from this copy (the file header's join row).
+func (self *evsQueue) pick(source *evsCacheStoreRef) (*evsQueueRecord, error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	record, err := self.oldestWithLock(source)
+	if err == nil && record != nil {
+		queueId := record.QueueId
+		self.picked, self.pickedDone = &queueId, make(chan struct{})
+	}
+	return record, err
+}
+
+// Lets go of the change pick answered, delivered or not.
+func (self *evsQueue) release() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if self.pickedDone != nil {
+		close(self.pickedDone)
+	}
+	self.picked, self.pickedDone = nil, nil
+}
+
+// Closed once the round that picked change queueId lets it go; nil where no round holds it. The caller holds the
+// queue's lock.
+func (self *evsQueue) pickedWithLock(queueId Id) <-chan struct{} {
+	if self.picked == nil || *self.picked != queueId {
+		return nil
+	}
+	return self.pickedDone
+}
+
+// See oldest; the caller holds the queue's lock.
+func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord, error) {
 	if err := self.loadWithLock(); err != nil {
 		return nil, err
 	}
