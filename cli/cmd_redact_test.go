@@ -88,3 +88,15 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 		t.Fatal("untrusted input reached daemon")
 	}
 }
+
+// A recorded path with omissions cannot prove delivery to a provider.
+func TestUrRedactPossibleRead(t *testing.T) {
+	caveat := sidecar.RedactionCaveat{
+		Sent:     sidecar.RedactionSentTo{Kind: "model", Label: "none", Provider: "synthetic\nprovider"},
+		Possible: true, Rotate: true,
+	}
+	line := urRedactionCaveat(caveat)
+	if !strings.Contains(line, "May have been sent") || !strings.Contains(line, "no TEE") || !strings.Contains(line, "Rotate it.") || strings.Contains(line, "\n") {
+		t.Fatal("wrong model caveat", line)
+	}
+}

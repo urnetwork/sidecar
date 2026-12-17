@@ -289,7 +289,17 @@ func urRedactionLine(entry *sidecar.RedactionEntry) string {
 // Quotes destination names before printing them on a terminal.
 func urRedactionCaveat(caveat sidecar.RedactionCaveat) string {
 	sent := caveat.Sent
-	line := fmt.Sprintf("Sent to %q %q on %s. %s", sent.Provider, sent.Model, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
+	verb := "Sent to"
+	if caveat.Possible {
+		verb = "May have been sent to"
+	} else if sent.Kind == "push" {
+		verb = "Pushed to"
+	}
+	label := ""
+	if sent.Kind == "model" && sent.Label == "none" {
+		label = " (no TEE)"
+	}
+	line := fmt.Sprintf("%s %q %q%s on %s. %s", verb, sent.Provider, sent.Model, label, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
 	if caveat.Rotate {
 		line += " Rotate it."
 	}
