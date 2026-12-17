@@ -95,4 +95,32 @@ func TestStableExecutableWriters(t *testing.T) {
 			t.Errorf("%s did not retain the stable executable", name)
 		}
 	}
+
+	cli, _, stderr := newTestUrCli("")
+	cli.unitEnv = func() (*unitEnv, error) { return env, nil }
+	runner := &testUnitRunner{}
+	cli.unitRunner = func(*urCli) unitRunner { return runner.run }
+	cli.nativeHostIds = func() (*nativeHostIds, error) { return testNativeHostIds(), nil }
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	if code := cli.main(t.Context(), []string{"ur", "install-daemon"}); code != urExitOk {
+		t.Fatalf("install-daemon %d: %s", code, stderr)
+	}
+	if err := plan.Write(); err != nil {
+		t.Fatal(err)
+	}
+	// Switch to another release without rewriting any command, seal or service file.
+	link(other, script+".next")
+	if err := os.Rename(script+".next", script); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{unit.path, host.files[0].path, plan.Seal.Files[0].Path, filepath.Join(state, "harness", "claude.json")} {
+		content, err := os.ReadFile(name)
+		if err != nil || !bytes.Contains(content, []byte(script)) || bytes.Contains(content, []byte(binary)) {
+			t.Fatalf("%s lost the selected link: %v", name, err)
+		}
+	}
+	hashes := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{StateDirectory: state, Ingest: cli.ingest, Executable: func() (string, error) { return urStableExecutable("linux", other, settings) }})
+	if changed, err := hashes.Check(t.Context(), "claude", ""); err != nil || changed {
+		t.Fatalf("switch invalidated harness settings: %v, %v", changed, err)
+	}
 }

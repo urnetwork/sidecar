@@ -4,6 +4,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // The script link takes precedence over the package path only when it identifies this very
@@ -27,4 +28,9 @@ func urStableExecutable(goos, executable string, settings *urUpdateSettings) (st
 		}
 	}
 	return path, nil
+}
+
+// All persistent command writers use the same locations as the updater.
+func urStableCommandPath(executable string) (string, error) {
+	return urStableExecutable(runtime.GOOS, executable, defaultUrUpdateSettings())
 }
