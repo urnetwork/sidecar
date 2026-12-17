@@ -36,7 +36,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 477 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 507 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -298,9 +298,9 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner asked to fold [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) into the designs (QD-1838).
-Entries 1 to 22 are folded. Section 10.10 holds 477 tests through HIMP. Entry 17's fold (`c8f8f8efc`) brought UPD
+Entries 1 to 23 are folded. Section 10.10 holds 507 tests through TIER. Entry 17's fold (`c8f8f8efc`) brought UPD
 after section 11's assessment of the other 400 tests, so 11.3.37 gives its targets from the handoff. Sections
-11.4.1 to 11.4.5 keep the later targets until the next assessment. Entries 23 to 30 follow in order. Once
+11.4.1 to 11.4.6 keep the later targets until the next assessment. Entries 24 to 30 follow in order. Once
 all are in, section 10 plans 622 tests ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6).
 Each fold updates §1, 10.4 to 10.7, 10.9 and 10.10. Status in §11 remains as assessed on the recorded tips.
 
@@ -790,7 +790,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **477 tests** in 42 areas: 199 P0, 260 P1 and 18 P2. It assumes the first version is all of
+This section plans **507 tests** in 43 areas: 218 P0, 270 P1 and 19 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -877,6 +877,15 @@ Fourteen joined on 2026-12-11 for CO-114, Harness2's learnings in sidecar's own 
 gates version 0, since entry 22 of the second pass's addendum drops PiG before the merge (CO-117); the other thirteen
 gate the second pass, after the tests of entries 19 to 21. They follow the owner's answers to the entry's questions
 (CO-117). No test already in INTEGRATION.md changed with them.
+Twenty-two joined on 2026-12-15 for CO-118 to CO-123, CO-125 to CO-128, CO-130 and CO-131, the compute plans: Compute
+Mini, Pro and Ultra, each with Pro, credits in $5 steps by card or crypto, pay as you go, a Team's shared balance, the
+upsell, the month reserve, the smallest enclave, hosted storage on the balance and its transfer, Community's and Pro's
+local islands, the price list in credits, and custom domains and the network's features on every plan: TIER-1 to
+TIER-22, which gate version 0, since entry 23 of the second pass's addendum is built before the merge (CO-129). They
+follow the owner's answers to the entry's questions (CO-124, CO-129). PAY-1 changed a step, a hold, its uses and its
+sources with them, for the plans and credits, and PAY-3 its people, step, holds, uses and sources, for pay as you go
+and the month reserve. Seven more joined on 2026-12-16 for CO-138, storage's retention reserve: TIER-23 to TIER-29,
+which gate version 0 at M12a with the rest; and one for CO-140, credit expiry: TIER-30, at M12a.
 
 ### 10.1 What a test is, and is not
 
@@ -1703,6 +1712,41 @@ parentheses.
 | [HIMP-13](#himp-13) | Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | stack (the bench's runner, FakeEnclaveProvider, Harness2's pinned release) |
 | [HIMP-14](#himp-14) | Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | P0 | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy) |
 
+**TIER.** Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TIER-1](#tier-1) | With no plan, an action the balance can't cover opens the tier sheet | P0 | M12a | stack (FakeStores, FakeInferenceProvider, FakeEnclaveProvider) |
+| [TIER-2](#tier-2) | On a plan, the sheet offers the next one, prorated where it was bought | P0 | M12a | stack (FakeStores) |
+| [TIER-3](#tier-3) | At Ultra, credits where the device can buy them, and the renewal date where it can't | P0 | M12a | stack (FakeStores) |
+| [TIER-4](#tier-4) | Only what the balance can't cover opens a sheet | P1 | M12a | stack (FakeInferenceProvider) |
+| [TIER-5](#tier-5) | Credits in $5 steps, at one price, by card | P0 | M12a | stack (FakeStores); live (Stripe test mode) |
+| [TIER-6](#tier-6) | Credits by crypto: one invoice, credited once | P0 | M12a | stack (a fake crypto rail) |
+| [TIER-7](#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | P0 | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
+| [TIER-8](#tier-8) | Every plan includes Pro, and no one pays for Pro twice | P0 | M12a | stack (FakeStores) |
+| [TIER-9](#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | P0 | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
+| [TIER-10](#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | P0 | M14 | stack (FakeEnclaveProvider, a test clock) |
+| [TIER-11](#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | P0 | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
+| [TIER-12](#tier-12) | The mail and search indexer runs on the smallest enclave | P0 | M14 | stack (FakeEnclaveProvider, the MX world) |
+| [TIER-13](#tier-13) | In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | stack (FakeInferenceProvider) |
+| [TIER-14](#tier-14) | A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | stack (recorded harnesses) |
+| [TIER-15](#tier-15) | Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | stack |
+| [TIER-16](#tier-16) | Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | P0 | M12a | stack (FakeStores, a test clock); live (Stripe test mode) |
+| [TIER-17](#tier-17) | A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | stack (FakeStores, a test clock) |
+| [TIER-18](#tier-18) | Six plans, in one order, everywhere they are listed | P2 | M13a | stack (Node, a headless browser) |
+| [TIER-19](#tier-19) | Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | P0 | M12a | stack (a test clock) |
+| [TIER-20](#tier-20) | The price list follows providers' prices, and each plan says what it includes | P1 | M12a | stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) |
+| [TIER-21](#tier-21) | Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | P0 | M12a | stack (a test clock) |
+| [TIER-22](#tier-22) | Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | stack (the fake DNS host, Pebble, the MX world) |
+| [TIER-23](#tier-23) | A hosted store reserves its retention: held bytes at the storage price for 30 days | P0 | M12a | stack (a test clock) |
+| [TIER-24](#tier-24) | The reserve follows the held bytes, hour by hour | P0 | M12a | stack (a test clock) |
+| [TIER-25](#tier-25) | Delete, then run out: the retention is already paid | P0 | M12a | stack (a test clock) |
+| [TIER-26](#tier-26) | Retained bytes release the reserve as they expire | P1 | M12a | stack (a test clock) |
+| [TIER-27](#tier-27) | Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | stack (FakeStores, a test clock) |
+| [TIER-28](#tier-28) | A Team's reserve is the network's, on its shared balance | P1 | M12a | stack (a test clock) |
+| [TIER-29](#tier-29) | The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | stack |
+| [TIER-30](#tier-30) | Credits last a year from the last credit added, and reserves are kept | P0 | M12a | stack (FakeStores, a fake crypto rail, a test clock) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1783,14 +1827,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 |---|---|---|
 | CO-1 | Inference on the device or remote, through the embedded Harness, in apps and the terminal | [MODEL-1](#model-1), [MODEL-2](#model-2), [HIMP-12](#himp-12) |
 | CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9), [PICK-5](#pick-5), [PICK-6](#pick-6), [TEE-1](#tee-1), [TEE-10](#tee-10) |
-| CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5) |
+| CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5), [TIER-1](#tier-1), [TIER-5](#tier-5) |
 | CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1), [TMPL-19](#tmpl-19), [IMP-5](#imp-5), [IMP-22](#imp-22), [HIMP-4](#himp-4), [HIMP-12](#himp-12) |
 | CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18), [IMP-2](#imp-2), [IMP-21](#imp-21), [HIMP-8](#himp-8) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1), [IMP-4](#imp-4), [IMP-16](#imp-16) |
 | CO-8 | A bundled minimal git on EVS | [STORE-1](#store-1), [REC-4](#rec-4), [BOT-1](#bot-1), [PAR-7](#par-7) |
-| CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3), [PICK-7](#pick-7) |
-| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
+| CO-9 | Local inference is free | [MODEL-1](#model-1), [MODEL-2](#model-2), [PAY-3](#pay-3), [SITE-2](#site-2), [DAY-3](#day-3), [PICK-7](#pick-7), [TIER-1](#tier-1), [TIER-4](#tier-4) |
+| CO-10 | People pay fiat, providers are paid in gamma | [PAY-5](#pay-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [TIER-6](#tier-6) |
 | CO-11 | Agents launch agents on any model | [PAY-4](#pay-4), [BOT-2](#bot-2), [PAR-6](#par-6), [DUE-11](#due-11), [PICK-1](#pick-1), [PICK-7](#pick-7), [PICK-17](#pick-17) |
 | CO-12 | Agents register names, write summaries and message each other | [BOT-2](#bot-2), [BOT-3](#bot-3), [ENC-2](#enc-2), [PAR-6](#par-6) |
 | CO-13 | Process: research the providers | *not a test: a process statement* |
@@ -1799,12 +1843,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-16 | Web search, built in and charged to the balance | [TOOL-1](#tool-1) |
 | CO-17 | Fetch a page in a structured form | [TOOL-2](#tool-2) |
 | CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](#model-3), [MODEL-5](#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4), [FL-5](#fl-5), [TEE-3](#tee-3), [TEE-7](#tee-7) |
-| CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4) |
+| CO-19 | Mail setup's always-on indexer; the bot tab's model choice; harness selector; agent graph (four use cases) | [MODEL-1](#model-1), [BOT-3](#bot-3), [ENC-4](#enc-4), [TIER-12](#tier-12), [TIER-15](#tier-15) |
 | CO-19 (1) | An always-on indexer offered when setting up mail | [ENC-4](#enc-4) |
 | CO-19 (2) | The bot tab offers a local model or credit and a remote one | [MODEL-1](#model-1), [MODEL-3](#model-3) |
 | CO-19 (3) | The harness selector: this device or an enclave | [BOT-5](#bot-5), [ENC-2](#enc-2) |
 | CO-19 (4) | The agent graph, and the bot finding and messaging agents | [BOT-3](#bot-3) |
-| CO-20 | One indexer enclave a network, granted a mailbox at a time | [ENC-4](#enc-4), [TEE-6](#tee-6) |
+| CO-20 | One indexer enclave a network, granted a mailbox at a time | [ENC-4](#enc-4), [TEE-6](#tee-6), [TIER-12](#tier-12) |
 | CO-21 | Enclaves on Bittensor providers only | [ENC-1](#enc-1) |
 | CO-22 | Where credits went | [PAY-1](#pay-1), [TEEP-5](#teep-5) |
 | CO-23 | The local Harness manages the enclaves' Harnesses | [ENC-2](#enc-2) |
@@ -1821,7 +1865,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [TEE-3](#tee-3), [TEE-14](#tee-14) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
 | CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
-| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
+| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [TIER-4](#tier-4), [TIER-11](#tier-11) |
 | CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4), [IMP-9](#imp-9) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
@@ -1829,7 +1873,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-40 | Automatic approval by a safety classifier, asking only when it must | [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [HUMAN-8](#human-8), [HSTR-17](#hstr-17), [IMP-8](#imp-8), [GPLAN-3](#gplan-3) |
 | CO-41 | A network's acknowledgment, and the owner's answers | [MODEL-6](#model-6), [PAY-4](#pay-4), [ENC-4](#enc-4), [TOOL-4](#tool-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2) |
 | CO-41 (Q-CTRUST-3) | A runner on a model by an Admin's acknowledgment | [MODEL-6](#model-6) |
-| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5), [GPLAN-5](#gplan-5) |
+| CO-42 | The owner's answers on phasing, attestation and context | [ENC-3](#enc-3), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5), [GPLAN-5](#gplan-5), [TIER-13](#tier-13) |
 | CO-43 | The enclave is a full device of its person | [ENC-3](#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20), [GPLAN-5](#gplan-5), [TEE-5](#tee-5), [TEE-6](#tee-6) |
 | CO-44 | Process: the remaining recommendations stand | *not a test: a process statement* |
 | CO-45 | The support skill: agents report with logs and hear back | [HELP-1](#help-1), [FL-6](#fl-6) |
@@ -1905,6 +1949,23 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-115 | The owner's answers on frontier labs: TEE only and a Team's floor close every route sidecar opens to a lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names its training setting, and `ur install <binary>`'s line and the labs' texts are built before the merge | [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-6](#fl-6), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9), [FL-10](#fl-10) |
 | CO-116 | The owner's answers on TEE placement, custody evidence, disclosure and timing | [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14) |
 | CO-117 | The owner's answers on Harness improvement, checks, measurement and phasing | [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14) |
+| CO-118 | The compute tiers and their upsell: the tier sheet, the next tier, credits at the top; credits in $5 steps at one price; compute after onboarding | [PAY-1](#pay-1), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-11](#tier-11), [TIER-14](#tier-14), [TIER-15](#tier-15) |
+| CO-119 | An enclave's month reserved at its start, the rest returned if it stops early | [PAY-3](#pay-3), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11) |
+| CO-120 | The smallest enclave; crypto for credits; no yearly tiers | [PAY-1](#pay-1), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-12](#tier-12) |
+| CO-121 | The tiers' prices, Compute Mini in every app | [TIER-2](#tier-2), [TIER-7](#tier-7) |
+| CO-122 | Pro in every tier; a Team's shared balance and usage billing; pay as you go on every plan | [PAY-3](#pay-3), [TIER-8](#tier-8), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30) |
+| CO-123 | Six plans, in one order | [TIER-7](#tier-7), [TIER-18](#tier-18) |
+| CO-124 | The owner's answers on the compute tiers, prices, credit purchases and payment rules | [TIER-8](#tier-8), [TIER-13](#tier-13), [TIER-14](#tier-14) |
+| CO-125 | Community and Pro: self-service cloud, local compute, local islands; storage on credits for the compute plans and Team; a price list in credits, web search included | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-25](#tier-25) |
+| CO-126 | Storage at $0.05 a GB-month | [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-23](#tier-23) |
+| CO-127 | Private models per 10 million tokens; plan contents in compute credits | [TIER-20](#tier-20) |
+| CO-128 | "Compute credits and pay as you go" | [TIER-20](#tier-20) |
+| CO-129 | The owner's answers on which plans to build before the merge | [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-22](#tier-22), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30) |
+| CO-130 | Custom domains on every plan | [TIER-22](#tier-22) |
+| CO-131 | The TLS edge, mail, IP routing and connected harnesses on every plan | [TIER-22](#tier-22) |
+| CO-138 | Hosted storage reserves its retention ahead, so a deletion today is already paid | [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
+| CO-139 | The owner's answers on reserving hosted storage retention ahead | [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
+| CO-140 | Credits last a year from the last credit added, reserves kept | [TIER-30](#tier-30) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -1963,6 +2024,37 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-51 | A Featured skills panel, like an app store: the top 20 skill repos, each summarized, installed in one tap | [IMP-1](#imp-1), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-22](#imp-22), [IMP-23](#imp-23) |
 | UI-52 | Alert the person when a provider charges past a budget, asking whether to keep using it | [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
 | UI-53 | A progress carousel of the senders of spam and list mail, keep or unsubscribe and block, called Block Wizard | [BW-1](#bw-1), [BW-8](#bw-8), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
+| UI-54 | The plan sheet when the balance can't cover an action, the next tier, credits at the top; compute after onboarding; reserving an enclave's month | [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-9](#tier-9), [TIER-15](#tier-15) |
+| UI-55 | The products page with the compute plans, and six plans in one order | [TIER-18](#tier-18) |
+| UI-56 | Self-service cloud, local and local islands for Community and Pro; web search in the tables | [TIER-20](#tier-20) |
+| UI-57 | Private models per 10 million tokens; plan contents in compute credits; "Compute credits and pay as you go" | [TIER-20](#tier-20) |
+| UI-58 | The products page's hero: "Privacy Super App" | [TIER-18](#tier-18) |
+| UI-59 | The encryption note, the audit only as its own scoped link | [TIER-18](#tier-18) |
+| UI-60 | The owner's encryption line; custom domains and the network's features on every plan | [TIER-18](#tier-18), [TIER-22](#tier-22) |
+| UI-62 | Keep the phone stack on Products | [TIER-18](#tier-18) |
+| UI-63 | Show the network, mail, storage, SDK and harness layers | [TIER-18](#tier-18) |
+| UI-64 | Order IP and connected harnesses | [TIER-18](#tier-18) |
+| UI-65 | Privacy Super App hero | [TIER-18](#tier-18) |
+| UI-66 | SDK above the network | [TIER-18](#tier-18) |
+| UI-67 | Space around the selected layer | [TIER-18](#tier-18) |
+| UI-68 | Connector rings | [TIER-18](#tier-18) |
+| UI-69 | Selected layer spacing and compression | [TIER-18](#tier-18) |
+| UI-70 | Encryption line | [TIER-18](#tier-18) |
+| UI-71 | Compare private models with frontier models | [TIER-20](#tier-20) |
+| UI-72 | Community builds on the price list | [TIER-20](#tier-20) |
+| UI-73 | Blended input prices | [TIER-20](#tier-20) |
+| UI-74 | Surround the stack with the rings | [TIER-18](#tier-18) |
+| UI-75 | Context and output lengths | [TIER-20](#tier-20) |
+| UI-76 | Comparison scores | [TIER-20](#tier-20) |
+| UI-77 | Local model availability | [TIER-20](#tier-20) |
+| UI-78 | Device capability range | [TIER-20](#tier-20) |
+| UI-79 | Examples by use case | [TIER-20](#tier-20) |
+| UI-80 | Current local model name | [TIER-20](#tier-20) |
+| UI-81 | Positive use cases | [TIER-20](#tier-20) |
+| UI-82 | Local model in the comparison | [TIER-20](#tier-20) |
+| UI-83 | Remove the negative score label | [TIER-20](#tier-20) |
+| UI-84 | Explain what compute credits buy | [TIER-18](#tier-18) |
+| UI-85 | Local and private model use cases | [TIER-20](#tier-20) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -2072,25 +2164,25 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 159 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11) |
-| `GetApprovals` | 100 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14) |
-| `Models` | 82 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10) |
-| `GetMail` | 62 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5) |
+| `NewHarness` | 161 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [TIER-1](#tier-1), [TIER-4](#tier-4) |
+| `GetApprovals` | 101 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13) |
+| `Models` | 85 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20) |
+| `GetMail` | 63 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5), [TIER-22](#tier-22) |
+| `Compute` | 60 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30) |
 | `Programs` | 60 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
-| `Compute` | 31 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9) |
 | `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `GetState` | 19 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | `Disclosures` | 18 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| `Enclaves` | 18 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12) |
 | `Redactions` | 18 | [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-18](#scrub-18), [HUMAN-4](#human-4), [FILE-7](#file-7) |
 | `AckDisclosure` | 17 | [NET-6](#net-6), [MODEL-3](#model-3), [MODEL-7](#model-7), [BOT-2](#bot-2), [BOT-6](#bot-6), [ENC-1](#enc-1), [ENC-4](#enc-4), [TOOL-1](#tool-1), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-2](#safe-2), [HELP-1](#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| `AddEventListener` | 17 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14) |
 | `HarnessRuns` | 17 | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3) |
 | `Plans` | 16 | [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [GATE-4](#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-7](#pick-7), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
 | `Storage` | 16 | [HOME-1](#home-1), [HOME-2](#home-2), [HOME-3](#home-3), [HOME-4](#home-4), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-7](#home-7), [HOME-8](#home-8), [HOME-9](#home-9), [HOME-11](#home-11), [ENC-4](#enc-4), [ENC-5](#enc-5), [ENC-6](#enc-6), [LIFE-4](#life-4), [INST-17](#inst-17), [INST-26](#inst-26) |
-| `AddEventListener` | 14 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6) |
 | `RemoteHarnesses` | 14 | [HOME-2](#home-2), [BOT-4](#bot-4), [BOT-5](#bot-5), [SITE-3](#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [IMP-7](#imp-7), [TEE-13](#tee-13) |
-| `Enclaves` | 13 | [TEAM-3](#team-3), [TEAM-9](#team-9), [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-6](#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10) |
 | `GetSearch` | 12 | [START-7](#start-7), [TEAM-6](#team-6), [MAIL-2](#mail-2), [REC-1](#rec-1), [FIND-1](#find-1), [FIND-2](#find-2), [FIND-3](#find-3), [FIND-4](#find-4), [ENC-4](#enc-4), [SITE-6](#site-6), [LIFE-7](#life-7), [FILE-4](#file-4) |
 | `HumanInputs` | 10 | [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10) |
 | `GetDirectory` | 8 | [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-8](#team-8), [REC-1](#rec-1), [SAFE-3](#safe-3), [SITE-5](#site-5) |
@@ -2150,7 +2242,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `calendar_delete` | 1 | [TOOL-3](#tool-3) |
 | `calendar_list` | 1 | [TOOL-3](#tool-3) |
 | `calendar_update` | 1 | [TOOL-3](#tool-3) |
-| `compute_balance` | 9 | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-10](#ovr-10) |
+| `compute_balance` | 10 | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-10](#ovr-10), [TIER-1](#tier-1) |
 | `compute_spend` | 1 | [PAY-1](#pay-1) |
 | `connections_list` | 1 | [TOOL-4](#tool-4) |
 | `directory_list` | 1 | [TEAM-6](#team-6) |
@@ -2304,7 +2396,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | `ur calendar` | 1 | [TOOL-3](#tool-3) |
 | `ur claude` | 1 | [FL-4](#fl-4) |
-| `ur compute` | 18 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
+| `ur compute` | 34 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [TIER-30](#tier-30) |
 | `ur connect` | 4 | [START-3](#start-3), [TEAM-3](#team-3), [REC-7](#rec-7), [TOOL-4](#tool-4) |
 | `ur connections` | 1 | [TOOL-4](#tool-4) |
 | `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
@@ -2313,11 +2405,11 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur disclosures` | 8 | [MODEL-3](#model-3), [MODEL-6](#model-6), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
 | `ur disconnect` | 1 | [TOOL-4](#tool-4) |
 | `ur doctor` | 10 | [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-26](#inst-26), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [UPD-12](#upd-12) |
-| `ur enclave` | 6 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7) |
+| `ur enclave` | 9 | [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [DUE-19](#due-19), [IMP-5](#imp-5), [IMP-7](#imp-7), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
-| `ur gateway` | 9 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2) |
+| `ur gateway` | 10 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
 | `ur harness` | 106 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
@@ -2334,7 +2426,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur lock` | 1 | [START-6](#start-6) |
 | `ur login` | 8 | [START-2](#start-2), [START-5](#start-5), [START-6](#start-6), [SAFE-3](#safe-3), [SITE-1](#site-1), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10) |
 | `ur logout` | 1 | [START-7](#start-7) |
-| `ur mail` | 8 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17) |
+| `ur mail` | 9 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
 | `ur models` | 54 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
@@ -2377,22 +2469,22 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 400 |
-| evs | 319 |
-| compute | 191 |
+| api | 430 |
+| evs | 329 |
+| compute | 219 |
 | connect | 92 |
 | gkm | 60 |
-| push | 53 |
-| mxedge | 38 |
-| dns | 34 |
+| push | 58 |
+| mxedge | 39 |
+| taskworker | 39 |
+| dns | 35 |
 | sockets | 34 |
-| taskworker | 32 |
-| dnsedge | 26 |
-| smtpedge | 16 |
-| tlsedge | 16 |
+| dnsedge | 27 |
+| smtpedge | 17 |
+| tlsedge | 17 |
 | quota | 11 |
 | auth | 9 |
-| certs | 5 |
+| certs | 6 |
 | lb | 3 |
 | searchsigner | 3 |
 
@@ -2402,13 +2494,13 @@ Names of `ur` in the designs that no test uses, and why:
 |---|---|
 | FakeBase | [GATE-2](#gate-2), [TOOL-1](#tool-1) |
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
-| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14) |
+| FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-20](#tier-20) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-4](#fl-4), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-12](#tee-12) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
-| FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4) |
+| FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-11](#tier-11), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-27](#tier-27), [TIER-30](#tier-30) |
 | FakeSupport | [HELP-1](#help-1), [FL-6](#fl-6) |
 | FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12) |
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
@@ -2419,8 +2511,8 @@ Names of `ur` in the designs that no test uses, and why:
 | Linux containers | [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | NewFakeBase | [PAY-7](#pay-7), [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | NewFakeParallel | [PAY-7](#pay-7) |
-| Node | [HSTR-2](#hstr-2) |
-| Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12) |
+| Node | [HSTR-2](#hstr-2), [TIER-18](#tier-18) |
+| Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12), [TIER-22](#tier-22) |
 | ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
@@ -2431,6 +2523,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a fake Antigravity CLI speaking ACP | [GPLAN-1](#gplan-1) |
 | a fake Google sign-in page | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5) |
 | a fake Slack | [OVR-8](#ovr-8) |
+| a fake crypto rail | [PAY-1](#pay-1), [TIER-6](#tier-6), [TIER-30](#tier-30) |
 | a fake git host | [THR-4](#thr-4), [THR-6](#thr-6), [THR-7](#thr-7), [THR-10](#thr-10), [THR-11](#thr-11), [THR-16](#thr-16), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-19](#imp-19), [IMP-23](#imp-23), [HIMP-7](#himp-7) |
 | a fake list server | [BW-1](#bw-1), [BW-14](#bw-14) |
 | a fake list's mail server | [BW-9](#bw-9) |
@@ -2446,7 +2539,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a fixture shop | [MAIL-2](#mail-2) |
 | a fixture site | [SITE-6](#site-6) |
 | a gamma chain | [PAY-5](#pay-5) |
-| a headless browser | [SITE-7](#site-7), [INST-20](#inst-20), [FL-10](#fl-10) |
+| a headless browser | [SITE-7](#site-7), [INST-20](#inst-20), [FL-10](#fl-10), [TIER-18](#tier-18) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
 | a process monitor | [HSTR-18](#hstr-18) |
 | a pseudo-terminal | [BOT-13](#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9), [UPD-10](#upd-10), [UPD-12](#upd-12), [FL-7](#fl-7), [FL-8](#fl-8) |
@@ -2462,7 +2555,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a stand-in for ur.io | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-11](#upd-11), [UPD-13](#upd-13) |
 | a stand-in price list | [TEE-8](#tee-8) |
 | a test catalog | [IMP-22](#imp-22) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30) |
 | a test policy | [IMP-13](#imp-13) |
 | a test release | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-23](#imp-23) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-18](#maildns-18) |
@@ -2480,12 +2573,12 @@ Names of `ur` in the designs that no test uses, and why:
 | fixture packs | [IMP-16](#imp-16) |
 | fixture scanners | [IMP-23](#imp-23) |
 | promtool | [OVR-7](#ovr-7) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14) |
 | recorded releases of the fake Antigravity | [GPLAN-10](#gplan-10) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
 | stand-in harnesses | [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-9](#imp-9) |
-| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-7](#bw-7), [BW-11](#bw-11), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
+| the MX world | [MAIL-1](#mail-1), [MAIL-3](#mail-3), [MAIL-8](#mail-8), [LIFE-2](#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-7](#bw-7), [BW-11](#bw-11), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [TIER-12](#tier-12), [TIER-22](#tier-22) |
 | the MX world with DNSSEC | [MAIL-4](#mail-4) |
 | the api's model mirror | [MODEL-1](#model-1) |
 | the bench's build of `ur` | [HIMP-3](#himp-3) |
@@ -2494,7 +2587,7 @@ Names of `ur` in the designs that no test uses, and why:
 | the cloud fakes with recorded evidence | [ENC-6](#enc-6) |
 | the enclave fakes | [BOT-10](#bot-10), [ENC-7](#enc-7) |
 | the fake Antigravity | [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9) |
-| the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
+| the fake DNS host | [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [TIER-22](#tier-22) |
 | the legal tool | [LIFE-3](#life-3) |
 | the mail and CalDAV fakes | [SAFE-4](#safe-4) |
 | the monitor | [OVR-8](#ovr-8) |
@@ -2516,7 +2609,7 @@ itself (10.1).
 | Burner | B7 | [MAIL-2](#mail-2) |
 | Burner | B8 | [MAIL-2](#mail-2) |
 | Burner | B9 | [MAIL-5](#mail-5) |
-| Burner | B10 | [HOME-3](#home-3), [ENC-4](#enc-4) |
+| Burner | B10 | [HOME-3](#home-3), [ENC-4](#enc-4), [TIER-12](#tier-12) |
 | Burner | B11 | [ENC-4](#enc-4) |
 | Burner | B12 | [MAIL-1](#mail-1), [BW-15](#bw-15) |
 | Burner | B13 | [MAIL-3](#mail-3) |
@@ -2527,7 +2620,7 @@ itself (10.1).
 | Burner | B18 | [MAIL-6](#mail-6), [BW-1](#bw-1) |
 | Burner | B19 | [MAIL-6](#mail-6), [BW-10](#bw-10) |
 | Burner | B20 | [MAIL-6](#mail-6), [BW-1](#bw-1) |
-| Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17) |
+| Burner | B21 | [MAILDNS-2](#maildns-2), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | Burner | B22 | [MAILDNS-9](#maildns-9) |
 | Burner | B23 | [BW-1](#bw-1), [BW-5](#bw-5), [BW-10](#bw-10), [BW-13](#bw-13) |
 | Burner | B24 | [BW-1](#bw-1), [BW-8](#bw-8) |
@@ -2535,11 +2628,11 @@ itself (10.1).
 | Burner | B26 | [BW-15](#bw-15) |
 | Bot | T1 | [BOT-1](#bot-1), [BOT-4](#bot-4), [PAR-1](#par-1), [PAR-12](#par-12), [DUE-4](#due-4), [DUE-10](#due-10), [DUE-25](#due-25), [THR-8](#thr-8), [OPEN-2](#open-2), [HSTR-2](#hstr-2) |
 | Bot | T2 | [BOT-5](#bot-5), [DUE-17](#due-17), [PICK-17](#pick-17), [IMP-1](#imp-1), [IMP-13](#imp-13) |
-| Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19), [TEE-3](#tee-3), [TEE-6](#tee-6) |
+| Bot | T3 | [ENC-1](#enc-1), [TMPL-19](#tmpl-19), [TEE-3](#tee-3), [TEE-6](#tee-6), [TIER-9](#tier-9) |
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [GPLAN-1](#gplan-1), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [TEE-3](#tee-3), [TEE-7](#tee-7) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
-| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9) |
+| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [TIER-30](#tier-30) |
 | Bot | T8 | [BOT-3](#bot-3), [HSTR-2](#hstr-2) |
 | Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12), [FILE-4](#file-4) |
 | Bot | T10 | [BOT-4](#bot-4) |
@@ -2595,6 +2688,12 @@ itself (10.1).
 | Bot | T60 | [OVR-4](#ovr-4), [OVR-6](#ovr-6), [OVR-9](#ovr-9) |
 | Bot | T61 | [GPLAN-1](#gplan-1), [GPLAN-5](#gplan-5), [GPLAN-9](#gplan-9) |
 | Bot | T62 | [TEE-4](#tee-4) |
+| Bot | T63 | [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-18](#tier-18), [TIER-20](#tier-20) |
+| Bot | T64 | [TIER-2](#tier-2), [TIER-16](#tier-16) |
+| Bot | T65 | [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-30](#tier-30) |
+| Bot | T66 | [TIER-5](#tier-5), [TIER-13](#tier-13) |
+| Bot | T67 | [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-12](#tier-12) |
+| Bot | T68 | [TIER-15](#tier-15) |
 | Support | S1 | [HELP-1](#help-1) |
 | Support | S2 | [HELP-1](#help-1) |
 | Support | S3 | [HELP-1](#help-1) |
@@ -2625,7 +2724,7 @@ itself (10.1).
 | Bridge and menu bar | D4 | [PROG-3](#prog-3), [PAR-13](#par-13) |
 | Storage | ST1 | [HOME-4](#home-4) |
 | Storage | ST2 | [HOME-3](#home-3) |
-| Storage | ST3 | [HOME-1](#home-1) |
+| Storage | ST3 | [HOME-1](#home-1), [TIER-29](#tier-29) |
 | Storage | ST4 | [HOME-5](#home-5) |
 | Storage | ST5 | [HOME-6](#home-6) |
 | Storage | ST6 | [HOME-3](#home-3) |
@@ -2680,9 +2779,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 199 |
-| P1 | every other use case, at its milestone | 260 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 18 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 218 |
+| P1 | every other use case, at its milestone | 270 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 19 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -2692,9 +2791,9 @@ features a test needs, P0 before P1 before P2:
 | 1 | M0 to M3: people, storage, git, the record | **P0** [START-1](#start-1), [START-2](#start-2), [START-5](#start-5), [STORE-1](#store-1), [HOME-1](#home-1), [REC-1](#rec-1), [REC-2](#rec-2), [SAFE-3](#safe-3), [LIFE-6](#life-6), [FL-7](#fl-7); **P1** [START-6](#start-6), [START-7](#start-7), [STORE-2](#store-2), [STORE-5](#store-5), [WEB-5](#web-5), [REC-3](#rec-3), [REC-4](#rec-4), [REC-5](#rec-5), [REC-6](#rec-6), [REC-7](#rec-7), [LIFE-5](#life-5); **P2** [STORE-3](#store-3) |
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail, updates | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-10](#upd-10), [UPD-13](#upd-13); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-9](#upd-9), [UPD-11](#upd-11); **P2** [TEAM-9](#team-9) |
-| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](#model-2), [SITE-7](#site-7) |
-| 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
+| 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7), [TIER-22](#tier-22); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
+| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
+| 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
 | 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1 and §34 to §47, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13) |
 
@@ -2711,14 +2810,14 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 825 `stack` leg-runs take at most 107 hours of machine time at
-10.3's bounds. So the runner shards (10.8, item 7), each shard inside the runner's own walls of 90 minutes and four
-hours: 72 shards a night and 81 a week at the bounds, and fewer once the first runs measure real times.
+All 873 `stack` leg-runs take at most 113 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 75 shards a night and 85 a week at the bounds,
+and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 162 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when its 192 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
@@ -2735,6 +2834,9 @@ hours: 72 shards a night and 81 a week at the bounds, and fewer once the first r
   built before the merge with M3, M11 and M12a, as the owner decided (CO-115, Q-FL-5).
 - HIMP-12 gates version 0 with the rest: entry 22's removal of PiG is built before the merge, before M14, as the owner
   decided (CO-117, Q-HIMP-20).
+- TIER-1 to TIER-30 gate version 0 with the rest: entry 23 is built before the merge, with M9, M12a, M13a and M14, as
+  the owner decided (CO-129, Q-TIER-19). TIER-5's, TIER-7's and TIER-16's live legs hold only the stores' and
+  Stripe's products.
 - HIMP-13, the Harness2 trial, gates only if the bench runs the trial; until then it is skipped, and the report says
   so.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
@@ -2862,7 +2964,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -5263,30 +5365,33 @@ outside: a fake of OpenAI's API.
 ##### PAY-1. Buy credit, and see where it went
 
 *P0 · M12a; direct models at M12b, search at M13b, enclaves at M14 · stack; live (Stripe test mode, the App Store
-sandbox's test notice) · from CO-3, CO-22, CF-4*
+sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120*
 
-A person buys credit in the store or on the web, uses models, agents and enclaves, and sees exactly where it went.
+A person buys compute in the store or on the web, uses models, agents and enclaves, and sees exactly where it went.
 
 **Who:** dana (Owner, with an App Store phone, a Play phone and a browser), cleo (member).
 
-1. Dana buys a pack in each market, with the app's report racing the store's notice. Dana and Cleo use models, a
-   search and an enclave.
+1. Dana takes Compute Mini in the App Store, with the app's report racing the store's notice, and buys $10 of
+   credits on the web by card and $5 by crypto. Dana and Cleo use models, a search and an enclave.
 2. Dana asks the bot "where did my credits go?", and reads the screen and `ur compute spend`. Dana closes the month's
    statement.
 
 **Holds**
 
-- Each purchase credits once, to the network its token names. No credit moves to or from the transfer balance.
+- Each purchase credits once, to the network its token or invoice names: the plan's grant at its renewal, the credits
+  in $5 steps. No credit moves to or from the transfer balance.
 - Each service's total equals the sum of its charges, to the last settlement. Cleo sees Cleo's own, and Dana sees the
   network's.
-- The statement balances with the ledger and names only labels the device can resolve.
+- The statement balances with the ledger, lists the plan's grants, the credits bought and each month reserved and
+  returned, and names only labels the device can resolve.
 
 **Also:** A purchase for a closed network. A chargeback reverses, suspends and lapses promotions. A charge settles
-across midnight and across a database failover.
+across midnight and across a database failover. The Play phone offers the plan, never credits.
 
-*Uses* sdk: `Compute` (Balance, Packs, StorePurchase, Checkout, Spend); CLI: `ur compute status`, `ur compute buy`,
-`ur compute spend`, `ur compute charges`, `ur compute statement`; MCP: `compute_spend`, `compute_balance`; bot tools:
-`compute_spend`; services: compute, api, taskworker; outside: FakeStores.
+*Uses* sdk: `Compute` (Balance, Tiers, StorePurchase, Subscribe, BuyCredits, Spend); CLI: `ur compute status`,
+`ur compute buy`, `ur compute spend`, `ur compute charges`, `ur compute statement`; MCP: `compute_spend`,
+`compute_balance`; bot tools: `compute_spend`; services: compute, api, taskworker; outside: FakeStores, a fake crypto
+rail.
 
 *In* `user_pay_test.go`, `TestE2eUserPay1`. *Builds on* `TestComputePurchaseCreditsOnce`,
 `TestComputeSpendViewMatchesCharges`, CTEST-M12-05.
@@ -5322,28 +5427,31 @@ taskworker; outside: FakeStores.
 
 ##### PAY-3. Running low, running out, coming back
 
-*P1 · M12a; enclaves at M14 · stack · from CO-3, CO-9, CF-5, CF-12*
+*P1 · M12a; enclaves at M14 · stack · from CO-3, CO-9, CF-5, CF-12, CO-119, CO-122*
 
 A network that runs out of credit is warned, pauses what costs money, keeps what is free, and resumes after a top-up.
 
-**Who:** dana with a running enclave, an indexer enclave, a schedule, agents and a gateway session.
+**Who:** dana with a running enclave, an indexer enclave with its month reserved, a schedule, agents and a gateway
+session; pay as you go on, its cap $15.
 
-1. The balance falls under a day's use, then under zero, then past its grace. The saved card is charged automatically,
-   then declined. Dana tops up.
+1. The balance falls under a day's use; pay as you go adds blocks up to its cap; then the balance falls under zero,
+   then past its grace. Its invoice fails. Dana tops up.
 
 **Holds**
 
-- Every member's device is told once at each change, and the billing contacts are mailed. The automatic charge fires
-  once, at most three times a day.
+- Every member's device is told once at each change, and the billing contacts are mailed. A block is added once at
+  each fall below T, and none past the cap.
 - Past zero, remote models and searches are refused by name while local models, files, mail and fetch go on.
-- Past the grace every enclave stops but the indexer, each card saying why, and the top-up restarts what it stopped.
+- Past the grace every enclave with no month reserved stops, the indexer running on its month, each card saying why,
+  and the top-up restarts what it stopped.
 
-**Also:** The card asks for authentication. The broker restarts at each edge. Holds are left out of the decision.
+**Also:** The failed invoice suspends pay as you go and reverses its unpaid blocks. The broker restarts at each edge.
+Holds are left out of the decision.
 
-*Uses* sdk: `Compute`, `Enclaves`, `AddEventListener`; CLI: `ur compute auto-renew`, `ur compute status`; MCP:
+*Uses* sdk: `Compute`, `Enclaves`, `AddEventListener`; CLI: `ur compute paygo`, `ur compute status`; MCP:
 `compute_balance`; services: compute, api, taskworker, push; outside: FakeStores, FakeEnclaveProvider.
 
-*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestThresholdFiresOnceBelowT`,
+*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestPaygoAddsOneBlockBelowT`,
 `TestTopUpReturnsToActiveAndAsksForRestart`.
 
 <a id="pay-4"></a>
@@ -19098,9 +19206,948 @@ services: api, evs, compute; outside: ScriptedModel, FakeEnclaveProvider, an int
 *In* `user_himp_test.go`, `TestE2eUserHimp14`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-2, D-HIMP-9, Q-HIMP-2), §7.8,
 §29.6, §29.10, §40.5; DESIGN-UI.md T14.
 
+#### TIER. Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
+
+<a id="tier-1"></a>
+
+##### TIER-1. With no plan, an action the balance can't cover opens the tier sheet
+
+*P0 · M12a · stack (FakeStores, FakeInferenceProvider, FakeEnclaveProvider) · from CO-118, UI-54,
+CO-3, CO-9*
+
+A person with no compute plan does something the balance can't pay for, and the tier sheet opens with the smallest
+plan that covers it chosen; buying it lets the action go on.
+
+**Who:** dana (Owner of her own network, on Pro by card, $0.40 of credit, an App Store phone and a Mac with the direct
+build).
+
+1. On the phone, Dana picks a remote model in Bot and sends a message: the call is refused `insufficient_quota`,
+   reason `balance`, and the tier sheet opens, Compute Pro chosen.
+2. She dismisses it, and asks Bot on the same model again within the day: no sheet, the refusal's line saying "Compute
+   Pro adds 15 compute credits each month".
+3. On the Mac, she starts an enclave: the sheet opens with Compute Mini chosen. She takes it through Stripe Checkout.
+4. The enclave starts; on the phone, the model call goes on.
+
+**Holds**
+
+- The sheet lists the six plans in order, Dana's Pro marked, each compute plan with its price, "Includes Pro" and what
+  it adds each month.
+- The phone's purchase is the store's, the Mac's Stripe's, and neither shows a yearly product.
+- Compute Mini's grant is credited once, its Pro replaces Dana's card Pro with proration, and the call and the enclave
+  are admitted from it.
+- A local model, asked the same at $0.00, answers with no sheet and no charge.
+
+**Also:** A web search with no balance opens the sheet with Compute Mini chosen. The purchase's report races the
+store's notice.
+
+*Uses* sdk: `Compute` (Balance, Tiers, Upsell, Subscribe, StorePurchase), `Models`, `NewHarness`, `Enclaves`; CLI:
+`ur compute plan`; MCP: `compute_balance`; services: compute, api, push; outside: FakeStores, FakeInferenceProvider,
+FakeEnclaveProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier1`. *Builds on* DESIGN-COMPUTE §48.15 (D-TIER-4, D-TIER-17, Q-TIER-10),
+§48.5, §9.7, §6.6.
+
+<a id="tier-2"></a>
+
+##### TIER-2. On a plan, the sheet offers the next one, prorated where it was bought
+
+*P0 · M12a · stack (FakeStores) · from CO-118, UI-54, CO-121*
+
+A network on Compute Mini that runs out is offered Compute Pro, and one on Compute Pro, Compute Ultra; the upgrade is
+the store's or Stripe's, prorated, and grants only the difference.
+
+**Who:** dana on Compute Mini from the App Store, its grant spent; sam on Compute Pro through Stripe, its grant spent.
+
+1. Dana's agent calls a remote model: the next-plan sheet opens, "You've used this month's 5 compute credits. Compute
+   Pro adds 15 each month". She upgrades in the App Store.
+2. On her Android phone, the same refusal: the sheet says "Change Compute Pro in the App Store on Dana's iPhone", with
+   no purchase button.
+3. Sam's search is refused: the sheet offers Compute Ultra, "70 compute credits each month". He upgrades through
+   Stripe Checkout.
+
+**Holds**
+
+- Each upgrade grants the new plan's grant less the old one's for the part of the period the store or Stripe gave
+  back, once (D-BAL-8).
+- Pro stays on through each change, with no gap and no second Pro charge.
+- A downgrade, Sam's back to Compute Pro, takes effect at the next renewal, and its sheet says so.
+
+**Also:** An upgrade the store reports twice. A store's billing retry during the upgrade.
+
+*Uses* sdk: `Compute` (Tiers, Upsell, Subscribe, StorePurchase); CLI: `ur compute plan`; services: compute, api;
+outside: FakeStores, FakeInferenceProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier2`. *Builds on* DESIGN-COMPUTE §48.15, §48.6 (D-TIER-18), §9.5.
+
+<a id="tier-3"></a>
+
+##### TIER-3. At Ultra, credits where the device can buy them, and the renewal date where it can't
+
+*P0 · M12a · stack (FakeStores) · from CO-118, UI-54*
+
+At the top plan, a device that can buy credits offers them, and a store build that can't link to web checkout says
+when the allowance renews.
+
+**Who:** dana on Compute Ultra, its grant spent; her App Store phone in a US storefront and in a German one, her Play
+phone, and her Mac with the direct build.
+
+1. On the Mac, an agent's call is refused: the credits sheet opens, $5 chosen.
+2. On the phone in the US storefront: the same sheet's link to web checkout, shown as the US App Store allows.
+3. In the German storefront and on the Play phone: "Your 70 compute credits renew Jan 14", with Not now and no
+   purchase.
+
+**Holds**
+
+- "Can buy credits" follows 48.7's list exactly, the build and the storefront deciding, never the network.
+- No store build offers a store consumable, a yearly product or a coin.
+
+**Also:** The same on Linux, Windows and the Android GitHub build, each offering credits.
+
+*Uses* sdk: `Compute` (Upsell, BuyCredits); services: compute, api; outside: FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier3`. *Builds on* DESIGN-COMPUTE §48.15, §48.7 (D-TIER-13, Q-TIER-3).
+
+<a id="tier-4"></a>
+
+##### TIER-4. Only what the balance can't cover opens a sheet
+
+*P1 · M12a · stack (FakeInferenceProvider) · from CO-118, CO-9, CO-35*
+
+A local model, a budget and a wait for open holds never open a plan's sheet; a dismissed sheet stays away for a day.
+
+**Who:** dana with $2 of credit and no plan; her agent at its $5 daily budget; a gateway session.
+
+1. Dana's balance falls to zero while she chats with a local model, which goes on.
+2. Her agent reaches its daily budget: the run offers the raise (kind 21), not a plan.
+3. Two direct calls hold the balance's last dollar; a third answers `held` with a retry time, and no sheet opens.
+4. A remote call is refused for the balance; Dana taps Not now; three more that day raise no notification, and the
+   next day's first does.
+
+**Holds**
+
+- `compute_needed` is raised only for a remote model call, an enclave's start or month, or a search the balance can't
+  cover.
+- No agent, MCP tool or gateway caller sees a price or a plan.
+
+*Uses* sdk: `Compute` (Upsell), `AddEventListener`, `NewHarness`; CLI: `ur compute budget`; services: compute, api,
+push; outside: FakeInferenceProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier4`. *Builds on* DESIGN-COMPUTE §48.15 (Q-TIER-10), §9.7, §16.4.
+
+<a id="tier-5"></a>
+
+##### TIER-5. Credits in $5 steps, at one price, by card
+
+*P0 · M12a · stack (FakeStores); live (Stripe test mode) · from CO-118, CO-3*
+
+Credits are sold in $5 steps at that many dollars, on URnetwork's own checkout only.
+
+**Who:** dana (Owner), cleo (a member of acme without `compute:buy`), sam on a Linux laptop.
+
+1. Dana buys $5, then $35, on ur.io; Sam buys $10 with `ur compute buy 10`.
+2. Sam asks for $12, then $0, then $505.
+3. Cleo opens the credits sheet in acme.
+
+**Holds**
+
+- Each purchase credits once, at a dollar a credit, whatever the device, the country or the market.
+- $12, $0 and $505 are refused before checkout, naming the $5 steps and the $500 limit.
+- A new payer's purchases stop at $100 a day and $200 in its first 7 days, and every payer's at $1,500 a UTC day.
+- Cleo sees Ask your admin, not the sheet.
+
+**Also:** A purchase that would pass the $10,000 cap is refused before payment.
+
+*Uses* sdk: `Compute` (BuyCredits, Balance); CLI: `ur compute buy`; services: compute, api; outside: FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier5`. *Builds on* DESIGN-COMPUTE §48.7 (D-TIER-3), §9.5, §9.11.
+
+<a id="tier-6"></a>
+
+##### TIER-6. Credits by crypto: one invoice, credited once
+
+*P0 · M12a · stack (a fake crypto rail) · from CO-120, CO-10*
+
+A person pays for credits with a coin through Pro's invoice rail; they arrive once, and restart the balance's year.
+
+**Who:** sam with no plan, on ur.io and the Android GitHub build; a fake crypto rail serving USDC, Zcash and Monero
+invoices.
+
+1. Sam asks for $25 in Monero: the invoice names `compute_credits` and a quantity of 5. He pays it; the rail credits
+   it twice.
+2. He asks for $105, then for a Compute Pro plan in USDC.
+3. He buys $100 more in Zcash on his first day, then $1,500 in fifteen invoices.
+4. A Bitcoin payment the rail credited is orphaned at its final depth.
+
+**Holds**
+
+- $25 arrives once, a `crypto` lot naming the invoice, and the lot keeps no sender.
+- $105 and the plan are refused, naming the $100 invoice limit and "credits only".
+- No new-account limit binds the crypto purchases; the $1,500 daily load does, past which the next invoice is refused.
+- The orphaned payment's lot is reversed, and what it paid for stays charged.
+- A refund asked for is credits, never coins.
+
+**Also:** An agent tops up its own network by x402 in $5 steps within its daily budget, and is refused past it.
+
+*Uses* sdk: `Compute` (BuyCredits); CLI: `ur compute buy --crypto`; services: compute, api, taskworker; outside: a
+fake crypto rail.
+
+*In* `user_tier_test.go`, `TestE2eUserTier6`. *Builds on* DESIGN-COMPUTE §48.8 (D-TIER-14, Q-TIER-4, Q-TIER-5), §9.11,
+§9.12.
+
+<a id="tier-7"></a>
+
+##### TIER-7. The stores sell the three plans, monthly, at one price, and nothing else
+
+*P0 · M12a · stack (FakeStores); live (the App Store sandbox, Play's test track) · from CO-120,
+CO-121, CO-123*
+
+Every store and Stripe offer Compute Mini, Compute Pro and Compute Ultra at $14.99, $29.99 and $99.99 a month, in
+Pro's group, with no yearly product and no credits.
+
+**Who:** the release's product lists for the App Store, Play and Stripe; an App Store sandbox account in three
+storefronts.
+
+1. Read each store's and Stripe's compute products, and `Compute().Tiers()`.
+2. In each storefront, list the purchase sheet's products.
+
+**Holds**
+
+- Exactly three compute products, each monthly, at the one price's matching point, Compute Mini included in the App
+  Store.
+- They sit in URnetwork Pro's subscription group above Pro, in the order Pro, Compute Mini, Compute Pro, Compute
+  Ultra; Team is a product of its own.
+- No yearly compute product, no consumable and no regional price exists in any store or on Stripe.
+
+*Uses* sdk: `Compute` (Tiers); services: compute, api; outside: FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier7`. *Builds on* DESIGN-COMPUTE §48.5 (D-TIER-1), §48.6 (D-TIER-18), §9.5.
+
+<a id="tier-8"></a>
+
+##### TIER-8. Every plan includes Pro, and no one pays for Pro twice
+
+*P0 · M12a · stack (FakeStores) · from CO-122*
+
+A compute plan grants Pro for its period, through Pro's cycle chain; Pro bought elsewhere runs on, and Pro alone
+grants no credits.
+
+**Who:** dana on Pro yearly by card; sam on Community; ana, whose acme has Team; a network on Pro bought with Monero,
+half its year left.
+
+1. Dana takes Compute Mini through Stripe; Sam takes it in the App Store; ana takes it for acme.
+2. The Monero network takes Compute Pro in Play.
+3. A month passes; Sam cancels; his period ends.
+
+**Holds**
+
+- Dana's Pro yearly is replaced with proration; her network keeps Pro's caps with no gap.
+- Sam's network has Pro for Compute Mini's period and loses it at its end; its 10 TiB grant follows the plan's cycle.
+- The Monero term runs to its end beside the plan, with no refund, and the chain's boundaries don't split.
+- acme keeps Team; the plan's Pro changes nothing there.
+- No Pro subscription anywhere grants a credit.
+
+*Uses* sdk: `Compute` (Subscribe, StorePurchase, Tiers); services: compute, api, taskworker; outside: FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier8`. *Builds on* DESIGN-COMPUTE §48.6 (D-TIER-2, D-TIER-18),
+server/PRO-GRANT-CYCLE.md.
+
+<a id="tier-9"></a>
+
+##### TIER-9. A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second
+
+*P0 · M14 · stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) · from CO-119, UI-54*
+
+An enclave started with its month reserved runs on the reserve while the rest of the balance is spent; stopped early,
+what it hasn't used returns to the balance.
+
+**Who:** dana with $20 of credit; an agents' enclave on `cpu-1` at $0.006 an hour; her agents on a remote model.
+
+1. Dana starts the enclave with Reserve this month: $4.32 moves into its reserve, and the approval card says so.
+2. Her agents spend the rest of the balance on model calls, to zero.
+3. On day 10, 6 hours, 15 minutes and 7 seconds, she stops the enclave.
+
+**Holds**
+
+- The model calls are refused at zero, while the enclave runs on, its intervals held from the reserve.
+- The reserve paid for exactly the running seconds, and the rest, to the second, returns to the balance as credits,
+  never to a card.
+- The statement lists the month reserved and what returned; the spend view shows only what ran.
+- With the reserve off, the same agents stop the enclave at the floor.
+
+**Also:** The enclave fails on day 3; it is removed on day 20. A second enclave's charges never draw the first's
+reserve.
+
+*Uses* sdk: `Enclaves`, `Compute` (Reserve, Spend, Charges); CLI: `ur enclave start --reserve-month`,
+`ur enclave stop`, `ur compute statement`; services: compute, api; outside: FakeEnclaveProvider,
+FakeInferenceProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier9`. *Builds on* DESIGN-COMPUTE §48.13 (D-TIER-6, D-TIER-15, Q-TIER-6), §9.7,
+§9.9.
+
+<a id="tier-10"></a>
+
+##### TIER-10. The reserve follows the enclave through a restart, and renews with a warning
+
+*P0 · M14 · stack (FakeEnclaveProvider, a test clock) · from CO-119*
+
+A reserved enclave's new incarnation keeps drawing its reserve; at the period's end it renews, and three days before,
+it warns when the balance can't.
+
+**Who:** dana's network's indexer enclave, reserved at setup, with a keeper; $6 of credit.
+
+1. The provider loses the VM on day 5; the keeper starts a new incarnation on another machine.
+2. On day 27, `available` is $3.
+3. Day 30 passes with no top-up; then Dana adds $10.
+
+**Holds**
+
+- The new incarnation's intervals draw the same reserve, and nothing is reserved twice.
+- On day 27, every device of the sponsor and the billing contacts are told once, "mail-indexer's next month needs
+  $4.32", with the sheet behind it.
+- At day 30, the indexer runs on the balance, then on its 72 hours of grace; Dana's top-up renews the reserve.
+- An agents' enclave started for a task reserves nothing unless its starter turns it on.
+
+*Uses* sdk: `Enclaves`, `Compute` (Reserve), `AddEventListener`; CLI: `ur enclave reserve`; services: compute, api,
+push; outside: FakeEnclaveProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier10`. *Builds on* DESIGN-COMPUTE §48.13, §9.9, §11.10.
+
+<a id="tier-11"></a>
+
+##### TIER-11. A plan's renewal reserves the mail enclave's month first, and the rest carries over
+
+*P0 · M14 · stack (FakeStores, FakeEnclaveProvider, a test clock) · from CO-118, CO-119, CO-35*
+
+At each renewal a plan grants its month, sets aside the mail enclave's month from it, and leaves the rest, which carries
+over until the balance expires.
+
+**Who:** sam on Compute Mini with an indexer enclave on `cpu-1`; dana on Compute Mini with no enclave.
+
+1. Sam's plan renews: its grant, $9.38 at the test catalog's cheapest `cpu-1`, arrives, and the indexer's period's
+   month is reserved from it.
+2. Sam spends $2 of the $5 left; the plan renews again.
+3. Dana's plan renews.
+
+**Holds**
+
+- Sam's reserve takes the plan's period, so the two renew on the same day; in a 31-day period it is $4.46, and $4.92
+  of the grant is left to spend, the extra day's $0.08 paid from it.
+- His unspent $3 carries over and still counts after the second renewal.
+- Dana's whole grant is credit.
+- With the test catalog's cheapest `cpu-1` raised, the next grant follows it, and the compute part stays $5.
+
+*Uses* sdk: `Compute` (Tiers, Balance, Reserve), `Enclaves`; services: compute, api, taskworker; outside: FakeStores,
+FakeEnclaveProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier11`. *Builds on* DESIGN-COMPUTE §48.5 (D-TIER-12, Q-TIER-1, Q-TIER-2,
+Q-TIER-7), §48.13, §9.8.
+
+<a id="tier-12"></a>
+
+##### TIER-12. The mail and search indexer runs on the smallest enclave
+
+*P0 · M14 · stack (FakeEnclaveProvider, the MX world) · from CO-120, CO-19, CO-20*
+
+On `cpu-1`, 1 vCPU and 2 GiB, the indexer receives and indexes a five-mailbox network's mail without falling behind.
+
+**Who:** acme's indexer enclave on `cpu-1`, set up by ana; five mailboxes granted, each with five years of mail at 100
+messages a day; the MX world sending.
+
+1. Set up the indexer: the sheet shows `cpu-1` and its month's price.
+2. Send 100 messages in one minute across the five mailboxes, then a message an hour for a day.
+3. Cleo's phone asks "search more" on a word in a message from step 2.
+
+**Holds**
+
+- No message is refused or deferred by the indexer; each is searchable within 10 minutes.
+- Cleo's search answers from the indexer.
+- The enclave's memory stays under 1.6 GiB throughout, and no process is killed for memory.
+- With eight mailboxes the setup offers `cpu-2s`, its difference paid from the allowance.
+
+*Uses* sdk: `Enclaves`, `Compute`; CLI: `ur enclave create --role indexer`; services: compute, api, evs, mxedge;
+outside: FakeEnclaveProvider, the MX world.
+
+*In* `user_tier_test.go`, `TestE2eUserTier12`. *Builds on* DESIGN-COMPUTE §48.14 (D-TIER-7, D-TIER-16, Q-TIER-8,
+Q-TIER-9), §11.5, §11.10.
+
+<a id="tier-13"></a>
+
+##### TIER-13. In a Team, one balance for everyone, and members who can't buy ask the admins
+
+*P1 · M12a · stack (FakeInferenceProvider) · from CO-122, CO-42*
+
+A Team's members draw one balance under their budgets; a member who may not buy asks, and the request reaches the
+admins who can.
+
+**Who:** acme: ana (Owner), dee (Billing admin), cleo (Member, no `compute:buy`), ben (Admin); $3 of credit.
+
+1. Cleo's and ben's agents use remote models from the one balance until it runs out.
+2. Cleo's next call opens Ask your admin; she sends the request.
+3. dee approves it from Needs you by taking Compute Pro.
+
+**Holds**
+
+- Both members' calls draw the same balance, each under §16.4's budgets, and the spend view splits them by member.
+- Cleo's request reaches ana's and dee's Needs you, naming cleo, the action and Compute Pro, and never the work; ben,
+  who may not buy, doesn't get it.
+- Cleo never sees a purchase button.
+
+*Uses* sdk: `Compute` (Request, Upsell, Spend), `GetApprovals`; services: compute, api, push; outside:
+FakeInferenceProvider, FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier13`. *Builds on* DESIGN-COMPUTE §48.10, §48.15, §9.10.
+
+<a id="tier-14"></a>
+
+##### TIER-14. A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet
+
+*P1 · M12a · stack (recorded harnesses) · from CO-118*
+
+Codex and Claude Code, out of balance, get their own protocol's answer with a message that names the fix; the person
+sees the sheet.
+
+**Who:** dana with no plan and no balance; Codex and Claude Code on the gateway.
+
+1. Codex asks for a remote model; Claude Code does too.
+2. Dana opens the app.
+
+**Holds**
+
+- Codex gets `insufficient_quota`, and Claude Code a 402 `billing_error`, each message reading "Your compute balance
+  ran out. Compute Pro adds 15 compute credits each month: open sidecar, or run `ur compute plan`."
+- Dana's devices raise `compute_needed`: a notification while the app is closed, and the tier sheet when it opens.
+- Nothing is bought by the harnesses.
+
+*Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api, push; outside:
+recorded harnesses.
+
+*In* `user_tier_test.go`, `TestE2eUserTier14`. *Builds on* DESIGN-COMPUTE §48.15, §8 (D-GW-4).
+
+<a id="tier-15"></a>
+
+##### TIER-15. Onboarding shows no plan; the first suggestions are Burner, Bot, then compute
+
+*P1 · M12a · stack · from CO-118, UI-54, CO-19*
+
+A new person goes through onboarding and the first suggestions without a price, until they have tried Burner or Bot.
+
+**Who:** sam, new, on a phone.
+
+1. Sam installs the app and goes through onboarding, then asks Bot something on a remote model.
+2. The first suggestions show; Sam sets up Burner.
+3. Sam tries Bot on the local model.
+
+**Holds**
+
+- No onboarding screen shows a plan, a price or a sheet; the remote model's refusal during onboarding opens none.
+- The suggestions are, in order, Set up Burner and Try Bot on this device; the third, "Run your mail around the clock
+  and use bigger models", appears only after step 2 or 3, and opens the tier sheet with Compute Mini chosen.
+
+*Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
+
+*In* `user_tier_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
+
+<a id="tier-16"></a>
+
+##### TIER-16. Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web
+
+*P0 · M12a · stack (FakeStores, a test clock); live (Stripe test mode) · from CO-122*
+
+On the web, a person turns on pay as you go; blocks arrive as the balance runs low, one invoice covers them, and the
+cap stops them.
+
+**Who:** dana on Compute Mini, a new payer, its grant $9.38; her phone and ur.io.
+
+1. In the app, Dana looks for pay as you go: its state, and a link to ur.io where the store allows one. On ur.io she
+   turns it on with the defaults.
+2. Her agents spend the grant, then on, past $60.
+3. She sets the cap to $40, and spends past it.
+4. Her first invoice fails, finally.
+
+**Holds**
+
+- No block comes before the grant is spent below $5; then one $5 block at each fall below $5, each recorded once as
+  metered usage.
+- At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given.
+- Past the $40 cap no block comes, and the next-plan sheet opens with "Raise your cap on the web".
+- The failed invoice suspends pay as you go, reverses its unpaid blocks, and the states follow.
+- No app and no `ur` command sets pay as you go; §9.8's threshold top-up doesn't exist.
+
+*Uses* sdk: `Compute` (Paygo, Balance, Upsell); CLI: `ur compute paygo`; services: compute, api, taskworker; outside:
+FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier16`. *Builds on* DESIGN-COMPUTE §48.9 (D-TIER-9, D-TIER-19, Q-TIER-13,
+Q-TIER-14, Q-TIER-15), §9.8.
+
+<a id="tier-17"></a>
+
+##### TIER-17. A Team bills compute by usage with its seats, a plan's grant first
+
+*P1 · M12a · stack (FakeStores, a test clock) · from CO-122*
+
+A Team turns on Bill compute by usage, and its blocks are invoiced with its seats; with a compute plan too, the plan's
+grant is spent first.
+
+**Who:** acme on Team with three seats; dee (Billing admin) on ur.io; cleo (Member).
+
+1. dee turns on Bill compute by usage, cap $300; the members use $45 of blocks this month.
+2. acme takes Compute Pro; next month the members use $25.
+3. Cleo tries to change the cap.
+
+**Holds**
+
+- One invoice at the period's end carries the seats and $45 of compute blocks.
+- Next month, the $19.38 grant is drawn before any block, and a block comes only as the balance falls below $5: the
+  $25 takes three, so $15 of blocks are invoiced and $9.38 is left.
+- Cleo can't change the cap; only an Owner or a Billing admin, on the web.
+
+*Uses* sdk: `Compute` (Paygo, Tiers); services: compute, api, taskworker; outside: FakeStores.
+
+*In* `user_tier_test.go`, `TestE2eUserTier17`. *Builds on* DESIGN-COMPUTE §48.10 (D-TIER-8, D-TIER-20, Q-TIER-16),
+§48.9, DESIGN §20.9.
+
+<a id="tier-18"></a>
+
+##### TIER-18. Six plans, in one order, everywhere they are listed
+
+*P2 · M13a · stack (Node, a headless browser) · from CO-123, UI-55, UI-58, UI-59, UI-60, CO-122*
+
+ur.io's products page, the apps' plan sheet and `ur compute plan` list the same six plans in the same order, with the
+same prices and names.
+
+**Who:** a visitor on ur.io/products; dana's app; `ur compute plan`.
+
+1. Load the products page in the headless browser, and read the apps' plan sheet and `ur compute plan --json`.
+
+**Holds**
+
+- Each lists Community, Pro, Compute Mini, Compute Pro, Compute Ultra and Team, in that order; Pro shows as "UR Pro"
+  on the site; each compute plan reads its price a month and "Includes Pro".
+- The page shows the comparison table, credits in $5 steps by card or crypto, "Add credits automatically as you use
+  them", and a Team's shared balance with Bill compute by usage.
+- No surface says "Pro" alone for a compute plan.
+- The hero reads "Privacy Super App" and "One app for your network, mail, storage, and AI, and only you hold the
+  keys."; the encryption line reads "All plans include end-to-end encryption designed for each feature, so that
+  everything you do stays private to only you." and says nothing of an audit; "Network encryption independently
+  audited, 2026 →" shows apart, only once the audit page is published; and the comparison says "yes" to IP routing,
+  TLS edge, Custom domains, Mail and Connected harnesses on all six plans.
+- The comparison's "Mail and indexing enclave" row reads "Self-service cloud, or on credits" for Community and Pro,
+  their storage "Local islands", and under the table the note says every plan can buy credits for enclaves and models,
+  and local models and self-hosting work on every plan.
+- The stack shows L11 to L1, the phone's three layers on top, the SDK at L2 and IP routing last, opening into the
+  person's own network of five devices; selecting a layer widens its gaps and compresses the rest, the layers above it
+  rising and moving back so none covers it; at the bottom the beam's rings rise around the network and the phone,
+  surrounding every node and its label, behind the layers, their bottom fading at the section's foot, captioned
+  "Privacy with no bounds"; with reduced motion the stack settles exploded at once and the beam stands static, and its
+  baselines match at each size; every tab in the phone's tab bar takes its whole area.
+
+*Uses* sdk: `Compute` (Tiers); CLI: `ur compute plan`; services: api; outside: Node, a headless browser.
+
+*In* `user_tier_test.go`, `TestE2eUserTier18`. *Builds on* DESIGN-COMPUTE §48.4 (D-TIER-10, D-TIER-11, D-TIER-21,
+Q-TIER-18, Q-TIER-25 to Q-TIER-27).
+
+<a id="tier-19"></a>
+
+##### TIER-19. Hosted storage is charged per GB-month on the balance, and Community and Pro store locally
+
+*P0 · M12a · stack (a test clock) · from CO-125, CO-126*
+
+A compute plan's and a Team's hosted storage is charged hourly on what they store, at 0.05 credits a GB-month;
+Community and Pro keep theirs on their devices; and a balance that runs out makes storage read-only, never deleted
+without notice.
+
+**Who:** dana on Compute Mini with 120 GB stored hosted; sam on Pro; acme on Team with 300 GB hosted; a test clock.
+
+1. An hour passes, then a day; Dana adds 50 GB.
+2. Sam's Pro network makes a repo and writes to it.
+3. Dana's balance runs out to suspension; on day 20 she tops up.
+4. acme's balance runs out to suspension and stays out for 31 days.
+
+**Holds**
+
+- Each hour's `storage` charge is the network's logical stored bytes, its search index's included, at 0.05 ÷ 730
+  credits a GB; no budget is drawn; the spend view shows Storage on the network's own line.
+- Sam's repo lives on his devices' islands; evs holds nothing hosted for his network, and the plan sheet reads "local
+  islands".
+- At suspension Dana's storage is read-only: reads, exports and the migration wizard work, a push that adds bytes is
+  refused, an erasure isn't; her top-up makes it writable, and nothing was deleted.
+- acme's owners and billing admins are warned 14, 7 and 1 days before deletion, by mail and on devices, and nothing is
+  deleted before day 30; on day 30 acme's hosted storage is deleted, and its migration wizard was offered throughout.
+
+**Also:** A network moves its hosted storage to local islands with the wizard, and the charges stop.
+
+*Uses* sdk: `Compute` (Spend, Charges); CLI: `ur compute spend`; services: compute, api, evs, taskworker; outside: a
+test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier19`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-11, D-TIER-25, Q-TIER-21,
+Q-TIER-22, Q-TIER-23), §9.6, §9.9, DESIGN §20.7.
+
+<a id="tier-20"></a>
+
+##### TIER-20. The price list follows providers' prices, and each plan says what it includes
+
+*P1 · M12a · stack (FakeInferenceProvider, FakeEnclaveProvider, a test clock) · from CO-125, CO-126,
+CO-127, CO-128, UI-56, UI-57*
+
+What a credit buys is the provider's price times 1.20, rounded up to 0.001, read from the catalog; and every plan
+sheet compares what each plan includes in the owner's words.
+
+**Who:** a test catalog with Cathedral's room prices and Chutes' TEE catalog of 2026-12-16, its four community builds
+among them; the labs' list prices and Terminal-Bench 4.1 scores of 2026-12-15 and 2026-12-16; dana's app;
+`ur compute plan --prices`.
+
+1. Read the price list from `Compute().Tiers()` and `ur compute plan --prices`.
+2. The fake provider raises Kimi-K3's output price; a day passes.
+3. Read the plan sheet's comparison.
+
+**Holds**
+
+- A day of `cpu-1` is 0.144, of `cpu-2s` 0.288, of `cpu-2` 0.576 and of `cpu-4` 1.152; per 10 million tokens Qwen3.8
+  27B reads Input (blended) 0.26 and Output 15.00, expanding to Input 0.72, Cached 0.20 and "90% projected", and Kimi
+  K3 3.75 and 114.00, expanding to 22.20 and 1.69; a GB-month 0.05; a web search 0.012.
+- All 16 models are listed by blended input, the four community builds marked "community build"; no line says cached
+  input costs a tenth of input; once the bench measures a model's cache use, its blend follows it.
+- Each model's context shows in binary units, read live from `context_length`: Qwen4 35B A3B 1M, Qwen3.8 27B 256K, the
+  Gemma 4 31B builds 128K, GLM-5.1 198K; the expanded view adds max output from `max_output_length`, DeepSeek V4.1
+  Flash 1214's 384K; a changed `context_length` in the test catalog shows within a day.
+- The list's first row is "Gemma 4", pinned and drawn apart, "Local · free", with the muted line "E2B on phones · E4B
+  on laptops · 12B or 26B A4B on desktops", the name and the device line read from the test release manifest, so a
+  manifest naming another model shows its name, Context "32K–128K", read from the test release manifest's pinned
+  packages, its expanded view "Phones and 16 GB laptops 32K · desktops up to 128K", "Free" for its prices and Max
+  output and Expected cache use "—"; a manifest whose largest package states 96K shows "32K–96K"; the note "Use it
+  from your other devices too, while it's connected to your network." shows only when the build has remote harnesses
+  (M14), and a build without them shows the row without the note.
+- The comparison card shows DeepSeek V4.1 Flash 1214 and Qwen4 35B A3B, their multiples against Opus 5.5, GPT-6.1
+  Terra, Gemini 4 Hydrogen and Grok 4.7, and Haiku 5.5, GPT-6 Luna, Gemini 3.8 Flash and Grok 4.7, computed from the
+  test catalog, the labs' prices and the scores, with the Intelligence Index caveat in its footnote; nothing on it is
+  hardcoded.
+- The card's first row is "Gemma 4", "Local · free", "Free", "Good for: Quick research with web search · Personal
+  information processing", Score "—", each lab cell that lab's smallest current model at its list price, Haiku 5.5,
+  GPT-6 Luna, Gemini 3.8 Flash and Grok 4.3 in the test prices, marked "Smallest model" with "Local: free"; the lead
+  reads "The local model beside each lab's smallest, and two private models beside the lab models that score
+  closest.", and the footnote carries "The local model runs on your device, so personal information stays there." and
+  "Web searches cost 0.012 credits each, whichever model asks."
+- Each row shows its "Good for" line of cost centers, named from the report's ten, and no "Not for" line: DeepSeek
+  V4.1 Flash 1214's "Good for: Product development · IT operations · Document processing", and Qwen4 35B A3B's "Good
+  for: Support center triage · Data tagging and routing · Sales operations"; Qwen4 35B A3B claims no document
+  processing, and a test score that no longer supports a "Good for" line flags it.
+- The footnote labels the multiples per token on the agent mix, not per task, names the 90% cached input the instance
+  pin gives, and carries the Index caveat for both rows: DeepSeek nearer Haiku 5.5 than Opus 5.5, and Qwen4 (25)
+  below GPT-6 Luna (28) and Haiku 5.5 (37).
+- The list shows the raised price within a day; a call admitted under the earlier catalog version is charged the
+  earlier price.
+- For Community and Pro the comparison reads "self-service cloud", "local", "local islands" and "per search, on
+  credits"; for the compute plans "included", "5 compute credits", "15 compute credits" or "70 compute credits", "on
+  compute credits" and "from monthly compute"; and on every plan "Compute credits and pay as you go"; for Team "on
+  compute credits" and "billed by usage".
+
+*Uses* sdk: `Compute` (Tiers), `Models`; CLI: `ur compute plan`; services: compute, api; outside:
+FakeInferenceProvider, FakeEnclaveProvider.
+
+*In* `user_tier_test.go`, `TestE2eUserTier20`. *Builds on* DESIGN-COMPUTE §48.12 (D-TIER-24, D-TIER-34 to D-TIER-36,
+Q-TIER-20), §48.4, §9.6.
+
+<a id="tier-21"></a>
+
+##### TIER-21. Hosted storage's transfer in and out counts against the transfer balance, by ciphertext
+
+*P0 · M12a · stack (a test clock) · from CO-125*
+
+A compute plan's hosted storage debits the transfer balance for what crosses evs, ciphertext as it crosses, besides
+its `storage` charge; a local island's traffic counts once, as network transfer.
+
+**Who:** dana on Compute Mini with hosted storage; sam on Pro, with his store indexer at home; acme on Team; a test
+clock.
+
+1. Dana's laptop pushes a 200 MiB repo, its connection drops once and the push is retried; her phone then fetches the
+   repo.
+2. Dana moves a repo from her hosted store to a local island with the migration wizard.
+3. Sam's phone syncs from his store indexer over `evs/store`.
+4. A member of acme downloads a file from acme's hosted store.
+
+**Holds**
+
+- Each push and fetch debits Dana's transfer balance by the octets evs read and wrote for it after TLS ended, headers
+  and bodies, by §20.6's usage batches; the retried push counts both times it crossed.
+- The bodies counted are the sealed objects as they crossed, never a plaintext size, and evs learns no size it doesn't
+  store.
+- The migration's copy counts once, as evs transfer, and the next hour's `storage` charge falls by the bytes moved.
+- Sam's sync counts as network transfer between his devices, §20.6's first row, never as evs transfer.
+- acme's download debits acme's shared transfer balance.
+
+*Uses* sdk: `Compute` (Charges, Spend); CLI: `ur compute spend`; services: evs, api, compute, taskworker; outside: a
+test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier21`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-25, Q-TIER-23), DESIGN §20.6,
+owner decision 10.
+
+<a id="tier-22"></a>
+
+##### TIER-22. Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses
+
+*P1 · M9 · stack (the fake DNS host, Pebble, the MX world) · from CO-130, CO-131, UI-60*
+
+A Community network adds its own domain as a Team does, gets its certificate and its mail records checked, sends
+within Community's caps, and uses the TLS edge, IP routing and a connected harness.
+
+**Who:** sam on Community, his account verified; a second network of his on Pro; a new Community network whose account
+isn't verified; the fake DNS host; Pebble; the MX world.
+
+1. Sam adds `sam.example` to his Community network, verifies its TXT, sets its strong-mode records and publishes
+   `blog.sam.example` on the TLS edge.
+2. Sam sends from `hi@sam.example` six times in a day.
+3. The new network adds a domain and sends from it.
+4. Sam routes a subnet through his home server, and attaches a Claude Code session to his network.
+5. His Pro network does the same; then he downgrades it to Community with more custom hosts than Community's
+   `tls_endpoints`.
+
+**Holds**
+
+- The domain verifies, its certificate comes through the CSR proxy and DNS-01, and its CAA pin names Sam's ACME
+  account in strong mode, as a Team's does.
+- Entry 11's records check covers `sam.example`, its line in Burner settings.
+- The sixth send is refused by Community's 5-connection cap, naming it; the new network's first send from its domain
+  waits for a verified account.
+- The subnet route and the connected harness work on Community and Pro alike.
+- At the downgrade only the custom hosts past Community's `tls_endpoints` are withheld, never all of them for the
+  plan.
+
+*Uses* sdk: `GetMail.GetMailRecords`, `GetMail.Send`; CLI: `ur mail records`; services: dns, dnsedge, certs, tlsedge,
+smtpedge, api; outside: the fake DNS host, Pebble, the MX world.
+
+*In* `user_tier_test.go`, `TestE2eUserTier22`. *Builds on* DESIGN-COMPUTE §48.4 (D-TIER-26, D-TIER-27); DESIGN §12.8,
+§13.8, §15.9.1, §17, §20.4; owner decisions 30, 39, 41.
+
+
+<a id="tier-23"></a>
+
+##### TIER-23. A hosted store reserves its retention: held bytes at the storage price for 30 days
+
+*P0 · M12a · stack (a test clock) · from CO-138, CO-126*
+
+Each hour the network's storage retention reserve is set to its held bytes, live and retained, at 0.05 credits a
+GB-month for 30 days.
+
+**Who:** dana on Compute Pro with 100 GB held, 20 GB of it old versions of files she deleted; a test clock.
+
+1. An hour passes with the storage sample.
+2. Dana reads `ur compute status`.
+
+**Holds**
+
+- The reserve, kind 2 of `compute_reserve`, holds 4.93 credits, 100 GB × 0.05 × 720 ÷ 730, the 20 GB of history
+  counted at full price.
+- It counts in neither `available` nor the balance §9.9's states read; model calls, searches and enclaves never draw
+  it.
+- The hour's `storage` charge draws the reserve, and the recompute refills it from the balance, the month's grant
+  first.
+- `ur compute status` lists it beside the enclaves' reserves.
+
+**Also:** A Pro network keeping 20 GB hosted on credits holds the same reserve, 0.99 credits; a Community network's
+local island reserves nothing (Q-TIER-31).
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier23`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-28, D-TIER-29, D-TIER-30;
+Q-TIER-28, Q-TIER-30), §48.17.
+
+<a id="tier-24"></a>
+
+##### TIER-24. The reserve follows the held bytes, hour by hour
+
+*P0 · M12a · stack (a test clock) · from CO-138*
+
+Each hour's recompute raises the reserve as bytes grow and lowers it as they go, the difference moving between the
+balance and the reserve.
+
+**Who:** dana on Compute Pro with 100 GB held; a test clock.
+
+1. Dana adds 40 GB; an hour passes.
+2. She drops a 30 GB path's history; 8 days pass, the drop's window and evacuation's horizon with them.
+3. A preservation hold, placed on one of her repos, keeps a dropped segment past its deletion.
+
+**Holds**
+
+- After step 1 the reserve is 6.90 credits, 1.97 more, taken from the balance in §9's draw order.
+- The drop changes nothing for 7 days; once its segments are deleted, the next hour's reserve falls by 1.48 credits,
+  returned to the balance as credits, never to a card.
+- The held segment isn't counted, in the charge or the reserve, and nothing Dana sees reveals the hold.
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier24`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-29, D-TIER-30; Q-TIER-29,
+Q-TIER-35); DESIGN owner decisions 183, 184.
+
+<a id="tier-25"></a>
+
+##### TIER-25. Delete, then run out: the retention is already paid
+
+*P0 · M12a · stack (a test clock) · from CO-138, CO-125*
+
+A network that deletes data and stops paying keeps its retention paid from the reserve, through Q-TIER-22's 30 days,
+at no cost to URnetwork.
+
+**Who:** acme on Compute Mini, 200 GB held, its reserve 9.86 credits; a test clock.
+
+1. acme deletes a 50 GB repo, then spends its balance to nothing and buys nothing more.
+2. The network reaches §9.9's suspension; 30 days pass.
+
+**Holds**
+
+- The deleted repo's bytes stay held 7 days and are charged from the reserve until its keys are shredded and its
+  objects go.
+- At suspension the store goes read-only, the wizard offered, warnings at 14, 7 and 1 days, and every hour's `storage`
+  charge until deletion draws the reserve, never a negative balance.
+- At deletion the reserve has paid every hour since suspension; what is left returns to the balance.
+- Nothing URnetwork absorbed is recorded for storage.
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier25`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-28, D-TIER-31; Q-TIER-22,
+Q-TIER-28); DESIGN owner decision 82.
+
+<a id="tier-26"></a>
+
+##### TIER-26. Retained bytes release the reserve as they expire
+
+*P1 · M12a · stack (a test clock) · from CO-138*
+
+As each retention clock runs out and its bytes are deleted, the reserve falls at the next hour, and the difference
+returns to the balance as credits.
+
+**Who:** sam on Compute Pro with an upload no push adopted, a versioning-off path overwritten, and a deleted repo; a
+test clock.
+
+1. The clock moves through 75 hours, then 7 days.
+
+**Holds**
+
+- The unadopted upload's bytes leave the count by 75 hours, the overwritten version's within about a day, the repo's
+  after 7 days, and each hour's recompute after their deletion lowers the reserve by their share.
+- Each lowering returns credits to the balance, and the charge rows show the reserve's draws and returns.
+
+*Uses* sdk: `Compute` (Balance); services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier26`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-30); DESIGN owner decisions
+82, 158, 203.
+
+<a id="tier-27"></a>
+
+##### TIER-27. Unfunded, writes that add bytes are refused; reads, deletes and downloads go on
+
+*P0 · M12a · stack (FakeStores, a test clock) · from CO-138, CO-122*
+
+A network whose balance can't fund its reserve's growth joins evs's over-limit list: payload-adding writes are refused
+with the compute balance's answer, and everything else works.
+
+**Who:** dana on Compute Pro with 2 credits available and agents making model calls; then pay as you go on; a test
+clock.
+
+1. Dana uploads 30 GB, raising the reserve by 1.48 credits, within her balance; before the hour's recompute her
+   agents' model calls bring `available` to 0.40; the recompute runs.
+2. She uploads again, reads a file, downloads a repo, deletes a path and runs the migration wizard.
+3. She turns pay as you go on; the next hour runs.
+
+**Holds**
+
+- Step 1's upload showed its estimate once and went through; at the recompute the reserve kept what it had and the
+  network joined evs's over-limit list for `storage`.
+- Step 2's upload is refused by `ur` before it starts, and by evs with `insufficient_quota` when sent another way,
+  opening the upsell sheet; the read, the download, the delete and the wizard work, and nothing is deleted.
+- With pay as you go on, a $5 block funds the reserve, and the network leaves the list at that hour.
+
+*Uses* sdk: `Compute` (Balance, Upsell); CLI: `ur compute`; services: compute, api, evs; outside: FakeStores, a test
+clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier27`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-31, D-TIER-32; Q-TIER-10,
+Q-TIER-34), §48.9; DESIGN §20.7.
+
+<a id="tier-28"></a>
+
+##### TIER-28. A Team's reserve is the network's, on its shared balance
+
+*P1 · M12a · stack (a test clock) · from CO-138, CO-122*
+
+A Team keeps one storage reserve for its network, funded from its shared balance, whichever member's device adds the
+bytes.
+
+**Who:** acme on Team, three members uploading; one member who may not buy; a test clock.
+
+1. Two members upload 50 GB each; the hour runs.
+2. The shared balance can't fund the next member's upload.
+
+**Holds**
+
+- The network holds one kind-2 reserve, its target over all members' bytes, drawn from the shared balance.
+- The member who may not buy sees Ask your admin, and the Owners and Billing admins are asked to add credits.
+
+*Uses* sdk: `Compute` (Balance, Request); services: compute, api, evs; outside: a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier28`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-33; Q-TIER-32), §48.10.
+
+<a id="tier-29"></a>
+
+##### TIER-29. The balance and the storage screen show the reserve, and a large write its estimate
+
+*P1 · M12a · stack · from CO-138*
+
+T7 shows the storage retention reserve beside an enclave's month, ST3 says what the store holds, its reserve and why,
+and a write that would raise the reserve by more than 1 credit shows its estimate first.
+
+**Who:** dana on Compute Pro with 120 GB held and mail-indexer's month reserved.
+
+1. Dana opens T7 and Account › Storage, and runs `ur compute status`.
+2. She starts copying 40 GB into a repo, then 10 GB.
+
+**Holds**
+
+- T7 reads "Reserved for storage retention: 5.92 credits" beside "Reserved for mail-indexer until Jan 14 · $4.32".
+- ST3 reads "120 GB stored · 5.92 credits set aside for retention" and its why.
+- The 40 GB copy shows "This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"
+  once before it starts; the 10 GB copy, 0.49 credits, shows none.
+
+*Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
+
+*In* `user_tier_test.go`, `TestE2eUserTier29`. *Builds on* DESIGN-COMPUTE §48.11, §48.18 (D-TIER-32; Q-TIER-34);
+DESIGN-UI.md T7, ST3.
+
+<a id="tier-30"></a>
+
+##### TIER-30. Credits last a year from the last credit added, and reserves are kept
+
+*P0 · M12a · stack (FakeStores, a fake crypto rail, a test clock) · from CO-140, CO-122*
+
+The free balance expires one year after the last credit added; each kind of credit added restarts the year, a
+promotion doesn't, and reserved credits never expire.
+
+**Who:** sam with 20 credits bought by card on day 0, an enclave with its month reserved and 50 GB hosted; dana on
+Compute Mini through the App Store; acme on Team; a promotion code; a test clock.
+
+1. Sam redeems the promotion on day 100 and adds nothing else; the clock moves to 30 days, then 7 days, before day
+   365.
+2. Sam adds $5 by crypto on day 360; later, with pay as you go on, a $5 block is added; dana's store-granted month
+   renews; acme's admin buys credits by card.
+3. The clock moves a year past Sam's last credit added, with nothing added since.
+
+**Holds**
+
+- At 30 and 7 days before the date, the Owners and Billing admins get the expiry email, and T7 and `ur compute status`
+  show "Credits expire …" with the date.
+- The card purchase, the crypto top-up, the pay-as-you-go block, a plan's grant on Stripe and the App Store's grant
+  each move `credit_expire_time` to a year after that credit; the promotion doesn't, and it lapses at its own 30 days.
+- At the date, every unreserved lot's remainder lapses into `lapsed_nano_usd`; the enclave's reserved month and the
+  storage retention reserve stay and keep drawing; storage beyond the reserve takes Q-TIER-22's read-only path.
+- acme's shared balance has one date, set by whichever admin adds credit.
+
+*Uses* sdk: `Compute` (Balance, BuyCredits); CLI: `ur compute`; services: compute, api; outside: FakeStores, a fake
+crypto rail, a test clock.
+
+*In* `user_tier_test.go`, `TestE2eUserTier30`. *Builds on* DESIGN-COMPUTE §48.7 (D-TIER-39), §48.11, §48.13, §9.4,
+§9.11.
+
 ## 11. Build targets (2026-12-16)
 
-*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. Entries 18 to 22 also joined after assessment. Their targets remain in 11.4.1 to 11.4.5 until the next assessment. It changes no test in section 10 and no gate.*
+*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. Entries 18 to 23 also joined after assessment. Their targets remain in 11.4.1 to 11.4.6 until the next assessment. It changes no test in section 10 and no gate.*
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the tests by status, priority and area.
@@ -19142,7 +20189,7 @@ services: api, evs, compute; outside: ScriptedModel, FakeEnclaveProvider, an int
 | waits: harness | 5 | 0 | 4 | 1 | 5 |
 | **All** | **400** | **157** | **228** | **15** | **124** |
 
-UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. FL-1 to FL-10 (11.4.3), which joined with entry 20's fold, wait on the product too, since no code on the tips builds §47's checks, `ur install`'s line or the labs' training lines: 5 P0, 4 P1 and 1 P2. With the tests added through entry 22, 10.10 holds 477 tests.
+UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. FL-1 to FL-10 (11.4.3), which joined with entry 20's fold, wait on the product too, since no code on the tips builds §47's checks, `ur install`'s line or the labs' training lines: 5 P0, 4 P1 and 1 P2. With the tests added through entry 23, 10.10 holds 507 tests.
 
 By area, in 10.10's order:
 
@@ -20317,7 +21364,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 ### 11.4 Second-pass tests not yet in 10.10
 
-These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 22 stay in 11.4.1 to 11.4.5 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 23 stay in 11.4.1 to 11.4.6 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
 
 #### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
 
@@ -20424,35 +21471,35 @@ These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries th
 
 | Test | Pri. | Milestone | Status | Built by, or waits on |
 |---|---|---|---|---|
-| [TIER-1](DESIGN-SECOND-PASS.md#tier-1) With no plan, an action the balance can't cover opens the tier sheet | P0 | M12a | waits: product | tier-sdk-cli-upsell, tier-apps-sheets (44) |
-| [TIER-2](DESIGN-SECOND-PASS.md#tier-2) On a plan, the sheet offers the next one, prorated where it was bought | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
-| [TIER-3](DESIGN-SECOND-PASS.md#tier-3) At Ultra, credits where the device can buy them, and the renewal date where it can't | P0 | M12a | waits: product | tier-plans-pro-grant, tier-credits-card-crypto (44) |
-| [TIER-4](DESIGN-SECOND-PASS.md#tier-4) Only what the balance can't cover opens a sheet | P1 | M12a | waits: product | tier-sdk-cli-upsell (44) |
-| [TIER-5](DESIGN-SECOND-PASS.md#tier-5) Credits in $5 steps, at one price, by card | P0 | M12a | waits: product | tier-credits-card-crypto (44) |
-| [TIER-6](DESIGN-SECOND-PASS.md#tier-6) Credits by crypto: one invoice, credited once | P0 | M12a | waits: product | tier-credits-card-crypto (44); a fake crypto rail |
-| [TIER-7](DESIGN-SECOND-PASS.md#tier-7) The stores sell the three plans, monthly, at one price, and nothing else | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
-| [TIER-8](DESIGN-SECOND-PASS.md#tier-8) Every plan includes Pro, and no one pays for Pro twice | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
-| [TIER-9](DESIGN-SECOND-PASS.md#tier-9) A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
-| [TIER-10](DESIGN-SECOND-PASS.md#tier-10) The reserve follows the enclave through a restart, and renews with a warning | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
-| [TIER-11](DESIGN-SECOND-PASS.md#tier-11) A plan's renewal reserves the mail enclave's month first, and the rest carries over | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
-| [TIER-12](DESIGN-SECOND-PASS.md#tier-12) The mail and search indexer runs on the smallest enclave | P0 | M14 | waits: product | tier-month-reserve-shapes (43); the MX world |
-| [TIER-13](DESIGN-SECOND-PASS.md#tier-13) In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | waits: product | tier-paygo-team (44) |
-| [TIER-14](DESIGN-SECOND-PASS.md#tier-14) A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | waits: product | tier-sdk-cli-upsell (44) |
-| [TIER-15](DESIGN-SECOND-PASS.md#tier-15) Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | waits: product | tier-apps-sheets (44) |
-| [TIER-16](DESIGN-SECOND-PASS.md#tier-16) Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | P0 | M12a | waits: product | tier-paygo-team (44) |
-| [TIER-17](DESIGN-SECOND-PASS.md#tier-17) A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | waits: product | tier-paygo-team (44) |
-| [TIER-18](DESIGN-SECOND-PASS.md#tier-18) Six plans, in one order, everywhere they are listed | P2 | M13a | waits: product | tier-products-page, tier-products-stack, tier-frontier-compare (46); Chromium |
-| [TIER-19](DESIGN-SECOND-PASS.md#tier-19) Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | P0 | M12a | waits: product | tier-storage-charge (43) |
-| [TIER-20](DESIGN-SECOND-PASS.md#tier-20) The price list follows providers' prices, and each plan says what it includes | P1 | M12a | waits: product | tier-price-list-live (46) |
-| [TIER-21](DESIGN-SECOND-PASS.md#tier-21) Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | P0 | M12a | waits: product | tier-storage-charge (43) |
-| [TIER-22](DESIGN-SECOND-PASS.md#tier-22) Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | waits: product | tier-custom-domains (43); the fake DNS host |
-| [TIER-23](DESIGN-SECOND-PASS.md#tier-23) A hosted store reserves its retention: held bytes at the storage price for 30 days | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
-| [TIER-24](DESIGN-SECOND-PASS.md#tier-24) The reserve follows the held bytes, hour by hour | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
-| [TIER-25](DESIGN-SECOND-PASS.md#tier-25) Delete, then run out: the retention is already paid | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
-| [TIER-26](DESIGN-SECOND-PASS.md#tier-26) Retained bytes release the reserve as they expire | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
-| [TIER-27](DESIGN-SECOND-PASS.md#tier-27) Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | waits: product | tier-storage-retention-reserve (43), tier-paygo-team (44) |
-| [TIER-28](DESIGN-SECOND-PASS.md#tier-28) A Team's reserve is the network's, on its shared balance | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
-| [TIER-29](DESIGN-SECOND-PASS.md#tier-29) The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | waits: product | tier-storage-retention-reserve (43), tier-apps-sheets (44) |
+| [TIER-1](#tier-1) With no plan, an action the balance can't cover opens the tier sheet | P0 | M12a | waits: product | tier-sdk-cli-upsell, tier-apps-sheets (44) |
+| [TIER-2](#tier-2) On a plan, the sheet offers the next one, prorated where it was bought | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
+| [TIER-3](#tier-3) At Ultra, credits where the device can buy them, and the renewal date where it can't | P0 | M12a | waits: product | tier-plans-pro-grant, tier-credits-card-crypto (44) |
+| [TIER-4](#tier-4) Only what the balance can't cover opens a sheet | P1 | M12a | waits: product | tier-sdk-cli-upsell (44) |
+| [TIER-5](#tier-5) Credits in $5 steps, at one price, by card | P0 | M12a | waits: product | tier-credits-card-crypto (44) |
+| [TIER-6](#tier-6) Credits by crypto: one invoice, credited once | P0 | M12a | waits: product | tier-credits-card-crypto (44); a fake crypto rail |
+| [TIER-7](#tier-7) The stores sell the three plans, monthly, at one price, and nothing else | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
+| [TIER-8](#tier-8) Every plan includes Pro, and no one pays for Pro twice | P0 | M12a | waits: product | tier-plans-pro-grant (44) |
+| [TIER-9](#tier-9) A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
+| [TIER-10](#tier-10) The reserve follows the enclave through a restart, and renews with a warning | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
+| [TIER-11](#tier-11) A plan's renewal reserves the mail enclave's month first, and the rest carries over | P0 | M14 | waits: product | tier-month-reserve-shapes (43) |
+| [TIER-12](#tier-12) The mail and search indexer runs on the smallest enclave | P0 | M14 | waits: product | tier-month-reserve-shapes (43); the MX world |
+| [TIER-13](#tier-13) In a Team, one balance for everyone, and members who can't buy ask the admins | P1 | M12a | waits: product | tier-paygo-team (44) |
+| [TIER-14](#tier-14) A gateway caller gets the balance's answer naming the fix, and the person's apps show the sheet | P1 | M12a | waits: product | tier-sdk-cli-upsell (44) |
+| [TIER-15](#tier-15) Onboarding shows no plan; the first suggestions are Burner, Bot, then compute | P1 | M12a | waits: product | tier-apps-sheets (44) |
+| [TIER-16](#tier-16) Pay as you go: $5 blocks, billed monthly or at $50, under the cap, set only on the web | P0 | M12a | waits: product | tier-paygo-team (44) |
+| [TIER-17](#tier-17) A Team bills compute by usage with its seats, a plan's grant first | P1 | M12a | waits: product | tier-paygo-team (44) |
+| [TIER-18](#tier-18) Six plans, in one order, everywhere they are listed | P2 | M13a | waits: product | tier-products-page, tier-products-stack, tier-frontier-compare (46); Chromium |
+| [TIER-19](#tier-19) Hosted storage is charged per GB-month on the balance, and Community and Pro store locally | P0 | M12a | waits: product | tier-storage-charge (43) |
+| [TIER-20](#tier-20) The price list follows providers' prices, and each plan says what it includes | P1 | M12a | waits: product | tier-price-list-live (46) |
+| [TIER-21](#tier-21) Hosted storage's transfer in and out counts against the transfer balance, by ciphertext | P0 | M12a | waits: product | tier-storage-charge (43) |
+| [TIER-22](#tier-22) Every plan has custom domains, the TLS edge, mail, IP routing and connected harnesses | P1 | M9 | waits: product | tier-custom-domains (43); the fake DNS host |
+| [TIER-23](#tier-23) A hosted store reserves its retention: held bytes at the storage price for 30 days | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-24](#tier-24) The reserve follows the held bytes, hour by hour | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-25](#tier-25) Delete, then run out: the retention is already paid | P0 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-26](#tier-26) Retained bytes release the reserve as they expire | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-27](#tier-27) Unfunded, writes that add bytes are refused; reads, deletes and downloads go on | P0 | M12a | waits: product | tier-storage-retention-reserve (43), tier-paygo-team (44) |
+| [TIER-28](#tier-28) A Team's reserve is the network's, on its shared balance | P1 | M12a | waits: product | tier-storage-retention-reserve (43) |
+| [TIER-29](#tier-29) The balance and the storage screen show the reserve, and a large write its estimate | P1 | M12a | waits: product | tier-storage-retention-reserve (43), tier-apps-sheets (44) |
 
 #### 11.4.7 Entry 24, IREV: An independent reviewer at delivery, apart from the mentor
 
