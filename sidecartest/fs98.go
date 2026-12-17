@@ -34,6 +34,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -214,7 +216,9 @@ type Fs98World struct {
 }
 
 // A world on net's tier, its network bootstrapped by its owner's first device, a fixture; settings nil for
-// DefaultFs98Settings. The caller closes it.
+// DefaultFs98Settings. The caller closes it. The network answers Pro's tier: its hosts post their statements to the
+// log at api, a hosted network's, and every device learns its tier at its first generation (QD-1887), so a Community
+// host with no storage engines would post to an island it cannot open.
 func NewFs98World(t AdmissionT, net *Net, settings *Fs98Settings) *Fs98World {
 	t.Helper()
 	if settings == nil {
@@ -236,6 +240,7 @@ func NewFs98World(t AdmissionT, net *Net, settings *Fs98Settings) *Fs98World {
 	})
 	tier.AclCompile = settings.AclCompile
 	self.admission = NewAdmissionNet(t, tier)
+	net.Fakes().Quota.SetLimits(connect.Id(self.admission.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
 	return self
 }
 

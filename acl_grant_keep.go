@@ -129,6 +129,18 @@ func (self *GrantActionKeeper[K]) Keep(key K, fresh *StoredCanonicalAction, now 
 	return fresh
 }
 
+// The action key keeps at now, nil for none or one whose expiry is past: what a call asked again after its answer was
+// lost presents, as a re-file whose predecessor its own GrantActivate already retired does (tls_publish_refile.go).
+func (self *GrantActionKeeper[K]) Kept(key K, now time.Time) *StoredCanonicalAction {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keyActions[key]
+	if kept == nil || kept.Action.GetExpiresMillis() <= now.UnixMilli() {
+		return nil
+	}
+	return kept
+}
+
 // Drops what key keeps, so its next action is built afresh: a caller's own end of the grant, an unpublish's say.
 func (self *GrantActionKeeper[K]) Forget(key K) {
 	self.stateLock.Lock()

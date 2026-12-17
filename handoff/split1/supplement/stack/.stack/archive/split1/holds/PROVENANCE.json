@@ -1,0 +1,130 @@
+{
+  "storage-log-sequencer": {
+    "recorded_at": "2026-12-05T17:11:10-06:00",
+    "scheduler_source": {
+      "path": ".stack/state/split1-before/codex-resume-waiting.json",
+      "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+    },
+    "draft": {
+      "sidecar": {
+        "ref": "sc/storage-log-sequencer",
+        "head": "e9a1f4caabb4a843dd2b5280900658023272965d",
+        "existing_worktree": true
+      }
+    },
+    "sources": [
+      {
+        "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/README.md",
+        "sha256": "15d5dd40a77f653a727b52be7ba6b9505057c338caaa00f465c9289656ae4445"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/source-pins.json",
+        "sha256": "5ea289f82e020269606b5211f82198f03ab53cefd8f44a3f7fb207c153561ad3"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/holder-admission-interlock-e37a9822/SHA256SUMS",
+        "sha256": "6dc41227fbb0f34980e2048460dbdda269d9d61cadb05da38927754d1705392a"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/README.md",
+        "sha256": "68019d0f76a53c512fb478a05b85d004b6b883874159ab1651af0ce8542a7324"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/state-interlock.md",
+        "sha256": "c4d55da53cac25eb2007395473a6e2c0dae9441bf78196f523907b183f91cf5d"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/state-pins.json",
+        "sha256": "0a5de8bf23615174ff43a055e7892cd338c89c4ae1a25e4bd42184ac8444e23b"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/stock-compatibility.json",
+        "sha256": "26c7e817ad54ae3ac4fbafaa7e5a0322bb4571cd505e9052f78e6b97bb3e0f28"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/terminal.json",
+        "sha256": "4da7b401843a8ca89f1f3726dd2751f5412b39d37f74aecb60e755d1de9d4d5f"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-terminal-7afc27cf/SHA256SUMS",
+        "sha256": "b0ffad4a5826b50105007082e1bad005d240ba5fb4cafedb71dcd489602b5f92"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/signed-transcript-source-7afc27cf/qualification-handoff.json",
+        "sha256": "f3df01feb72fedc357cc71322a77189741bd1c09df9d00f2d6cea219f037d071"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/bounded-framing-intake-c0781d98/witness-terminal.json",
+        "sha256": "f7a17f1f32b43ac735be660698cb3b3a0546a507a793665f3fd72ff52c7e84dd"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/bounded-framing-intake-c0781d98/signature-owner-status.json",
+        "sha256": "a0081ebb0313c9e59f53c2c7b581967e0331c7ac92289c508c3bf2305ab56b5d"
+      },
+      {
+        "path": ".stack/scratch/storage-log-sequencer/source-backed-replay-intake-c0781d98/review.md",
+        "sha256": "29a1a07630e5b6408956aaafdb02e722ee16abf0cd720b25e3c75859650bccef"
+      },
+      {
+        "path": ".stack/scratch/c91ec856-corrected-union/candidate.json",
+        "sha256": "379938c1af3543642aa585e67cc4a9fd7650116a1b3a6f22e6005054f0bda3fc"
+      },
+      {
+        "path": ".stack/scratch/c91ec856-corrected-union/composition-proof.json",
+        "sha256": "2fee92786209ad45aa53ac06d7fd19404a21077a369fd4efbe89deecf3842b0d"
+      }
+    ]
+  },
+  "sig-measure": {
+    "recorded_at": "2026-12-05T17:11:10-06:00",
+    "scheduler_source": {
+      "path": ".stack/state/split1-before/codex-resume-waiting.json",
+      "sha256": "553dabe3541579d21f814ba7524abfd34f8103071effdef82e11e07786ada620"
+    },
+    "draft": {
+      "sidecar": {
+        "ref": "sc/sig-measure",
+        "head": "d2a0cab8cf2dbd5d736791623dbb81ebbaf4aa55",
+        "existing_worktree": true
+      }
+    },
+    "sources": [
+      {
+        "path": ".stack/scratch/sig-measure/d2a0cab8-source.md",
+        "sha256": "06147b38a249298a4a38c00d8fae45958afd3f59701f6770f3c12b001bc2b517"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/native-d2a0cab8/status.txt",
+        "sha256": "ed163d69a09ddc0ffcbdf126a42d5745a93449fa7a39354788e948b7ac795c04"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/node-d2a0cab8-direct/final-summary.json",
+        "sha256": "23e7c98b7f7870b7205254720f6b0fc844e45c71547b1044f9ad13dd91ad5e10"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/compile-platforms-d2a0cab8/summary.json",
+        "sha256": "0e671697bf5c686a12b1966c03ef4fd615c0cee9250b4c87100ad858cdf9eb1c"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/compile-platforms-d2a0cab8/postrun-process-audit.json",
+        "sha256": "db7caf98cd29fb1a4f7b00872d4a8d5e4d95d88507bddb85d488d86a716f75a3"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/browser-d2a0cab8/status.txt",
+        "sha256": "e93176b9cdf866ef0c78d24b2eae43327a3a79c44849a0a5e00140124cbfe5a6"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/browser-d2a0cab8/retry/status.txt",
+        "sha256": "e93176b9cdf866ef0c78d24b2eae43327a3a79c44849a0a5e00140124cbfe5a6"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/browser-d2a0cab8/firefox/status.txt",
+        "sha256": "0545ef0171f1d0c2bbabe9710ed997347dda47723955ae164deb2b60e03eebfb"
+      },
+      {
+        "path": ".stack/scratch/sig-measure/browser-d2a0cab8/chrome-scoped-unix/summary.json",
+        "sha256": "ef73a84b80f507e918cdce00b63f948ba1fdd077397370ed3fc4d71da6823c64"
+      }
+    ]
+  }
+}
