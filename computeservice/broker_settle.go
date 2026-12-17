@@ -15,8 +15,8 @@
 //     (invalid, reason tag); where the cache lost it, the call the tag vouches for, in the caller's network, priced at
 //     the version the device names (a reading: the tag binds no version, and the version a lying device names moves its
 //     own network's charge between two of a day's prices at most);
-//  5. computeDirectSettle (broker_direct_settle.go): the answer where the call stands, with its provider's usage, the
-//     model served and its charge, the provider's whole charge, which the network is charged past the call's budget
+//  5. computeDirectSettle (broker_direct_settle.go): the answer where the call stands, with its provider's usage, its
+//     cache writes by lifetime among it (DESIGN-SECOND-PASS.md entry 25 §50.11), the model served and its charge, the provider's whole charge, which the network is charged past the call's budget
 //     reservation where it runs over, so the part charged is the whole and what URnetwork covered is zero (Q-BAL-16 by
 //     the owner, QD-1678; the field stays for the answer's shape), or the retry time of a pending one.
 //
@@ -185,10 +185,12 @@ func serveComputeInferSettle(request *ComputeRequest) {
 	}
 	if usage := result.usage; usage != nil {
 		answer.Usage = &protocol.InferSettleUsage{
-			InputTokens:     usage.InputTokens,
-			OutputTokens:    usage.OutputTokens,
-			CachedTokens:    usage.CachedInputTokens,
-			ReasoningTokens: usage.ReasoningTokens,
+			InputTokens:          usage.InputTokens,
+			OutputTokens:         usage.OutputTokens,
+			CachedTokens:         usage.CachedInputTokens,
+			ReasoningTokens:      usage.ReasoningTokens,
+			CacheWriteTokens:     usage.CacheWriteTokens,
+			CacheWriteLongTokens: min(usage.CacheWriteLongTokens, usage.CacheWriteTokens),
 		}
 		answer.ServedModel = usage.ModelId
 	}

@@ -24,11 +24,11 @@
 //
 // They call the world directly, as FS-137's tests do (QD-995's way), since the world is M8World's and needs a
 // testing.TB: no fault.Builder is registered for the mail case, so a gate's registry reads it missing until the review
-// phase writes one, with its explorer and every write's lost response; T3's run is the review phase's too. The
-// world's readings and gaps are its file header's (sidecartest/mailworld/paired.go). Not here: P's app (M8, T63), E's
-// internet sends through D's outbox (M9, T77), a phone receiver's paired desktop, and the poll's wake of a closed app
-// (storage-mail-paired-wake). Nothing sleeps: every wait is a timer armed on the shared clock, a pairing engine's
-// change or a call's answer.
+// phase writes one, with its explorer and every write's lost response; T3's run is the review phase's too. The world's
+// readings and gaps are its file header's (sidecartest/mailworld/paired.go). Not here: P's app (M8, T63:
+// fs148_apps_test.go), E's internet sends through D's outbox (M9, T77), a phone receiver's paired desktop, and the
+// poll's wake of a closed app (storage-mail-paired-wake). Nothing sleeps: every wait is a timer armed on the shared
+// clock, a pairing engine's change or a call's answer.
 
 package fault
 
