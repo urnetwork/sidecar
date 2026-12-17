@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -188,6 +189,9 @@ type EnclaveClient struct {
 	shapes   EnclaveShapeSource
 	formats  *EnclaveFormatSettings
 	settings *EnclaveClientSettings
+
+	launchLock sync.Mutex
+	launch     *EnclaveLauncher
 }
 
 // A client over args.

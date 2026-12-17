@@ -1,0 +1,222 @@
+// Exercise real docopt parsing, local daemon calls and a synthetic terminal.
+// A no, a changed quote or an unavailable terminal must leave no effect.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// A member device with a single verified offer and a synthetic disclosure.
+type testUrEnclaveLaunch struct {
+	testUrEnclaveResolver
+	networkId sidecar.Id
+	ask       bool
+	refused   error
+	badAmount bool
+
+	stateLock    sync.Mutex
+	acknowledged bool
+	launched     *sidecar.EnclaveLaunchReview
+}
+
+// Only the selected network accepts the request.
+func (self *testUrEnclaveLaunch) enclaveLauncher(ctx context.Context, call *sidecar.DaemonCall, network string) (urEnclaveLauncher, error) {
+	if network != "work" {
+		return nil, sidecar.ErrEnclaveSettingsUnavailable
+	}
+	if self.refused != nil {
+		return nil, self.refused
+	}
+	return self, nil
+}
+
+// A stopped enclave has a keeper. A new indexer defaults to a month too.
+func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveLaunchSpec) (*sidecar.EnclaveLaunchReview, error) {
+	review := &sidecar.EnclaveLaunchReview{
+		NetworkId: self.networkId, EnclaveId: self.id, Incarnation: 1,
+		Name: spec.Name, Role: spec.Role, Shape: spec.Shape, Egress: spec.Egress, Store: spec.Store,
+		Provider: sidecar.EnclaveProviderCathedral, HourNanoUsd: 6_000_000, DisclosureVersion: 2, NeedsDisclosure: self.ask,
+	}
+	if spec.StartId != (sidecar.Id{}) {
+		if spec.StartId != self.id {
+			return nil, sidecar.ErrEnclaveLaunchChanged
+		}
+		review.Keeper, review.Incarnation, review.Shape = true, 3, "cpu-1"
+	}
+	if review.Role == "" {
+		review.Role = "agents"
+	}
+	if review.Egress == "" {
+		review.Egress = "auto"
+	}
+	review.ReserveMonth = sidecar.ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)
+	if review.ReserveMonth {
+		review.ReserveNanoUsd = 4_320_000_000
+	}
+	if self.badAmount {
+		review.ReserveNanoUsd++
+	}
+	return review, nil
+}
+
+// The acknowledgment must have arrived before the confirmed launch.
+func (self *testUrEnclaveLaunch) Launch(ctx context.Context, spec sidecar.EnclaveLaunchSpec, review sidecar.EnclaveLaunchReview, origin sidecar.SidecarActOrigin) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if origin != sidecar.SidecarActConfirmed || (self.ask && !self.acknowledged) || review.EnclaveId != self.id || self.launched != nil {
+		return errors.New("unexpected launch")
+	}
+	self.launched = &review
+	return nil
+}
+
+// A stable snapshot after a control call.
+func (self *testUrEnclaveLaunch) result() (*sidecar.EnclaveLaunchReview, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.launched, self.acknowledged
+}
+
+// Register only the methods the test needs, with a local disclosure replacing
+// the signed catalog's text and the member's device recording the acknowledgment.
+func (self *testUrEnclaveLaunch) daemon(t *testing.T) *testUrDaemon {
+	t.Helper()
+	self.id, self.networkId = sidecar.NewId(), sidecar.NewId()
+	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		methods := append(urEnclaveLaunchMethods(self), urEnclaveResolveMethods(self)...)
+		methods = append(methods, &sidecar.DaemonMethod{
+			Name: sidecar.DaemonMethodComputeDisclosureList,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				view := &sidecar.ComputeDisclosureView{
+					Id: sidecar.EnclaveCathedralDisclosureId, Version: 2, Asks: true,
+					Scope: sidecar.ComputeDisclosureScopePerson, Summary: "The operator can read the room.",
+				}
+				return &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{view}}, nil
+			},
+		})
+		for _, method := range []string{sidecar.DaemonMethodComputeDisclosureOpen, sidecar.DaemonMethodComputeDisclosureAck} {
+			methods = append(methods, &sidecar.DaemonMethod{
+				Name: method, Confirm: true,
+				Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+					params := &sidecar.DaemonComputeDisclosureActParams{}
+					if err := decodeUrParams(call, params); err != nil || params.Id != sidecar.EnclaveCathedralDisclosureId ||
+						params.Network != "work" || params.Version != 2 || !call.Confirmed {
+						return nil, sidecar.ErrDisclosureChanged
+					}
+					if method == sidecar.DaemonMethodComputeDisclosureAck {
+						self.stateLock.Lock()
+						self.acknowledged = true
+						self.stateLock.Unlock()
+					}
+					return &sidecar.DaemonComputeDisclosureActReply{}, nil
+				},
+			})
+		}
+		for _, method := range methods {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// The same text on stdin cannot confirm either act. The disclosure, price and
+// default indexer month are all visible on the terminal before a yes.
+func TestUrEnclaveCreateAsksDisclosureOnTty(t *testing.T) {
+	target := &testUrEnclaveLaunch{ask: true}
+	daemon := target.daemon(t)
+	args := []string{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--role=indexer", "--network=work"}
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli.stdin = strings.NewReader("I understand\ny\n")
+	if code := cli.main(t.Context(), args); code == urExitOk || !strings.Contains(stderr.String(), "disclosure") {
+		t.Fatal("missing terminal", code, stderr.String())
+	}
+	if launch, ack := target.result(); launch != nil || ack {
+		t.Fatal("stdin reached an acknowledgment or a launch")
+	}
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{sidecar.HarnessDisclosureAcknowledgment, "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), args); code != urExitOk {
+		t.Fatal("confirmed create", code, stderr.String())
+	}
+	launch, ack := target.result()
+	if !ack || launch == nil || !launch.ReserveMonth || !strings.Contains(stdout.String(), "30 days") {
+		t.Fatal("missing acknowledgment or month", launch, ack, stdout.String())
+	}
+	for _, clue := range []string{"The operator can read the room", sidecar.EnclaveCathedralBadge, "password reset", sidecar.ComputeMoneyText(4_320_000_000), "Request approval"} {
+		if !strings.Contains(tty.written.String(), clue) {
+			t.Fatalf("missing %q in %q", clue, tty.written.String())
+		}
+	}
+}
+
+// The keeper default can be turned off, and the first no files no approval.
+func TestUrEnclaveStartSavedIdAndMonthChoice(t *testing.T) {
+	target := &testUrEnclaveLaunch{}
+	daemon := target.daemon(t)
+	args := []string{"ur", "enclave", "start", "studio", "--no-reserve-month", "--network=work"}
+	for _, answer := range []string{"n", "y"} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatal("start", answer, code, stderr.String())
+		}
+		launch, _ := target.result()
+		if !strings.Contains(tty.written.String(), "No month reserved") || !strings.Contains(stdout.String(), "No month reserved") {
+			t.Fatal("the opt-out was not shown", tty.written.String(), stdout.String())
+		}
+		if answer == "n" {
+			if launch != nil {
+				t.Fatal("a no requested approval")
+			}
+		} else if launch == nil || launch.EnclaveId != target.id || launch.Incarnation != 3 || launch.ReserveMonth {
+			t.Fatal("wrong start", launch)
+		}
+	}
+}
+
+// A response from the daemon with a different quote is refused before prompting.
+// The mutually exclusive options are also rejected by the real command parser.
+func TestUrEnclaveUsage(t *testing.T) {
+	target := &testUrEnclaveLaunch{badAmount: true}
+	daemon := target.daemon(t)
+	for _, args := range [][]string{
+		{"ur", "enclave", "create", "studio", "--network=work"},
+		{"ur", "enclave", "start", "studio", "--reserve-month", "--no-reserve-month", "--network=work"},
+		{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--reserve-month", "--network=work"},
+	} {
+		cli, _, _ := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), args); code == urExitOk || tty.written.Len() != 0 {
+			t.Fatal("an invalid request reached approval", args, code, tty.written.String())
+		}
+	}
+}
+
+// Refusals from the member device are preserved and precede any terminal prompt.
+func TestUrEnclaveNoProvider(t *testing.T) {
+	for _, refusal := range []error{
+		&sidecar.EnclaveNoProviderError{Gates: []string{"G-PROV-cathedral"}},
+		sidecar.ErrEnclaveIndexerAdmin, sidecar.ErrHarnessPersonOnly,
+	} {
+		target := &testUrEnclaveLaunch{refused: refusal}
+		daemon := target.daemon(t)
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		args := []string{"ur", "enclave", "create", "studio", "--shape=cpu-1", "--role=indexer", "--network=work"}
+		if code := cli.main(t.Context(), args); code == urExitOk || !strings.Contains(stderr.String(), refusal.Error()) || tty.written.Len() != 0 {
+			t.Fatal("refusal", refusal, code, stderr.String())
+		}
+	}
+}
