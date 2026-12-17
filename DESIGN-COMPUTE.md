@@ -1,6 +1,6 @@
 # Sidecar compute: inference, the Harness, the compute balance, the gateway, secure enclaves, web search and fetch, mail and calendar, context history, connected services, listeners, automatic approvals, support, programs, plans
 
-Use this design for the compute implementation and its acceptance checks. The owner requested the full design fold in QD-1838. The original draft dates from 2026-11-23. [DESIGN.md](DESIGN.md) governs shared behavior. For compute changes owned here, apply the current decisions until the matching sections have been folded into DESIGN.md. [Appendix D](#appendix-d-amendments-to-designmd) lists the affected sections. Check the delivery records for implementation and verification status.
+Originally proposed 2026-11-23. The owner directed the build to use the folded design on 2026-12-15 (QD-1838). Individual decisions retain their implementation and release conditions. It extends [DESIGN.md](DESIGN.md) (the build at commit 5fb94cae, SHA-256 c069c784f4397bcb…, 26,965 lines) as [RECORD.md](RECORD.md) does: where this document is silent, DESIGN.md governs, and where they differ on a point this document owns, this document governs until a design-records track folds it in. [Appendix D](#appendix-d-amendments-to-designmd) lists every place this document amends DESIGN.md.
 
 ## SPLIT1 implementation assumptions
 
