@@ -123,6 +123,9 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		},
 		Workspace: self.workspace,
 	})
+	gate := func(value string) bool { return value == "on" || value == "" && !self.leanMode() }
+	call.parseFiles = gate(self.amplifier.policy.ParseGate)
+	call.parseCommand = gate(self.amplifier.policy.CommandSyntax)
 	call.approvalWait = func(waiting bool) {
 		if waiting {
 			self.toolActivity(call, harnessToolWaiting)

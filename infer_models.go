@@ -57,11 +57,13 @@ type InferModelsEntry struct {
 	Label    ComputeLabel     `json:"label"`
 	Efforts  []InferEffort    `json:"efforts"`
 	// The effort an alias runs at where the request names none.
-	DefaultEffort    InferEffort     `json:"default_effort"`
-	ContextWindow    int64           `json:"context_window"`
-	MaxOutput        int64           `json:"max_output"`
-	Tools            bool            `json:"tools"`
-	HarnessMode      HarnessMode     `json:"harness_mode,omitempty"`
+	DefaultEffort InferEffort `json:"default_effort"`
+	ContextWindow int64       `json:"context_window"`
+	MaxOutput     int64       `json:"max_output"`
+	Tools         bool        `json:"tools"`
+	HarnessMode   HarnessMode `json:"harness_mode,omitempty"`
+	// Bench measurements bound to the same model pin.
+	Amplifiers       InferAmplifiers `json:"amplifiers,omitzero"`
 	StructuredOutput bool            `json:"structured_output"`
 	Modalities       []InferModality `json:"modalities"`
 	License          string          `json:"license,omitempty"`
@@ -161,6 +163,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			MaxOutput:        entry.MaxOutput,
 			Tools:            entry.Tools,
 			HarnessMode:      entry.HarnessMode,
+			Amplifiers:       entry.Amplifiers,
 			StructuredOutput: entry.StructuredOutput,
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
@@ -172,6 +175,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		if entry.policyChanged(policy) {
 			listed.HarnessMode = HarnessModeGuided
+			listed.Amplifiers = InferAmplifiers{}
 			if listed.Unavailable == "" {
 				listed.Unavailable = inferPolicyChangedMessage
 			}

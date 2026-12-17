@@ -180,6 +180,7 @@ func InferCatalogAnswerEntries(answer *protocol.InferCatalogAnswer, settings *In
 func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *ComputePolicy, now time.Time) *InferCatalogEntry {
 	entry := answerEntry.Entry.clone()
 	entry.HarnessMode = HarnessModeGuided
+	entry.Amplifiers = InferAmplifiers{}
 	entry.policyModel = nil
 	model := answerEntry.Model
 	unusable := func(reason string) *InferCatalogEntry {
@@ -193,6 +194,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		return unusable("no verified compute policy is current, so no remote model is usable")
 	}
 	var measuredMode HarnessMode
+	var measured InferAmplifiers
 	switch entry.Kind {
 	case InferCatalogKindTee:
 		provider := policy.Provider(entry.Provider)
@@ -217,6 +219,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
 		measuredMode = policyModel.HarnessMode
+		measured = policyModel.Amplifiers
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
 		if direct == nil || policy.Provider(entry.Provider) != nil {
@@ -244,12 +247,14 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Label = ComputeLabelNone
 		entry.Remote.ProviderModelId = policyModel.ProviderModelId
 		measuredMode = policyModel.HarnessMode
+		measured = policyModel.Amplifiers
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
 	}
 	// Only the verifier attaches a signature to a parsed policy.
 	if entry.remote() && 0 < len(policy.signature) {
 		entry.HarnessMode = measuredMode.effective()
+		entry.Amplifiers = measured
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
 			provider:        entry.Provider,
@@ -258,6 +263,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			label:           entry.Label,
 			providerModelId: entry.Remote.ProviderModelId,
 			harnessMode:     entry.HarnessMode,
+			amplifiers:      entry.Amplifiers,
 		}
 	}
 	return entry

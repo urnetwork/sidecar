@@ -30,7 +30,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	names := []string{
 		"other_member", "reaches_people", "unclassified", "own_definition", "interactive", "continue_run",
 		"private_container", "amount", "secret", "hidden_text", "new_destination", "audience", "flagged_url",
-		"inputs_unknown", "private_data", "attachment",
+		"inputs_unknown", "private_data", "attachment", "untrusted_target",
 	}
 	for i, name := range names {
 		rule := SafetyRule(i + 1)
@@ -38,7 +38,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 			t.Errorf("rule %d reads %q, want %s", i+1, rule, name)
 		}
 	}
-	if SafetyRule(0).Known() || SafetyRule(17).Known() {
+	if SafetyRule(0).Known() || SafetyRule(18).Known() {
 		t.Error("a rule §27.7 does not give reads as known")
 	}
 	if uint32(SafetyRuleOtherMember) != approvalComputeAutoRuleFirst || uint32(SafetyRuleHiddenText) != approvalComputeAutoRuleLast ||
@@ -48,7 +48,7 @@ func TestSafetyRuleNumbersAreTheDesigns(t *testing.T) {
 	if safetyAutoBasisTaint != approvalComputeAutoBasisTaint || safetyAutoBasisAlways != approvalComputeAutoBasisAlways {
 		t.Error("the bases differ from CACL's")
 	}
-	for rule := SafetyRuleOtherMember; rule <= SafetyRuleAttachment; rule += 1 {
+	for rule := SafetyRuleOtherMember; rule <= SafetyRuleUntrustedTarget; rule += 1 {
 		inAction := rule <= SafetyRuleHiddenText
 		if rule.InAction(SidecarActionFetchUnlistedUrl) != inAction {
 			t.Errorf("%s in a kind-23 action: %v", rule, rule.InAction(SidecarActionFetchUnlistedUrl))

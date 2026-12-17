@@ -377,7 +377,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
-		if harnessQuestionStoppedEntry(entry) {
+		if harnessQuestionStoppedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -465,6 +465,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
+	toolSet.editFormat(resolution.Entry.Amplifiers.EditFormat)
 	modePatchAt, modeSections := harnessModePatches(path, keyNodes)
 	// the tools the run's system messages declared, and of them the ones its ceiling names: a launched child's head may
 	// list its parent's tools past its own (harness_cache_affinity.go), which its set never takes up
@@ -492,6 +493,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// a context_edit branch's copies report no work, usage or turn of their own
 	originals := harnessWithoutContextEditCopies(nodes)
+	run.readerTargets.restore(originals, self.settings.ReaderTargetCount)
 	if _, err := run.replayWork(ctx, originals, 0, self.workSettings()); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

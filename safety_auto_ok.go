@@ -340,6 +340,9 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	}
 
 	// §27.7's rules at the decision
+	if runInputs.untrustedTarget(action) {
+		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleUntrustedTarget)
+	}
 	if args.Kind == SidecarActionFetchUnlistedUrl || args.Kind == SidecarActionTaintedSend || args.Kind == SidecarActionCalendarWrite {
 		known := false
 		if args.Destination != nil && sources.Known != nil {

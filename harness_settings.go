@@ -22,6 +22,34 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Maximum calls in one repeating cycle. Non-positive disables loop detection.
+	LoopCycleCount int
+	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
+	ClearingKeepCount int
+	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
+	ClearingErrorByteCount int
+	// Minimum working budget share to recover in a batch. Zero accepts every saving.
+	ClearingMinimumFraction float64
+	// Maximum distinct progress observations. Non-positive disables history.
+	ProgressHistoryCount int
+	// Consecutive repetitions per detection, guided and lean. Below two disables.
+	LoopRepeatCount     int
+	LeanLoopRepeatCount int
+	// Consecutive turns without any new result. Non-positive disables this stop.
+	NoProgressTurnCount     int
+	LeanNoProgressTurnCount int
+	// Continuations of a cut final answer per prompt. Non-positive allows none.
+	AnswerContinuationCount int
+	// Total verification attempts, including the first. Below one gives only the initial check.
+	CheckAttemptCount int
+	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
+	CheckEvidenceByteCount int
+	// Consults per run including the reserved delivery consult. Non-positive disables.
+	MentorConsultCount int
+	// Closed values in a reader's schema. Non-positive refuses readers.
+	ReaderValueCount int
+	// Target fingerprints per run. Non-positive or full forces person approval.
+	ReaderTargetCount int
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
@@ -253,11 +281,26 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:     100,
-		LeanMaxTurnCount: 1000,
-		RetryCount:       3,
-		RetryBase:        2 * time.Second,
-		HeldRetryCount:   3,
+		LoopCycleCount:          5,
+		ClearingKeepCount:       5,
+		ClearingErrorByteCount:  1024,
+		ClearingMinimumFraction: 0.25,
+		ProgressHistoryCount:    1024,
+		LoopRepeatCount:         3,
+		LeanLoopRepeatCount:     5,
+		NoProgressTurnCount:     10,
+		LeanNoProgressTurnCount: 30,
+		AnswerContinuationCount: 2,
+		CheckAttemptCount:       3,
+		CheckEvidenceByteCount:  4096,
+		MentorConsultCount:      5,
+		ReaderValueCount:        32,
+		ReaderTargetCount:       1024,
+		MaxTurnCount:            100,
+		LeanMaxTurnCount:        1000,
+		RetryCount:              3,
+		RetryBase:               2 * time.Second,
+		HeldRetryCount:          3,
 
 		CompactionReserveTokenCount:    16384,
 		CompactionReserveFraction:      0.25,

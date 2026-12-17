@@ -30,6 +30,7 @@ var (
 // The member's current text and the vault to which an edit applies. A zero
 // vault id means the sidecar has no member vault to read.
 type HarnessInstructions struct {
+	mentors      *harnessMentorSettings
 	Text         string `json:"text"`
 	VaultId      Id     `json:"vault"`
 	MaxByteCount int    `json:"max_byte_count"`
@@ -143,7 +144,7 @@ func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessInstructions{Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
+	return &HarnessInstructions{mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
 }
 
 // Reads exactly one UTF-8 string. Strict decoding refuses lone surrogate escapes
@@ -190,13 +191,22 @@ func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*Ha
 // Takes one snapshot at the start of a new run. A standalone Harness with no
 // member network has no standing instructions.
 func (self *Harness) standingInstructions(ctx context.Context) (string, error) {
+	snapshot, err := self.runInstructions(ctx)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.Text, nil
+}
+
+// Reads preferences from the same binding as the standing instructions.
+func (self *Harness) runInstructions(ctx context.Context) (*HarnessInstructions, error) {
 	source, ok := self.network.(harnessInstructionsNetwork)
 	if !ok {
-		return "", nil
+		return &HarnessInstructions{}, nil
 	}
 	instructions, err := source.HarnessInstructions(ctx)
 	if err != nil {
-		return "", fmt.Errorf("could not read standing instructions: %w", err)
+		return nil, fmt.Errorf("could not read standing instructions: %w", err)
 	}
-	return instructions.Text, nil
+	return instructions, nil
 }

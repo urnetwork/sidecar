@@ -695,6 +695,7 @@ func (self *harnessAgent) promptProgramStart(origin *HarnessOrigin, text string)
 	defer self.stateLock.Unlock()
 	entry := HarnessAgentSpec{
 		Name: self.name, Model: self.model, Profile: self.profile, Tools: slices.Clone(self.spec.Tools),
+		Mentor: self.spec.Mentor, Fallback: self.spec.Fallback, Test: self.spec.Test, MentorLabelAcknowledged: self.spec.MentorLabelAcknowledged,
 		Instructions: self.spec.Instructions,
 	}
 	if budget := self.spec.Budget; budget != nil {

@@ -164,6 +164,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		if err != nil {
 			return harnessSelectionRefusal(selection, "the %s mode's tools do not fit the model: %v", mode, err)
 		}
+		target.editFormat(selection.Entry.Amplifiers.EditFormat)
 		next = toolSet.union(target)
 		sections = []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, harnessModeSkillText(mode, skillText))}}
 		for _, skill := range next.skills {

@@ -161,6 +161,24 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if err := call.Run().Taint(ctx, harnessContainerTaint); err != nil {
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
 	}
+	if call.parseCommand {
+		check := newHarnessEnclaveProcess(self.settings)
+		process, err := self.container.Exec(ctx, &EnclaveContainerExec{
+			User: harnessBashUser, Argv: []string{harnessBashShellPath, "-n", harnessBashShellFlag, *in.Command},
+			Env: []string{harnessBashHome}, Stdout: &check.stdout, Stderr: &check.stderr,
+		})
+		if err != nil {
+			return nil, err
+		}
+		go check.own(process, self.clock)
+		outcome, err := check.wait(ctx, self.clock, timeout, self.settings.BashStopTimeout)
+		if err != nil {
+			return nil, err
+		}
+		if outcome.timedOut || outcome.exitCode != 0 {
+			return nil, fmt.Errorf("bash syntax check failed: %s", harnessEvidence(self.settings, outcome.stderr))
+		}
+	}
 	capture := newHarnessEnclaveProcess(self.settings)
 	process, err := self.container.Exec(ctx, &EnclaveContainerExec{
 		User:   harnessBashUser,

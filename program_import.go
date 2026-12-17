@@ -334,6 +334,13 @@ func (self *ProgramImport) Import(ctx context.Context, reviewId string, choices 
 		return nil, ErrProgramVaultUnavailable
 	}
 	program := held.program.clone()
+	// A foreign archive cannot opt this person into sending a transcript to
+	// another provider, switching models or running an extra shell command.
+	for index := range program.Agents {
+		spec := &program.Agents[index].Spec
+		spec.Mentor, spec.Fallback, spec.Test = "", "", ""
+		spec.MentorLabelAcknowledged = false
+	}
 	if 0 < len(choices.Models) {
 		harness, err := self.sources.harness()
 		if err != nil {
