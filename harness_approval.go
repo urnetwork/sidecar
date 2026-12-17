@@ -109,11 +109,17 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 }
 
 // The native tool loop tracks only the intervals in which this call actually waits. A pending card that does not
-// hold the loop, such as support outbox mail, is not itself evidence of inactivity.
-func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorizeRequest, approvalWait func(bool)) (*SidecarOutcome, error) {
+// hold the loop, such as support outbox mail, is not itself evidence of inactivity. loopCall is the loop's call whose
+// before-hook presents the action, nil for a tool's own Authorize: one the loop may park (harness_wait_park.go) answers
+// *harnessParkedError once the action waits for a person, rather than holding its agent (§34.6, D-PAR-2).
+func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorizeRequest, loopCall *HarnessCall) (*SidecarOutcome, error) {
 	if call, ok := HarnessCallFromContext(ctx); ok {
 		// a tool's own Authorize from its Execute: the call's result records an approval's outcome (harness_context_edit.go)
 		call.gated.Store(true)
+	}
+	var approvalWait func(bool)
+	if loopCall != nil {
+		approvalWait = loopCall.approvalWait
 	}
 	if request == nil || request.Action == nil || request.Action.Action == nil || request.Effect == nil {
 		return nil, ErrSidecarActionInvalid
@@ -160,6 +166,10 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 	defer setWaiting(false)
 
 	announcedIds := []Id{}
+	if loopCall != nil {
+		// a parked call made again announced its approval when it parked
+		announcedIds = append(announcedIds, loopCall.announcedApprovals...)
+	}
 	// the approval's status read just before the latest presentation, nil before one is known
 	var presentedWith *ApprovalStatus
 	resumeWork := func() {}
@@ -204,7 +214,11 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			presentedWith = status
 			continue
 		}
-		// nothing new for the gate (no decision yet, or one it did not count): wait for the approval to move
+		// nothing new for the gate (no decision yet, or one it did not count): the loop parks the call where it may,
+		// else waits for the approval to move
+		if loopCall != nil && loopCall.parkable != nil && loopCall.parkable() {
+			return nil, &harnessParkedError{ApprovalId: approvalId, Kind: request.Kind, NotAfter: status.NotAfter}
+		}
 		setWaiting(true)
 		for moved := false; !moved; {
 			select {

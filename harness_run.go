@@ -144,6 +144,8 @@ type HarnessRun struct {
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
 	affinityRunId Id
+	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
+	parkPolicy atomic.Pointer[harnessParkPolicy]
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.

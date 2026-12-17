@@ -456,6 +456,8 @@ type Harness struct {
 	observer        func(agentId Id, event *HarnessEvent)
 	ui              *HarnessUiBroker
 	questions       *harnessQuestions
+	waits           *harnessWaitMeter
+	parked          *harnessParkedCalls
 	stamper         *harnessEventStamper
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
@@ -540,12 +542,14 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		programs:        args.Programs,
 		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
+		waits:           newHarnessWaitMeter(),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
 		agents:          map[Id]*harnessAgent{},
 	}
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.parked = newHarnessParkedCalls(harness)
 	specs := args.Tools
 	if specs == nil {
 		specs = harnessToolSpecs

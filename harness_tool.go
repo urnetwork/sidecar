@@ -119,6 +119,10 @@ type HarnessCall struct {
 	workspace  *harnessWorkspace
 	// The native loop observes the before-hook actually waiting for a device decision.
 	approvalWait func(bool)
+	// Whether the loop parks the call once its action waits for a person (harness_wait_park.go), nil for never.
+	parkable func() bool
+	// The approvals a parked call made again already announced, which approval_pending does not show twice.
+	announcedApprovals []Id
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -325,7 +329,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		if call.run == nil {
 			return nil, ErrSidecarGateDenied
 		}
-		outcome, err := call.run.authorize(ctx, request, call.approvalWait)
+		outcome, err := call.run.authorize(ctx, request, call)
 		if err != nil {
 			return nil, err
 		}
