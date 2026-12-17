@@ -101,7 +101,8 @@ func TestCacheFormHarnessBoundaries(t *testing.T) {
 // A premium write cannot pay on a one-shot call. A Kimi-priced write always
 // can. Automatic caches receive no markers and request the shortest lifetime.
 func TestCacheFormOneShotAndRetention(t *testing.T) {
-	request := &InferRequest{CacheOneShot: true, Messages: []*InferMessage{testCacheFormText(InferRoleUser, "title")}}
+	request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleUser, "title")}}
+	request.SetCacheOneShot(true)
 	args := testCacheFormArgs(request)
 	form := &InferCacheForm{Settings: DefaultInferCacheFormSettings()}
 	cache := args.Call.Entry.Remote.Cache
@@ -127,15 +128,16 @@ func TestCacheFormOneShotAndRetention(t *testing.T) {
 	}
 	form.Api = InferApiChatCompletions
 	args.ProviderModelId = "gemini-4-synthetic"
-	form.Now = form.Settings.GeminiWriteStart.Add(-time.Nanosecond)
+	start := time.Unix(form.Settings.GeminiWriteStartUnixSeconds, 0)
+	form.Now = start.Add(-time.Nanosecond)
 	if body := testCacheFormBody(t, form, args); strings.Contains(body, inferCacheMarkerMember) {
 		t.Fatal(body)
 	}
-	form.Now = form.Settings.GeminiWriteStart
+	form.Now = start
 	if body := testCacheFormBody(t, form, args); !strings.Contains(body, `"cache_control":{"mode":"off"}`) {
 		t.Fatal(body)
 	}
-	request.CacheOneShot = false
+	request.SetCacheOneShot(false)
 	if body := testCacheFormBody(t, form, args); strings.Contains(body, inferCacheMarkerMember) {
 		t.Fatal(body)
 	}
@@ -180,8 +182,9 @@ func TestCacheFormMarkerMetadataIsPrivate(t *testing.T) {
 	deferred := true
 	request := &InferRequest{Messages: []*InferMessage{testCacheFormText(InferRoleUser, "input")}, Tools: []*InferTool{{Name: "test", deferLoading: &deferred}}}
 	request.Messages[0].Parts[0].cacheMarker = `{"type":"ephemeral"}`
+	request.SetCacheOneShot(true)
 	encoded, err := json.Marshal(request)
-	if err != nil || bytes.Contains(encoded, []byte("ephemeral")) || bytes.Contains(encoded, []byte("defer")) {
+	if err != nil || bytes.Contains(encoded, []byte("true")) || bytes.Contains(encoded, []byte("ephemeral")) || bytes.Contains(encoded, []byte("defer")) {
 		t.Fatalf("record contains transient hints: %s, %v", encoded, err)
 	}
 }

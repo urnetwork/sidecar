@@ -173,7 +173,12 @@ type InferRequest struct {
 	// In-band changes live at the same message boundaries as their journal entries.
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
-	CacheOneShot bool `json:"-"`
+	cacheOneShot bool
+}
+
+// Marks a final call for the provider's write policy. This dispatch hint never enters the journal.
+func (self *InferRequest) SetCacheOneShot(oneShot bool) {
+	self.cacheOneShot = oneShot
 }
 
 // The agent whose balance lines and charges a call uses. Callers outside a

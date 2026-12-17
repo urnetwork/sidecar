@@ -28,29 +28,29 @@ type InferCacheFormSettings struct {
 	// A marker sees the previous tail within twenty blocks, counting itself.
 	LookbackBlockCount int
 	// Gemini 4 starts charging for single-use writes on this day.
-	GeminiWriteStart time.Time
+	GeminiWriteStartUnixSeconds int64
 }
 
 // The shortest retention policy, with no prewarming or keep-alive.
 func DefaultInferCacheFormSettings() *InferCacheFormSettings {
 	return &InferCacheFormSettings{
-		MarkerMaxCount:     4,
-		LookbackBlockCount: 20,
-		GeminiWriteStart:   time.Date(2027, time.January, 12, 0, 0, 0, 0, time.UTC),
+		MarkerMaxCount:              4,
+		LookbackBlockCount:          20,
+		GeminiWriteStartUnixSeconds: time.Date(2027, time.January, 12, 0, 0, 0, 0, time.UTC).Unix(),
 	}
 }
 
 // Only Gemini 4 offers this dated opt-out. Compare the model segment even
 // where the signed model id has a provider namespace.
 func (self *InferCacheFormSettings) optOut(request *InferRequest, model string, now time.Time) bool {
-	if request == nil || !request.CacheOneShot {
+	if request == nil || !request.cacheOneShot {
 		return false
 	}
 	if self == nil {
 		self = DefaultInferCacheFormSettings()
 	}
 	model = model[strings.LastIndexByte(model, '/')+1:]
-	return (model == "gemini-4" || strings.HasPrefix(model, "gemini-4-") || strings.HasPrefix(model, "gemini-4.")) && !now.Before(self.GeminiWriteStart)
+	return (model == "gemini-4" || strings.HasPrefix(model, "gemini-4-") || strings.HasPrefix(model, "gemini-4.")) && now.Unix() >= self.GeminiWriteStartUnixSeconds
 }
 
 // A route's form, the settings used when writing it, and the device clock at dispatch.
@@ -91,7 +91,7 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 	request := args.Call.Request
 	remote := args.Call.Entry.Remote
 	gateway := request.Binding != nil || request.gatewayForm != ""
-	if !gateway && request.CacheOneShot && len(remote.Cache.Lifetimes) > 0 {
+	if !gateway && request.cacheOneShot && len(remote.Cache.Lifetimes) > 0 {
 		if first := remote.Cache.Lifetimes[0]; first != nil && first.WriteNanoUsdPerMillion > remote.InputNanoUsdPerMillion {
 			return nil
 		}
