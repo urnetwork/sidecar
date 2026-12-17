@@ -6104,6 +6104,9 @@ enum MessageType {
   SEARCH = 0x1404; SEARCH_RESULT = 0x1405;    // §11.14; peer RPC, remote search (owner decision 175)
   EVIDENCE = 0x1406; EVIDENCE_RESULT = 0x1407; // DESIGN-COMPUTE.md §11.6, §11.10; peer RPC, a member's device
                                               // asking the indexer enclave for its evidence (owner decision 752)
+  ENCLAVE_SETTINGS = 0x1408; ENCLAVE_SETTINGS_RESULT = 0x1409; // DESIGN-COMPUTE.md §11.7's steps in the
+                                              // person's own cloud; peer RPC, the device that made B sending
+                                              // the admitted incarnation its settings sealed to P (QD-1543)
   TLS_EDGE_OPEN = 0x1501; TLS_HINT = 0x1502;  // §13; StreamOpen metadata; push tls
   TLS_CHARGE_BIND = 0x1503; TLS_CHARGE_BIND_RESULT = 0x1504; // §13.7; RPC listener to tlsedge (owner decision 812)
   SMTP_PREAMBLE = 0x1601; SMTP_PREAMBLE_RESULT = 0x1602; SMTP_OUTCOME = 0x1603; // §14; stream to smtpedge, the
@@ -6865,6 +6868,10 @@ message IndexerSet {
   bytes sealed_services = 5;           // IndexerServices
   bool store = 6;                      // a Community network's store indexer, in the clear (Indexers; owner
                                        //   decision 816); ignored on Pro and Team
+  bytes enclave_id = 7;                // under the enclaves feature, an enclave's 16-byte id in place of
+                                       //   sidecar_id, which is then empty: network scope only, by an Owner's or
+                                       //   Admin's device, readers resolving it to the enclave's running
+                                       //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
 }
 message IndexerServices { repeated IndexerService services = 1; }
 enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2; }
@@ -7515,6 +7522,10 @@ message IndexerRow {                 // a designation that holds (Indexers)
                                      // decision 634)
   bool store = 7;                    // IndexerSet.store, so a rows-only reader knows the store indexer
                                      // (Indexers; owner decision 816)
+  bytes enclave_id = 8;              // IndexerSet.enclave_id: a designation naming an enclave, sidecar_id empty
+  int64 time_ms = 9;                 // the time_ms of the entry it took effect at, from which a Team's
+                                     // reception counts; both empty or 0 on every other row
+                                     // (DESIGN-COMPUTE.md §11.10; QD-1551)
 }
 ```
 
@@ -9449,6 +9460,14 @@ type SocketRegistration struct {
     AcmeNames      []*SocketAcmeName `json:"acme_names"`      // tls/: the names it holds a pending TLS-ALPN-01
                                                  // challenge for, each {name, claim_seq}: the account lock's
                                                  // claim it answers under (§13.8)
+    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which a
+                                                 // Community network's time box reads in place of a publish
+                                                 // grant's (D-TLS-16): its listener states its own grant's end
+                                                 // at each call; refused past, more than 7 days ahead (24 h on
+                                                 // probation) or absent on Community, and on any other
+                                                 // namespace; kept with the lease and carried as its tickets'
+                                                 // grant_expire_time_millis; Pro and Team ignore it; outside
+                                                 // the signed claim; 0 states none (QD-1576)
 }
 ```
 
@@ -9495,7 +9514,10 @@ step  check (service)                                                           
       the group is read, so refusals hide names; on Community, that both ends
       are the network's clients
 3     the paying network (§20.6: the listener's for edge Finds, else the        quota
-      caller's) is not spent in §20.7's OverLimit set, re-read every 5 s
+      caller's) is not spent in §20.7's OverLimit set, re-read every 5 s;
+      on evs/store a spent caller is answered instead, its ticket marked
+      direct_only, which its dialer takes on a direct path alone (§20.6;
+      QD-1573)
 4     pick (9.7), then the listener check: the service signs only for a         no_listener; busy;
       listener its own newest state allows, judged on its lease's stored        unavailable
       sidecar_id, removing one it refuses for cause, and gives no ticket for
@@ -9522,11 +9544,14 @@ message SocketTicket {           // signed: <= 370 B with a 112-byte name and di
   bytes grant_id = 11;           // projection or requested grant: receipts, revocation
   bool backup = 12;
   uint64 grant_expire_time_millis = 13; // streams end here; 0: none; ur/: issue + its service's grant
-                                 // length, 60 min by default (ur/smtpedge: 125 min)
+                                 // length, 60 min by default (ur/smtpedge: 125 min); a Community tls/
+                                 // name's: the expiry its registration states (9.5; QD-1576)
   bytes name_token = 14;         // other names: the token path (9.4)
   reserved 15;                   // withdrawn policy_delta_seq
   bytes dialer_sidecar_id = 16;  // 16 B, ur/ tickets alone: the dialer's sidecar, its listener's subject (owner
                                  // decision 560; ur/ tickets, below)
+  bool direct_only = 17;         // evs/store alone, a spent network's (Find's step 3, §20.6): its dialer
+                                 // refuses a relayed path (QD-1573)
 }
 message SignedSocketTicket {     // in StreamOpen.ticket (<= 512 B); purpose socket-ticket
   string key_id = 1;             // the service key of signature, Ed25519: evidence alone
@@ -9594,7 +9619,7 @@ step  check                                                                     
 
 **Replay set ([owner decision 694](#od-694)).** Step 4's seen ticket_ids are held in memory, per listener, each until its ticket expires. A listener draws a new listen_id at every Listen (9.5) and nothing stores one, so after a restart every listener is new: an open connect replays from before the restart (§6.9's session recovery) carries a ticket naming the old process's listen and meets step 2's retry, or no target before the daemon listens again, and its opener resets the stream on any reject after its open was answered. Within a process, listeners and their replay sets outlive a reconnect, so a replay onto the same listen meets step 4. A listener that ever keeps its listen_id across a restart must keep its replay set with it; the sockets component's restart test fails the day one does.
 
-**Dialer.** Before OPEN, a sidecar dialer checks the ticket's claim against the listener's Hello binding and the listener's `listen` grant in its own config ([owner decision 3](#od-3)), on `evs/store` that the listener is its store's holder (9.9), and on a blinded name a paired device's reach answer gave it, that the listener is that device, whose `listen` grant it cannot read (9.9's Pairing; [owner decision 816](#od-816)'s answer 19). Each attempt waits 5 s: `retry`, `busy` and timeouts try the next ticket, `denied` stops, `quota` waits `retry_after_ms`, `invalid` refetches once. These are §6.7's `StreamRejectCode`, one to one: `retry` 1, `busy` 2, `denied` 3, `invalid` 4, `quota` 5; 0, unspecified, is a protocol error, taken as `invalid` (§6.11). The next Find carries the failed tickets, which the service verifies, so only holders report. A report excludes the listener for that dialer; ejection for all needs reporters from 2 networks within 30 s, read literally: reporters whose `dialer_network_id`s differ, so ejection and `ejections_total` act on `ur/` names only, and other namespaces rely on exclusion, the backup ticket and the 45 s lease; edges report only accept timeouts. Both last 30 s per consecutive ejection, up to 300 s, for at most half a group (Envoy's defaults, https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/outlier_detection.proto).
+**Dialer.** Before OPEN, a sidecar dialer checks the ticket's claim against the listener's Hello binding and the listener's `listen` grant in its own config ([owner decision 3](#od-3)), on `evs/store` that the listener is its store's holder (9.9) and, for a ticket marked `direct_only`, that the path is direct, refusing a relayed one before its Hello (step 3; QD-1573), and on a blinded name a paired device's reach answer gave it, that the listener is that device, whose `listen` grant it cannot read (9.9's Pairing; [owner decision 816](#od-816)'s answer 19). Each attempt waits 5 s: `retry`, `busy` and timeouts try the next ticket, `denied` stops, `quota` waits `retry_after_ms`, `invalid` refetches once. These are §6.7's `StreamRejectCode`, one to one: `retry` 1, `busy` 2, `denied` 3, `invalid` 4, `quota` 5; 0, unspecified, is a protocol error, taken as `invalid` (§6.11). The next Find carries the failed tickets, which the service verifies, so only holders report. A report excludes the listener for that dialer; ejection for all needs reporters from 2 networks within 30 s, read literally: reporters whose `dialer_network_id`s differ, so ejection and `ejections_total` act on `ur/` names only, and other namespaces rely on exclusion, the backup ticket and the 45 s lease; edges report only accept timeouts. Both last 30 s per consecutive ejection, up to 300 s, for at most half a group (Envoy's defaults, https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/cluster/v3/outlier_detection.proto).
 
 ### 9.7 The scheduler
 
@@ -16980,7 +17005,8 @@ ValidateListen(tls/<port>/<host>) refuses
   community (owner decision 816) for a Community network, of which no server holds rows: grant reads
            nothing, any sidecar client of the network passing it, its device's own approval holding the
            listen to I-8 (§9.10), and its front the app mode, audience and pin (13.7); time box reads the
-           expiry the registration states (§9.9), at most 7 d ahead, 24 h on probation; a registration past
+           expiry the registration states (§9.9; grant_expire_millis, §9.5, QD-1576), at most 7 d ahead,
+           24 h on probation; a registration past
            the tier's tls_endpoints by live registrations is refused (Endpoint); every other row stands
 system publish tls/443/mta-sts (§15.5): AppMode http, audience public, no tls/ grant of its own
   only     a receiver (an approved smtp/25/mx listen grant, §15.4; on Community any sidecar client of the
@@ -17064,7 +17090,7 @@ Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `-
 
 **D-TLS-15 (proposed).** Visitors pay by `visitor_pays` (`off`, `ask`, `required`): api's `accept_charge` consent issues a `TlsChargeGrant` bound to the endpoint and the visitor's /64 or /32, and the front binds each of the visitor's connections at tlsedge, which then spends the visitor's network's lease both ways, with no cap (13.6, 13.7; owner decisions [812](#od-812), [813](#od-813)). *Why:* the owner's statement and answers; the prefix stops a dishonest site binding connections the visitor never opened.
 
-**D-TLS-16 (proposed).** On Community, where no grant reaches tlsedge, sockets, certs or api ([owner decision 816](#od-816)): an endpoint is a live `tls/` registration's (host, port), counted against `tls_endpoints` at `ValidateListen`; `ValidateListen`'s grant row passes any sidecar client of the network and its time box reads the registration's stated expiry, at most 7 days ahead; Find passes for any live registration of the host, the system publish's included, the one receiver serving it by §15.4's rule; certs takes an order from any sidecar client of a verified network for its identifier set; §21's published-names list takes the live registrations, every one open; and the edge-login issuer takes `visitor_pays` from the front's request; every check that is no policy stands, and the front holds the grant's terms, audience, app mode, pin and expiry, itself (13.5, 13.7, 13.9, 13.15; §9.10's D-SOCK-19). *Why:* [owner decision 816](#od-816)'s "gates check only that both ends are its clients", a registration being the one thing the servers see of a Community publish; tier limits must still bind, and §21's checks must still see every public name.
+**D-TLS-16 (proposed).** On Community, where no grant reaches tlsedge, sockets, certs or api ([owner decision 816](#od-816)): an endpoint is a live `tls/` registration's (host, port), counted against `tls_endpoints` at `ValidateListen`; `ValidateListen`'s grant row passes any sidecar client of the network and its time box reads the registration's stated expiry, `SocketRegistration.grant_expire_millis` (§9.5; QD-1576), at most 7 days ahead, which a Community ticket carries as its `grant_expire_time_millis`; Find passes for any live registration of the host, the system publish's included, the one receiver serving it by §15.4's rule; certs takes an order from any sidecar client of a verified network for its identifier set; §21's published-names list takes the live registrations, every one open; and the edge-login issuer takes `visitor_pays` from the front's request; every check that is no policy stands, and the front holds the grant's terms, audience, app mode, pin and expiry, itself (13.5, 13.7, 13.9, 13.15; §9.10's D-SOCK-19). *Why:* [owner decision 816](#od-816)'s "gates check only that both ends are its clients", a registration being the one thing the servers see of a Community publish; tier limits must still bind, and §21's checks must still see every public name.
 
 **D-TLS-17 (proposed).** Device certificates, the mail host's and ACME account keys are ECDSA P-384, until certificate authorities and browsers take ML-DSA; certs asks for a chain that is P-384 or RSA throughout where the authority offers one. *Why:* [owner decision 821](#od-821)'s answer 5; browsers accept no ML-DSA certificate yet, and the advisory takes P-384 for now.
 
@@ -25878,7 +25904,7 @@ cost     one Redis script per relayed contract (one per 1-256 MiB moved); no Pos
          cache, credit read from a per-process draw-order cache of 5 s, and one read on a cold one
 ```
 
-**Empty balance.** A failed lease or relayed reservation, or an evs debit that finds no balance, marks the network *spent*: new streams get `quota` (§9.6), open ones reset as leases run out (§6.7), mxedge answers temporary failures (§15.6), evs refuses payload-adding uploads and pushes (20.7), and CreateContract refuses relayed sidecar contracts, so remote searches over them fail and phones search what they hold (§11.14), and a Community device reaches its store's holder, or a paired device, only on a direct path, working from its cache and queuing its writes meanwhile (§11.11; [owner decision 816](#od-816)); a taskworker pass every 60 s (a setting), registered in the production workload profile only, clears the mark once an active in-window balance has room past its pending debits, Redis reservations aside, so a new grant reopens the network within about a minute, and a lease refused while Postgres shows room marks it again; the refusal carries `limit_key` `data`, `upgrade` true and limit and used 0, whatever the cause ([owner decision 522](#od-522)); the network reads its own repos at `evs_unpaid_read_rate`, a per-process token bucket per network at that rate divided by evs's blocks, so the network as a whole stays at the published rate, as §13.9's caps divide by blocks, a phone's fallback download of all included, others' not at all.
+**Empty balance.** A failed lease or relayed reservation, or an evs debit that finds no balance, marks the network *spent*: new streams get `quota` (§9.6), open ones reset as leases run out (§6.7), mxedge answers temporary failures (§15.6), evs refuses payload-adding uploads and pushes (20.7), and CreateContract refuses relayed sidecar contracts, so remote searches over them fail and phones search what they hold (§11.14), and a Community device reaches its store's holder, or a paired device, only on a direct path, Find answering its `evs/store` dial a ticket marked `direct_only`, whose dialer refuses a relayed path (§9.6; QD-1573), working from its cache and queuing its writes meanwhile (§11.11; [owner decision 816](#od-816)); a taskworker pass every 60 s (a setting), registered in the production workload profile only, clears the mark once an active in-window balance has room past its pending debits, Redis reservations aside, so a new grant reopens the network within about a minute, and a lease refused while Postgres shows room marks it again; the refusal carries `limit_key` `data`, `upgrade` true and limit and used 0, whatever the cause ([owner decision 522](#od-522)); the network reads its own repos at `evs_unpaid_read_rate`, a per-process token bucket per network at that rate divided by evs's blocks, so the network as a whole stays at the published rate, as §13.9's caps divide by blocks, a phone's fallback download of all included, others' not at all.
 
 ### 20.7 Enforcement points, counters, downgrade
 
@@ -32445,6 +32471,7 @@ Messages on the sidecar subprotocol (connect subprotocol id 21842), from §6.11'
 | `EvsHeadCheck`, `EvsHeadCheckResult` | 0x1402, 0x1403 | — | Withdrawn; 0x1402-0x1403 stay reserved, never reused (ref pins ride HeadCheck) | §6.11 |
 | `SearchRequest`, `SearchReply` | 0x1404, 0x1405 | app host ↔ indexer (RPC) | Remote search at a designated search indexer, on the pair's Network contract: data where reach allows, otherwise the control class (D-PROTO-21; owner decisions [175](#od-175), [178](#od-178)) | §11.14 |
 | `EVIDENCE`, `EVIDENCE_RESULT` | 0x1406, 0x1407 | member device ↔ the network's indexer enclave (RPC) | A member's device asking the indexer enclave for its evidence (DESIGN-COMPUTE.md §11.6, §11.10; [owner decision 752](#od-752)) | §6.11 |
+| `ENCLAVE_SETTINGS`, `ENCLAVE_SETTINGS_RESULT` | 0x1408, 0x1409 | the device that made B → an admitted cloud incarnation (RPC) | In the person's own cloud, the incarnation's settings sealed to P, taken once over the overlay (DESIGN-COMPUTE.md §11.7; QD-1543) | §6.11 |
 | `TlsEdgeOpen` | 0x1501 | tlsedge → listener (StreamOpen metadata) | Visitor IP and port, SNI, ALPN, ClientHello size, connection id, grant expiry | §13.5 |
 | `TlsHint` | 0x1502 | ControlId → client (topic `tls`) | Certificate orders, issuance and revocation | §13.6 |
 | `TlsChargeBind`, `TlsChargeBindResult` | 0x1503, 0x1504 | listener → tlsedge (RPC) | A visitor's accept-charge grant bound to one edge connection, whose bytes both ways then draw the visitor's network's lease; the edge answers bound or why not (§13.7; owner decisions [812](#od-812), [813](#od-813)) | §13.7 |
