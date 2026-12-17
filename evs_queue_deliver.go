@@ -137,17 +137,17 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 		if err != nil || record == nil {
 			return err
 		}
-		err = self.deliverPicked(dispatch, record)
-		self.release()
-		if err != nil {
+		if err := self.deliverPicked(dispatch, record); err != nil {
 			return err
 		}
 		delivered = true
 	}
 }
 
-// Delivers the change pick answered, unless it is still filling or a revocation goes first.
+// Delivers the change pick answered, unless it is still filling or a revocation goes first, and lets it go however
+// it ends.
 func (self *evsQueue) deliverPicked(ctx context.Context, record *evsQueueRecord) error {
+	defer self.release()
 	if record.Filling {
 		// its enqueue wakes the loop once its content is kept
 		return errEvsQueueFilling
