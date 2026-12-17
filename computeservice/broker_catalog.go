@@ -77,7 +77,7 @@ const (
 	computeCatalogAdapterKindReason = "a catalog model changed kind at its provider"
 )
 
-// The gauge the monitor's compute-direct-worst-case-rise reads (server/monitor's SIGNALS.md §32.2), by provider slug.
+// The gauge the monitor's compute-direct-worst-case-rise reads (server/monitor's SIGNALS.md §33.2), by provider slug.
 const computeDirectWorstCaseMetric = "urnetwork_compute_direct_worst_case_nano_usd"
 
 // The efforts in §6.3's order, which a model's default is the nearest to medium of.
