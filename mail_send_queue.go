@@ -113,8 +113,9 @@ func (self *MailClient) memberOutbox(standing MailOutboxStanding) (*MailOutbox, 
 	}
 	outbox, err := NewMailOutbox(&MailOutboxArgs{
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
-		Waits:    self.mailWaits,
-		Store:    parts.store(mailboxId),
+		Waits: self.mailWaits,
+		// on Community, through the write queue while the holder is away (D-SMTP-24; mail_store.go's write row)
+		Store:    mailOutboxStore(parts.store(mailboxId)),
 		Sign:     sign,
 		Standing: standing,
 		Settings: self.outboxSettings(),
@@ -143,7 +144,7 @@ func (self *MailClient) queuedSend(ctx context.Context, plan *mailSendPlan, effe
 	if err != nil {
 		return nil, err
 	}
-	return outbox.receipt(ctx, effectKey)
+	return outbox.sendReceipt(ctx, effectKey)
 }
 
 // The member's outbox, its standing read once, as one send's queue: nil and the outcome its internet recipients
@@ -226,7 +227,8 @@ func (self *MailClient) SmtpMailbox() (SmtpMailbox, error) {
 	if deposit == nil {
 		return nil, fmt.Errorf("%w: no deposit into the mailbox", ErrMailUnbound)
 	}
-	return newMailSmtpMailbox(parts.store(mailboxId), deposit, self.BounceRecipient, self.outboxSettings(), self.clock), nil
+	// on Community the outbox's store, which queues away from the holder and reads or/ at it for a hand-off (D-SMTP-24)
+	return newMailSmtpMailbox(mailOutboxStore(parts.store(mailboxId)), deposit, self.BounceRecipient, self.outboxSettings(), self.clock), nil
 }
 
 // Removes the member's or/ records past their 30 days (§15.7; mailSmtpMailbox.RemoveExpiredOutcomes) and answers the

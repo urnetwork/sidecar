@@ -578,10 +578,11 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 		t.Fatalf("%d requests", len(requests))
 	}
 	first := requests[0]
-	// the run's cache salt is the first line, then the skill, before any other instruction
+	// the run's cache salt is the first line, then the skill; the agent's own instructions open its first message,
+	// never the head (entry 25 §50.4, D-CACHE-5)
 	saltLine, system := InferCacheSaltCut(first.Messages[0].Text())
 	if first.Messages[0].Role != InferRoleSystem || saltLine == "" || !strings.HasPrefix(system, world.skill.text) ||
-		!strings.Contains(system, "Answer briefly.") {
+		strings.Contains(system, "Answer briefly.") || first.Messages[1].Role != InferRoleUser || first.Messages[1].Text() != "Answer briefly." {
 		t.Fatalf("the system text: %q", first.Messages[0].Text())
 	}
 	if len(first.Tools) != 1 || first.Tools[0].Name != "lookup" || *first.RunId != agent.Run().Id() || *first.AgentId != agent.Id() {

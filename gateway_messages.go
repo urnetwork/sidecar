@@ -803,15 +803,17 @@ func (self *gatewayMessagesProducer) deltaFrame(index int, delta gatewayJsonObje
 }
 
 // Messages' usage of usage, zeros where it is nil: input_tokens without what a cache gave, which
-// cache_read_input_tokens counts.
+// cache_read_input_tokens counts, or took, which cache_creation_input_tokens counts, so the three sum to all the
+// call's input, as Messages' own do (entry 25 §50.5).
 func gatewayMessagesUsage(usage *InferUsage) gatewayJsonObject {
 	if usage == nil {
 		usage = &InferUsage{}
 	}
 	cached := min(usage.CachedTokens, usage.InputTokens)
+	written := min(usage.CacheWriteTokens, usage.InputTokens-cached)
 	return gatewayJsonObject{
-		{Key: "input_tokens", Value: usage.InputTokens - cached},
-		{Key: "cache_creation_input_tokens", Value: 0},
+		{Key: "input_tokens", Value: usage.InputTokens - cached - written},
+		{Key: "cache_creation_input_tokens", Value: written},
 		{Key: "cache_read_input_tokens", Value: cached},
 		{Key: "output_tokens", Value: usage.OutputTokens},
 	}

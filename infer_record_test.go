@@ -105,9 +105,10 @@ func TestInferModelCallLocalRoute(t *testing.T) {
 func TestInferModelCallDirectRoute(t *testing.T) {
 	direct := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortOff, InferEffortHigh)
 	body, err := InferModelCall(&InferModelCallArgs{
-		Call:           testInferResolvedCall(t, direct, InferEffortHigh),
-		RequestId:      "engy-req-1",
-		Usage:          &InferUsage{InputTokens: 1000, OutputTokens: 200, CachedTokens: 300, ChargeNanoUsd: 1234567},
+		Call:      testInferResolvedCall(t, direct, InferEffortHigh),
+		RequestId: "engy-req-1",
+		Usage: &InferUsage{InputTokens: 1000, OutputTokens: 200, CachedTokens: 300, CacheWriteTokens: 250, CacheWriteLongTokens: 50,
+			ChargeNanoUsd: 1234567, CacheMiss: &InferCacheMiss{Kind: InferCacheMissProvider, SharedTokens: 900, MissedTokens: 600}},
 		CatalogVersion: 41,
 	})
 	if err != nil {
@@ -116,8 +117,9 @@ func TestInferModelCallDirectRoute(t *testing.T) {
 	if body.GetRoute() != RecordModelCallRouteDirect || body.GetModel() != "engy-glm-5.2-high" || body.GetCatalogVersion() != 41 {
 		t.Errorf("body %v", body)
 	}
-	if body.GetReportedMicroUsd() != 1235 || body.GetCacheReadTokens() != 300 {
-		t.Errorf("charge %d, cached %d", body.GetReportedMicroUsd(), body.GetCacheReadTokens())
+	// the cache's reads and writes, every lifetime's, as the provider reported them (entry 25 §50.5)
+	if body.GetReportedMicroUsd() != 1235 || body.GetCacheReadTokens() != 300 || body.GetCacheWriteTokens() != 250 {
+		t.Errorf("charge %d, cached %d, written %d", body.GetReportedMicroUsd(), body.GetCacheReadTokens(), body.GetCacheWriteTokens())
 	}
 	if body.GetAttestation() != nil || body.GetPlatform() != nil {
 		t.Errorf("a direct call claims evidence: %v", body)

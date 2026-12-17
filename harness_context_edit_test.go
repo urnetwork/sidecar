@@ -605,7 +605,7 @@ func TestHarnessContextEditCopiesOnlyTheRunsOwnWholeBranches(t *testing.T) {
 }
 
 // Compaction stays the backstop behind context_edit: after an edit, a compaction's call summarizes the edited view, its
-// entry joins the branch, and the next request carries the summary.
+// summary joins the agent's path on a branch of its own (harness_prefix.go), and the next request carries the summary.
 func TestHarnessContextEditCompactionStaysTheBackstop(t *testing.T) {
 	world := newHarnessContextEditWorld(t)
 	script := newHarnessToolsLoadScript(world)
@@ -629,13 +629,15 @@ func TestHarnessContextEditCompactionStaysTheBackstop(t *testing.T) {
 		strings.Contains(answer.Text(), "removed Gamma") {
 		t.Fatalf("the compaction summarized %+v", answer)
 	}
-	compactions := world.journal.entries(agent.run.Id(), HarnessPiEntryCompaction)
-	if len(compactions) != 1 {
-		t.Fatalf("%d compactions", len(compactions))
+	summaries := slices.DeleteFunc(world.journal.entries(agent.run.Id(), HarnessPiEntryCustomMessage), func(entry *HarnessPiEntry) bool {
+		return !harnessIsCustomMessageOf(entry, harnessCompactionSummaryCustomType)
+	})
+	if len(summaries) != 1 || len(world.journal.entries(agent.run.Id(), HarnessPiEntryCompaction)) != 0 {
+		t.Fatalf("%d summaries", len(summaries))
 	}
-	path, err := world.journal.branchPath(agent.run.Id(), compactions[0].Id())
-	if err != nil || !slices.ContainsFunc(path, func(node *HarnessJournalNode) bool { return node.Entry.Id() == tail[0].Tail }) {
-		t.Fatalf("the compaction is not on the branch: %v", err)
+	path, err := world.journal.branchPath(agent.run.Id(), agent.leafNodeId)
+	if err != nil || !slices.ContainsFunc(path, func(node *HarnessJournalNode) bool { return node.Entry.Id() == summaries[0].Id() }) {
+		t.Fatalf("the summary is not on the agent's path: %v", err)
 	}
 	script.push("Next.")
 	world.prompt(t, agent, "Go on.")
