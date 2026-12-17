@@ -38,6 +38,16 @@ func ComputePaygoBodyOf(settings *model.ComputeLedgerSettings, row *model.Comput
 		BillAtNanoUsd: row.BillAtNanoUsd, CapNanoUsd: row.CapNanoUsd, PeriodBlocksNanoUsd: row.PeriodBlocksNanoUsd, FirstPaid: row.FirstPaid}
 }
 
+// The web form receives only the applicable limits and payer rights.
+// The POST still requires a fresh role check and a signed-in web session.
+type computePaygoWebBody struct {
+	*ComputePaygoBody
+	MayManage             bool  `json:"may_manage"`
+	SalesOpen             bool  `json:"sales_open"`
+	FirstBillAtMaxNanoUsd int64 `json:"first_bill_at_max_nano_usd"`
+	ThresholdMaxNanoUsd   int64 `json:"threshold_max_nano_usd"`
+}
+
 // Read the effective period even if no block has been added this month.
 func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
 	settings := model.DefaultComputeLedgerSettings()
@@ -45,7 +55,17 @@ func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeA
 	if err != nil {
 		return nil, err
 	}
-	return ComputePaygoBodyOf(settings, row), nil
+	answer := ComputePaygoBodyOf(settings, row)
+	if caller.Credential == ComputeApiCredentialNetwork {
+		return &computePaygoWebBody{
+			ComputePaygoBody:      answer,
+			MayManage:             computeApiMayRefund(caller) == nil,
+			SalesOpen:             controller.ComputeRegisteredPaygoStripe() != nil && controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+			FirstBillAtMaxNanoUsd: settings.PaygoFirstBillAtMaxNanoUsd,
+			ThresholdMaxNanoUsd:   settings.BalanceCapNanoUsd,
+		}, nil
+	}
+	return answer, nil
 }
 
 // Require an explicit switch and reject ambiguous duplicate fields. An
