@@ -338,6 +338,9 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 	pinKey, pinned := inferTeePinKeyOf(call, plan.scope)
 	var invocation *inferTeeVerifiedInvocation
 	if pinned {
+		if err := self.pins.waitAhead(ctx, pinKey); err != nil {
+			return inferErrorOf(err)
+		}
 		if ahead := self.pins.takeAhead(pinKey, plan.scope, plan.verifier.clock.Now()); ahead != nil {
 			// sealed at once: the invoke names the request id the ahead prepare was asked under
 			invocation, plan.requestId = ahead.invocation, ahead.requestId

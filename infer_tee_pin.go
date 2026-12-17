@@ -95,8 +95,8 @@ type inferTeePin struct {
 	lastUse uint64
 	// The next call's admission, fetched ahead; nil while none is held.
 	ahead *inferTeeAhead
-	// Whether an ahead fetch is under way.
-	fetching bool
+	// Closed when the fetch completes. Its identity ties the result to this pin.
+	fetching chan struct{}
 }
 
 // One admission fetched ahead of a run's next call (D-CACHE-21).
@@ -149,6 +149,11 @@ func (self *inferTeePins) keep(key inferTeePinKey, invocation *inferTeeVerifiedI
 	}
 	self.useCount += 1
 	pin, ok := self.pins[key]
+	if ok && (pin.instanceId != invocation.instanceId || pin.keySha256 != sha256.Sum256(invocation.publicKey)) {
+		// A displaced instance may still have a prepare in flight.
+		pin = &inferTeePin{}
+		self.pins[key] = pin
+	}
 	if !ok {
 		for self.settings.PinMaxCount <= len(self.pins) {
 			var oldestKey inferTeePinKey
@@ -194,31 +199,46 @@ func (self *inferTeePins) takeAhead(key inferTeePinKey, scope *inferTeeScope, no
 	return ahead
 }
 
-// Whether a fetch ahead should start for key's run, marking it under way: false where the run keeps no instance, or
-// a fetch is under way, or an admission is held already.
-func (self *inferTeePins) startAhead(key inferTeePinKey) bool {
+// Reserves one fetch per pin. The ticket stays unique across evictions and placement changes.
+func (self *inferTeePins) startAhead(key inferTeePinKey) chan struct{} {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	pin, ok := self.pins[key]
-	if !ok || pin.fetching || pin.ahead != nil {
-		return false
+	pin := self.pins[key]
+	if pin == nil || pin.fetching != nil || pin.ahead != nil {
+		return nil
 	}
-	pin.fetching = true
-	return true
+	pin.fetching = make(chan struct{})
+	return pin.fetching
 }
 
-// Ends key's run's fetch ahead, holding ahead where it came and the run still keeps an instance.
-func (self *inferTeePins) finishAhead(key inferTeePinKey, ahead *inferTeeAhead) {
+// Publishes an admission only to the still-current pin that requested it.
+func (self *inferTeePins) finishAhead(key inferTeePinKey, ticket chan struct{}, ahead *inferTeeAhead) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	pin, ok := self.pins[key]
-	if !ok {
-		return
-	}
-	pin.fetching = false
-	if ahead != nil {
+	if pin := self.pins[key]; pin != nil && pin.fetching == ticket {
+		pin.fetching = nil
 		pin.ahead = ahead
 	}
+	close(ticket)
+}
+
+// A turn arriving during its prefetch joins that fetch instead of issuing a second prepare.
+// The turn can leave without cancelling work that a sibling may use.
+func (self *inferTeePins) waitAhead(ctx context.Context, key inferTeePinKey) error {
+	self.stateLock.Lock()
+	var ticket chan struct{}
+	if pin := self.pins[key]; pin != nil {
+		ticket = pin.fetching
+	}
+	self.stateLock.Unlock()
+	if ticket != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticket:
+		}
+	}
+	return ctx.Err()
 }
 
 // Whether two signed selections are the same: one policy, provider, model and transport, at one name and floor.
@@ -275,18 +295,27 @@ func inferTeeInstanceRefused(err error) bool {
 // on the path's ahead runner; nothing where the run keeps no instance, a fetch is under way or one is held, or
 // AheadTimeout is not positive.
 func (self *inferTeePath) fetchAhead(key inferTeePinKey, call *InferCall) {
-	if self.teeSettings.AheadTimeout <= 0 || !self.pins.startAhead(key) {
+	if self.teeSettings.AheadTimeout <= 0 {
 		return
+	}
+	ticket := self.pins.startAhead(key)
+	if ticket == nil {
+		return
+	}
+	// Capture just the signed selection. Never retain a prompt past the caller's lifetime.
+	selection := &InferCall{
+		Request: &InferRequest{}, Entry: call.Entry.clone(), Effort: call.Effort,
+		Name: call.Name, Policy: call.Policy, Floor: call.Floor,
 	}
 	self.ahead(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), self.teeSettings.AheadTimeout)
 		defer cancel()
-		ahead, err := self.admitAhead(ctx, call)
+		ahead, err := self.admitAhead(ctx, selection)
 		if err != nil && self.log.V(1).Enabled() {
 			// the next call fetches its own
-			self.log.Infof("[infer]no admission fetched ahead for %s's next call: %s", call.Name, err)
+			self.log.Infof("[infer]no admission fetched ahead for %s's next call: %s", selection.Name, err)
 		}
-		self.pins.finishAhead(key, ahead)
+		self.pins.finishAhead(key, ticket, ahead)
 	})
 }
 

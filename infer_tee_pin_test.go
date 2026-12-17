@@ -48,8 +48,9 @@ type testTeePinCall struct {
 	// the prepares asked from its first invoke to its end, the admission fetched ahead of the next call
 	preparedAhead int
 	// whether the invoke named the request id of a prepare asked before the call began
-	sealedAhead bool
-	err         error
+	sealedAhead  bool
+	cachedTokens uint64
+	err          error
 }
 
 // One call of run on the world's provider, keeping its instance by the run's affinity.
@@ -83,6 +84,9 @@ func (self *testTeePathWorld) pinCallOf(t *testing.T, request *InferRequest) *te
 		return call
 	}
 	all := testInferDrain(t, events)
+	if usages := testTeeEventsOf(all, InferEventUsage); len(usages) == 1 {
+		call.cachedTokens = usages[0].Usage.CachedTokens
+	}
 	if last := all[len(all)-1]; last.Kind == InferEventError {
 		call.err = last.Error
 	}
@@ -132,16 +136,24 @@ func testTeePinServed(t *testing.T, label string, call *testTeePinCall, instance
 // instance's nonces fetched ahead, and a call that came after those expired fetches its own, once.
 func TestTeePathKeepsTheRunsInstanceThroughIdleGaps(t *testing.T) {
 	world := newTestTeePinWorld(t)
+	provider := world.provider(testTeePinProvider)
+	provider.prefixes = map[string]string{}
 	runId := NewId()
 	first := world.pinCall(t, runId)
 	testTeePinServed(t, "the run's first call", first, "")
 	if first.prepared != 1 || first.preparedAhead != 1 || first.sealedAhead {
 		t.Fatalf("the first call prepared %d on its way and %d ahead (sealed ahead %t), not one each", first.prepared, first.preparedAhead, first.sealedAhead)
 	}
+	if first.cachedTokens != 0 {
+		t.Fatal("the first call was served from an empty cache")
+	}
 	kept := first.instanceId
 	for i := 2; i <= 10; i += 1 {
 		world.pinWait(90 * time.Second)
 		call := world.pinCall(t, runId)
+		if call.cachedTokens == 0 {
+			t.Fatalf("call %d lost the prefix", i)
+		}
 		testTeePinServed(t, "a call after 90 seconds", call, kept)
 		// the minute-long nonces fetched ahead expired in the gap: the call fetches its own, once, and fetches ahead again
 		if call.prepared != 1 || call.preparedAhead != 1 || call.sealedAhead {
@@ -151,6 +163,9 @@ func TestTeePathKeepsTheRunsInstanceThroughIdleGaps(t *testing.T) {
 	world.pinWait(25 * time.Minute)
 	for i := 11; i <= 15; i += 1 {
 		call := world.pinCall(t, runId)
+		if call.cachedTokens == 0 {
+			t.Fatalf("call %d lost the prefix", i)
+		}
 		testTeePinServed(t, "a call after the 25-minute wait", call, kept)
 		world.pinWait(90 * time.Second)
 	}
@@ -169,6 +184,18 @@ func TestTeePathKeepsTheRunsInstanceThroughIdleGaps(t *testing.T) {
 		if invoke.InstanceId != kept {
 			t.Fatalf("an invoke went to %s, not the run's %s", invoke.InstanceId, kept)
 		}
+	}
+
+	// Load evicts the prefix. It does not change placement, and the next turn reuses the new write.
+	provider.stateLock.Lock()
+	delete(provider.prefixes, kept)
+	provider.stateLock.Unlock()
+	cold := world.pinCall(t, runId)
+	testTeePinServed(t, "after eviction", cold, kept)
+	warm := world.pinCall(t, runId)
+	testTeePinServed(t, "after rewriting the prefix", warm, kept)
+	if cold.cachedTokens != 0 || warm.cachedTokens == 0 {
+		t.Fatalf("cached tokens after eviction and after the rewrite: %d, %d", cold.cachedTokens, warm.cachedTokens)
 	}
 }
 
@@ -414,7 +441,7 @@ func TestTeePinsKeepAtMostTheirCount(t *testing.T) {
 	if _, _, ok := none.kept(keys[0]); ok {
 		t.Fatal("a table of no count keeps a run")
 	}
-	if none.startAhead(keys[0]) {
+	if none.startAhead(keys[0]) != nil {
 		t.Fatal("a fetch ahead starts for a run kept nowhere")
 	}
 }
@@ -434,14 +461,15 @@ func TestTeePinTakesAheadOnlyUnderTheSameSelection(t *testing.T) {
 	key := inferTeePinKey{runId: NewId()}
 	pins.keep(key, &inferTeeVerifiedInvocation{instanceId: "instance-1", publicKey: []byte("key")})
 	hold := func(held *inferTeeAhead) {
-		if !pins.startAhead(key) {
+		ticket := pins.startAhead(key)
+		if ticket == nil {
 			t.Fatal("no fetch ahead started")
 		}
-		pins.finishAhead(key, held)
+		pins.finishAhead(key, ticket, held)
 	}
 	held := ahead()
 	hold(held)
-	if pins.startAhead(key) {
+	if pins.startAhead(key) != nil {
 		t.Fatal("a second fetch started while one is held")
 	}
 	if taken := pins.takeAhead(key, scope, now); taken != held {
@@ -584,5 +612,35 @@ func TestTeePathKeepsNoInstanceForAHeadUnderTheModelsMinimum(t *testing.T) {
 	defer open.path.pins.stateLock.Unlock()
 	if len(open.path.pins.pins) != 1 {
 		t.Fatal("a head where the catalog names no minimum kept no instance")
+	}
+}
+
+// A late prepare must never displace the next instance's own fetch. A cancelled sibling does
+// not consume or abandon the live turn's prepare.
+func TestTeePinWaitsForItsOwnPrepareOnly(t *testing.T) {
+	pins := newInferTeePins(DefaultInferTeeSettings())
+	key := inferTeePinKey{runId: NewId()}
+	pins.keep(key, &inferTeeVerifiedInvocation{instanceId: "first"})
+	first := pins.startAhead(key)
+	pins.keep(key, &inferTeeVerifiedInvocation{instanceId: "second"})
+	second := pins.startAhead(key)
+	if second == nil || first == nil || first == second {
+		t.Fatal("a replacement kept the old instance's pending prepare")
+	}
+	pins.finishAhead(key, first, &inferTeeAhead{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := pins.waitAhead(ctx, key); err != context.Canceled {
+		t.Fatalf("cancelled waiter returned %v", err)
+	}
+	if pins.startAhead(key) != nil {
+		t.Fatal("late result opened another prepare")
+	}
+	pins.finishAhead(key, second, nil)
+	if err := pins.waitAhead(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	if pins.startAhead(key) == nil {
+		t.Fatal("late result occupied the replacement's slot")
 	}
 }

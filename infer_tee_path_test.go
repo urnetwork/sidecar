@@ -383,6 +383,9 @@ type testTeeProvider struct {
 	stateLock sync.Mutex
 	// each request body an instance opened, as it read it
 	opened []string
+	// Optional instance-local cache. Each entry is the prefix before the last message,
+	// kept until the test simulates eviction by a competing prefix.
+	prefixes map[string]string
 }
 
 // A provider of id serving the model under modelId on the instances named, each with a key of its own, its hosts named
@@ -1290,17 +1293,29 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	clearUsage, sealedUsage := provider.clearUsage, provider.sealedUsage
 	func() {
 		provider.stateLock.Lock()
 		defer provider.stateLock.Unlock()
 		provider.opened = append(provider.opened, string(plain))
+		if provider.prefixes != nil && sealedUsage != nil {
+			prefix, _ := json.Marshal(body.Messages[:len(body.Messages)-1])
+			usage := *sealedUsage
+			// This fake counts one token per byte.
+			usage.InputTokens = uint64(len(plain))
+			if provider.prefixes[instance.id] == string(prefix) {
+				usage.CachedTokens = uint64(len(prefix))
+			}
+			provider.prefixes[instance.id] = string(prefix)
+			clearUsage, sealedUsage = usage, &usage
+		}
 	}()
 	aead, err := testTeeAead(responseKey, nonce, "response")
 	if err != nil {
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	clear, _ := json.Marshal(provider.clearUsage)
+	clear, _ := json.Marshal(clearUsage)
 	writer.Header().Set("X-Test-Clear-Usage", string(clear))
 	writer.WriteHeader(http.StatusOK)
 	frames := &testTeeFrameWriter{writer: writer, aead: aead}
@@ -1321,7 +1336,7 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 			return
 		}
 	}
-	last, _ := json.Marshal(&testTeeAnswerLine{Usage: provider.sealedUsage, Done: true})
+	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true})
 	frames.frame(testTeeFrameData, append(last, '\n'))
 	if !provider.truncate {
 		frames.frame(testTeeFrameEnd, nil)
