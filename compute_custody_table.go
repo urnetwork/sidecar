@@ -186,4 +186,22 @@ var computeCustodyTable = []*computeCustodyRow{
 		kind:      ComputeCustodyKindConnectionCredential,
 		area:      "CONN",
 	},
+	{
+		key:       "a member's redaction key, K_r",
+		designKey: "redaction key, K_r",
+		holder:    "32 random bytes in an owner-bound secret repo of the member's, sealed again inside it to the ReaderKey of each of their consented devices, their agents' enclaves among them, as S_m is, with epochs, each old epoch's key kept to match its entries",
+		misuse:    "the member's devices and enclaves; with the list as well, a guess at a short value can be tested, never a value read",
+		held:      computeCustodyHeldOnDevice,
+		kind:      ComputeCustodyKindRedactionKey,
+		area:      "SCRUB",
+	},
+	{
+		key:       "a saved human-only value",
+		designKey: "saved human-only value",
+		holder:    "its own owner-bound secret repo, sealed again inside to the ReaderKeys of the member's devices that use it, their enclaves among them; a device's memory or an enclave's daemon during the call it fills",
+		misuse:    "as a connection's credentials: the member's devices and enclaves",
+		held:      computeCustodyHeldOnDevice,
+		kind:      ComputeCustodyKindHumanOnlyValue,
+		area:      "HUMAN",
+	},
 }

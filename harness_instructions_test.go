@@ -554,10 +554,11 @@ func TestHarnessStandingInstructionsRunSnapshot(t *testing.T) {
 	for i, text := range []string{"First instruction.", "Second instruction."} {
 		request := world.router.made()[i]
 		_, got := InferCacheSaltCut(request.Messages[0].Text())
-		want := strings.Join([]string{world.skill.text, text, "Agent spec instruction."}, "\n\n")
-		// the prompt's situation note, then its words (harness_situation_prompt.go)
-		if got != want || len(request.Messages) != 3 || !strings.HasPrefix(request.Messages[1].Text(), "Situation\n") ||
-			request.Messages[2].Text() != "my request" {
+		want := strings.Join([]string{world.skill.text, text}, "\n\n")
+		// the spec's instructions open the first message (entry 25 §50.4), then the prompt's situation note, then its
+		// words (harness_situation_prompt.go)
+		if got != want || len(request.Messages) != 4 || request.Messages[1].Text() != "Agent spec instruction." ||
+			!strings.HasPrefix(request.Messages[2].Text(), "Situation\n") || request.Messages[3].Text() != "my request" {
 			t.Fatalf("run %d's prompt: %q", i+1, got)
 		}
 	}
@@ -639,6 +640,85 @@ func TestHarnessStandingInstructionsDaemonBoundary(t *testing.T) {
 	t.Fatal("missing instructions write method")
 }
 
+// The desktop daemon opens no member replica. A member daemon reads and edits the person's standing instructions
+// through its standing follower and attached EVS component, as approvals.settings and approvals.mode do, so every
+// run on it starts with them (§33.7, D-INTENT-3) and the daemon's show and confirmed set methods reach the vault.
+// A lost authority reads nothing.
+func TestHarnessStandingInstructionsDaemonFollower(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	const original = "Daemon's standing instructions."
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+original+`"}`)
+	if world.core.MemberReplica() != nil {
+		t.Fatal("the daemon's composition opened a member replica")
+	}
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}
+	if text, err := harness.standingInstructions(t.Context()); err != nil || text != original || world.vault.reads == 0 {
+		t.Fatalf("a daemon run's snapshot: %q, %v, %d reads", text, err, world.vault.reads)
+	}
+
+	var show, set *DaemonMethod
+	for _, method := range HarnessInstructionsDaemonMethods(func(context.Context, *DaemonCall) bool { return false }) {
+		switch method.Name {
+		case HarnessDaemonMethodInstructionsShow:
+			show = method
+		case HarnessDaemonMethodInstructionsSet:
+			set = method
+		}
+	}
+	if show == nil || set == nil {
+		t.Fatal("missing an instructions method")
+	}
+	hello := &DaemonHello{Mode: DaemonModeControl, PeerPid: 42}
+	answer, err := show.Handler(t.Context(), &DaemonCall{Sidecar: world.core, Hello: hello})
+	read, _ := answer.(*HarnessInstructions)
+	if err != nil || read == nil || read.Text != original || read.VaultId != world.vault.repoId {
+		t.Fatalf("the daemon's show: %+v, %v", answer, err)
+	}
+
+	server := newEvsTestPushServer(t, world.vault)
+	server.know(MemberHarnessConfigPath)
+	evs := world.core.EvsClient()
+	evs.args.Gkm = newEvsTestWriteGkm()
+	evs.args.Sign = world.core.Sign
+	evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: server})
+	const updated = "Edited on the desktop.\n"
+	before, err := json.Marshal(read.Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := `{"vault":"` + read.VaultId.String() + `","before":` + string(before) + `,"text":` + string(text) + `}`
+	if _, err := set.Handler(t.Context(), &DaemonCall{Sidecar: world.core, Hello: hello, Confirmed: true, Params: json.RawMessage(params)}); err != nil {
+		t.Fatalf("the daemon's confirmed set: %v", err)
+	}
+	if len(server.postedStatements) != 1 {
+		t.Fatalf("the confirmed set pushed %d statements", len(server.postedStatements))
+	}
+	statement, err := ParseEvsStatement(server.postedStatements[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := world.core.Identity()
+	if err := statement.Verify(identity.IdentityPublicKey); err != nil || !proto.Equal(statement.Push.GetAuth(), world.config.log.Pin()) ||
+		!bytes.Equal(statement.Push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+		!bytes.Equal(statement.Push.GetClientId(), identity.ClientId.Bytes()) ||
+		!bytes.Equal(statement.Push.GetRepoId(), world.vault.repoId.Bytes()) {
+		t.Fatalf("the push did not bind the daemon's device, pin and the member's vault: %v", err)
+	}
+	if text, err := harness.standingInstructions(t.Context()); err != nil || text != updated {
+		t.Fatalf("the next daemon run's snapshot: %q, %v", text, err)
+	}
+
+	world.core.InstallAuthority(nil)
+	reads := world.vault.reads
+	if text, err := harness.standingInstructions(t.Context()); text != "" || !errors.Is(err, ErrHarnessConfigUnavailable) || world.vault.reads != reads {
+		t.Fatalf("a daemon without its authority read %q, %v, %d reads after %d", text, err, world.vault.reads, reads)
+	}
+}
+
 // The person's standing instructions are theirs, not the skill (§7.4, §33.7): the rendered tool budget recheck counts
 // the skill sections alone, and a lean tools_load replay expects the person's section the run started with, no other.
 func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
@@ -647,7 +727,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := &harnessToolSet{coreSkill: "core skill", skills: []*HarnessToolSkill{{Name: SupportSkillName, Text: "support skill"}}}
-	sections := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "Person's rule.", false, "Spec instruction.")
+	sections := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "Person's rule.", false)
 	now := time.UnixMilli(1_765_000_000_000)
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), "", now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
 	item, err := entry.Json()
@@ -658,8 +738,9 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the spec's instructions open the first message, never the head (entry 25 §50.4, D-CACHE-5)
 	if _, text := InferCacheSaltCut(system); !strings.HasPrefix(text, "core skill\n\n") ||
-		!strings.Contains(text, "\n\nPerson's rule.\n\n") || !strings.HasSuffix(text, "\n\nSpec instruction.") {
+		!strings.Contains(text, "\n\nPerson's rule.") || strings.Contains(text, "Spec instruction.") {
 		t.Fatalf("system: %q", system)
 	}
 	if len(byteCounts) != 2 || byteCounts[0] != len("core skill") || byteCounts[1] != len("support skill") {
@@ -667,22 +748,26 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	}
 
 	nodes := []*SessionRenderNode{{Item: item}}
-	started := &harnessToolLoadProjection{saltLine: saltLine, instructions: "Spec instruction.", personInstructions: "Person's rule."}
+	started := &harnessToolLoadProjection{saltLine: saltLine, personInstructions: "Person's rule."}
 	if !started.matchesSections(nodes, set) {
 		t.Fatal("the replay refused the person's section the run started with")
 	}
-	unaware := &harnessToolLoadProjection{saltLine: saltLine, instructions: "Spec instruction."}
+	unaware := &harnessToolLoadProjection{saltLine: saltLine}
 	if unaware.matchesSections(nodes, set) {
 		t.Fatal("the replay took a person's section it did not expect")
 	}
-	changed := &harnessToolLoadProjection{saltLine: saltLine, instructions: "Spec instruction.", personInstructions: "Another rule."}
+	// a system with no instructions section is no system a projection expecting one takes
+	if expecting := (&harnessToolLoadProjection{saltLine: saltLine, instructions: "Spec instruction.", personInstructions: "Person's rule."}); expecting.matchesSections(nodes, set) {
+		t.Fatal("the replay took a system without the instructions it expected")
+	}
+	changed := &harnessToolLoadProjection{saltLine: saltLine, personInstructions: "Another rule."}
 	if changed.matchesSections(nodes, set) {
 		t.Fatal("the replay took another text for the person's section")
 	}
 
 	// a continuation writes the section even when it is empty, so the continued run's text is cleared, and the empty
 	// section counts nothing against the budget
-	cleared := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", true, "")
+	cleared := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", true)
 	held := false
 	for _, section := range cleared {
 		if section.Name == harnessPersonInstructionsSection {
@@ -692,7 +777,7 @@ func TestHarnessStandingInstructionsOutsideToolBudget(t *testing.T) {
 	if !held {
 		t.Fatalf("a continuation's sections: %v", cleared)
 	}
-	if fresh := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", false, ""); len(fresh) != 2 {
+	if fresh := harnessModeSections(HarnessModeGuided, saltLine, set.coreSkill, set, "", false); len(fresh) != 2 {
 		t.Fatalf("a new run without standing instructions wrote %d sections", len(fresh))
 	}
 }

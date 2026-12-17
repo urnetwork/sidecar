@@ -270,6 +270,54 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "their AclRows (has_document; the compute block's projected fields",
 		list:     "their AclRows (has_document; with no document and implicit_tag_owners on, the direct-admission list, the ordinary tag ids of the implicit tag inventory an Owner or Admin reviewed, which an Owner's or Admin's own device admits a tagged sidecar under (QD-1587, QD-1754, QD-1801); the compute block's projected fields",
 	},
+	{
+		// compute-2 names a crypto lot's invoice id, never its sender (entry 23 item 38; markets 6 and 7).
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "its first purchase day and each day's sum (§9.11); per network, the compute terms'",
+		list:     "its first purchase day and each day's sum (§9.11); a crypto lot's invoice id, never its sender, whom the rail unlinks once final (§48.8); per network, the compute terms'",
+	},
+	{
+		// compute-4 stores compute_reserve, MG-C1's, an enclave's month and a network's storage retention (§48.17, §48.19).
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "store: compute_enclave and compute_enclave_event (MG-C3); Redis {cmpe_<enclave_id>}",
+		list:     "store: compute_enclave and compute_enclave_event (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>}",
+	},
+	{
+		// compute-4 sees each month reserved (entry 23 item 39) and the storage retention reserve (§48.11, amended 2026-12-16).
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "whether it is the network's indexer, for its reserve and grace (§9.9)\"",
+		list:     "whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)\"",
+	},
+	{
+		// compute-4's why: credit set aside for an enclave's month and a store's retention.
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2)",
+		list:     "why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)",
+	},
+	{
+		// compute-4 keeps a reserve 400 days (entry 23 item 39).
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "ttl: \"life + 90 days; the lease while its orchestrator renews it\"",
+		list:     "ttl: \"life + 90 days; a reserve 400 days; the lease while its orchestrator renews it\"",
+	},
+	{
+		// compute-6 stores compute_tier and compute_paygo, MG-C1's (§48.17, §48.19).
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "store: compute_auto_renew and compute_budget_raise (MG-C1);",
+		list:     "store: compute_auto_renew, compute_budget_raise, compute_tier and compute_paygo (MG-C1);",
+	},
+	{
+		// compute-6 sees the tier and pay as you go (entry 23 item 40); auto-renew settings stay while compute_auto_renew does.
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "sees: \"auto-renew settings and budget amounts by subject id (from the projection),",
+		list:     "sees: \"auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); budget amounts by subject id (from the projection),",
+	},
+	{
+		// compute-6's why: the compute tiers and pay as you go.
+		question: "design-second-pass-entry-23", // CO-129, CO-139; tier-ledger-schema-1216, ahead of QD-1838's fold
+		block:    "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8)",
+		list:     "why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9)",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

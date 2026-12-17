@@ -107,6 +107,12 @@ type SubprotocolStream struct {
 	clientPublicKey [ed25519.PublicKeySize]byte
 	// the peer's verified Hello as the stream opened; nil for an edge
 	identity *SubprotocolPeerIdentity
+	// the session every frame of a sidecar stream must ride (stream_session.go; QD-1864): this side's slot of the one
+	// its open went on, set before the stream is in its table, and the epoch a Hello proved it at, which moves, under
+	// stateLock, only to one a later Hello proved. Unset for an edge.
+	session subprotocolSession
+	// the frames that came at an epoch no Hello has proved yet, under stateLock
+	hold streamSessionHold
 	// what StreamOpen carried: an acceptor's from the opener, an opener's its own
 	target   string
 	metadata []byte
@@ -770,32 +776,52 @@ func (self *SubprotocolStream) receive(message proto.Message, carrier connect.Re
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		state := self.state
-		switch frame := message.(type) {
-		case *protocol.StreamAccept:
-			frames, err = state.receiveAccept(frame)
-		case *protocol.StreamReject:
-			frames, err = state.receiveReject(frame)
-		case *protocol.StreamData:
-			before := state.receivedOffset
-			frames, err = state.receiveData(frame)
-			if self.delivery != nil && err == nil && !state.readStopped && before < state.receivedOffset {
-				self.delivery.accept(before, state.receivedOffset, carrier)
-			}
-		case *protocol.StreamWindow:
-			frames, err = state.receiveWindow(frame)
-		case *protocol.StreamClose:
-			frames, err = state.receiveClose(frame)
-		case *protocol.StreamReset:
-			frames, err = state.receiveReset(frame)
-		}
-		if frames.reset != nil {
-			// a frame that broke §6.7's rules: this side resets
-			self.subprotocol.streams.stats.localResetCount.Add(1)
-		}
-		self.queueWindowWithLock(frames.window)
-		self.notifyWithLock()
+		frames, err = self.receiveWithLock(message, carrier)
 	}()
+	self.afterReceive(frames, err)
+}
+
+// receive's rule for one frame under stateLock: the state moves, a window it asks for goes to the stream sender and
+// what waits wakes. A nil message is a frame that did not decode, which resets with PROTOCOL. Answers what the rule
+// asks sent beside, a reset, which afterReceive sends.
+func (self *SubprotocolStream) receiveWithLock(message proto.Message, carrier connect.ReceiveCarrier) (streamFrames, error) {
+	var frames streamFrames
+	var err error
+	state := self.state
+	switch frame := message.(type) {
+	case nil:
+		if state.phase != streamPhaseDone {
+			frames, err = state.protocolReset("a frame that does not decode")
+		}
+	case *protocol.StreamAccept:
+		frames, err = state.receiveAccept(frame)
+	case *protocol.StreamReject:
+		frames, err = state.receiveReject(frame)
+	case *protocol.StreamData:
+		before := state.receivedOffset
+		frames, err = state.receiveData(frame)
+		if self.delivery != nil && err == nil && !state.readStopped && before < state.receivedOffset {
+			self.delivery.accept(before, state.receivedOffset, carrier)
+		}
+	case *protocol.StreamWindow:
+		frames, err = state.receiveWindow(frame)
+	case *protocol.StreamClose:
+		frames, err = state.receiveClose(frame)
+	case *protocol.StreamReset:
+		frames, err = state.receiveReset(frame)
+	}
+	if frames.reset != nil {
+		// a frame that broke §6.7's rules: this side resets
+		self.subprotocol.streams.stats.localResetCount.Add(1)
+	}
+	self.queueWindowWithLock(frames.window)
+	self.notifyWithLock()
+	return frames, err
+}
+
+// What receive does once the stream's lock is let go: the reset its rule asked for goes to the stream sender, and a
+// stream that ended leaves its table.
+func (self *SubprotocolStream) afterReceive(frames streamFrames, err error) {
 	if frames.reset != nil {
 		self.queueFrame(protocol.MessageType_STREAM_RESET, frames.reset)
 	}

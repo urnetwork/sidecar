@@ -84,8 +84,8 @@ func TestEvsCheckVersioningTakesAVersionWhereTheLockIsUnjudged(t *testing.T) {
 	}
 }
 
-// A push made for an agent before two bases reads its provenance verified on a device that never read it then, the
-// agent's certificate checked under the key the oldest retained rows give the writer.
+// A push made for an agent before two bases reads its provenance verified on a device that never read it then, its
+// statement verified under the key the oldest retained rows give the writer, which covers the agent's certificate.
 func TestEvsProvenanceOfAPushPinnedBeforeTwoBasesVerifies(t *testing.T) {
 	retained := newEvsTestRetainedWorld(t)
 	writer := retained.writerOf(t, retained.writer)

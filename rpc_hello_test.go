@@ -147,15 +147,25 @@ func testRpcClientPublicKeyOf(peer connect.Peer) ([ed25519.PublicKeySize]byte, b
 
 // The session a pair's frame rode, as its Peer names it after the C15 key (peerTo): one session between two sides,
 // at the epoch the pair holds for them, on the client role's slot, so a Hello either way proves the one session both
-// sides send on, as one connect session would (rpc_session_proof.go).
+// sides send on, as one connect session would (rpc_session_proof.go). A frame from a side that presents the server
+// slot (presentsServerSlot) names that slot after the epoch, as a frame of the session its sender started arrives at
+// its receiver in connect.
 func testRpcSessionOf(peer connect.Peer) subprotocolSession {
-	_, epochHex, found := strings.Cut(peer.Principal, "/")
+	_, sessionText, found := strings.Cut(peer.Principal, "/")
+	epochHex, slotText, _ := strings.Cut(sessionText, "/")
 	decoded, err := hex.DecodeString(epochHex)
-	if !found || err != nil || len(decoded) != len(connect.Id{}) {
-		return subprotocolSession{slot: ownSessionSlot()}
+	slot := ownSessionSlot()
+	if slotText == testRpcServerSlotText {
+		slot.role = connectprotocol.SequenceRole_SequenceRoleServer
 	}
-	return subprotocolSession{slot: ownSessionSlot(), epoch: connect.Id(decoded), ok: true}
+	if !found || err != nil || len(decoded) != len(connect.Id{}) {
+		return subprotocolSession{slot: slot}
+	}
+	return subprotocolSession{slot: slot, epoch: connect.Id(decoded), ok: true}
 }
+
+// What a Peer's Principal carries after the epoch for the server slot (testRpcSessionOf).
+const testRpcServerSlotText = "s"
 
 // The exporter both ends of a pair's session at epoch compute: a hash of the two clients and the epoch, so another
 // pair or another epoch gives another. Synthetic.
@@ -292,6 +302,9 @@ type testRpcSide struct {
 	presentsNoKey bool
 	// frames name no session epoch, as connect names none for a frame no verified session opened
 	presentsNoSession bool
+	// frames arrive on the receiver's server-role slot, as those of a session this side started do in connect, rather
+	// than the one client-role slot a pair otherwise shares (testRpcSessionOf)
+	presentsServerSlot bool
 	// the class C13 sealed on the contract this side's frames ride; data unless a test sets another
 	contractClass connectprotocol.ContractClass
 	// an edge's side (stream_edge.go): its frames, and a sidecar's to it, ride Service contracts
@@ -301,6 +314,9 @@ type testRpcSide struct {
 	// what the dispatcher subscribed to connect's notice that a peer lost its session with this client, which a test
 	// calls as connect would (rpc_peer_session.go)
 	peerSessionLost func(peerId connect.Id)
+	// what the dispatcher subscribed to connect's word that a session may have moved to a new epoch, which a test
+	// calls as connect would (stream_session.go)
+	sessionsMoved func()
 	// sessions to peers that connect has not established for sending, each holding this side's sends to its peer as
 	// connect's Required gate would (testRpcPendingSession)
 	pendingSessions map[connect.Id]*testRpcPendingSession
@@ -502,6 +518,7 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 		send:              side.send,
 		clientId:          clientId,
 		peerSessionLost:   side.subscribePeerSessionLost,
+		sessionsMoved:     side.subscribeSessionsMoved,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -550,6 +567,29 @@ func (self *testRpcSide) subscribePeerSessionLost(lost func(peerId connect.Id)) 
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.peerSessionLost = nil
+	}
+}
+
+// The dispatcher's subscription to connect's word that a session may have moved, kept for a test to call.
+func (self *testRpcSide) subscribeSessionsMoved(moved func()) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sessionsMoved = moved
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.sessionsMoved = nil
+	}
+}
+
+// Tells this side's dispatcher, as connect would once a session's new epoch establishes, that a session may have
+// moved.
+func (self *testRpcSide) moveSessions() {
+	self.stateLock.Lock()
+	moved := self.sessionsMoved
+	self.stateLock.Unlock()
+	if moved != nil {
+		moved()
 	}
 }
 
@@ -656,6 +696,9 @@ func (self *testRpcSide) peerTo(to *testRpcSide) connect.Peer {
 		// the session the frame arrives on, as to holds it, after the key (testRpcSessionOf)
 		epoch := self.pair.viewEpochOf(to.clientId, self.clientId)
 		principal += "/" + hex.EncodeToString(epoch[:])
+		if self.presentsServerSlot {
+			principal += "/" + testRpcServerSlotText
+		}
 	}
 	return connect.Peer{
 		ProvideMode:   provideMode,

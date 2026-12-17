@@ -8,7 +8,8 @@
 //	ComputeAccountMoveInTx          its settled balance moved, its version raised, its state set where asked
 //	ComputeLotsRemainingInTx        what the network's lots have left, the overrun's other half
 //	ComputeUncoveredChargesInTx     the network's charges no unreversed lot fully paid, oldest first: an overrun's
-//	ComputeOverrunLotsInTx          the lots that may pay an overrun, in §9.4's draw order, promotions never among them
+//	ComputeOverrunLotsInTx          the lots that may pay an overrun, in §9.4's draw order, promotions never among them,
+//	                                pay-as-you-go blocks last (§48.9)
 //	ComputeLotReverseInTx           a lot reversed: its remaining removed, reversed_time set
 //	ComputeLotLapseInTx             a promotion lapsed: what is left kept as lapsed_nano_usd, nothing left
 //	ComputeNetworkPromotionsInTx    the network's promotional lots with something left
@@ -217,19 +218,21 @@ func ComputeUncoveredChargesInTx(env operator.Env, ctx context.Context, tx opera
 }
 
 // networkId's lots that may pay an overrun, locked, in §9.4's draw order past the promotions: subscription grants,
-// then purchases, then adjustments, oldest first; unreversed and with something left. A promotion never pays one, for
+// then purchases, then adjustments, then pay-as-you-go blocks, each oldest first, a block last as ComputeLotsForDrawInTx
+// draws it (DESIGN-SECOND-PASS.md §48.9, §48.11); unreversed and with something left. A promotion never pays one, for
 // it pays no search and no reversed purchase's debt (§9.11).
 func ComputeOverrunLotsInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, excludeLotId *operator.Id) ([]*ComputeLot, error) {
 	sql := `
 		SELECT ` + computeLotColumns + ` FROM compute_lot
 		WHERE network_id = $1 AND remaining_nano_usd > 0 AND reversed_time IS NULL AND kind <> $2`
-	args := []any{networkId, int16(ComputeLotKindPromotion), int16(ComputeLotKindSubscription), int16(ComputeLotKindPurchase)}
+	args := []any{networkId, int16(ComputeLotKindPromotion), int16(ComputeLotKindSubscription), int16(ComputeLotKindPurchase),
+		int16(ComputeLotKindPaygoBlock)}
 	if excludeLotId != nil {
-		sql += ` AND lot_id <> $5`
+		sql += ` AND lot_id <> $6`
 		args = append(args, *excludeLotId)
 	}
 	sql += `
-		ORDER BY CASE kind WHEN $3 THEN 0 WHEN $4 THEN 1 ELSE 2 END, create_time, lot_id
+		ORDER BY CASE kind WHEN $3 THEN 0 WHEN $4 THEN 1 WHEN $5 THEN 3 ELSE 2 END, create_time, lot_id
 		FOR UPDATE`
 	return computeLotQuery(ctx, tx, sql, args...)
 }

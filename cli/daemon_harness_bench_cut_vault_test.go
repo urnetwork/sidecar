@@ -279,11 +279,12 @@ func newDaemonHarnessBenchWorld(t *testing.T, appVersion string) (*testUrFollowW
 		settings := sidecar.DefaultSidecarSettings()
 		settings.AppVersion = appVersion
 		settings.Gkm.LateDeliverJitter = time.Nanosecond
-		return settings
+		return testUrHostedDaemonSettings(settings)
 	}
 	world := newTestUrFollowWorldWithSettings(t, 1, settings)
 	network := world.networks[0]
 	networkId := network.NetworkId()
+	testUrHostedTier(world, networkId)
 	engineSettings := testUrHostedEnginesSettings()
 	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, world.net, engineSettings)

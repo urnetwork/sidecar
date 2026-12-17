@@ -79,6 +79,13 @@ type testOutboxHost struct {
 // A host whose prover's DATA cap is dataProofByteCount, admitted to member, its p/ written by one idle step.
 func (self *testSenderWorld) addHost(member *testOutboxMember, dataProofByteCount uint64, hold *sidecar.SmtpStatusHold) *testOutboxHost {
 	self.t.Helper()
+	return self.addHostOver(member, dataProofByteCount, hold, self.mailbox)
+}
+
+// addHost whose prover host, sender and runner reach the member's mailbox through mailbox: the world's, or a view of
+// it, a device's cache (sidecartest.FakeSmtpMailboxCache).
+func (self *testSenderWorld) addHostOver(member *testOutboxMember, dataProofByteCount uint64, hold *sidecar.SmtpStatusHold, mailbox sidecar.SmtpMailbox) *testOutboxHost {
+	self.t.Helper()
 	device := newTestOutboxDevice()
 	member.admit(device)
 	proverSettings := sidecartest.DefaultFakeSmtpProverSettings()
@@ -89,7 +96,7 @@ func (self *testSenderWorld) addHost(member *testOutboxMember, dataProofByteCoun
 	}
 	prover := sidecartest.NewFakeSmtpProver(proverSettings)
 	host, err := sidecar.NewSmtpProverHost(&sidecar.SmtpProverHostArgs{
-		Prover: prover, Mailbox: self.mailbox, SidecarId: device.sidecarId, MailEnabled: func() bool { return true },
+		Prover: prover, Mailbox: mailbox, SidecarId: device.sidecarId, MailEnabled: func() bool { return true },
 		Settings: self.settings, Clock: self.tls.clock,
 	})
 	if err != nil {
@@ -108,7 +115,7 @@ func (self *testSenderWorld) addHost(member *testOutboxMember, dataProofByteCoun
 	sender, err := sidecar.NewSmtpSender(&sidecar.SmtpSenderArgs{
 		Dialer: self.stub, Prover: prover, Policy: policy, Pins: pins,
 		Dkim:         sidecar.NewSmtpDkimKeys(newTestMemorySecrets(), testEchoDkimPublisher{}, self.settings, self.tls.clock, nil),
-		Mailbox:      self.mailbox,
+		Mailbox:      mailbox,
 		MemberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil },
 		Measure:      host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
 		Settings: self.settings, Clock: self.tls.clock,
@@ -118,7 +125,7 @@ func (self *testSenderWorld) addHost(member *testOutboxMember, dataProofByteCoun
 	}
 	self.t.Cleanup(sender.Close)
 	runner, err := sidecar.NewSmtpOutboxRunner(&sidecar.SmtpOutboxRunnerArgs{
-		Sender: sender, Mailbox: self.mailbox, SidecarId: device.sidecarId, MemberDeviceKey: member.key,
+		Sender: sender, Mailbox: mailbox, SidecarId: device.sidecarId, MemberDeviceKey: member.key,
 		Consented: func() bool { return true }, Hold: hold, OwnCap: host.Cap, Settings: self.settings, Clock: self.tls.clock,
 	})
 	if err != nil {

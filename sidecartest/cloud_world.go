@@ -679,20 +679,19 @@ func (self *CloudWorld) StartupMetadata() map[sidecar.Id][]byte {
 	return metadata
 }
 
-// The world's mint of a VM's invite: a one-use auth key in the device's network on the Net's api, which lapses after
-// lifetime, as POST /network/auth-keys mints one (cloud_invite.go).
+// The world's mint of a VM's invite: a one-use auth key in the device's network on the Net's api, or its sidecar tier
+// (net_sidecars.go), which lapses after lifetime, as POST /network/auth-keys mints one (cloud_invite.go).
 type cloudWorldMinter struct {
 	world *CloudWorld
 }
 
 // Mints the invite's key and keeps its handle and lapse.
 func (self *cloudWorldMinter) MintCloudInvite(ctx context.Context, lifetime time.Duration) (*sidecar.AuthKey, error) {
-	api, err := self.world.net.Api()
+	now := self.world.net.Clock().Now()
+	bearer, err := self.world.net.NewAuthKey(ctx, &FakeApiAuthKeyArgs{NetworkId: self.world.Admission().NetworkId(), Timeout: lifetime})
 	if err != nil {
 		return nil, err
 	}
-	now := self.world.net.Clock().Now()
-	bearer := api.NewAuthKey(&FakeApiAuthKeyArgs{NetworkId: self.world.Admission().NetworkId(), Timeout: lifetime})
 	key, err := sidecar.ParseAuthKey(bearer, nil)
 	if err != nil {
 		return nil, err
