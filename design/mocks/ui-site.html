@@ -1110,7 +1110,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   <h1>ur.io: the new<br>sections</h1>
   <p>The site's header becomes Products, Install, CLI, Burner and Bot, and Agents moves to the footer (UI-1 in DESIGN-UI.md). Below: the three new pages, each in a laptop-width window with the new header; the footer; the web app's Burner and Bot sections, where the pages' buttons lead on a computer; and on a phone, the Burner page, the menu and the web app, which refers people to the apps (UI-7). Products shows the new plans (Q-UI-19) and links to Services, which now leads with deployments for teams, sold by contract (UI-18; mmm/outbound/PLAN.md Q-SVC-8); Install keeps its page (Q-UI-20).</p>
   <p class="meta">Sample data. Companion: ui-app.html (the apps' five tabs and the questions). Each page must also be checked at a phone, a 13-inch laptop and a 24-inch monitor (mmm/DESIGNSTYLE.md "Supported form factors"); these frames show the laptop width.</p>
-  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-mobile">On a phone</a></nav>
+  <nav class="toc" aria-label="Sections"><a href="#w-products">Products page</a><a href="#w-services">Services page</a><a href="#w-cli">CLI page</a><a href="#w-burner">Burner page</a><a href="#w-bot">Bot page</a><a href="#w-footer">Footer</a><a href="#w-app-burner">Web app: Burner</a><a href="#w-app-bot">Web app: Bot</a><a href="#w-names">Network names</a><a href="#w-mobile">On a phone</a></nav>
 </div>
 <!-- ============================== PRODUCTS PAGE ============================== -->
 <section class="gal" id="w-products">
@@ -1640,6 +1640,137 @@ FAIL  3 of 20 runs</pre></div>
     <div class="comp"><span class="to"><svg class="i"><use href="#i-users"/></svg>All</span><span class="in">Message all agents, or @ one</span><span class="go"><svg class="i"><use href="#i-up"/></svg></span></div>
   </div>
 </div></div>
+</section>
+
+<!-- ============================== NETWORK NAMES ============================== -->
+<style>
+#w-names .browser{margin-bottom:38px;scroll-margin-top:16px}
+#w-names .name-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px;padding:48px 0 64px}
+#w-names .name-panel{padding:26px;border-radius:20px;border:1px solid #333;background:#141414}
+#w-names .name-panel h3{font-size:25px;letter-spacing:-.02em;line-height:1.1;margin:0 0 16px;color:var(--s-white)}
+#w-names .name-panel p{margin:8px 0 16px}
+#w-names .name-panel b{color:var(--s-white)}
+#w-names .name-panel small{font-size:14px;display:block}
+#w-names .name-panel label{display:flex;gap:8px;margin:18px 0;align-items:baseline}
+#w-names .name-panel .entry{padding:10px 12px;border:1px solid #444;background:#101010;border-radius:8px;margin:6px 0 14px}
+#w-names .name-panel .s-btn{margin-top:10px;text-decoration:none}
+#w-names .name-panel a:not(.s-btn){color:#8cd3ff}
+#w-names .site .name-heading{font-size:clamp(36px,4vw,64px);color:var(--s-white);margin:14px auto;line-height:1.05;letter-spacing:-.035em}
+@media(max-width:1190px){
+  #w-names .s-nav .s-links,#w-names .s-nav .s-lang{display:none}
+  #w-names .s-nav{gap:10px;justify-content:space-between}
+}
+@media(max-width:820px){
+  #w-names .name-grid{grid-template-columns:1fr;gap:14px}
+  #w-names .s-wrap{padding:0 16px;overflow-wrap:anywhere}
+  #w-names .name-panel{padding:18px}
+  #w-names .s-get{padding:0 10px;font-size:13px}
+  #w-names .s-hero{padding-top:30px}
+}
+@media(max-width:410px){
+  #w-names .s-logo{font-size:24px}
+  #w-names .s-nav .s-ip{display:none}
+  #w-names .s-nav{flex-wrap:wrap}
+}
+</style>
+<section class="gal" id="w-names">
+<header>
+  <h2>Network names</h2>
+  <p>Process, rights claim and report. These are examples of the public pages. Links move between the examples. No data is submitted.</p>
+</header>
+<div class="browser" id="w-name-process">
+  <div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/names</span><span class="sp"></span></div>
+  <div class="site">
+    <div class="s-head"></div>
+    <div class="s-wrap">
+      <div class="s-hero">
+        <span class="s-kick blue">Network names</span>
+        <h2 class="name-heading">Who can use a network name?</h2>
+        <p class="s-sub">You can claim your mark or public name and report abuse without an account. To claim your X handle, go to <a href="ui-app.html#n1">Account › Profile</a> in the app.</p>
+      </div>
+      <div class="name-grid">
+        <div class="name-panel">
+          <h3>Claim a name</h3>
+          <p>Show how you use the name and who owns the rights. A complete claim reaches the holder within one business day.</p>
+          <p><b>20 days to reply.</b> The holder can request seven more days. A person decides within five business days of the reply or deadline and gives reasons.</p>
+          <p><b>7 days before a transfer.</b> Either side may appeal within six months. A different person reviews it. Appealing before the move pauses it.</p>
+          <a class="s-btn" href="#w-name-claim">Start a claim</a>
+        </div>
+        <div class="name-panel">
+          <h3>Report abuse</h3>
+          <p>Tell us about impersonation, scams or threatening names. A report can lead to review or a rename. It never gives you the name.</p>
+          <a class="s-btn o" href="#w-name-report">Report a name</a>
+          <h3 style="margin-top:28px" id="w-name-disclosure">Who can read this?</h3>
+          <p>URnetwork staff, an AI agent and its model provider can read submissions. Cases are reviewed by a person. The other party sees the grounds and public evidence, never your contact address.</p>
+          <small>We keep case records for 13 months after closing. Report text is removed after first review. The reporter’s address is removed after the decision is sent.</small>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="browser" id="w-name-claim">
+  <div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/names/claim</span><span class="sp"></span></div>
+  <div class="site">
+    <div class="s-head"></div>
+    <div class="s-wrap">
+      <div class="s-hero">
+        <span class="s-kick blue">Network names</span>
+        <h2 class="name-heading">Claim a network name</h2>
+        <p class="s-sub">Use a registered mark, show how you use an unregistered mark or verify your public identity. There is no fee.</p>
+      </div>
+      <div class="name-grid">
+        <div class="name-panel">
+          <h3>Your claim</h3>
+          <b>Network name</b><div class="entry">willow-press</div>
+          <b>Grounds</b><div class="entry">Unregistered mark</div>
+          <b>Public links and evidence of use</b><div class="entry">willow.example/archive<br>Our back issues show use since 2022.</div>
+          <b>Who you represent, if applicable</b><div class="entry">Willow Press</div>
+          <b>Private contact email</b><div class="entry">editor@willow.example</div>
+        </div>
+        <div class="name-panel">
+          <h3>Show who holds the rights</h3>
+          <p>For a registered mark, include the office and registration number. Confirm ownership through the correspondence address on record or a letter from counsel of record.</p>
+          <p>For a public identity, post the case token on the official profile you link here. A domain or X handle alone can’t prove your claim.</p>
+          <p>Leave out ID documents, photographs, phone numbers, birth dates and postal addresses.</p>
+          <label><input type="checkbox"><span>I’ve read <a href="#w-name-disclosure">who can see my claim</a>.</span></label>
+          <span class="s-btn">Submit claim</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="browser" id="w-name-report">
+  <div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/abuse</span><span class="sp"></span></div>
+  <div class="site">
+    <div class="s-head"></div>
+    <div class="s-wrap">
+      <div class="s-hero">
+        <span class="s-kick blue">Network names</span>
+        <h2 class="name-heading">Report a network name</h2>
+        <p class="s-sub">Tell us where you saw the name. Include a public link if you have one.</p>
+      </div>
+      <div class="name-grid">
+        <div class="name-panel">
+          <h3>Report details</h3>
+          <b>Type</b><div class="entry">Network name</div>
+          <b>Name</b><div class="entry">willow-press</div>
+          <b>Reason</b><div class="entry">Impersonation</div>
+          <b>What happened?</b><div class="entry">The invitation claimed to come from our publisher.</div>
+          <b>Contact for the decision</b><div class="entry">reader@example.org</div>
+        </div>
+        <div class="name-panel">
+          <h3>After you report</h3>
+          <p>A person reviews the case. The name may be hidden temporarily. Your contact address stays private.</p>
+          <p>We remove report text after the first review and the contact address after we send the decision.</p>
+          <label><input type="checkbox"><span>I’ve read <a href="#w-name-disclosure">who can see my report</a>.</span></label>
+          <span class="s-btn">Send report</span>
+          <details style="margin-top:24px"><summary>Confirmation</summary><p>Thank you. We received your report.</p></details>
+          <p><a href="#w-names">How name cases work ↑</a></p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 </section>
 
 <!-- ============================== MOBILE ============================== -->

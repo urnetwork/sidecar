@@ -10,22 +10,38 @@ stack = Path("/Users/builder/urnetwork-sidecar/.stack")
 
 
 def record(stem):
-    """Match a numbered option to its recommendation before recording the decision."""
+    """Match a named option to its recommendation before recording the decision."""
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", stem):
         sys.exit("Invalid question name")
     text = (stack / "questions" / (stem + ".md")).read_text()
-    _, start, body = text.partition("**Options.**")
-    options, end, rationale = body.partition("**Recommendation.**")
-    recommendation = re.match(r"\s*(?:Option\s+)?(\d+)\b", rationale)
-    if not start or not end or not recommendation:
-        sys.exit(f"{stem}: missing options or recommendation")
+    heading = re.compile(
+        r"^[ \t]*(?:#{1,6}[ \t]+|\*\*)(Options|Recommendation)\.?\*{0,2}:?(?=[ \t\n]|$)", re.M)
+    headings = list(heading.finditer(text))
+    if [match[1] for match in headings] != ["Options", "Recommendation"]:
+        sys.exit(f"{stem}: missing or ambiguous headings")
+    start, end = headings
+    options = text[start.end():end.start()]
+    rationale = text[end.end():]
+    recommendation = re.match(r"\s*(?:Option[ \t]+)?(\d+|[A-Z])\b", rationale)
+    if not recommendation:
+        sys.exit(f"{stem}: missing recommendation")
     number = recommendation[1]
-    matches = re.findall(r"^" + number + r"\.\s+(.*?)(?=^\d+\.\s|\Z)", options, re.S | re.M)
-    if len(matches) != 1:
-        sys.exit(f"{stem}: option {number} missing or ambiguous")
-    choice = " ".join(matches[0].split())
-    why = " ".join(rationale[recommendation.end():].lstrip(". ").split())
-    source = re.search(r"^Track:\s*`?([a-zA-Z0-9][\w.-]*)", text, re.M)
+    remainder = rationale[recommendation.end():]
+    if re.match(r"[ \t]*(?:or\b|and\b|/|,)[ \t]*(?:[Oo]ption[ \t]+)?(?:\d+|[A-Z])\b", remainder):
+        sys.exit(f"{stem}: ambiguous recommendation")
+    labels = list(re.finditer(r"^(\d+|[A-Z])[.)][ \t]*", options, re.M))
+    choices = {}
+    for i, match in enumerate(labels):
+        stop = labels[i + 1].start() if i + 1 < len(labels) else len(options)
+        value = " ".join(options[match.end():stop].split())
+        if not value or match[1] in choices:
+            sys.exit(f"{stem}: empty or repeated option {match[1]}")
+        choices[match[1]] = value
+    if number not in choices:
+        sys.exit(f"{stem}: missing option {number}")
+    choice = choices[number]
+    why = " ".join(remainder.lstrip(". ").split())
+    source = re.search(r"^Track:?[ \t]+`?([a-zA-Z0-9][\w.-]*)", text, re.M)
     track = source[1] if source else "a lane"
     event = dict(stem=stem, option=number, recommended=True, standing=True,
                  raised_by=f"the {track} track", section="compute",
