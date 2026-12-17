@@ -896,7 +896,12 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondResult := recorder.message(answer, result, "evs:newer")
-	current := recorder.call(secondResult, system)
+	// this release's Harness records its calls by harness-3, whose meter shows the run's cached share
+	harness3, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := recorder.callBy(harness3, secondResult, system)
 	device, _, view := world.openOn(t, recorder.run.RunId)
 	old := testSessionRebuildCall(t, view, 1)
 	// harness-1 stays registered to replay calls recorded before the meter, so the older call verifies as recorded
@@ -911,7 +916,7 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 		}
 	}
 	rebuilt := testSessionRebuildCall(t, view, 2)
-	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Request == nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
+	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Request == nil || rebuilt.Renderer != sidecar.SessionRendererHarness3 ||
 		!bytes.Equal(rebuilt.RequestSha256[:], current.GetRequestSha256()) {
 		t.Fatalf("the new call did not verify: %+v", rebuilt)
 	}
