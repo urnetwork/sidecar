@@ -43,7 +43,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [An external security review and audit](#trust-external-audit) | Later, unless the owner reinstates it | §2.19, §10.12 |
 | [§4 Repositories, code placement, branches, and build](#s4) | [C17, a js connect build without gVisor](#repo-c17-js-connect-build) | Later, decided after §18's spike | §4.6, §4.18, §18.17 |
 |  | [C7, caller lane keys and logical lanes](#repo-c7-logical-lanes) | Later | §4.6, §6.18 |
-|  | [apt and yum repositories](#repo-apt-yum-repositories) | Open, decided at v1's exit review | §4.18 |
+|  | [apt and yum repositories](#repo-apt-yum-repositories) | Later | §4.18 |
 |  | [§4's v1 set](#repo-v1) | v1 (M6, M7, M10) | §4.18 |
 | [§5 The Sidecar core: identity, keys, lifecycle, local state](#s5) | [Proof of possession on transport auth](#core-transport-proof-of-possession) | Later | §5.17 |
 |  | [§5's v1 set](#core-v1) | v1 (M6, M10) | §5.17 |
@@ -237,15 +237,15 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 <a id="repo-apt-yum-repositories"></a>
 ### apt and yum repositories
 
-*Open, decided at v1's exit review. DESIGN.md: §4.18.*
+*Later. DESIGN.md: §4.18.*
 
 - **Deferred.** apt and yum repositories for `ur` (owner decision 213; Q-REPO-6's option (b)).
-- **Why.** Owner decision 213 ships no apt or yum repository. Q-REPO-6 asks how Linux users then update, and its recommendation is to let the owner decide at v1's exit review whether they need repositories.
-- **Launch instead.** `.deb` and `.rpm` are direct downloads, and `install.sh` checks the offline key's signature. A Linux host updates when someone re-runs `install.sh` or fetches the next package. Homebrew and winget come with v1.
-- **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`, so no update arrives on a Linux host without someone acting.
+- **Why.** Owner decision 213 ships no apt or yum repository, and the owner answered Q-REPO-6 with a self-updater instead (CO-105, 2026-12-09).
+- **Launch instead.** `.deb` and `.rpm` are direct downloads, and `install.sh` checks the offline key's signature. On Linux `ur update` checks the signed sums and updates a script or package install itself, after the person's yes (CO-105; DESIGN-COMPUTE.md). Homebrew and winget come with v1.
+- **Lost.** `apt upgrade` and `dnf upgrade` never reach `ur`; `ur update` does instead.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The owner's answer to Q-REPO-6. Option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
+- **To bring back.** The owner's decision. Q-REPO-6's option (b) needs a second offline two-person GPG key, signing at promotion, and repository trees under ur.io/app.
 
 <a id="repo-v1"></a>
 ### §4's v1 set
