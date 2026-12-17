@@ -1,3 +1,5 @@
+//go:build !ios_extension && !js
+
 package sidecar
 
 import (
@@ -94,6 +96,37 @@ func TestComputeEnclaveReserveRejectsWrongQuote(t *testing.T) {
 		})
 		if _, err := ParseStoredCanonicalAction(data); !errors.Is(err, ErrCanonicalActionInvalid) {
 			t.Fatalf("accepted %+v: %v", test, err)
+		}
+	}
+}
+
+// QD-1963. Historical approval records still decode. Only Cathedral may
+// omit a TEE label, and every card must say who can run commands inside.
+func TestComputeEnclaveCathedralApprovalLabel(t *testing.T) {
+	for _, test := range []struct {
+		provider string
+		label    string
+		valid    bool
+	}{
+		{EnclaveProviderCathedral, "", true},
+		{EnclaveProviderCathedral, "AP", true},
+		{"hippius", "", false},
+		{"hippius", "AP", true},
+	} {
+		data := testComputeChanged(t, SidecarActionEnclaveCreate, func(action *protocol.CanonicalAction) {
+			action.Enclave.Provider = test.provider
+			action.Enclave.Label = test.label
+		})
+		stored, err := ParseStoredCanonicalAction(data)
+		if test.valid != (err == nil) {
+			t.Fatalf("%+v: %v", test, err)
+		}
+		if test.provider == EnclaveProviderCathedral {
+			lines := testApprovalDisclosureLines{EnclaveCathedralDisclosureId: "as offered"}
+			render := testComputeRender(t, stored, lines)
+			if !render.Whole() || !strings.Contains(render.Meaning, EnclaveCathedralBadge) {
+				t.Fatal(render.Text())
+			}
 		}
 	}
 }

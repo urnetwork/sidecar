@@ -490,6 +490,9 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		case enclaveReserveOff:
 			meaning += ", with no month reserved"
 		}
+		if enclave.GetProvider() == EnclaveProviderCathedral {
+			meaning += ". " + EnclaveCathedralBadge
+		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
 		}

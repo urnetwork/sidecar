@@ -1,5 +1,3 @@
-//go:build !ios_extension && !sidecar_http
-
 // Cathedral's enclaves as offered, the device's words for them (DESIGN-COMPUTE §11.3, §2.8; the owner's decision of 27
 // November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", confirmed in QD-1632;
 // ENC-M14-23): a room in the one SEV-SNP guest VM of URnetwork's dedicated host, which URnetwork's account key and

@@ -434,7 +434,7 @@ func approvalComputeEnclaveCheck(kind SidecarActionKind, enclave *protocol.Encla
 	if enclave.GetName() != "" {
 		return fmt.Errorf("%w: an enclave_create naming its enclave in the clear", ErrCanonicalActionInvalid)
 	}
-	if enclave.GetShape() == "" || enclave.GetProvider() == "" || enclave.GetLabel() == "" {
+	if enclave.GetShape() == "" || enclave.GetProvider() == "" || (enclave.GetLabel() == "" && enclave.GetProvider() != EnclaveProviderCathedral) {
 		return fmt.Errorf("%w: an enclave_create without its shape, provider or label", ErrCanonicalActionInvalid)
 	}
 	return nil
