@@ -20,18 +20,20 @@ import (
 	"testing"
 	"time"
 
+	operator "github.com/urnetwork/operator-core"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
 
-// §14.5's fifteen jobs after CA-152, entry 23's compute_credit_expiry (DESIGN-SECOND-PASS.md §48.7), and three queued
-// retirement names. Each is
-// registered or listed unbuilt, never both and never neither, with a known area, a group of §14.4's or none, and a
-// cadence its settings give.
+// §14.5's fifteen jobs after CA-152, entry 23's compute_storage (DESIGN-SECOND-PASS.md §48.11) and
+// compute_credit_expiry (§48.7), and three queued retirement names. Each is registered or listed unbuilt, never
+// both and never neither, with a known area, a group of §14.4's or none, and a cadence its settings give.
 func TestComputeJobDesignIsRegisteredOrUnbuilt(t *testing.T) {
 	design := ComputeJobDesign(nil)
-	if len(design) != 19 {
-		t.Fatalf("the table holds %d jobs, want sixteen and three retirements", len(design))
+	if len(design) != 20 {
+		t.Fatalf("the table holds %d jobs, want seventeen and three retirements", len(design))
 	}
 	names := map[string]bool{}
 	taskNames := map[string]bool{}
@@ -481,4 +483,51 @@ func TestProviderBalanceRetiresOnlyOldTicks(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("unbound retirements: %v", want)
 	}
+}
+
+// compute_storage (DESIGN-SECOND-PASS.md §48.11; tier-storage-charge) is bound everywhere and scheduled hourly, at the
+// ledger's StorageChargeInterval, only where the host installed the hosted store's sample; a run with none fails and
+// waits.
+func TestComputeStorageJobScheduleNeedsTheSample(t *testing.T) {
+	storageJob := func(settings *ComputeJobSettings) *ComputeJob {
+		t.Helper()
+		for _, job := range ComputeJobDesign(settings) {
+			if job.Name == ComputeJobStorage {
+				return job
+			}
+		}
+		t.Fatal("compute_storage is not in the table")
+		return nil
+	}
+	if job := storageJob(nil); job.Cadence != ComputeJobCadenceQueued || job.Owner != "BAL" || job.Group != ComputeJobGroupLedger {
+		t.Errorf("with no sample: %+v", job)
+	}
+	if ComputeJobTaskName(ComputeJobStorage) != "compute.storage" || RegisteredJob(ComputeJobStorage) == nil {
+		t.Error("compute_storage's task is not bound")
+	}
+	removeEmpty := InstallComputeJobDeps(&ComputeJobDeps{})
+	if job := storageJob(nil); job.Cadence != ComputeJobCadenceQueued {
+		t.Errorf("with deps and no sample: %+v", job)
+	}
+	if _, err := RegisteredJob(ComputeJobStorage).Run(t.Context(), nil); !errors.Is(err, ErrComputeJobDepsNotInstalled) {
+		t.Errorf("a run with no sample: %v", err)
+	}
+	removeEmpty()
+	remove := InstallComputeJobDeps(&ComputeJobDeps{StorageSampler: testNoStorageSampler{}})
+	defer remove()
+	if job := storageJob(nil); job.Cadence != ComputeJobCadenceEvery || job.Interval != time.Hour {
+		t.Errorf("with the sample: %+v", job)
+	}
+	settings := DefaultComputeJobSettings()
+	settings.Ledger.StorageChargeInterval = 2 * time.Hour
+	if job := storageJob(settings); job.Interval != 2*time.Hour {
+		t.Errorf("compute_storage does not take its settings: %+v", job)
+	}
+}
+
+// A sample the schedule never reads.
+type testNoStorageSampler struct{}
+
+func (testNoStorageSampler) StorageSample(ctx context.Context, after *operator.Id, limit int) ([]*controller.ComputeStorageSample, error) {
+	return nil, errors.New("the schedule read the sample")
 }
