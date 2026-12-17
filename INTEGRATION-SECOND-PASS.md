@@ -625,31 +625,31 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 
 | Test | What it checks | Priority | Gate and milestone | Runs on |
 |---|---|---|---|---|
-| [CACHE-1](DESIGN-SECOND-PASS.md#cache-1) | A run's requests keep a byte-identical head and body | **P0** | M11 | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-2](DESIGN-SECOND-PASS.md#cache-2) | A release that moves the head fails its check | **P0** | M11 | stack (a golden render of every head) |
-| [CACHE-3](DESIGN-SECOND-PASS.md#cache-3) | Compaction and clearing break the cache only where planned | **P0** | M11 | stack (FakeInferenceProvider) |
-| [CACHE-4](DESIGN-SECOND-PASS.md#cache-4) | The meter, T7, Settings and the CLI show the hit rate | **P0** | M12a | stack (FakeInferenceProvider) |
-| [CACHE-5](DESIGN-SECOND-PASS.md#cache-5) | The bench measures h, and placement and the picker use it | P1 | M12a | stack (FakeInferenceProvider, a test catalog) |
-| [CACHE-6](DESIGN-SECOND-PASS.md#cache-6) | The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | stack (FakeInferenceProvider) |
-| [CACHE-7](DESIGN-SECOND-PASS.md#cache-7) | Retries, children and a mentor's consults stay where their prefix is warm | **P0** | M12b | stack (FakeInferenceProvider's TEE half and its Messages form, FakeTeeEvidence, ScriptedModel) |
-| [CACHE-8](DESIGN-SECOND-PASS.md#cache-8) | The gateway keeps a harness's calls where their prefix is warm | **P0** | M12b | stack (recorded harnesses, FakeInferenceProvider's TEE half) |
-| [CACHE-9](DESIGN-SECOND-PASS.md#cache-9) | A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | stack (FakeInferenceProvider, FakeTeeEvidence, a test clock) |
-| [CACHE-10](DESIGN-SECOND-PASS.md#cache-10) | Markers where a provider needs them, and none that can't pay | **P0** | M12b | stack (FakeInferenceProvider speaking Messages and Responses, a test clock) |
-| [CACHE-11](DESIGN-SECOND-PASS.md#cache-11) | The gateway passes markers through and adds nothing to the head | **P0** | M13b | stack (recorded harnesses, FakeInferenceProvider) |
-| [CACHE-12](DESIGN-SECOND-PASS.md#cache-12) | Cache writes are charged as the provider bills them | P1 | M12b | stack (FakeInferenceProvider) |
-| [CACHE-13](DESIGN-SECOND-PASS.md#cache-13) | Warm once, then fan out | P1 | second pass, on M14 | stack (ScriptedModel, FakeInferenceProvider's TEE half, FakeTeeEvidence) |
-| [CACHE-14](DESIGN-SECOND-PASS.md#cache-14) | A program's head stays the same from run to run | P1 | second pass, on M13a | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-15](DESIGN-SECOND-PASS.md#cache-15) | A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-16](DESIGN-SECOND-PASS.md#cache-16) | "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-17](DESIGN-SECOND-PASS.md#cache-17) | A TEE run keeps its instance through idle gaps, its nonces fetched ahead | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, a test clock) |
-| [CACHE-18](DESIGN-SECOND-PASS.md#cache-18) | A compaction's summary is a fork of the agent's own request | **P0** | M11 | stack (FakeInferenceProvider) |
-| [CACHE-19](DESIGN-SECOND-PASS.md#cache-19) | Each miss is labeled on the device by its cause | P1 | M12a | stack (FakeInferenceProvider, a test clock) |
-| [CACHE-20](DESIGN-SECOND-PASS.md#cache-20) | Each TEE model's cached price is checked against the seller's bill | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
-| [CACHE-21](DESIGN-SECOND-PASS.md#cache-21) | Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | stack (FakeInferenceProvider speaking Messages and Responses) |
-| [CACHE-22](DESIGN-SECOND-PASS.md#cache-22) | On Responses the head is a developer message, never `instructions` | **P0** | M12b | stack (FakeInferenceProvider speaking Responses) |
-| [CACHE-23](DESIGN-SECOND-PASS.md#cache-23) | Long tool output goes to a file, and the turn appends less | P1 | M11 | stack (FakeInferenceProvider) |
-| [CACHE-24](DESIGN-SECOND-PASS.md#cache-24) | A model change for price waits until it pays for its cache | P1 | M12a | stack (FakeInferenceProvider) |
-| [CACHE-25](DESIGN-SECOND-PASS.md#cache-25) | The gateway passes Claude Code's `defer_loading` through | P1 | M13b | stack (recorded harnesses, FakeInferenceProvider speaking Messages) |
+| [CACHE-1](INTEGRATION.md#cache-1) | A run's requests keep a byte-identical head and body | **P0** | M11 | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-2](INTEGRATION.md#cache-2) | A release that moves the head fails its check | **P0** | M11 | stack (a golden render of every head) |
+| [CACHE-3](INTEGRATION.md#cache-3) | Compaction and clearing break the cache only where planned | **P0** | M11 | stack (FakeInferenceProvider) |
+| [CACHE-4](INTEGRATION.md#cache-4) | The meter, T7, Settings and the CLI show the hit rate | **P0** | M12a | stack (FakeInferenceProvider) |
+| [CACHE-5](INTEGRATION.md#cache-5) | The bench measures h, and placement and the picker use it | P1 | M12a | stack (FakeInferenceProvider, a test catalog) |
+| [CACHE-6](INTEGRATION.md#cache-6) | The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-7](INTEGRATION.md#cache-7) | Retries, children and a mentor's consults stay where their prefix is warm | **P0** | M12b | stack (FakeInferenceProvider's TEE half and its Messages form, FakeTeeEvidence, ScriptedModel) |
+| [CACHE-8](INTEGRATION.md#cache-8) | The gateway keeps a harness's calls where their prefix is warm | **P0** | M12b | stack (recorded harnesses, FakeInferenceProvider's TEE half) |
+| [CACHE-9](INTEGRATION.md#cache-9) | A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | stack (FakeInferenceProvider, FakeTeeEvidence, a test clock) |
+| [CACHE-10](INTEGRATION.md#cache-10) | Markers where a provider needs them, and none that can't pay | **P0** | M12b | stack (FakeInferenceProvider speaking Messages and Responses, a test clock) |
+| [CACHE-11](INTEGRATION.md#cache-11) | The gateway passes markers through and adds nothing to the head | **P0** | M13b | stack (recorded harnesses, FakeInferenceProvider) |
+| [CACHE-12](INTEGRATION.md#cache-12) | Cache writes are charged as the provider bills them | P1 | M12b | stack (FakeInferenceProvider) |
+| [CACHE-13](INTEGRATION.md#cache-13) | Warm once, then fan out | P1 | second pass, on M14 | stack (ScriptedModel, FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [CACHE-14](INTEGRATION.md#cache-14) | A program's head stays the same from run to run | P1 | second pass, on M13a | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-15](INTEGRATION.md#cache-15) | A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-16](INTEGRATION.md#cache-16) | "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-17](INTEGRATION.md#cache-17) | A TEE run keeps its instance through idle gaps, its nonces fetched ahead | **P0** | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, a test clock) |
+| [CACHE-18](INTEGRATION.md#cache-18) | A compaction's summary is a fork of the agent's own request | **P0** | M11 | stack (FakeInferenceProvider) |
+| [CACHE-19](INTEGRATION.md#cache-19) | Each miss is labeled on the device by its cause | P1 | M12a | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-20](INTEGRATION.md#cache-20) | Each TEE model's cached price is checked against the seller's bill | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [CACHE-21](INTEGRATION.md#cache-21) | Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | stack (FakeInferenceProvider speaking Messages and Responses) |
+| [CACHE-22](INTEGRATION.md#cache-22) | On Responses the head is a developer message, never `instructions` | **P0** | M12b | stack (FakeInferenceProvider speaking Responses) |
+| [CACHE-23](INTEGRATION.md#cache-23) | Long tool output goes to a file, and the turn appends less | P1 | M11 | stack (FakeInferenceProvider) |
+| [CACHE-24](INTEGRATION.md#cache-24) | A model change for price waits until it pays for its cache | P1 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-25](INTEGRATION.md#cache-25) | The gateway passes Claude Code's `defer_loading` through | P1 | M13b | stack (recorded harnesses, FakeInferenceProvider speaking Messages) |
 
 ### Entry 26. Devices, mail, support and model calls after the December decisions
 
