@@ -65,10 +65,7 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	if err != nil || len(fields) == 0 {
 		return nil, nil, ErrHumanInputField
 	}
-	destination := HumanDestination{Origin: "https://" + net.JoinHostPort(call.Host, "443"), ConnectionId: call.RepoId}
-	if net.ParseIP(call.Host) != nil || strings.Contains(call.Host, "xn--") {
-		destination.Warning = "Check this numeric or internationalized host carefully."
-	}
+	destination := humanServiceDestination(call.Host, call.RepoId)
 	request := HumanInputRequest{RunId: env.RunId, AgentId: env.AgentId, Tool: "service_call", Tainted: env.CountsTainted || env.Tainted(), Destination: destination, Call: call.Method + " " + target.String() + "\n" + call.Body}
 	values, err := self.humanInput.resolve(ctx, request, fields)
 	if err != nil {
@@ -111,4 +108,14 @@ func (self *serviceAnswer) maskHuman(values *humanValues) {
 			self.body = clean
 		}
 	}
+}
+
+// Construct an identical binding and warning for the send and for a
+// person choosing a saved input's origin from an existing connection.
+func humanServiceDestination(host string, connectionId Id) HumanDestination {
+	destination := HumanDestination{Origin: "https://" + net.JoinHostPort(host, "443"), ConnectionId: connectionId}
+	if net.ParseIP(host) != nil || strings.Contains(host, "xn--") {
+		destination.Warning = "Check this numeric or internationalized host carefully."
+	}
+	return destination
 }
