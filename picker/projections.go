@@ -124,21 +124,7 @@ func (self *Table) project(pair Combination, input Estimate) (Metrics, error) {
 		(pair.Mentor != "" && self.prices[pair.Mentor].Id == "") || (input.SuccessPpm > 0 && input.Counts.Useful.Tokens.raw() == 0) {
 		return Metrics{}, errors.New("invalid projection input")
 	}
-	score, err := self.release.Rates.Score(self.prices[pair.Worker].Price, self.prices[pair.Mentor].Price, []Counts{input.Counts})
-	if err != nil {
-		return Metrics{}, err
-	}
-	score.Success = float64(input.SuccessPpm) / 1_000_000
-	score.Goodput *= score.Success
-	score.Behavioral *= score.Success
-	if score.Success == 0 {
-		score.MinutesPerPass = 0
-		score.NanoUsdPerPass = 0
-	} else {
-		score.MinutesPerPass /= score.Success
-		score.NanoUsdPerPass /= score.Success
-	}
-	return score, nil
+	return self.release.Rates.score(self.prices[pair.Worker].Price, self.prices[pair.Mentor].Price, []Counts{input.Counts}, float64(input.SuccessPpm)/1_000_000)
 }
 
 // measure applies the device's own release weights to the entire cell.

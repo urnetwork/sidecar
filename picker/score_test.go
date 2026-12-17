@@ -26,3 +26,23 @@ func TestPickerLocalCost(t *testing.T) {
 		t.Fatalf("power %+v, %v", score, err)
 	}
 }
+
+// A fifty-percent projection agrees with a measured pass and fail at the
+// same cost. The useful seconds on only the pass count towards time.
+func TestPickerProjectedExpectations(t *testing.T) {
+	rates := ReferenceRates(Classes{Fresh: 100, Output: 100}, 100_000_000)
+	price := Price{NanoUsd: Classes{Fresh: 100, Output: 100}}
+	pass := Counts{Worker: Usage{Tokens: Classes{Fresh: 1000}, ActiveMs: 1000}, Useful: Useful{Tokens: Classes{Fresh: 1000}, Calls: 1, ActiveMs: 1000}, Passed: true, ElapsedMs: 10000}
+	failed := pass
+	failed.Passed = false
+	failed.Useful = Useful{}
+	observed, err := rates.Score(price, Price{}, []Counts{pass, failed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := rates.score(price, Price{}, []Counts{pass}, 0.5)
+	if err != nil || projected.Goodput != observed.Goodput || projected.Behavioral != observed.Behavioral ||
+		projected.MinutesPerPass != observed.MinutesPerPass || projected.NanoUsdPerPass != observed.NanoUsdPerPass {
+		t.Fatalf("projected %+v, measured %+v, %v", projected, observed, err)
+	}
+}
