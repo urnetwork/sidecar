@@ -406,36 +406,41 @@ func (self *urHarnessView) events(ctx context.Context, client *sidecar.DaemonCli
 			}
 			return err
 		}
-		if self.work != nil {
-			self.work.setActivity(reply.Activity, reply.Closed)
-		}
-		if reply.Gap {
-			self.notice("(some of the run's events are no longer kept, so they are not shown)")
-			self.questions.clear(sidecar.Id{})
-		}
-		for _, raw := range reply.Events {
-			self.show(ctx, raw)
-		}
-		for _, question := range reply.Questions {
-			self.showQuestion(ctx, sidecar.NewHarnessQuestionEvent(question))
-		}
-		if self.work != nil {
-			if after == 0 || reply.Gap {
-				self.work.accept(reply.Work, self.notice)
-			}
-			self.work.sampleEstimate(reply.WorkEstimate, self.notice)
-			self.work.showStatus(self.notice)
-		}
-		if self.renderer != nil && (after == 0 || reply.Gap) {
-			// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
-			// and one answered meanwhile is not raised again
-			for _, request := range reply.Pending {
-				self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
-			}
-		}
+		self.presentEvents(ctx, reply, after)
 		after = reply.Next
 		if reply.Closed {
 			return errUrHarnessRunClosed
+		}
+	}
+}
+
+// Applies one poll to the line or console renderer on its owning goroutine.
+func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.HarnessEventsReply, after uint64) {
+	if self.work != nil {
+		self.work.setActivity(reply.Activity, reply.Closed)
+	}
+	if reply.Gap {
+		self.notice("(some of the run's events are no longer kept, so they are not shown)")
+		self.questions.clear(sidecar.Id{})
+	}
+	for _, raw := range reply.Events {
+		self.show(ctx, raw)
+	}
+	for _, question := range reply.Questions {
+		self.showQuestion(ctx, sidecar.NewHarnessQuestionEvent(question))
+	}
+	if self.work != nil {
+		if after == 0 || reply.Gap {
+			self.work.accept(reply.Work, self.notice)
+		}
+		self.work.sampleEstimate(reply.WorkEstimate, self.notice)
+		self.work.showStatus(self.notice)
+	}
+	if self.renderer != nil && (after == 0 || reply.Gap) {
+		// a dialog raised before this view read its event still asks; past the first poll the view reads its event,
+		// and one answered meanwhile is not raised again
+		for _, request := range reply.Pending {
+			self.renderer.Render(ctx, sidecar.NewHarnessUiRequestEvent(request))
 		}
 	}
 }
