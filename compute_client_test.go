@@ -879,7 +879,7 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		},
 		"POST /compute/auto-renew": func(request *http.Request, body []byte) (int, string) {
 			keep("set_auto_renew", request, body)
-			return http.StatusOK, `{"threshold":{"on":false},"monthly":{"on":true,"credits":50,"market":1}}`
+			return http.StatusOK, `{"threshold":{"on":false},"monthly":{"on":true,"credits":15,"market":1}}`
 		},
 		"GET /compute/charges": func(request *http.Request, body []byte) (int, string) {
 			keep("charges", request, body)
@@ -943,8 +943,8 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		autoRenew.Threshold.TopUpsToday != 1 || autoRenew.Monthly.On {
 		t.Errorf("auto-renew %+v, %v", autoRenew, err)
 	}
-	changed, err := client.SetAutoRenew(ctx, &ComputeAutoRenewChange{Mode: ComputeAutoRenewMonthly, On: true, Credits: 50})
-	if err != nil || !changed.Monthly.On || changed.Monthly.Credits != 50 || changed.Threshold.On {
+	changed, err := client.SetAutoRenew(ctx, &ComputeAutoRenewChange{Mode: ComputeAutoRenewMonthly, On: true, Credits: 15})
+	if err != nil || !changed.Monthly.On || changed.Monthly.Credits != 15 || changed.Threshold.On {
 		t.Errorf("changed %+v, %v", changed, err)
 	}
 	charges, err := client.Charges(ctx, "")
@@ -986,7 +986,7 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		"balance":        "",
 		"checkout":       `{"pack_credits":25,"auto_renew":"threshold","below_nano_usd":5000000000}`,
 		"auto_renew":     "",
-		"set_auto_renew": `{"mode":"monthly","on":true,"credits":50}`,
+		"set_auto_renew": `{"mode":"monthly","on":true,"credits":15}`,
 		"charges":        "",
 		"statement":      "",
 		"spend":          "",
@@ -1010,8 +1010,9 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	}
 }
 
-// What a route cannot take is refused before anything is sent: a pack §9.5 does not sell, threshold without a pack, a
-// monthly plan §9.8 does not offer, a code out of form, a month or a cursor out of form, and a raise of no subject.
+// What a route cannot take is refused before anything is sent: a pack §9.5 does not sell, threshold without a pack, the
+// monthly mode, which is the compute tiers now, a tier §48.5 does not name or one not alone, a code out of form, a
+// month or a cursor out of form, and a raise of no subject.
 func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){})
 	host := newTestComputeHost(t, transport)
@@ -1022,10 +1023,12 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 		{PackCredits: 5},
 		{PackCredits: 20},
 		{AutoRenew: ComputeAutoRenewThreshold},
-		{PackCredits: 25, MonthlyCredits: 50},
+		{PackCredits: 25, Tier: ComputeTierMini},
 		{PackCredits: 25, BelowNanoUsd: 1},
-		{AutoRenew: ComputeAutoRenewMonthly, MonthlyCredits: 500},
-		{AutoRenew: ComputeAutoRenewMonthly, MonthlyCredits: 50, PackCredits: 25},
+		{AutoRenew: ComputeAutoRenewMonthly},
+		{AutoRenew: ComputeAutoRenewMonthly, PackCredits: 25},
+		{Tier: 4},
+		{Tier: ComputeTierPro, AutoRenew: ComputeAutoRenewThreshold},
 		{PackCredits: 25, AutoRenew: "weekly"},
 	} {
 		if _, err := client.Checkout(ctx, args); !errors.Is(err, ErrSidecarApiArgs) {
@@ -1527,8 +1530,8 @@ func TestComputeBalanceRetryBacksOff(t *testing.T) {
 	}
 }
 
-// Stripe's packs and plans from the settings; a store's products only once ComputeStoreProducts registers them,
-// refused meanwhile; a market that sells nothing refused.
+// Stripe's packs from the settings and its tiers from the registered products; a store's tiers only once
+// compute_products.go registers them, refused meanwhile; a market that sells nothing refused.
 func TestComputePacksFromSettingsAndTheStoreSource(t *testing.T) {
 	registered := computeStoreProductsSource
 	t.Cleanup(func() {
@@ -1550,8 +1553,8 @@ func TestComputePacksFromSettingsAndTheStoreSource(t *testing.T) {
 			credits = append(credits, pack.Credits)
 		}
 	}
-	if !slices.Equal(credits, []int64{10, 25, 50, 100, 250, 500}) || !slices.Equal(monthly, []int64{10, 25, 50, 100, 250}) {
-		t.Errorf("packs %v, plans %v", credits, monthly)
+	if !slices.Equal(credits, []int64{10, 25, 50, 100, 250, 500}) || len(monthly) != 0 {
+		t.Errorf("packs %v, tiers %v with none registered", credits, monthly)
 	}
 	if _, err := client.Packs(ComputeMarketAppStore); !errors.Is(err, ErrComputeStoreProductsUnavailable) {
 		t.Errorf("app store without products: %v", err)
@@ -1682,5 +1685,35 @@ func TestComputeHintComponentHoldsThePushTopic(t *testing.T) {
 	other := newTestComputeClient(t, host, nil)
 	if err := (&computeHintComponent{client: other}).Attach(&SidecarEnv{Ctx: ctx}); err != nil || other.pushHeld() {
 		t.Errorf("a generation without push: held %t, %v", other.pushHeld(), err)
+	}
+}
+
+// A compute tier's checkout sends the tier alone and reads a session's url, or, where the network's tier on Stripe
+// moved in place, the change with no url (§48.6); a change answered for a pack is no answer.
+func TestComputeClientTierCheckout(t *testing.T) {
+	bodies := []string{}
+	answer := `{"url":"https://` + testComputeCheckoutHost + `/c/pay/cs_test_tier","expire_time_ms":1795003600000}`
+	routes := map[string]func(request *http.Request, body []byte) (int, string){
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) {
+			bodies = append(bodies, string(body))
+			return http.StatusOK, answer
+		},
+	}
+	client := newTestComputeClient(t, newTestComputeHost(t, testComputeApi(routes)), nil)
+	ctx := context.Background()
+	checkout, err := client.Checkout(ctx, &ComputeCheckoutArgs{Tier: ComputeTierMini})
+	if err != nil || checkout.Url != "https://"+testComputeCheckoutHost+"/c/pay/cs_test_tier" || checkout.Changed {
+		t.Fatalf("tier checkout %+v, %v", checkout, err)
+	}
+	if len(bodies) != 1 || bodies[0] != `{"tier":1}` {
+		t.Errorf("sent %v", bodies)
+	}
+	answer = `{"changed":true}`
+	checkout, err = client.Checkout(ctx, &ComputeCheckoutArgs{Tier: ComputeTierUltra})
+	if err != nil || !checkout.Changed || checkout.Url != "" {
+		t.Errorf("tier changed in place %+v, %v", checkout, err)
+	}
+	if _, err := client.Checkout(ctx, &ComputeCheckoutArgs{PackCredits: 10}); err == nil {
+		t.Error("a pack's checkout took a change with no url")
 	}
 }

@@ -803,9 +803,9 @@ func TestFakeStoresReplayAndReorderNotifications(t *testing.T) {
 
 // A request for what a market does not build answers 501 naming computetest_not_built, never the 404 BAL's code reads
 // as the object gone (server's computeStripeGone, and computePlayGone's 400, 404 and 410), and is kept for a test to
-// assert none was made: Stripe's subscriptions and a subscription-mode Checkout, the latter sent again under its
+// assert none was made: a subscription made outside Checkout and a setup-mode Checkout, the latter sent again under its
 // Idempotency-Key and answered alike with Stripe-Should-Retry false, the App Store's refund lookup, and Play's revoke
-// and subscriptionsv2's cancel. A served route's own miss stays that store's 404.
+// and subscriptionsv2's cancel. A served route's own miss stays that store's 404, a subscription's among them.
 func TestFakeStoresAnswerUnbuiltRequestsNotBuilt(t *testing.T) {
 	stores, clock := newTestStores(t, "not built")
 	// one request: its status, its headers and its JSON
@@ -846,34 +846,27 @@ func TestFakeStoresAnswerUnbuiltRequestsNotBuilt(t *testing.T) {
 			t.Fatalf("%s: answered %d %v, Stripe-Should-Retry %q", label, status, answer, header.Get("Stripe-Should-Retry"))
 		}
 	}
-	// stripe-go's Retrieve and Cancel of a subscription
-	for _, method := range []string{http.MethodGet, http.MethodDelete} {
-		status, header, answer := call(method, stripe.Url()+"/v1/subscriptions/sub_test_1", stripe.ApiKey(), nil, "")
-		requireStripeNotBuilt("a subscription's "+method, status, header, answer)
-	}
-	plan := url.Values{
-		"mode":                                           {"subscription"},
-		"line_items[0][price_data][currency]":            {"usd"},
-		"line_items[0][price_data][unit_amount]":         {"1000"},
-		"line_items[0][price_data][recurring][interval]": {"month"},
-		"line_items[0][quantity]":                        {"1"},
-	}
+	// stripe-go's Create of a subscription, outside Checkout
+	status, header, answer := call(http.MethodPost, stripe.Url()+"/v1/subscriptions", stripe.ApiKey(), url.Values{"customer": {"cus_test_1"}}, "")
+	requireStripeNotBuilt("a subscription made outside Checkout", status, header, answer)
+	setup := url.Values{"mode": {"setup"}, "currency": {"usd"}}
 	for range 2 {
-		status, header, answer := call(http.MethodPost, stripe.Url()+"/v1/checkout/sessions", stripe.ApiKey(), plan, "plan-session-1")
-		requireStripeNotBuilt("a subscription-mode session", status, header, answer)
+		status, header, answer := call(http.MethodPost, stripe.Url()+"/v1/checkout/sessions", stripe.ApiKey(), setup, "setup-session-1")
+		requireStripeNotBuilt("a setup-mode session", status, header, answer)
 		if header.Get("Idempotent-Replayed") != "" {
 			t.Fatal("a not-built answer was kept under its Idempotency-Key")
 		}
 	}
-	status, _, answer := call(http.MethodGet, stripe.Url()+"/v1/customers/cus_test_unknown", stripe.ApiKey(), nil, "")
-	if inner, _ := answer["error"].(map[string]any); status != http.StatusNotFound || inner == nil || inner["code"] != "resource_missing" {
-		t.Fatalf("an unknown customer: answered %d %v", status, answer)
+	for _, path := range []string{"/v1/customers/cus_test_unknown", "/v1/subscriptions/sub_test_unknown"} {
+		status, _, answer := call(http.MethodGet, stripe.Url()+path, stripe.ApiKey(), nil, "")
+		if inner, _ := answer["error"].(map[string]any); status != http.StatusNotFound || inner == nil || inner["code"] != "resource_missing" {
+			t.Fatalf("%s: answered %d %v", path, status, answer)
+		}
 	}
 	want := []string{
-		"GET /v1/subscriptions/sub_test_1",
-		"DELETE /v1/subscriptions/sub_test_1",
-		"POST /v1/checkout/sessions (mode subscription)",
-		"POST /v1/checkout/sessions (mode subscription)",
+		"POST /v1/subscriptions",
+		"POST /v1/checkout/sessions (mode setup)",
+		"POST /v1/checkout/sessions (mode setup)",
 	}
 	if got := stripe.NotBuiltRequests(); !slices.Equal(got, want) {
 		t.Fatalf("Stripe kept %q, want %q", got, want)

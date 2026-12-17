@@ -105,7 +105,7 @@ func TestComputeAutoRenewCursorRoundTrips(t *testing.T) {
 }
 
 // A change §9.8 does not take is refused before any store is asked: no mode, one mode's figures on the other, a
-// monthly plan not sold, a negative figure.
+// monthly plan that is no compute tier's credits, a negative figure.
 func TestComputeSetAutoRenewRefusesBeforeAnyStore(t *testing.T) {
 	env := newTestLedgerEnv()
 	settings := model.DefaultComputeLedgerSettings()
@@ -113,7 +113,7 @@ func TestComputeSetAutoRenewRefusesBeforeAnyStore(t *testing.T) {
 	for name, change := range map[string]*ComputeAutoRenewChange{
 		"no network":                    {Mode: model.ComputeAutoRenewModeThreshold, On: true},
 		"no mode":                       {NetworkId: networkId, On: true},
-		"a plan on threshold":           {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, Credits: 25},
+		"a plan on threshold":           {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, Credits: 15},
 		"threshold's figures on a plan": {NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, On: true, PackCredits: 20},
 		"a plan not sold":               {NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, On: true, Credits: 30},
 		"a negative T":                  {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, BelowNanoUsd: -1},
@@ -144,15 +144,18 @@ func TestComputeAutoRenewRecordsRefuseWhatTheyCannotTake(t *testing.T) {
 		}
 	}
 	for name, subscription := range map[string]*ComputeMonthlySubscription{
-		"no subscription": {NetworkId: networkId, PayerMemberId: memberId, Credits: 25, StripeCustomerId: "cus_x"},
-		"a plan not sold": {NetworkId: networkId, PayerMemberId: memberId, Credits: 30, StripeCustomerId: "cus_x", StripeSubscriptionId: "sub_x"},
+		"no subscription": {NetworkId: networkId, PayerMemberId: memberId, Tier: sidecar.ComputeTierMini, StripeCustomerId: "cus_x"},
+		"a tier not sold": {NetworkId: networkId, PayerMemberId: memberId, Tier: 4, StripeCustomerId: "cus_x", StripeSubscriptionId: "sub_x"},
 	} {
 		if err := ComputeMonthlySubscribed(env, context.Background(), settings, subscription); !errors.Is(err, ErrComputeAutoRenewArgs) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := ComputeMonthlyGrant(env, context.Background(), settings, &ComputeMonthlyGrantRequest{NetworkId: networkId, PaymentIntentId: "pi_x", Credits: 30}); !errors.Is(err, ErrComputeAutoRenewArgs) {
-		t.Errorf("a grant of a plan not sold: %v", err)
+	if _, _, err := ComputeMonthlyGrant(env, context.Background(), settings, &ComputeMonthlyGrantRequest{NetworkId: networkId, PaymentIntentId: "pi_x", Tier: 4}); !errors.Is(err, ErrComputeAutoRenewArgs) {
+		t.Errorf("a grant of a tier not sold: %v", err)
+	}
+	if _, _, err := ComputeMonthlyGrant(env, context.Background(), settings, &ComputeMonthlyGrantRequest{NetworkId: networkId, PaymentIntentId: "pi_x", Tier: sidecar.ComputeTierPro, AmountNanoUsd: -1}); !errors.Is(err, ErrComputeAutoRenewArgs) {
+		t.Errorf("a grant of a negative amount: %v", err)
 	}
 	long := strings.Repeat("t", settings.StoreSubscriptionRefMaxByteCount+1)
 	for name, report := range map[string]*ComputeStoreSubscriptionReport{
@@ -266,16 +269,39 @@ func TestComputeStoreReportKeepsOnePlanAndPrefersPlayOverTheAppStore(t *testing.
 	}
 }
 
-// With no Stripe for auto-renew registered, the monthly plan's checkout refuses before anything is read.
-func TestComputeMonthlyCheckoutRefusesWithoutStripe(t *testing.T) {
+// With no Stripe for auto-renew registered, a tier's checkout refuses before anything is read.
+func TestComputeTierCheckoutRefusesWithoutStripe(t *testing.T) {
 	if ComputeRegisteredStripeRenew() != nil {
 		t.Skip("this test binary registered a Stripe for auto-renew")
 	}
 	env := newTestLedgerEnv()
-	_, err := (computeMonthlyCheckoutTaker{}).MonthlyCheckout(env, context.Background(), model.DefaultComputeLedgerSettings(), &ComputeCheckoutRequest{
-		NetworkId: sidecar.NewId(), MemberId: sidecar.NewId(), AutoRenew: model.ComputeAutoRenewModeMonthly, MonthlyCredits: 25,
+	_, err := (computeTierCheckoutTaker{}).TierCheckout(env, context.Background(), model.DefaultComputeLedgerSettings(), &ComputeCheckoutRequest{
+		NetworkId: sidecar.NewId(), MemberId: sidecar.NewId(), Tier: sidecar.ComputeTierMini,
 	})
 	if !errors.Is(err, ErrComputeStripeUnavailable) || env.db.callCount != 0 {
 		t.Fatalf("no Stripe: %v, %d calls", err, env.db.callCount)
+	}
+}
+
+// A checkout naming the monthly mode is refused as the tiers it became, as is a tier with a pack or threshold beside it
+// or one §48.5 does not name; a tier alone passes the shape check (§48.6).
+func TestComputeCheckoutTiersReplaceTheMonthlyPlan(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	networkId, memberId := sidecar.NewId(), sidecar.NewId()
+	for name, request := range map[string]*ComputeCheckoutRequest{
+		"the monthly mode":      {NetworkId: networkId, MemberId: memberId, AutoRenew: model.ComputeAutoRenewModeMonthly},
+		"a tier with a pack":    {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierMini, PackCredits: 25},
+		"a tier with threshold": {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierPro, AutoRenew: model.ComputeAutoRenewModeThreshold},
+		"a tier with a T":       {NetworkId: networkId, MemberId: memberId, Tier: sidecar.ComputeTierUltra, BelowNanoUsd: 1},
+		"a tier not sold":       {NetworkId: networkId, MemberId: memberId, Tier: 4},
+	} {
+		if err := computeCheckoutCheck(settings, request); !errors.Is(err, ErrComputeCheckoutArgs) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, tier := range []sidecar.ComputeTier{sidecar.ComputeTierMini, sidecar.ComputeTierPro, sidecar.ComputeTierUltra} {
+		if err := computeCheckoutCheck(settings, &ComputeCheckoutRequest{NetworkId: networkId, MemberId: memberId, Tier: tier}); err != nil {
+			t.Errorf("%s alone: %v", tier.Name(), err)
+		}
 	}
 }
