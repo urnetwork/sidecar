@@ -1149,7 +1149,7 @@ func (self *harnessQuestionReopenVault) signedParentNodeIds(ctx context.Context)
 		if !bytes.Equal(header.Header.GetWriterSidecarId(), writer.sidecarId[:]) || !bytes.Equal(signed.GetSignerId(), writer.sidecarId[:]) ||
 			!bytes.Equal(header.Header.GetLogId(), self.view.LogId[:]) || header.Header.GetSeq() != entry.Seq || header.LeafHash() != entry.Leaf ||
 			bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-				bridge.SignedKeyAlgEd25519, writer.identityPublicKey) != nil {
+				bridge.SignedKeyAlgSigning, writer.identityPublicKey) != nil {
 			return nil
 		}
 		if entry.Seq <= self.readerHead.Seq {
