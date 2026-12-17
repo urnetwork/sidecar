@@ -53,6 +53,13 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	})
 
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
+	// The recorder observes work updates. Let the settled turn's final update publish on the fixture clock before
+	// Harness.Close joins that delivery: at the restart below, and here, before the world's own close (registered
+	// earlier, so it runs after this).
+	settleWorkUpdates := func() {
+		world.net.Clock().Advance(sidecar.DefaultHarnessSettings().WorkUpdateMinInterval)
+	}
+	t.Cleanup(settleWorkUpdates)
 	pair := pairs[0]
 	writer, reader := pair.writer, pair.reader
 	writerId := writer.Identity().SidecarId
@@ -209,6 +216,7 @@ func TestDaemonNativeWorkReopensVaultAndRebuildsNextCall(t *testing.T) {
 	if err := errors.Join(err, marker.Close()); err != nil {
 		t.Fatal(err)
 	}
+	settleWorkUpdates()
 	if err := world.instance.Restart(); err != nil {
 		t.Fatal(err)
 	}

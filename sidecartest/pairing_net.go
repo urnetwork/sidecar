@@ -45,6 +45,9 @@ type PairingNetArgs struct {
 	NewFs func() sidecar.StorageFs
 	// The pairing settings; nil for the defaults.
 	Settings *sidecar.SidecarStoragePairingSettings
+	// The network's id, so a world that runs the network's other parts beside its islands lines them up; zero makes
+	// one.
+	NetworkId sidecar.Id
 }
 
 // Community islands of one network and one person. See the file's comment.
@@ -137,8 +140,12 @@ func NewPairingNet(ctx context.Context, args *PairingNetArgs) (*PairingNet, erro
 	if args == nil || args.Clock == nil {
 		return nil, errors.New("a pairing net needs its clock")
 	}
+	networkId := args.NetworkId
+	if networkId == (sidecar.Id{}) {
+		networkId = sidecar.NewId()
+	}
 	return &PairingNet{
-		ctx: ctx, args: args, networkId: sidecar.NewId(), memberId: sidecar.NewId(), substituted: map[[2]sidecar.Id][]byte{},
+		ctx: ctx, args: args, networkId: networkId, memberId: sidecar.NewId(), substituted: map[[2]sidecar.Id][]byte{},
 	}, nil
 }
 
@@ -423,6 +430,22 @@ func (self *PairingIsland) SetOffline(offline bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.offline = offline
+}
+
+// Whether the device is off the network (SetOffline): no stream to or from it opens.
+func (self *PairingIsland) Offline() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.offline
+}
+
+// The island's standing bit-5 admissions, less the peers its pairing engine refuses at once: what Sidecar.PairedPeers
+// answers on a Sidecar holding this island.
+func (self *PairingIsland) PairedPeers() []sidecar.PairedPeer {
+	pairing := self.Pairing()
+	return slices.DeleteFunc((&pairingIslandHost{island: self}).Paired(), func(peer sidecar.PairedPeer) bool {
+		return pairing.PeerRefused(peer.SidecarId)
+	})
 }
 
 // What the island's policy lets peerId use of this device: the routes and sockets of its reach answer.

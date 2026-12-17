@@ -193,6 +193,11 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	modelChange := &HarnessPiModelChange{Provider: selection.Entry.Provider, ModelId: selection.Name,
 		PreviousModelId: previous, ChangedBy: changedBy}
 	now := self.harness.clock.Now()
+	// the next call's prefix moves here: another model's cache, or the new mode's system text and tools
+	cacheBreak := InferCacheBreakModelChange
+	if previous == selection.Name {
+		cacheBreak = InferCacheBreakSettingChange
+	}
 	if mode == current {
 		change := newHarnessModeChangeEntry(leaf, now, modelChange, mode)
 		if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
@@ -201,6 +206,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.model = selection.Name
+		self.noteCacheBreakWithLock(cacheBreak)
 		return nil
 	}
 	transitionId := NewHarnessPiEntryId()
@@ -237,6 +243,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	if _, _, declared := next.tool(AgentToolWorkPlan); declared {
 		self.workPlanReminder.toolNotDeclared = false
 	}
+	self.noteCacheBreakWithLock(cacheBreak)
 	return nil
 }
 

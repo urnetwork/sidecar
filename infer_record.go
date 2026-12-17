@@ -98,6 +98,7 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		body.InputTokens = usage.InputTokens
 		body.OutputTokens = usage.OutputTokens
 		body.CacheReadTokens = usage.CachedTokens
+		body.CacheWriteTokens = usage.CacheWriteTokens
 		if route != RecordModelCallRouteLocal {
 			body.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 		}
