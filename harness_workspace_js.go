@@ -24,3 +24,6 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 func (self *harnessAgent) closeThreadWorkspace() error {
 	return self.workspace.Remove()
 }
+
+// The browser has no bundled repository to connect.
+func (self *harnessAgent) threadScanEvs() ThreadScanEvs { return nil }

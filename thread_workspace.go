@@ -116,7 +116,7 @@ func (self *harnessAgent) closeThreadWorkspace() error {
 // Recheck at cleanup, independently of the model. Only the registered git tool's client,
 // its ordinary listing rules, and an explicit write grant allow the run's open branch.
 func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, store HarnessThreads) error {
-	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings()})
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: path, Settings: store.Settings(), Evs: self.threadScanEvs()})
 	if err != nil {
 		return err
 	}
@@ -194,4 +194,21 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	_, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
 	return err
+}
+
+// Connect a bundled worktree only if this agent's registered git tool permits a read.
+func (self *harnessAgent) threadScanEvs() ThreadScanEvs {
+	return func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		registered, _, ok := self.harness.tools.Tool(HarnessToolGit, self.profile)
+		tool, git := registered.(*GitTool)
+		if !ok || !git || tool == nil || self.harness.network == nil {
+			return nil, ErrGitNotConnected
+		}
+		call := NewHarnessCall(&HarnessCallArgs{Run: self.run, AgentName: self.name, Profile: self.profile, ToolName: HarnessToolGit, Workspace: self.workspace})
+		client, err := tool.evsOf(ctx, call, remote)
+		if err != nil {
+			return nil, err
+		}
+		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error { return self.run.Taint(ctx, RunTaintUntrustedData) }}, nil
+	}
 }

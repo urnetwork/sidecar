@@ -134,3 +134,59 @@ func TestThreadMonitorIdleAndEndedSessions(t *testing.T) {
 		}
 	}
 }
+
+// A restart reads the sealed folder settings from the same store as the other local Harness state.
+type threadTestLocalStore struct {
+	*ThreadStore
+	local SidecarStore
+}
+
+// The test world's persistent folder settings.
+func (self *threadTestLocalStore) threadFoldersStore() (SidecarStore, error) {
+	return self.local, nil
+}
+
+// A restart keeps the folders that the person registered, and a removed directory stays removed.
+func TestThreadMonitorRestoresLocalFolders(t *testing.T) {
+	threads, _ := newThreadTestStore(nil)
+	store := &threadTestLocalStore{ThreadStore: threads, local: testWorkPlanReminderRegistryStore(t)}
+	start := func() (*Harness, *ThreadMonitor) {
+		t.Helper()
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+		monitor, err := world.harness.ThreadMonitor()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world.harness, monitor
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	folder := filepath.Join(home, "work")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, watch := start()
+	if err := watch.AddFolder(t.Context(), folder); err != nil {
+		t.Fatal(err)
+	}
+	first.threads.close()
+	if _, err := watch.Folders(t.Context()); !errors.Is(err, ErrHarnessThreadsUnavailable) {
+		t.Fatalf("closed monitor: %v", err)
+	}
+	second, watch := start()
+	if folders, err := watch.Folders(t.Context()); err != nil || !slices.Equal(folders, []string{resolved}) {
+		t.Fatalf("restore: %v %v", folders, err)
+	}
+	if err := watch.RemoveFolder(t.Context(), folder); err != nil {
+		t.Fatal(err)
+	}
+	second.threads.close()
+	_, watch = start()
+	if folders, err := watch.Folders(t.Context()); err != nil || len(folders) != 0 {
+		t.Fatalf("restored a removed folder: %v %v", folders, err)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A world whose agent's workspace holds a clone with branch fix-cache one commit ahead of anything pushed.
@@ -340,6 +341,8 @@ func TestThreadEndCheckMatchesTheQuestionItFiled(t *testing.T) {
 // The last plan marks each ask it answered. Clearing the plan cannot silently dispose of an earlier ask.
 func TestThreadEndCheckKeepsTheUnansweredAsk(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)
+	// Publish the last coalesced work update before the Harness closes.
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
 	first := `{"goal":"Review","done":"report","asks":[{"text":"Is the retry safe?"},{"text":"Why does it flake?"}],"steps":[]}`
 	last := `{"goal":"Review","done":"report","asks":[{"text":"Why does it flake?","answered":"last message"}],"steps":[]}`
 	world.router.script(harnessToolsCall([3]string{"first", AgentToolWorkPlan, first}), harnessToolsCall([3]string{"last", AgentToolWorkPlan, last}),

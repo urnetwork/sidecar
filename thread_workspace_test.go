@@ -4,6 +4,9 @@
 package sidecar_test
 
 import (
+	"context"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,5 +47,55 @@ func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 		if err != nil || string(content) != want {
 			t.Fatalf("branch %q: %q, %v", name, content, err)
 		}
+	}
+}
+
+// Another device's push reaches the check without moving any local reference or writing the new objects.
+// The same repository with the read refused gets an unverified finding, never stale proof of a merge.
+func TestThreadScanReadsFreshEvsHeadsWithoutFetching(t *testing.T) {
+	world, writer, bundled := newGitWorld(t)
+	dir := writer.Clone()
+	push := func() {
+		t.Helper()
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("the fixture push: %s", out)
+		}
+	}
+	writer.Commit(dir, "first", map[string]*string{"README.md": evsgit.Text("original\n")})
+	push()
+	repo, _, work, _ := gitWorldClone(t, world, bundled, "main", "")
+	before, err := repo.Refs().Read(sidecar.GitRemotePrefix + "main")
+	if err != nil || before == nil {
+		t.Fatalf("before: %v %v", before, err)
+	}
+	commit := writer.Commit(dir, "second", map[string]*string{"README.md": evsgit.Text("changed remotely\n")})
+	push()
+	raw, err := hex.DecodeString(commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := sidecar.EvsGitOid(raw)
+	calls := 0
+	args := &sidecar.ThreadScanArgs{Path: work, Tips: []sidecar.EvsGitOid{tip}, Evs: func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
+		calls++
+		if remote.RepoId != world.RepoId() {
+			t.Fatalf("unexpected remote: %v", remote)
+		}
+		return &sidecar.GitEvsArgs{Evs: bundled.Client, Taint: func(context.Context) error { return nil }}, nil
+	}}
+	scan, err := sidecar.ThreadScanRepository(t.Context(), args)
+	if err != nil || scan.Unverified != nil || !scan.Tips[tip].InDefault || !scan.Tips[tip].Referenced || calls != 1 {
+		t.Fatalf("fresh read: %+v %v calls=%d", scan, err, calls)
+	}
+	after, err := repo.Refs().Read(sidecar.GitRemotePrefix + "main")
+	if err != nil || after == nil || *after != *before || repo.Objects().HasGitObject(tip) {
+		t.Fatalf("modified the worktree: %v %v", after, err)
+	}
+	args.Evs = func(context.Context, *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
+		return nil, sidecar.ErrGitNotConnected
+	}
+	refused, err := sidecar.ThreadScanRepository(t.Context(), args)
+	if err != nil || !errors.Is(refused.Unverified, sidecar.ErrGitNotConnected) || len(refused.Findings) != 1 || !refused.Findings[0].Unverified {
+		t.Fatalf("refused: %+v %v", refused, err)
 	}
 }

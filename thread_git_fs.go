@@ -76,6 +76,8 @@ type threadGitFileSystem struct {
 	common       *os.Root
 	settings     *ThreadScanSettings
 
+	// Verified objects from an EVS read, discarded with this scan.
+	replay    map[EvsGitOid]*threadPackObject
 	packsRead bool
 	packs     []*threadGitPack
 	// the views of the repository's linked worktrees a scan opened, closed with this one
@@ -339,9 +341,13 @@ func threadLooseObjectOid(within string) (EvsGitOid, bool) {
 
 // A packed object served as the loose object git would have written: `<kind> <size>\0<content>`, deflated stored.
 func (self *threadGitFileSystem) openPacked(oid EvsGitOid) (io.ReadCloser, error) {
-	object, err := self.packedObject(oid, 0)
-	if err != nil {
-		return nil, err
+	object := self.replay[oid]
+	if object == nil {
+		var err error
+		object, err = self.packedObject(oid, 0)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if object == nil {
 		return nil, fs.ErrNotExist

@@ -99,6 +99,7 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 type ThreadRemoteSnapshot struct {
 	DefaultBranch  string
 	Heads          map[string]EvsGitOid
+	Tags           []EvsGitOid
 	PushedByMember map[string]bool
 	PullRequests   []ThreadPullRequest
 }
@@ -121,6 +122,8 @@ type ThreadScanArgs struct {
 	Path string
 	// Nil when the signed policy has no read connection. Never run a local credential helper.
 	Remote *ThreadRemoteSnapshot
+	// A local Harness reads EVS through the same guard as its git tool.
+	Evs ThreadScanEvs
 	// The person's default branch for it (Settings › Agents), "" for the remote's HEAD, then main, then master.
 	DefaultBranch string
 	// Tips of threads filed before whose branch may be gone: how each stands now (ThreadScanResult.Tips).
@@ -204,6 +207,17 @@ func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadSca
 	if filepath.Base(repository) == ".git" {
 		repository = filepath.Dir(repository)
 	}
+	if args.Remote == nil && args.Evs != nil {
+		request := *args
+		request.Remote, err = self.evsSnapshot(args.Evs)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return threadScanUnreadable(repository, args.Path, err, settings), nil
+		}
+		args = &request
+	}
 	result, err := self.run(repository, args)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -275,6 +289,13 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	remoteTips := []EvsGitOid{}
 	for _, remote := range remotes {
 		remoteTips = append(remoteTips, remote.Oid)
+	}
+	if args.Remote != nil && len(args.Remote.Tags) > 0 {
+		peeled, err := self.peelAll(args.Remote.Tags)
+		if err != nil {
+			return nil, err
+		}
+		remoteTips = append(remoteTips, peeled...)
 	}
 	refsReadMillis := int64(0)
 	if args.Remote == nil && 0 < len(remotes) {
