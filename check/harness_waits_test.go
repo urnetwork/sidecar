@@ -19,6 +19,7 @@ import (
 // Exceptions bind one operation to a specific file and function. A second receive
 // added to the function still needs its own reason.
 var harnessWaitExceptions = map[string]string{
+	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the K-6 stream before reading the terminal receipt.",
 	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
 	"harness_agent.go:Close:self.parkedWorkers.Wait()":                         "Join approved actions before deleting the workspace.",
 	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",
@@ -125,7 +126,7 @@ func TestHarnessWaitsAreRegistered(t *testing.T) {
 	var findings []string
 	for _, file := range repository.sourceFiles(t) {
 		path := filepath.Base(file.path)
-		if file.isTest || file.packageName != "." || !strings.HasPrefix(path, "harness") {
+		if file.isTest || file.packageName != "." || (!strings.HasPrefix(path, "harness") && path != "agents_work_activity.go") {
 			continue
 		}
 		findings = append(findings, harnessWaitFindings(path, file.fileSet, file.syntax)...)

@@ -512,6 +512,17 @@ func (self *harnessAgent) pause(ctx context.Context, message *HarnessPiMessage, 
 			self.cancelRun = nil
 		}
 	}
-	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	if self.paused != nil && self.paused.foreground != nil {
+		close(self.paused.foreground)
+	}
+	foreground := make(chan struct{})
+	self.paused = &harnessPause{foreground: foreground, turnCount: turnCount, message: message, remaining: remaining, results: done, recoveredQuestion: recoveredQuestion}
+	self.parkedWorkers.Go(func() {
+		wait := &HarnessWait{Row: "K-13", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun,
+			On: "the app to return to the foreground", RunId: self.run.Id(), AgentId: self.id}
+		if err := self.harness.Wait(self.lifeCtx, wait, foreground, nil); err != nil && self.lifeCtx.Err() == nil {
+			self.harness.log.Warningf("[harness]the foreground wait did not register: %v", err)
+		}
+	})
 	return errHarnessBackgrounded
 }

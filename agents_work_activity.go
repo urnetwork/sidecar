@@ -579,7 +579,7 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 	if err != nil {
 		return err
 	}
-	self.relayInferenceWork(events, activity, receive)
+	self.relayInferenceWork(ctx, events, activity, receive)
 	return nil
 }
 
@@ -600,14 +600,14 @@ func (self *harnessAgent) inferSelectedWithWork(ctx context.Context, request *In
 	if err != nil {
 		return err
 	}
-	self.relayInferenceWork(events, activity, receive)
+	self.relayInferenceWork(ctx, events, activity, receive)
 	return nil
 }
 
 // Measures and forwards an accepted inference stream.
-func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity string, receive func(*InferEvent)) {
+func (self *harnessAgent) relayInferenceWork(ctx context.Context, events <-chan *InferEvent, activity string, receive func(*InferEvent)) {
 	var operation *agentWorkOperation
-	for event := range events {
+	take := func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			if operation == nil {
@@ -620,8 +620,40 @@ func (self *harnessAgent) relayInferenceWork(events <-chan *InferEvent, activity
 		}
 		receive(event)
 	}
-	if operation != nil {
-		operation.finish()
+	defer func() {
+		if operation != nil {
+			operation.finish()
+		}
+	}()
+	// Buffered responses need no wait. After the first gap, the router owns
+	// the stream deadline (the nonce limit or the TEE stall timer) and closes
+	// its event channel after delivering the terminal usage and outcome.
+	for {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
+			take(event)
+		default:
+			ready := make(chan struct{})
+			var relay sync.WaitGroup
+			relay.Go(func() {
+				defer close(ready)
+				for event := range events {
+					take(event)
+				}
+			})
+			wait := &HarnessWait{Row: "K-6", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent,
+				On: "the model's response", RunId: self.run.Id(), AgentId: self.id}
+			err := self.harness.Wait(ctx, wait, ready, nil)
+			// Cancellation must not race the router's terminal receipt.
+			relay.Wait()
+			if err != nil && ctx.Err() == nil {
+				self.harness.log.Warningf("[harness]the model stream wait did not register: %v", err)
+			}
+			return
+		}
 	}
 }
 

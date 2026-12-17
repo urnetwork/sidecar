@@ -550,6 +550,37 @@ func TestHarnessLoopScriptedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := log.until(t, HarnessEventAgentSettled)
+	// The provider may stream or answer from an already buffered channel.
+	// Each observed wait must balance before the original Pi event sequence ends.
+	waits := map[uint64]*HarnessWaitRecord{}
+	var sequence []*HarnessEvent
+	for _, event := range events {
+		if event.Type != HarnessEventWait {
+			sequence = append(sequence, event)
+			continue
+		}
+		record := event.Wait()
+		if record == nil || record.Cause != HarnessWaitProvider || record.RunId != agent.Run().Id() ||
+			(record.Row != "K-6" && record.Row != "K-20") {
+			t.Fatalf("unexpected wait %+v", record)
+		}
+		switch record.Phase {
+		case HarnessWaitPhaseStart:
+			if waits[record.Id] != nil {
+				t.Fatalf("duplicate wait %+v", record)
+			}
+			waits[record.Id] = record
+		case HarnessWaitPhaseEnd:
+			if before := waits[record.Id]; before == nil || before.Row != record.Row || record.Ended != HarnessWaitDone {
+				t.Fatalf("unmatched wait %+v", record)
+			}
+			delete(waits, record.Id)
+		}
+	}
+	if len(waits) != 0 {
+		t.Fatalf("open waits %v", waits)
+	}
+	events = sequence
 	// the situation note's message, then the prompt's (harness_situation_prompt.go)
 	want := []string{
 		"agent_start", "turn_start", "message_start", "message_end", "message_start", "message_end",

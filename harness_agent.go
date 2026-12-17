@@ -1029,6 +1029,7 @@ type harnessInput struct {
 
 // A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
+	foreground        chan struct{}
 	turnCount         int
 	message           *HarnessPiMessage
 	remaining         []*HarnessPiToolCall

@@ -119,6 +119,9 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			return nil, nil, err
 		}
 		paused := self.paused
+		if paused.foreground != nil {
+			close(paused.foreground)
+		}
 		self.paused = nil
 		return runCtx, paused, nil
 	}()
