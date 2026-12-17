@@ -109,3 +109,46 @@ func programScheduleMethods(resolve func(context.Context, *DaemonCall, string) (
 		}},
 	}
 }
+
+// Bind a local Harness host to the verified daemon instance, never to
+// a caller-selected runner id. The host owns the lifetime and supplies a
+// terminal execution path with standing approval and pause enforcement.
+// There is intentionally no control operation which starts this watch.
+func (self *Daemon) WatchProgramSchedules(ctx context.Context, networkId Id, run func(context.Context, *ProgramScheduledStart) error, report func(ProgramScheduleNotice)) error {
+	local, ok := self.SidecarForNetwork(networkId)
+	if !ok || local == nil || run == nil || report == nil {
+		return ErrProgramScheduleRefused
+	}
+	standing, err := local.ProgramStanding()
+	if err != nil {
+		return err
+	}
+	identity := local.Identity()
+	if identity == nil {
+		return ErrProgramScheduleRefused
+	}
+	device := identity.SidecarId
+	scheduler := &ProgramScheduler{
+		Standing: standing, Clock: local.settings.ClockOrReal(), RunnerId: device, Run: run, Decision: local.programScheduleDecision,
+		Eligible: func(ctx context.Context, id Id) error {
+			current, ok := self.SidecarForNetwork(networkId)
+			if !ok || current != local || id != device || listenersSidecarTagged(local) {
+				return ErrProgramScheduleRefused
+			}
+			devices, err := local.programPageDevices()
+			if err != nil {
+				return err
+			}
+			if devices == nil || devices.Devices == nil || devices.SidecarId != device {
+				return ErrProgramScheduleRefused
+			}
+			readers := *devices.Devices
+			readers.Daemon = func(candidate Id) bool { return candidate == device }
+			if err := ProgramCommunityMayRun(&readers, device); err != nil {
+				return err
+			}
+			return ctx.Err()
+		},
+	}
+	return scheduler.Watch(ctx, report)
+}

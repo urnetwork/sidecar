@@ -247,6 +247,7 @@ type ProgramStandingArgs struct {
 
 // The standing approvals of this device's schedules, as the file header says.
 type ProgramStanding struct {
+	changes   programScheduleChanges
 	schedules *ProgramSchedules
 	record    func() (*SidecarRecord, error)
 	authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
@@ -838,6 +839,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	if err != nil {
 		return nil, err
 	}
+	self.changes.changed()
 	if 0 < self.settings.LandTimeout && refs[0].Seq != 0 {
 		// written now: the version is signed in the journal whatever the wait comes to, so a failed wait answers done
 		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)

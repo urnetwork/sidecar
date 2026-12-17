@@ -27,9 +27,13 @@ var (
 // The terminal callback runs outside the writer lock. A refusal or error
 // consumes that occurrence and is returned for display to the person.
 type ProgramScheduler struct {
-	Standing *ProgramStanding
-	Clock    Clock
-	RunnerId Id
+	// A device-level watch pins the vault and each activation separately.
+	// A delayed wake may never claim its replacement.
+	vault      Id
+	activation Id
+	Standing   *ProgramStanding
+	Clock      Clock
+	RunnerId   Id
 	// Recheck the active device, host leg and Community reach on each wake.
 	Eligible func(context.Context, Id) error
 	// Read the committed decision and return the exact canonical kind 29 bytes.
@@ -76,7 +80,11 @@ func (self *ProgramScheduler) read(ctx context.Context, record *SidecarRecord, s
 	if record.writer == nil || self.RunnerId == (Id{}) || record.writer.sidecarId != self.RunnerId {
 		return nil, ErrProgramScheduleRefused
 	}
-	return readProgramScheduleView(ctx, record, store)
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err == nil && self.vault != (Id{}) && view.vaultId != self.vault {
+		return nil, ErrProgramVaultUnavailable
+	}
+	return view, err
 }
 
 // Capture the member's signed journal and synced log together.
@@ -165,6 +173,9 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	activation, err := view.history.activation(head)
 	if err != nil {
 		return Id{}, err
+	}
+	if self.activation != (Id{}) && self.activation != activation.entryId {
+		return Id{}, ErrProgramScheduleRefused
 	}
 	approvalId, err := IdFromBytes(activation.body.GetApprovalId())
 	if err != nil || approvalId == (Id{}) {

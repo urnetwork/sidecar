@@ -86,3 +86,87 @@ func TestSchedulerLongRunSkipsOverlappedWakes(t *testing.T) {
 		t.Fatal(next)
 	}
 }
+
+// A device watcher discovers the active schedule on its own and follows
+// the journal even before a publication reaches the holder. The gate is
+// called once for a terminal refusal. An unrelated update cannot retry it.
+func TestSchedulerWatchTerminalAndOff(t *testing.T) {
+	runner := newTestProgramRunner(t, time.Hour)
+	w := runner.world
+	clock := w.records.clock
+	first := runner.activated.Add(time.Hour)
+	clock.AdvanceTo(first)
+	refused := errors.New("synthetic plan has ended")
+	run := runner.scheduler.Run
+	runner.scheduler.Run = func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+		if err := run(ctx, start); err != nil {
+			return err
+		}
+		return refused
+	}
+	// Signal each rescan after the first terminal notice. No fixed wait.
+	observe := make(chan struct{})
+	rescanned := make(chan struct{}, 1)
+	eligible := runner.scheduler.Eligible
+	runner.scheduler.Eligible = func(ctx context.Context, id sidecar.Id) error {
+		select {
+		case <-observe:
+			select {
+			case rescanned <- struct{}{}:
+			default:
+			}
+		default:
+		}
+		return eligible(ctx, id)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	notices := make(chan sidecar.ProgramScheduleNotice, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- runner.scheduler.Watch(ctx, func(event sidecar.ProgramScheduleNotice) {
+			select {
+			case notices <- event:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	select {
+	case event := <-notices:
+		if event.ScheduleId != runner.schedule || !errors.Is(event.Err, refused) || event.Result.Outcome != sidecar.ProgramScheduleStopped {
+			t.Fatalf("terminal notice = %+v", event)
+		}
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(observe)
+	w.edit(func(p *sidecar.Program) { p.Name = "Renamed" })
+	select {
+	case <-rescanned:
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	clock.Advance(time.Hour)
+	sheet := sidecar.NewProgramSchedules(w.standing, clock, nil, nil)
+	if _, err := sheet.Unschedule(ctx, w.program.Id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rescanned:
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(notices) != 0 || runner.calls.Load() != 1 {
+		t.Fatal("terminal refusal was retried")
+	}
+}

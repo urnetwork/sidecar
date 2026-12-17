@@ -358,6 +358,7 @@ func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandin
 	if err != nil {
 		return nil, err
 	}
+	self.standing.changes.changed()
 	return &ProgramPageScheduleFiled{State: ProgramPageStateFiled, ScheduleId: &chosen.Schedule.ScheduleId, ScheduleEntryId: &entryId}, nil
 }
 
@@ -397,6 +398,7 @@ func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*Pr
 		if err != nil {
 			return nil, err
 		}
+		self.standing.changes.changed()
 	}
 	return result, nil
 }

@@ -1,0 +1,208 @@
+//go:build !ios_extension && !sidecar_http
+
+// Follow the active schedules of a single approved runner. The host owns
+// its lifetime. Losing the verified vault or device disarms every timer.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"sync"
+)
+
+// The writer can see a signed version before the store subscription can.
+// Notify local watches promptly for a new activation, narrowing or off
+// version. Coalesce updates without running callbacks under a lock.
+type programScheduleChanges struct {
+	lock     sync.Mutex
+	watchers map[chan struct{}]bool
+}
+
+// Register before reading the first snapshot. The watch owns its channel.
+func (self *programScheduleChanges) listen(changes chan struct{}) func() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if self.watchers == nil {
+		self.watchers = map[chan struct{}]bool{}
+	}
+	self.watchers[changes] = true
+	return func() {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		delete(self.watchers, changes)
+	}
+}
+
+// One buffered invalidation is sufficient to trigger a complete read.
+func (self *programScheduleChanges) changed() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	for ch := range self.watchers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// One terminal or skipped occurrence, or a refusal before a claim. The
+// host relays these to the person's UI and never to the support log.
+type ProgramScheduleNotice struct {
+	ScheduleId Id
+	Result     ProgramScheduleResult
+	Err        error
+}
+
+// A finished activation remains registered until replaced. Unrelated
+// vault updates may never turn a terminal refusal into another attempt.
+type programScheduleWatch struct {
+	activation Id
+	head       Id
+	changes    chan struct{}
+}
+
+// A worker sends results serially to the owner's report callback. Its
+// channel stays open when idle and closes when the schedule goes off.
+func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programScheduleWatch, events chan<- ProgramScheduleNotice) {
+	send := func(notice ProgramScheduleNotice) {
+		select {
+		case events <- notice:
+		case <-ctx.Done():
+		}
+	}
+	var last ProgramScheduleResult
+	err := self.WatchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult) {
+		last = result
+		if result.Outcome != ProgramScheduleStopped && result.Outcome != ProgramSchedulePausedTimeout {
+			send(ProgramScheduleNotice{ScheduleId: id, Result: result})
+		}
+	})
+	if err != nil && ctx.Err() == nil {
+		if last.Outcome != ProgramScheduleStopped && last.Outcome != ProgramSchedulePausedTimeout {
+			last = ProgramScheduleResult{}
+		}
+		send(ProgramScheduleNotice{ScheduleId: id, Result: last, Err: err})
+	}
+}
+
+// Select only this runner's active heads from one complete vault view.
+// Never manufacture an activation from a cached or disputed history.
+func (self *ProgramScheduler) watches(ctx context.Context, vault Id) (map[Id]*programScheduleWatch, error) {
+	if err := self.Eligible(ctx, self.RunnerId); err != nil {
+		return nil, err
+	}
+	record, store, err := self.Standing.open()
+	if err != nil {
+		return nil, err
+	}
+	view, err := self.read(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	if view.vaultId != vault {
+		return nil, ErrProgramVaultUnavailable
+	}
+	active := map[Id]*programScheduleWatch{}
+	for id, head := range view.history.heads {
+		if head.body.GetState() != programScheduleStateActive || !bytes.Equal(head.body.GetRunnerSidecarId(), self.RunnerId[:]) {
+			continue
+		}
+		activation, err := view.history.activation(head)
+		if err != nil {
+			return nil, err
+		}
+		if len(active) >= self.Standing.program.ScheduleMaxCount {
+			return nil, ErrProgramScheduleLimit
+		}
+		active[id] = &programScheduleWatch{activation: activation.entryId, head: head.entryId}
+	}
+	return active, nil
+}
+
+// Subscribe before the initial read so a new or withdrawn schedule is
+// not lost in the gap. A reporting callback must return promptly and a
+// running host must honor cancellation. Each activation has one timer.
+func (self *ProgramScheduler) Watch(ctx context.Context, report func(ProgramScheduleNotice)) error {
+	if self == nil || self.Standing == nil || self.Eligible == nil || self.Decision == nil || self.Run == nil || self.RunnerId == (Id{}) || report == nil {
+		return ErrProgramScheduleRefused
+	}
+	_, store, err := self.Standing.open()
+	if err != nil {
+		return err
+	}
+	vault, err := store.readableVault()
+	if err != nil {
+		return err
+	}
+	changes := make(chan struct{}, 1)
+	unlisten := self.Standing.changes.listen(changes)
+	defer unlisten()
+	stop, err := store.AddListener(func() {
+		select {
+		case changes <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		return err
+	}
+	defer stop()
+	return self.watch(ctx, vault, changes, report)
+}
+
+// Reconcile same-activation versions without starting another worker.
+// A close stops an old timer without canceling an ongoing, admitted run.
+func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-chan struct{}, report func(ProgramScheduleNotice)) error {
+	ctx, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	events := make(chan ProgramScheduleNotice)
+	active := map[Id]*programScheduleWatch{}
+	for {
+		current, err := self.watches(ctx, vault)
+		if err != nil {
+			return err
+		}
+		for id, old := range active {
+			next := current[id]
+			if next == nil || old.activation != next.activation {
+				close(old.changes)
+				delete(active, id)
+			}
+		}
+		for id, next := range current {
+			if old := active[id]; old != nil {
+				if old.head != next.head {
+					old.head = next.head
+					select {
+					case old.changes <- struct{}{}:
+					default:
+					}
+				}
+				continue
+			}
+			next.changes = make(chan struct{}, 1)
+			active[id] = next
+			worker := *self
+			worker.vault, worker.activation = vault, next.activation
+			workers.Go(func() { worker.follow(ctx, id, next, events) })
+		}
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case _, ok := <-changes:
+				if !ok {
+					return nil
+				}
+				break wait
+			case event := <-events:
+				report(event)
+			}
+		}
+	}
+}
