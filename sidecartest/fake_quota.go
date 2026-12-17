@@ -169,6 +169,8 @@ type FakeQuota struct {
 
 	stateLock sync.Mutex
 	networks  map[connect.Id]*fakeQuotaNetwork
+	// what Limits answers a network no test set, from its first use: Community with no limit until SetDefaultLimits
+	defaultLimits *sidecar.QuotaLimits
 	// enforce_sidecar_limits, which pro.yml sets for every network at once
 	enforced bool
 	// applied batches' ids, with when they applied
@@ -208,8 +210,12 @@ func NewFakeQuota(clock Clock, faults *FaultQueue, settings *FakeQuotaSettings) 
 func (self *FakeQuota) networkWithLock(networkId connect.Id) *fakeQuotaNetwork {
 	network, ok := self.networks[networkId]
 	if !ok {
+		limits := &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}}
+		if self.defaultLimits != nil {
+			limits = &sidecar.QuotaLimits{Tier: self.defaultLimits.Tier, Limits: maps.Clone(self.defaultLimits.Limits)}
+		}
 		network = &fakeQuotaNetwork{
-			limits:          &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}},
+			limits:          limits,
 			rateCounters:    map[string]*fakeQuotaRateCounter{},
 			debitCountTimes: map[connect.Id]time.Time{},
 			pacing:          sidecar.NewQuotaClosurePacing(),
@@ -218,6 +224,15 @@ func (self *FakeQuota) networkWithLock(networkId connect.Id) *fakeQuotaNetwork {
 		self.networks[networkId] = network
 	}
 	return network
+}
+
+// What Limits answers each network first used from now on that no SetLimits names, in place of Community with no
+// limit: a world whose engines stand in for the hosted store sets Pro's (enginenet), since only Pro and Team networks
+// have one, and every device learns its tier at its first generation (QD-1887). limits' Enforced is not taken.
+func (self *FakeQuota) SetDefaultLimits(limits *sidecar.QuotaLimits) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.defaultLimits = &sidecar.QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits)}
 }
 
 // What Limits answers. A key not set here reads 0, not included, as §20.5 defines it. limits' Enforced is
