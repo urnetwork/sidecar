@@ -123,3 +123,48 @@ func TestUrMailIndexerGrantRefusedToHarnessAncestor(t *testing.T) {
 		t.Fatal("harness reached the mailbox review", previews, writes, tty.written.String())
 	}
 }
+
+// A saved withdrawal can outlive its provider text. The signed mailbox
+// and indexer identify the remaining work. Ask again before retrying it.
+func TestUrMailIndexerRevokePendingReader(t *testing.T) {
+	target := newTestUrMailIndexer(true)
+	target.review.Consent.Provider = ""
+	target.review.MailboxId = sidecar.NewId()
+	daemon := startTestControlDaemon(t, target, nil)
+	args := []string{"ur", "mail", "indexer", "revoke", "--network=work"}
+	for _, answer := range []string{"n", "yes"} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), args); code != urExitOk {
+			t.Fatal(code, stderr.String())
+		}
+		prompt := tty.written.String()
+		for _, field := range []string{target.review.Consent.EnclaveId.String(), target.review.MailboxId.String(), "pending withdrawal", "Existing copies"} {
+			if !strings.Contains(prompt, field) {
+				t.Fatal(field, prompt)
+			}
+		}
+		_, writes := target.calls()
+		if (answer == "n" && writes != 0) || (answer == "yes" && writes != 1) {
+			t.Fatal(answer, writes)
+		}
+	}
+}
+
+// Losing the provider text without a mailbox does not identify a retry.
+func TestUrMailIndexerRevokeMissingReader(t *testing.T) {
+	target := newTestUrMailIndexer(true)
+	target.review.Consent.Provider = ""
+	target.review.MailboxId = sidecar.Id{}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "mail", "indexer", "revoke", "--network=work"}); code == urExitOk {
+		t.Fatal("missing mailbox and provider accepted")
+	}
+	if _, writes := target.calls(); writes != 0 || tty.written.Len() != 0 {
+		t.Fatal("incomplete withdrawal reached confirmation")
+	}
+}
