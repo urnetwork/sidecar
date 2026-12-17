@@ -21,8 +21,8 @@ func testIndexerSetup(t *testing.T) (*testEnclaveNet, *EnclaveIndexer, *EnclaveI
 	clock := newMailReceiverTestClock()
 	clock.now = time.UnixMilli(net.timeMs)
 	quote := &EnclaveIndexerQuote{
-		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Label: "none", Shape: "cpu-2",
-		MonthlyNanoUsd: 24_000_000_000, ReserveNanoUsd: 5_600_000_000, ReserveFunded: true,
+		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: "cpu-1",
+		MonthlyNanoUsd: 4_380_000_000, ReserveNanoUsd: 4_320_000_000, ReserveFunded: true,
 		PinnedHost: true, Disclosure: "An indexer on the dedicated host.",
 	}
 	return net, &EnclaveIndexer{
@@ -59,6 +59,11 @@ func TestIndexerSetupOfferedOnlyWhereAllowed(t *testing.T) {
 		t.Fatal("unverified host", err)
 	}
 	quote.Provider, quote.OwnAccount, quote.ReserveNanoUsd = EnclaveProviderGcp, true, 0
+	quote.Label = "AP"
+	if _, err := setup.Offer(ctx); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+		t.Fatal("brokered shape on a personal cloud", err)
+	}
+	quote.Shape = "cpu-2"
 	if offer, err := setup.Offer(ctx); err != nil || offer.CreditFirst || strings.Contains(offer.Interruption, "reserve") {
 		t.Fatal("personal cloud offer", offer, err)
 	}
@@ -129,5 +134,21 @@ func TestIndexerSetupAndTeamNotice(t *testing.T) {
 		notice.ReadAt.Sub(notice.Designated) != 24*time.Hour || notice.Disclosure != review.Quote.Disclosure ||
 		notice.MailAccess != review.MailAccess {
 		t.Fatal("the immediate notice", notice, err)
+	}
+}
+
+// QD-1963 keeps Cathedral's warning independent of the two brokered shapes.
+// A claim of per-enclave attestation must not reach the approval prompt.
+func TestIndexerSetupCathedralHasNoTrustLabel(t *testing.T) {
+	_, setup, quote := testIndexerSetup(t)
+	quote.Shape = "cpu-2s"
+	if _, err := setup.Offer(t.Context()); err != nil {
+		t.Fatal("larger brokered shape", err)
+	}
+	for _, label := range []string{"AP", "none"} {
+		quote.Label = label
+		if _, err := setup.Offer(t.Context()); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+			t.Fatal("Cathedral offered with label", label, err)
+		}
 	}
 }

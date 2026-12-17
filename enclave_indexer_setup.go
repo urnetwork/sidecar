@@ -14,7 +14,7 @@ import (
 )
 
 // One device-verified placement and quote. The balance service supplies
-// the seven-day reserve including its pricing rules. The person's cloud
+// the chosen month's reserve using the verified offer. The person's cloud
 // bills the owner directly and has no compute balance reserve.
 type EnclaveIndexerQuote struct {
 	Tier             string
@@ -106,7 +106,7 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 	if !known || len(mailNetworkIndexers(state, receivers)) != 0 {
 		return nil, ErrEnclaveIndexerUnavailable
 	}
-	if quote.Shape != "cpu-2" || quote.Label == "" || quote.Disclosure == "" || quote.MonthlyNanoUsd == 0 {
+	if quote.Disclosure == "" || quote.MonthlyNanoUsd == 0 {
 		return nil, ErrEnclaveIndexerUnavailable
 	}
 	offer := &EnclaveIndexerOffer{
@@ -125,10 +125,12 @@ func (self *EnclaveIndexer) offer(ctx context.Context, enclaveId Id) (*EnclaveIn
 		return nil, ErrEnclaveIndexerUnavailable
 	}
 	switch {
-	case quote.Provider == EnclaveProviderCathedral && quote.PinnedHost && quote.ReserveNanoUsd > 0:
+	case quote.Provider == EnclaveProviderCathedral && quote.Label == "" && quote.PinnedHost && !quote.OwnAccount &&
+		(quote.Shape == "cpu-1" || quote.Shape == "cpu-2s") && quote.ReserveNanoUsd > 0:
 		offer.CreditFirst = !quote.ReserveFunded
 		offer.Interruption += " The indexer can also stop when both the balance and its reserve run out."
-	case EnclaveCloudKnown(quote.Provider) && quote.OwnAccount && quote.ReserveNanoUsd == 0:
+	case EnclaveCloudKnown(quote.Provider) && quote.OwnAccount && quote.ReserveNanoUsd == 0 &&
+		quote.Shape == "cpu-2" && quote.Label != "":
 	default:
 		return nil, ErrEnclaveIndexerUnavailable
 	}

@@ -100,7 +100,7 @@ func (self *EnclaveIndexerGrant) Review(ctx context.Context) (*EnclaveMailboxRev
 	if err != nil {
 		return nil, err
 	}
-	if consent.EnclaveId != indexer.EnclaveId || consent.Provider == "" || consent.Label == "" {
+	if consent.EnclaveId != indexer.EnclaveId || consent.Provider == "" || (consent.Provider == EnclaveProviderCathedral) != (consent.Label == "") {
 		return nil, ErrEnclaveIndexerGrant
 	}
 	disclosureId := "enclave:" + consent.Provider
@@ -109,7 +109,8 @@ func (self *EnclaveIndexerGrant) Review(ctx context.Context) (*EnclaveMailboxRev
 		return nil, err
 	}
 	if verdict == nil || verdict.Id != disclosureId || !verdict.Covered || verdict.Version == 0 ||
-		verdict.Acknowledged < verdict.Version || verdict.Scope != ComputeDisclosureScopePerson {
+		verdict.Acknowledged < verdict.Version || verdict.Scope != ComputeDisclosureScopePerson ||
+		(consent.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
 		return nil, ErrEnclaveIndexerGrant
 	}
 	latest, err := self.State()

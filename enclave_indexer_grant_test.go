@@ -54,7 +54,7 @@ func newTestIndexerGrantWorld(t *testing.T) *testIndexerGrantWorld {
 	config.vault.put(deviceId, []byte(`{"version":1,"compute":{"disclosures":{"enclave:cathedral":2}}}`))
 	world := &testIndexerGrantWorld{
 		net: net, config: config, mailbox: mailbox,
-		consent: EnclaveIndexerConsent{EnclaveId: enclaveId, Provider: EnclaveProviderCathedral, Label: "none"},
+		consent: EnclaveIndexerConsent{EnclaveId: enclaveId, Provider: EnclaveProviderCathedral},
 		verdict: ComputeDisclosureVerdict{Id: EnclaveCathedralDisclosureId, Version: 2, Acknowledged: 2, Covered: true, Scope: ComputeDisclosureScopePerson},
 	}
 	world.grant = &EnclaveIndexerGrant{
