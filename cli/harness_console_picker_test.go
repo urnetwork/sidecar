@@ -77,3 +77,61 @@ func TestUrHarnessConsolePickerDisclosure(t *testing.T) {
 		t.Fatal("resized disclosure retained consent")
 	}
 }
+
+// A lost pick admits exactly one confirmed change, or none on Escape. Input
+// following Enter belongs to the old decoder, never to a waiting prompt.
+func TestUrHarnessConsolePickBeforeRun(t *testing.T) {
+	missing := &sidecar.DaemonRpcError{Message: sidecar.ErrInferPickRequired.Error() + ": disconnected"}
+	if !urHarnessConsoleNeedsPick(&sidecar.HarnessAgentParams{}, missing) ||
+		urHarnessConsoleNeedsPick(&sidecar.HarnessAgentParams{Agent: "existing"}, missing) ||
+		urHarnessConsoleNeedsPick(&sidecar.HarnessAgentParams{Model: "explicit"}, missing) ||
+		urHarnessConsoleNeedsPick(&sidecar.HarnessAgentParams{}, sidecar.ErrHarnessPersonOnly) {
+		t.Fatal("unrelated launch error redirected")
+	}
+	view := testUrModelsListing()
+	var err error
+	view.Picker, err = sidecar.BuildInferPicker(view, nil, picker.Chat, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {view}}}
+	cli, _, _ := testUrModelsCli(t, stand)
+	output := &strings.Builder{}
+	terminal := &urHarnessConsoleTerminal{output: output}
+	size := &urHarnessConsoleSize{columns: 120, rows: 16}
+	input := make(chan []byte, 1)
+	input <- []byte("\x1b")
+	task, err := cli.pickBeforeRun(t.Context(), terminal, size, input, "", "", 0)
+	if err != nil || task != "" || !strings.Contains(output.String(), sidecar.ErrInferPickRequired.Error()) {
+		t.Fatalf("Escape while choosing %q: %v", task, err)
+	}
+	input <- []byte("\runtrusted follow-on\r")
+	task, err = cli.pickBeforeRun(t.Context(), terminal, size, input, "", "", 0)
+	if err != nil || task != picker.Chat {
+		t.Fatalf("picked %q: %v", task, err)
+	}
+	calls, confirmed, _ := stand.recorded()
+	if len(calls) != 3 || calls[0] != sidecar.DaemonMethodModelsList || calls[1] != sidecar.DaemonMethodModelsList ||
+		calls[2] != sidecar.DaemonMethodModelsSet || !confirmed[2] {
+		t.Fatalf("calls %v, confirmed %v", calls, confirmed)
+	}
+}
+
+// Recommended entries retain their original catalog identity and price. Moving
+// down to the same model in its group does not leave two indistinguishable choices.
+func TestUrHarnessConsolePickerRecommendation(t *testing.T) {
+	view := &sidecar.InferPicker{Task: picker.Chat, Recommendations: []string{"best"}, Rows: []*sidecar.InferPickerRow{
+		{Id: "device", Name: "device", Group: "On this device", Local: true},
+		{Id: "best", Name: "best", Group: "In verified hardware", Price: "per token", Why: "Most work for your money and time"},
+	}}
+	pill := urHarnessConsoleChoiceId{subject: "run", choice: "Model"}
+	input := &urHarnessConsoleInputView{activePill: pill, pills: []urHarnessConsoleChoice{{id: pill}}, focus: urHarnessFocusTakeover}
+	input.installPicker(view, false)
+	rows := input.activeTakeoverRows()
+	if len(rows) != 4 || input.selection != rows[0].id || rows[0].id == rows[2].id || rows[0].id.choice != "best" || rows[1].id.choice != "device" || rows[2].id.choice != "best" {
+		t.Fatalf("ambiguous rows %+v", rows)
+	}
+	if view.Rows[1].Group != "In verified hardware" || !strings.Contains(input.pickerLayout(urHarnessConsoleSize{columns: 128, rows: 12}).screen(), "Most work for your money and time") {
+		t.Fatal("missing recommendation or modified source")
+	}
+}

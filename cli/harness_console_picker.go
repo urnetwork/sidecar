@@ -23,18 +23,34 @@ type urHarnessConsolePicker struct {
 // Install a host reply only in the lifetime and pill that requested it.
 func (self *urHarnessConsoleInputView) installPicker(view *sidecar.InferPicker, all bool) {
 	self.takeover = urHarnessConsoleTakeover{pill: self.activePill}
-	selected := 0
-	for i, row := range view.Rows {
-		id := urHarnessConsoleChoiceId{subject: string(view.Task), choice: row.Id}
+	// A recommendation repeats a real row with a distinct selection identity.
+	// Keep the source view intact for other clients of the listing.
+	display := *view
+	display.Rows = nil
+	selected := -1
+	add := func(row *sidecar.InferPickerRow, subject string) {
+		id := urHarnessConsoleChoiceId{subject: subject, choice: row.Id}
+		if row.Id == view.Pick && selected < 0 {
+			selected = len(display.Rows)
+		}
+		display.Rows = append(display.Rows, row)
 		self.takeover.rows = append(self.takeover.rows, urHarnessConsoleChoice{id: id, text: urPickerRowLine(row), disabled: row.Disabled != ""})
-		if row.Id == view.Pick {
-			selected = i
+	}
+	for _, id := range view.Recommendations {
+		if original := view.Entry(id); original != nil && original.Disabled == "" {
+			row := *original
+			row.Group = "Recommended"
+			add(&row, "recommended:"+string(view.Task))
 		}
 	}
-	self.takeover.rows = append(self.takeover.rows, urHarnessConsoleChoice{id: urHarnessConsoleChoiceId{subject: string(view.Task), choice: "show_all"}, text: "Show all"})
+	for _, row := range view.Rows {
+		add(row, string(view.Task))
+	}
+	selected = max(0, selected)
+	self.takeover.rows = append(self.takeover.rows, urHarnessConsoleChoice{id: urHarnessConsoleChoiceId{subject: "filter", choice: "show_all"}, text: "Show all"})
 	self.takeover.initial = self.takeover.rows[selected].id
 	self.selection = self.takeover.initial
-	self.frame.picker = &urHarnessConsolePicker{view: view, all: all, index: selected}
+	self.frame.picker = &urHarnessConsolePicker{view: &display, all: all, index: selected}
 }
 
 // Horizontal navigation changes the displayed type. No choice is persisted on movement.
@@ -76,10 +92,12 @@ func (self *urHarnessConsoleInputView) pickerIntent(ctx context.Context, cli *ur
 		switch {
 		case intent.target.subject == "model-task":
 			task = picker.Task(intent.target.choice)
-		case intent.target != self.selection || intent.target.subject != string(task):
+		case intent.target != self.selection:
 			return nil
-		case intent.target.choice == "show_all":
+		case intent.target.subject == "filter" && intent.target.choice == "show_all":
 			all = !all
+		case intent.target.subject != string(task) && intent.target.subject != "recommended:"+string(task):
+			return nil
 		default:
 			row := current.view.Entry(intent.target.choice)
 			if row == nil || row.Disabled != "" {
@@ -138,7 +156,11 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 	view := self.view
 	write(0, "For  ‹ "+view.Task.Label()+" ›  ·  ← → type  ↑ ↓ select  Esc prompt", false)
 	if size.rows >= 4 {
-		write(1, view.Title+" · "+view.Baseline, false)
+		title := view.Title
+		if view.Baseline != "" {
+			title += " · " + view.Baseline
+		}
+		write(1, title, false)
 	}
 	top := 1
 	if size.rows >= 4 {
@@ -156,7 +178,7 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 		if i < len(view.Rows) {
 			row := view.Rows[i]
 			line = row.Group + " · " + urPickerRowLine(row)
-			if row.Why != "" {
+			if row.Group == "Recommended" && row.Why != "" {
 				line += " · " + row.Why
 			}
 			local = row.Local
