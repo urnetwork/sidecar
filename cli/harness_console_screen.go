@@ -23,6 +23,7 @@ type urHarnessLiveScreen struct {
 	pending    string
 	nextAgent  string
 	title      string
+	shortGuide bool
 	answer     urHarnessConsoleFrame
 }
 
@@ -278,7 +279,11 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 		return frame.layout(size, "")
 	}
 	if title == "" {
-		return frame.layoutViewport(size, urHarnessConsoleGuideDocument(size.columns)+string(self.transcript.data), &self.scrollback, direction)
+		guide := "Get more from your AI · /guide\n"
+		if !self.shortGuide {
+			guide = urHarnessConsoleGuideDocument(size.columns)
+		}
+		return frame.layoutViewport(size, guide+string(self.transcript.data), &self.scrollback, direction)
 	}
 	layout := frame.layoutRegions(size)
 	if layout.transcriptRows == 0 {

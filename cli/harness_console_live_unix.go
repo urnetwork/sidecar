@@ -54,13 +54,15 @@ func (self *urHarnessView) pollConsole(ctx context.Context, client *sidecar.Daem
 // A terminal lifetime can include multiple attended sessions when the person switches agents.
 func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessConsoleTerminal, size urHarnessConsoleSize, args urHarnessConsoleArgs, input <-chan []byte) error {
 	var resume urHarnessConsoleSession
-	if args.agentName == "" && args.modelName == "" {
-		// An older daemon may not support restoring an unfinished draft.
-		if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
-			resume = urHarnessConsoleSession{}
-		}
+	// Older daemons lack console preferences and in-memory drafts.
+	if err := self.callDaemon(ctx, urHarnessConsoleSessionMethod, &urHarnessConsoleSessionParams{Network: args.network}, true, &resume); err != nil {
+		resume = urHarnessConsoleSession{}
 	}
-	params := &sidecar.HarnessAgentParams{Network: args.network, Agent: resume.Agent, Name: args.agentName, Model: args.modelName, Watch: true}
+	params := &sidecar.HarnessAgentParams{Network: args.network, Name: args.agentName, Model: args.modelName, Watch: true}
+	if args.agentName == "" && args.modelName == "" {
+		params.Agent = resume.Agent
+	}
+	shortGuide := resume.ShortGuide
 	for {
 		view := &urHarnessView{cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
 		client, err := view.openEventSession(ctx, params, view.agent)
@@ -76,7 +78,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 			texts, view.acker = urHarnessDisclosureEntry(self, args.network)
 		}
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Settings: settings, Out: transcript, Disclosures: texts})
-		screen := &urHarnessLiveScreen{view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings()}
+		screen := &urHarnessLiveScreen{view: view, transcript: transcript, settings: defaultUrHarnessConsoleSettings(), shortGuide: shortGuide}
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model

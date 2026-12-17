@@ -13,7 +13,8 @@ Run `ur` on a foreground terminal to open the console on the signed-in daemon.
 `ur --help` for commands. Bare `ur` with piped input speaks MCP.
 
 The session starts with **Get more from your AI**. Type `/guide` to see it
-again. The prompt sits above a hint and the pills. A newer verified release
+again. Set `console.guide` to `short` in your Harness settings for a one-line
+welcome. The prompt sits above a hint and the pills. A newer verified release
 can put `ur 2026.12.5-1 is out · ur update` in the hint once a day.
 The hint reads the last check on this device.
 

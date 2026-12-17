@@ -38,10 +38,11 @@ func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 
 // Only a saved live run can restore a draft. History is read separately, on demand.
 type urHarnessConsoleSession struct {
-	Agent   string   `json:"agent,omitempty"`
-	Run     string   `json:"run,omitempty"`
-	Draft   string   `json:"draft,omitempty"`
-	Prompts []string `json:"prompts,omitempty"`
+	Agent      string   `json:"agent,omitempty"`
+	Run        string   `json:"run,omitempty"`
+	Draft      string   `json:"draft,omitempty"`
+	Prompts    []string `json:"prompts,omitempty"`
+	ShortGuide bool     `json:"short_guide,omitempty"`
 }
 
 // A private, network-scoped resume, save or history request.
@@ -89,6 +90,7 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
+			shortGuide := params.Save == nil && urHarnessShortGuide(ctx, call.Sidecar)
 			stateLock.Lock()
 			defer stateLock.Unlock()
 			saved := drafts[call.NetworkId]
@@ -105,6 +107,7 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					if params.Save != nil {
 						return nil, nil
 					}
+					saved.session.ShortGuide = shortGuide
 					return &saved.session, nil
 				}
 			}
@@ -112,9 +115,24 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, sidecar.ErrHarnessAgentUnknown
 			}
 			delete(drafts, call.NetworkId)
-			return &urHarnessConsoleSession{}, nil
+			return &urHarnessConsoleSession{ShortGuide: shortGuide}, nil
 		},
 	}}
+}
+
+// Read just the signed console preference. Missing and unreadable settings use the full welcome.
+func urHarnessShortGuide(ctx context.Context, running *sidecar.Sidecar) bool {
+	config, err := running.MemberHarnessConfig()
+	if err != nil {
+		return false
+	}
+	settings, err := config.Read(ctx)
+	if err != nil || settings == nil {
+		return false
+	}
+	raw, ok := settings.Key("console", "guide")
+	var guide string
+	return ok && json.Unmarshal(raw, &guide) == nil && guide == "short"
 }
 
 // Read only the member's own vault, across that member's devices. Never query a caller-supplied log.

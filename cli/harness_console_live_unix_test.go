@@ -133,6 +133,7 @@ func TestUrHarnessConsoleDetachesFromRunningAgent(t *testing.T) {
 				saved = *params.Save
 				return nil, nil
 			}
+			saved.ShortGuide = true
 			return saved, nil
 		}}); err != nil {
 			t.Fatal(err)
@@ -158,6 +159,9 @@ func TestUrHarnessConsoleDetachesFromRunningAgent(t *testing.T) {
 		t.Fatal("leaving interfered with the running agent")
 	}
 	screen := run("\r\x04")
+	if !strings.Contains(screen, "Get more from your AI · /guide") || strings.Contains(screen, "Mix and match models") {
+		t.Fatal("short welcome preference was ignored")
+	}
 	opened := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
 	var resumed sidecar.HarnessAgentParams
 	if len(opened) != 2 || json.Unmarshal(opened[1].params, &resumed) != nil || resumed.Agent != fake.agent.Agent || !resumed.Watch || !strings.Contains(screen, "> unfinished") {
