@@ -49,13 +49,13 @@ func testFixtureControls(expected Provenance) []fixtureControlResult {
 }
 
 // Executes tiny local end states in the existing synthetic task and profile shapes.
-func testFixtureRounds(expected Provenance, through int, firstTaskLeanMisses int) []Round {
+func testFixtureRounds(expected Provenance, through int, firstTaskWeakMisses int) []Round {
 	rounds := testExtendedPairedRounds(expected, 300, 100, through)
 	for index := range rounds {
 		round := &rounds[index]
 		for taskIndex := range round.Tasks {
 			state := testFixtureState{}
-			if round.Mode != ModeLean || round.Number > firstTaskLeanMisses || taskIndex != 0 {
+			if round.Strength != StrengthWeak || round.Number > firstTaskWeakMisses || taskIndex != 0 {
 				state.value = testFixtureExpectedValue
 			}
 			round.Tasks[taskIndex].Checker = checkTestFixture(state)
@@ -64,12 +64,12 @@ func testFixtureRounds(expected Provenance, through int, firstTaskLeanMisses int
 	return rounds
 }
 
-// The fourth pair's charge alone favors guided, while the entire accepted prefix favors lean.
+// The fourth pair's charge alone favors strong, while the entire accepted prefix favors weak.
 func testFixtureRoundsWithCostlyExtension(expected Provenance) []Round {
 	rounds := testFixtureRounds(expected, 4, 1)
-	extraLeanCharge := uint64(400)
+	extraWeakCharge := uint64(400)
 	for index := range rounds[7].Tasks {
-		rounds[7].Tasks[index].ChargeNanoUsd = &extraLeanCharge
+		rounds[7].Tasks[index].ChargeNanoUsd = &extraWeakCharge
 	}
 	return rounds
 }
@@ -96,7 +96,7 @@ func TestFixtureRunnerStopsOnDecisiveInitialBatch(t *testing.T) {
 		return batch, err
 	})
 	wantRequests := []fixtureBatchRequest{{provenance: expected, firstRound: 1, roundCount: 3}}
-	if err != nil || !got.leanEligible || got.roundCount != 3 || !slices.Equal(requests, wantRequests) {
+	if err != nil || !got.weakEligible || got.roundCount != 3 || !slices.Equal(requests, wantRequests) {
 		t.Fatalf("initial comparison %+v, requests %+v, error %v", got, requests, err)
 	}
 }
@@ -114,15 +114,15 @@ func TestFixtureRunnerUsesWholePrefixAfterExtraPair(t *testing.T) {
 		{provenance: expected, firstRound: 1, roundCount: 3},
 		{provenance: expected, firstRound: 4, roundCount: 1},
 	}
-	if err != nil || !slices.Equal(requests, wantRequests) || !got.leanEligible || got.nextRound != 0 ||
+	if err != nil || !slices.Equal(requests, wantRequests) || !got.weakEligible || got.nextRound != 0 ||
 		got.interval != (PairedInterval{Difference: -1, Lower: -3, Upper: 0, Denominator: 128}) ||
-		got.guided != (Score{RunCount: 128, PassedRunCount: 128, TotalChargeNanoUsd: 38400, ChargeMeasured: true}) ||
-		got.lean != (Score{RunCount: 128, PassedRunCount: 127, TotalChargeNanoUsd: 22400, ChargeMeasured: true}) {
+		got.strong != (Score{RunCount: 128, PassedRunCount: 128, TotalChargeNanoUsd: 38400, ChargeMeasured: true}) ||
+		got.weak != (Score{RunCount: 128, PassedRunCount: 127, TotalChargeNanoUsd: 22400, ChargeMeasured: true}) {
 		t.Fatalf("extra-pair comparison %+v, requests %+v, error %v", got, requests, err)
 	}
 }
 
-// An undecided fixture can collect three separate extensions before the guided fallback.
+// An undecided fixture can collect three separate extensions before the strong fallback.
 func TestFixtureRunnerStopsAtSixInconclusivePairs(t *testing.T) {
 	expected := testProvenance(MilestoneM11, BillingMetered)
 	rounds := testFixtureRounds(expected, 6, 3)
@@ -137,7 +137,7 @@ func TestFixtureRunnerStopsAtSixInconclusivePairs(t *testing.T) {
 		{provenance: expected, firstRound: 5, roundCount: 1},
 		{provenance: expected, firstRound: 6, roundCount: 1},
 	}
-	if err != nil || !slices.Equal(requests, wantRequests) || got.roundCount != 6 || got.leanEligible ||
+	if err != nil || !slices.Equal(requests, wantRequests) || got.roundCount != 6 || got.weakEligible ||
 		got.interval != (PairedInterval{Difference: -3, Lower: -9, Upper: 0, Denominator: 192}) || got.nextRound != 0 {
 		t.Fatalf("six-pair comparison %+v, requests %+v, error %v", got, requests, err)
 	}
@@ -251,7 +251,7 @@ func TestFixtureRunnerOwnsEarlierRoundStorage(t *testing.T) {
 		name   string
 		change func([]Round)
 	}{
-		{"round header", func(rounds []Round) { rounds[0].Mode = ModeLean }},
+		{"round header", func(rounds []Round) { rounds[0].Strength = StrengthWeak }},
 		{"task slice header", func(rounds []Round) { rounds[0].Tasks = rounds[0].Tasks[1:] }},
 		{"task row", func(rounds []Round) { rounds[0].Tasks[0].TaskId = "HB-5" }},
 		{"charge value", func(rounds []Round) { *rounds[0].Tasks[0].ChargeNanoUsd = 0 }},
@@ -298,8 +298,8 @@ func TestFixtureRunnerPreservesOptionalObservations(t *testing.T) {
 		got, err := runFixturePairs(t.Context(), expected, testFixtureControls(expected), func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
 			return testFixtureBatch(rounds, request)
 		})
-		if err != nil || got.roundCount != 3 || got.lean.ChargeMeasured != !missing ||
-			got.comparableCost != !missing || got.leanEligible != !missing {
+		if err != nil || got.roundCount != 3 || got.weak.ChargeMeasured != !missing ||
+			got.comparableCost != !missing || got.weakEligible != !missing {
 			t.Errorf("missing charge %t: comparison %+v, error %v", missing, got, err)
 		}
 	}
@@ -409,8 +409,8 @@ func TestFixtureRunnerResumesWithOnlyAuthorizedPair(t *testing.T) {
 	fresh, err := runFixturePairs(t.Context(), expected, controls, func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
 		return testFixtureBatch(rounds, request)
 	})
-	if err != nil || fresh.roundCount != 4 || !fresh.leanEligible ||
-		fresh.guided.TotalChargeNanoUsd != 38400 || fresh.lean.TotalChargeNanoUsd != 22400 {
+	if err != nil || fresh.roundCount != 4 || !fresh.weakEligible ||
+		fresh.strong.TotalChargeNanoUsd != 38400 || fresh.weak.TotalChargeNanoUsd != 22400 {
 		t.Fatalf("uninterrupted comparison %+v, error %v", fresh, err)
 	}
 
@@ -518,7 +518,7 @@ func TestFixtureRunnerOwnsRetainedPrefix(t *testing.T) {
 		*task.Elapsed = -time.Second
 		task.TaskId = "HB-5"
 		retained[0].Tasks = retained[0].Tasks[1:]
-		retained[0].Mode = ModeLean
+		retained[0].Strength = StrengthWeak
 		return extension, nil
 	})
 	if err != nil || requests != 1 || got != want {
