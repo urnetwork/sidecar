@@ -96,8 +96,10 @@ func McpAgentConfigPath(ingest *sidecar.SidecarIngestSettings, path string) bool
 
 // What one install is: the template's inputs and where its files go.
 type HarnessInstallArgs struct {
-	Locations HarnessInstallLocations
-	Harness   string
+	// Only PlanHarnessRepair supplies the previous seal, so an ordinary install never adopts an unrelated inventory.
+	repairSeal *HarnessSeal
+	Locations  HarnessInstallLocations
+	Harness    string
 	// The agent label every MCP session of the entry acts as, "" for none (§5.8's --agent).
 	Agent string
 	// The daemon's instance; the default one is named nowhere.

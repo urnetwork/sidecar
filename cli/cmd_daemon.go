@@ -74,6 +74,7 @@ type urStatusParams struct {
 
 // status's reply: nothing secret, which the daemon's reply walk holds it to.
 type urStatusReply struct {
+	Version    string `json:"version,omitempty"`
 	Instance   string `json:"instance"`
 	State      string `json:"state,omitempty"`
 	Reason     string `json:"reason,omitempty"`
@@ -476,6 +477,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				decodeUrParams(call, params)
 				status, noSidecar := target.status()
 				reply := &urStatusReply{
+					Version:    sidecar.Version,
 					Instance:   instance,
 					State:      string(status.State),
 					Reason:     string(status.Reason),
