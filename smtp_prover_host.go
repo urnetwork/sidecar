@@ -97,6 +97,10 @@ type SmtpProverHostArgs struct {
 	// Whether the member has enabled mail on this device: until then nothing is checked or fetched, since the key
 	// check fetches transcripts (§2.8 smtp-7). nil is never.
 	MailEnabled func() bool
+	// Whether the member's mailbox is read-only for now, its hosted store in a downgrade's or a lapse's grace
+	// (mail_grace.go; D-SMTP-24): the host measures as ever but writes no p/ record, the newest measure written at the
+	// first idle step after. nil is never.
+	Waits func() bool
 	// Must have passed validate.
 	Settings *SmtpSenderSettings
 	Clock    Clock
@@ -109,7 +113,9 @@ type SmtpProverHostArgs struct {
 // SmtpProver.Measure when a family has become ready, when the key set changes, and each ProverMeasureInterval;
 // and p/<sidecar_id> rewritten after each measure, with the key set and its ready suites. A host with no ready
 // family, or whose Measure fails, only queues. Once measured, a send's HoldForSend cancels idle work and keeps it
-// off until the send ends, so a send never waits on a shape check. Safe for concurrent use.
+// off until the send ends, so a send never waits on a shape check. A measure whose record was not written, in a
+// grace that holds the hosted mailbox read-only (SmtpProverHostArgs.Waits) or for a write that failed, is written at
+// the next idle step that may write. Safe for concurrent use.
 type SmtpProverHost struct {
 	args     *SmtpProverHostArgs
 	settings *SmtpSenderSettings
@@ -122,6 +128,8 @@ type SmtpProverHost struct {
 	// the key set and suites the last measure was taken under
 	measuredKeySet []byte
 	measuredSuites []uint16
+	// the last measure's p/ record is not written yet
+	unrecorded bool
 	// sends holding the host now
 	sendCount int
 	// cancels the idle work running now, nil when none runs
@@ -266,7 +274,7 @@ func (self *SmtpProverHost) Idle(ctx context.Context) error {
 		return true, bytes.Clone(newest.Id), slices.Clone(newest.ReadySuites)
 	}()
 	if !due {
-		return nil
+		return self.record(idleCtx)
 	}
 	measure, err := self.args.Prover.Measure(idleCtx)
 	if err != nil {
@@ -283,10 +291,37 @@ func (self *SmtpProverHost) Idle(ctx context.Context) error {
 		self.measure = measure
 		self.measuredKeySet = keySet
 		self.measuredSuites = suites
+		self.unrecorded = true
 	}()
-	return self.args.Mailbox.WriteProverRecord(idleCtx, self.args.SidecarId, &SmtpProverRecord{
-		Measure: *measure, KeySet: keySet, ReadySuites: suites,
-	})
+	return self.record(idleCtx)
+}
+
+// Writes p/<sidecar_id> for the last measure where its record is not written yet, and nothing while the mailbox is
+// read-only (SmtpProverHostArgs.Waits).
+func (self *SmtpProverHost) record(ctx context.Context) error {
+	if self.args.Waits != nil && self.args.Waits() {
+		return nil
+	}
+	measure, record := func() (*SmtpProverMeasure, *SmtpProverRecord) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.unrecorded || self.measure == nil {
+			return nil, nil
+		}
+		return self.measure, &SmtpProverRecord{Measure: *self.measure, KeySet: bytes.Clone(self.measuredKeySet), ReadySuites: slices.Clone(self.measuredSuites)}
+	}()
+	if record == nil {
+		return nil
+	}
+	if err := self.args.Mailbox.WriteProverRecord(ctx, self.args.SidecarId, record); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.measure == measure {
+		self.unrecorded = false
+	}
+	return nil
 }
 
 // Runs idle steps until ctx ends: one at once, then each ProverIdleInterval and after each send. Called once, by

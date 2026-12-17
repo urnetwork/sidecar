@@ -607,6 +607,11 @@ func fs21Online(world *fs21World) *Step {
 				Inbound:   sidecar.SubprotocolInboundWithoutPolicy,
 				NetworkId: networkId,
 				Binding:   device.binding,
+				// the identity key's proof of each session its Hellos ride (§6.4, D-PROTO-28)
+				SignSessionProof: func(body []byte) ([]byte, error) {
+					return sidecartest.SigningKeyOf(device.identity.Key).Sign(sidecar.SessionProofPurpose,
+						bridge.SignedType_SIGNED_SESSION_PROOF, body), nil
+				},
 				Admissions: &fs21Admissions{
 					authority: device.follower.Authority(),
 					sidecarId: device.identity.SidecarId,

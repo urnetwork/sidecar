@@ -100,7 +100,11 @@ func (self *Sidecar) wake() {
 // done.
 func (self *Sidecar) run() {
 	defer close(self.done)
+	defer self.closeRecordPinSession()
 	defer func() {
+		// Parent cancellation can also end the loop without a Close.
+		// Join before generation, replica, component and pin teardown.
+		self.joinRecordAttempt()
 		if boundary := self.workBoundaryOf(); boundary != nil {
 			boundary.close()
 		}
@@ -249,13 +253,18 @@ func (self *Sidecar) connectInstanceIdOf(networkId Id) (Id, bool) {
 	return record.ConnectInstanceId, ok
 }
 
-// Points the sidecar at secrets and the identity they hold, nil for none.
+// Points the sidecar at secrets and the identity they hold, nil for none. An identity equal to the installed one keeps
+// the installed value: the run loop reads the keychain's identity again at every reconcile, and a read that sampled
+// the identity (safetyApprovalScope, the browser's standing-instructions read) ends only when it changes.
 func (self *Sidecar) setIdentity(secrets SidecarSecrets, identity *SidecarIdentity) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.coreSecrets = secrets
 	if identity == nil {
 		self.identity = nil
+		return
+	}
+	if self.identity != nil && self.identity.equal(identity) {
 		return
 	}
 	self.identity = identity.clone()
@@ -370,6 +379,38 @@ func (self *Sidecar) addQueuedEventCallback(callback func(sidecarQueuedEvent)) f
 	}
 }
 
+// Only a stop request and exact completion cross into the host. Neither
+// channel gives the host a handle to a writer or an opening binding.
+type sidecarRecordShutdown struct {
+	request chan struct{}
+	done    <-chan struct{}
+}
+
+// The caller holds stateLock. Close can run inside a callback holding
+// records or client locks. Do not acquire another lock or wait here.
+func (self *Sidecar) requestRecordStopWithLock() <-chan struct{} {
+	shutdown := self.recordShutdown
+	if shutdown == nil {
+		return nil
+	}
+	select {
+	case <-shutdown.request:
+	default:
+		close(shutdown.request)
+	}
+	return shutdown.done
+}
+
+// Asks the record attempt to stop and waits until it has.
+func (self *Sidecar) joinRecordAttempt() {
+	self.stateLock.Lock()
+	done := self.requestRecordStopWithLock()
+	self.stateLock.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
 // Stops the Sidecar without waiting: the run loop ends its generation and closes each component on its own
 // goroutine. Safe to call from a callback and to call again. The instance is the host's, and stays open.
 func (self *Sidecar) Close() {
@@ -377,6 +418,7 @@ func (self *Sidecar) Close() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closed = true
+		self.requestRecordStopWithLock()
 	}()
 	if self.cancel != nil {
 		self.cancel()

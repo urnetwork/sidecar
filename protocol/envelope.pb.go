@@ -376,6 +376,7 @@ type Hello struct {
 	MaxBodyByteCount uint32                 `protobuf:"varint,5,opt,name=max_body_byte_count,json=maxBodyByteCount,proto3" json:"max_body_byte_count,omitempty"`
 	InitialWindow    uint32                 `protobuf:"varint,6,opt,name=initial_window,json=initialWindow,proto3" json:"initial_window,omitempty"` // credit the sender grants a stream before accepting it (§6.7)
 	Binding          []byte                 `protobuf:"bytes,7,opt,name=binding,proto3" json:"binding,omitempty"`                                   // §5.5 SidecarIdentityBinding, both signatures; empty from edges
+	SessionProof     []byte                 `protobuf:"bytes,8,opt,name=session_proof,json=sessionProof,proto3" json:"session_proof,omitempty"`     // 6.4: the sender's Signed SessionProof; empty from edges
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -459,6 +460,13 @@ func (x *Hello) GetBinding() []byte {
 	return nil
 }
 
+func (x *Hello) GetSessionProof() []byte {
+	if x != nil {
+		return x.SessionProof
+	}
+	return nil
+}
+
 // Hello's fields.
 type HelloResult struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
@@ -469,6 +477,7 @@ type HelloResult struct {
 	MaxBodyByteCount uint32                 `protobuf:"varint,5,opt,name=max_body_byte_count,json=maxBodyByteCount,proto3" json:"max_body_byte_count,omitempty"`
 	InitialWindow    uint32                 `protobuf:"varint,6,opt,name=initial_window,json=initialWindow,proto3" json:"initial_window,omitempty"`
 	Binding          []byte                 `protobuf:"bytes,7,opt,name=binding,proto3" json:"binding,omitempty"`
+	SessionProof     []byte                 `protobuf:"bytes,8,opt,name=session_proof,json=sessionProof,proto3" json:"session_proof,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -552,6 +561,92 @@ func (x *HelloResult) GetBinding() []byte {
 	return nil
 }
 
+func (x *HelloResult) GetSessionProof() []byte {
+	if x != nil {
+		return x.SessionProof
+	}
+	return nil
+}
+
+// The body of a Hello's or HelloResult's session proof (§6.4, D-PROTO-28; owner decision 821): §6.9's Signed by the
+// sender's identity key, purpose session-proof, type SIGNED_SESSION_PROOF, over the session that carries it, so a
+// binding relayed onto another session never passes.
+type SessionProof struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId     []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	SidecarId     []byte                 `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`            // the signer
+	ClientId      []byte                 `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`               // the signer's client
+	PeerClientId  []byte                 `protobuf:"bytes,4,opt,name=peer_client_id,json=peerClientId,proto3" json:"peer_client_id,omitempty"` // the client it answers
+	Exporter      []byte                 `protobuf:"bytes,5,opt,name=exporter,proto3" json:"exporter,omitempty"`                               // 32 B: the session's exporter (C25)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionProof) Reset() {
+	*x = SessionProof{}
+	mi := &file_protocol_envelope_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionProof) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionProof) ProtoMessage() {}
+
+func (x *SessionProof) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_envelope_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionProof.ProtoReflect.Descriptor instead.
+func (*SessionProof) Descriptor() ([]byte, []int) {
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SessionProof) GetNetworkId() []byte {
+	if x != nil {
+		return x.NetworkId
+	}
+	return nil
+}
+
+func (x *SessionProof) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
+	}
+	return nil
+}
+
+func (x *SessionProof) GetClientId() []byte {
+	if x != nil {
+		return x.ClientId
+	}
+	return nil
+}
+
+func (x *SessionProof) GetPeerClientId() []byte {
+	if x != nil {
+		return x.PeerClientId
+	}
+	return nil
+}
+
+func (x *SessionProof) GetExporter() []byte {
+	if x != nil {
+		return x.Exporter
+	}
+	return nil
+}
+
 type HeadCheck struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	NetworkId []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
@@ -570,7 +665,7 @@ type HeadCheck struct {
 
 func (x *HeadCheck) Reset() {
 	*x = HeadCheck{}
-	mi := &file_protocol_envelope_proto_msgTypes[5]
+	mi := &file_protocol_envelope_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -582,7 +677,7 @@ func (x *HeadCheck) String() string {
 func (*HeadCheck) ProtoMessage() {}
 
 func (x *HeadCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[5]
+	mi := &file_protocol_envelope_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -595,7 +690,7 @@ func (x *HeadCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeadCheck.ProtoReflect.Descriptor instead.
 func (*HeadCheck) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{5}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HeadCheck) GetNetworkId() []byte {
@@ -671,7 +766,7 @@ type HeadCheckResult struct {
 
 func (x *HeadCheckResult) Reset() {
 	*x = HeadCheckResult{}
-	mi := &file_protocol_envelope_proto_msgTypes[6]
+	mi := &file_protocol_envelope_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -683,7 +778,7 @@ func (x *HeadCheckResult) String() string {
 func (*HeadCheckResult) ProtoMessage() {}
 
 func (x *HeadCheckResult) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[6]
+	mi := &file_protocol_envelope_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -696,7 +791,7 @@ func (x *HeadCheckResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeadCheckResult.ProtoReflect.Descriptor instead.
 func (*HeadCheckResult) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{6}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *HeadCheckResult) GetNetworkId() []byte {
@@ -765,7 +860,7 @@ type UnverifiedPin struct {
 
 func (x *UnverifiedPin) Reset() {
 	*x = UnverifiedPin{}
-	mi := &file_protocol_envelope_proto_msgTypes[7]
+	mi := &file_protocol_envelope_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -777,7 +872,7 @@ func (x *UnverifiedPin) String() string {
 func (*UnverifiedPin) ProtoMessage() {}
 
 func (x *UnverifiedPin) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[7]
+	mi := &file_protocol_envelope_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -790,7 +885,7 @@ func (x *UnverifiedPin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnverifiedPin.ProtoReflect.Descriptor instead.
 func (*UnverifiedPin) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{7}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *UnverifiedPin) GetPin() *bridge.AuthPin {
@@ -818,7 +913,7 @@ type GroupHead struct {
 
 func (x *GroupHead) Reset() {
 	*x = GroupHead{}
-	mi := &file_protocol_envelope_proto_msgTypes[8]
+	mi := &file_protocol_envelope_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -830,7 +925,7 @@ func (x *GroupHead) String() string {
 func (*GroupHead) ProtoMessage() {}
 
 func (x *GroupHead) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[8]
+	mi := &file_protocol_envelope_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -843,7 +938,7 @@ func (x *GroupHead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupHead.ProtoReflect.Descriptor instead.
 func (*GroupHead) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{8}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GroupHead) GetGroupId() []byte {
@@ -878,7 +973,7 @@ type GenHead struct {
 
 func (x *GenHead) Reset() {
 	*x = GenHead{}
-	mi := &file_protocol_envelope_proto_msgTypes[9]
+	mi := &file_protocol_envelope_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -890,7 +985,7 @@ func (x *GenHead) String() string {
 func (*GenHead) ProtoMessage() {}
 
 func (x *GenHead) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[9]
+	mi := &file_protocol_envelope_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -903,7 +998,7 @@ func (x *GenHead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenHead.ProtoReflect.Descriptor instead.
 func (*GenHead) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{9}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GenHead) GetGroupId() []byte {
@@ -939,7 +1034,7 @@ type RefHead struct {
 
 func (x *RefHead) Reset() {
 	*x = RefHead{}
-	mi := &file_protocol_envelope_proto_msgTypes[10]
+	mi := &file_protocol_envelope_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -951,7 +1046,7 @@ func (x *RefHead) String() string {
 func (*RefHead) ProtoMessage() {}
 
 func (x *RefHead) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[10]
+	mi := &file_protocol_envelope_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -964,7 +1059,7 @@ func (x *RefHead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefHead.ProtoReflect.Descriptor instead.
 func (*RefHead) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{10}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RefHead) GetRepoId() []byte {
@@ -1004,7 +1099,7 @@ type HeadCheckProofRequest struct {
 
 func (x *HeadCheckProofRequest) Reset() {
 	*x = HeadCheckProofRequest{}
-	mi := &file_protocol_envelope_proto_msgTypes[11]
+	mi := &file_protocol_envelope_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1016,7 +1111,7 @@ func (x *HeadCheckProofRequest) String() string {
 func (*HeadCheckProofRequest) ProtoMessage() {}
 
 func (x *HeadCheckProofRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[11]
+	mi := &file_protocol_envelope_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1029,7 +1124,7 @@ func (x *HeadCheckProofRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeadCheckProofRequest.ProtoReflect.Descriptor instead.
 func (*HeadCheckProofRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{11}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *HeadCheckProofRequest) GetAfter() uint64 {
@@ -1050,7 +1145,7 @@ type HeadCheckProof struct {
 
 func (x *HeadCheckProof) Reset() {
 	*x = HeadCheckProof{}
-	mi := &file_protocol_envelope_proto_msgTypes[12]
+	mi := &file_protocol_envelope_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1062,7 +1157,7 @@ func (x *HeadCheckProof) String() string {
 func (*HeadCheckProof) ProtoMessage() {}
 
 func (x *HeadCheckProof) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_envelope_proto_msgTypes[12]
+	mi := &file_protocol_envelope_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1075,7 +1170,7 @@ func (x *HeadCheckProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeadCheckProof.ProtoReflect.Descriptor instead.
 func (*HeadCheckProof) Descriptor() ([]byte, []int) {
-	return file_protocol_envelope_proto_rawDescGZIP(), []int{12}
+	return file_protocol_envelope_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *HeadCheckProof) GetEntries() [][]byte {
@@ -1115,7 +1210,7 @@ const file_protocol_envelope_proto_rawDesc = "" +
 	"\vmin_version\x18\x05 \x01(\rR\n" +
 	"minVersion\x12\x1f\n" +
 	"\vmax_version\x18\x06 \x01(\rR\n" +
-	"maxVersion\"\xfc\x01\n" +
+	"maxVersion\"\xa1\x02\n" +
 	"\x05Hello\x12\x1f\n" +
 	"\vmin_version\x18\x01 \x01(\rR\n" +
 	"minVersion\x12\x1f\n" +
@@ -1125,7 +1220,8 @@ const file_protocol_envelope_proto_rawDesc = "" +
 	"\bfeatures\x18\x04 \x01(\x04R\bfeatures\x12-\n" +
 	"\x13max_body_byte_count\x18\x05 \x01(\rR\x10maxBodyByteCount\x12%\n" +
 	"\x0einitial_window\x18\x06 \x01(\rR\rinitialWindow\x12\x18\n" +
-	"\abinding\x18\a \x01(\fR\abinding\"\x82\x02\n" +
+	"\abinding\x18\a \x01(\fR\abinding\x12#\n" +
+	"\rsession_proof\x18\b \x01(\fR\fsessionProof\"\xa7\x02\n" +
 	"\vHelloResult\x12\x1f\n" +
 	"\vmin_version\x18\x01 \x01(\rR\n" +
 	"minVersion\x12\x1f\n" +
@@ -1135,7 +1231,16 @@ const file_protocol_envelope_proto_rawDesc = "" +
 	"\bfeatures\x18\x04 \x01(\x04R\bfeatures\x12-\n" +
 	"\x13max_body_byte_count\x18\x05 \x01(\rR\x10maxBodyByteCount\x12%\n" +
 	"\x0einitial_window\x18\x06 \x01(\rR\rinitialWindow\x12\x18\n" +
-	"\abinding\x18\a \x01(\fR\abinding\"\xfe\x02\n" +
+	"\abinding\x18\a \x01(\fR\abinding\x12#\n" +
+	"\rsession_proof\x18\b \x01(\fR\fsessionProof\"\xab\x01\n" +
+	"\fSessionProof\x12\x1d\n" +
+	"\n" +
+	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x1b\n" +
+	"\tclient_id\x18\x03 \x01(\fR\bclientId\x12$\n" +
+	"\x0epeer_client_id\x18\x04 \x01(\fR\fpeerClientId\x12\x1a\n" +
+	"\bexporter\x18\x05 \x01(\fR\bexporter\"\xfe\x02\n" +
 	"\tHeadCheck\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12.\n" +
@@ -1216,7 +1321,7 @@ func file_protocol_envelope_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_envelope_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_protocol_envelope_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_protocol_envelope_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_protocol_envelope_proto_goTypes = []any{
 	(ErrorCode)(0),                // 0: urnetwork.sidecar.ErrorCode
 	(*Envelope)(nil),              // 1: urnetwork.sidecar.Envelope
@@ -1224,31 +1329,32 @@ var file_protocol_envelope_proto_goTypes = []any{
 	(*Error)(nil),                 // 3: urnetwork.sidecar.Error
 	(*Hello)(nil),                 // 4: urnetwork.sidecar.Hello
 	(*HelloResult)(nil),           // 5: urnetwork.sidecar.HelloResult
-	(*HeadCheck)(nil),             // 6: urnetwork.sidecar.HeadCheck
-	(*HeadCheckResult)(nil),       // 7: urnetwork.sidecar.HeadCheckResult
-	(*UnverifiedPin)(nil),         // 8: urnetwork.sidecar.UnverifiedPin
-	(*GroupHead)(nil),             // 9: urnetwork.sidecar.GroupHead
-	(*GenHead)(nil),               // 10: urnetwork.sidecar.GenHead
-	(*RefHead)(nil),               // 11: urnetwork.sidecar.RefHead
-	(*HeadCheckProofRequest)(nil), // 12: urnetwork.sidecar.HeadCheckProofRequest
-	(*HeadCheckProof)(nil),        // 13: urnetwork.sidecar.HeadCheckProof
-	(*bridge.AuthPin)(nil),        // 14: urnetwork.sidecar.AuthPin
+	(*SessionProof)(nil),          // 6: urnetwork.sidecar.SessionProof
+	(*HeadCheck)(nil),             // 7: urnetwork.sidecar.HeadCheck
+	(*HeadCheckResult)(nil),       // 8: urnetwork.sidecar.HeadCheckResult
+	(*UnverifiedPin)(nil),         // 9: urnetwork.sidecar.UnverifiedPin
+	(*GroupHead)(nil),             // 10: urnetwork.sidecar.GroupHead
+	(*GenHead)(nil),               // 11: urnetwork.sidecar.GenHead
+	(*RefHead)(nil),               // 12: urnetwork.sidecar.RefHead
+	(*HeadCheckProofRequest)(nil), // 13: urnetwork.sidecar.HeadCheckProofRequest
+	(*HeadCheckProof)(nil),        // 14: urnetwork.sidecar.HeadCheckProof
+	(*bridge.AuthPin)(nil),        // 15: urnetwork.sidecar.AuthPin
 }
 var file_protocol_envelope_proto_depIdxs = []int32{
 	2,  // 0: urnetwork.sidecar.Envelope.chunk:type_name -> urnetwork.sidecar.Chunk
-	14, // 1: urnetwork.sidecar.HeadCheck.auth:type_name -> urnetwork.sidecar.AuthPin
-	9,  // 2: urnetwork.sidecar.HeadCheck.groups:type_name -> urnetwork.sidecar.GroupHead
-	10, // 3: urnetwork.sidecar.HeadCheck.gens:type_name -> urnetwork.sidecar.GenHead
-	11, // 4: urnetwork.sidecar.HeadCheck.refs:type_name -> urnetwork.sidecar.RefHead
-	14, // 5: urnetwork.sidecar.HeadCheck.proven:type_name -> urnetwork.sidecar.AuthPin
-	8,  // 6: urnetwork.sidecar.HeadCheck.unverified:type_name -> urnetwork.sidecar.UnverifiedPin
-	14, // 7: urnetwork.sidecar.HeadCheckResult.auth:type_name -> urnetwork.sidecar.AuthPin
-	9,  // 8: urnetwork.sidecar.HeadCheckResult.groups:type_name -> urnetwork.sidecar.GroupHead
-	10, // 9: urnetwork.sidecar.HeadCheckResult.gens:type_name -> urnetwork.sidecar.GenHead
-	11, // 10: urnetwork.sidecar.HeadCheckResult.refs:type_name -> urnetwork.sidecar.RefHead
-	14, // 11: urnetwork.sidecar.HeadCheckResult.proven:type_name -> urnetwork.sidecar.AuthPin
-	8,  // 12: urnetwork.sidecar.HeadCheckResult.unverified:type_name -> urnetwork.sidecar.UnverifiedPin
-	14, // 13: urnetwork.sidecar.UnverifiedPin.pin:type_name -> urnetwork.sidecar.AuthPin
+	15, // 1: urnetwork.sidecar.HeadCheck.auth:type_name -> urnetwork.sidecar.AuthPin
+	10, // 2: urnetwork.sidecar.HeadCheck.groups:type_name -> urnetwork.sidecar.GroupHead
+	11, // 3: urnetwork.sidecar.HeadCheck.gens:type_name -> urnetwork.sidecar.GenHead
+	12, // 4: urnetwork.sidecar.HeadCheck.refs:type_name -> urnetwork.sidecar.RefHead
+	15, // 5: urnetwork.sidecar.HeadCheck.proven:type_name -> urnetwork.sidecar.AuthPin
+	9,  // 6: urnetwork.sidecar.HeadCheck.unverified:type_name -> urnetwork.sidecar.UnverifiedPin
+	15, // 7: urnetwork.sidecar.HeadCheckResult.auth:type_name -> urnetwork.sidecar.AuthPin
+	10, // 8: urnetwork.sidecar.HeadCheckResult.groups:type_name -> urnetwork.sidecar.GroupHead
+	11, // 9: urnetwork.sidecar.HeadCheckResult.gens:type_name -> urnetwork.sidecar.GenHead
+	12, // 10: urnetwork.sidecar.HeadCheckResult.refs:type_name -> urnetwork.sidecar.RefHead
+	15, // 11: urnetwork.sidecar.HeadCheckResult.proven:type_name -> urnetwork.sidecar.AuthPin
+	9,  // 12: urnetwork.sidecar.HeadCheckResult.unverified:type_name -> urnetwork.sidecar.UnverifiedPin
+	15, // 13: urnetwork.sidecar.UnverifiedPin.pin:type_name -> urnetwork.sidecar.AuthPin
 	14, // [14:14] is the sub-list for method output_type
 	14, // [14:14] is the sub-list for method input_type
 	14, // [14:14] is the sub-list for extension type_name
@@ -1267,7 +1373,7 @@ func file_protocol_envelope_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_envelope_proto_rawDesc), len(file_protocol_envelope_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

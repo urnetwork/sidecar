@@ -128,7 +128,7 @@ type SessionJournal struct {
 	gap      func(runId Id, code string)
 	// whether history stops leaving the device now (§24.10's caps, session_cap.go): a part that would need a blob is
 	// kept by hash and size; nil for never
-	capped atomic.Pointer[func() bool]
+	capped atomic.Pointer[func(proposed uint64) bool]
 
 	journalLock sync.Mutex
 	stateLock   sync.Mutex
@@ -215,13 +215,18 @@ func (self *SessionJournal) SetCapped(capped func() bool) {
 		self.capped.Store(nil)
 		return
 	}
+	self.setPartLimit(func(uint64) bool { return capped() })
+}
+
+// Includes earlier cuts of this node. The next node sees these bytes in the durable journal.
+func (self *SessionJournal) setPartLimit(capped func(proposed uint64) bool) {
 	self.capped.Store(&capped)
 }
 
-// Whether history is at a cap now.
-func (self *SessionJournal) isCapped() bool {
+// Whether proposed additional bytes would reach a cap.
+func (self *SessionJournal) isCapped(proposed uint64) bool {
 	capped := self.capped.Load()
-	return capped != nil && (*capped)()
+	return capped != nil && (*capped)(proposed)
 }
 
 // Lets the turn's session entries leave, in the run's next push (D-CTXH-12).
@@ -469,9 +474,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	if !node.FromHarness && node.Type == SessionNodeMessage {
 		workPointers = sessionWorkArgumentPointers(value)
 	}
+	var proposed uint64
 	keepWhole := func(size uint64) bool {
 		// at a cap a part that would need a blob is kept by hash and size, the run's gap oversize (§24.10)
-		return !self.isCapped() && self.chargeRunHour(state, int64(size))
+		if proposed+size < proposed || self.isCapped(proposed+size) || !self.chargeRunHour(state, int64(size)) {
+			return false
+		}
+		proposed += size
+		return true
 	}
 	var item []byte
 	var cuts []*sessionPartCut
@@ -742,6 +752,25 @@ func (self *SessionJournal) restoreRecordedWorkNode(runId Id, key string, record
 // Checks the writer's durable local queue before reading the verified vault.
 // A missing or pruned body cannot prove a prepared work node was committed.
 func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, recorded *sessionRecordedNode) (bool, error) {
+	return self.findRecordedSessionNode(ctx, runId,
+		func(_ *protocol.RecordHeader, node *protocol.SessionEntryBody) (bool, error) {
+			if !bytes.Equal(node.GetNodeId(), recorded.NodeId[:]) {
+				return false, nil
+			}
+			if !recorded.matches(node) {
+				return false, ErrRecordChainCorrupt
+			}
+			return true, nil
+		}, recorded.checkVaultNode, func() { testHookBarrier("session_journal.work_check.after_pending", runId.String()) })
+}
+
+// Checks the writer's authenticated pending entries and one complete verified
+// vault view. A negative result requires an unchanged writer and vault snapshot.
+// afterPending, where given, runs between the two reads; it holds the caller's
+// barrier, whose name stays a literal the barrier inventory reads.
+func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id,
+	pendingMatch func(*protocol.RecordHeader, *protocol.SessionEntryBody) (bool, error),
+	vaultMatch func(*SessionRunView, Id) (bool, error), afterPending func()) (bool, error) {
 	reader := self.SessionReader()
 	vaultId, err := reader.VaultId()
 	if err != nil {
@@ -782,19 +811,18 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 		if err != nil {
 			return false, err
 		}
-		if bytes.Equal(node.GetNodeId(), recorded.NodeId[:]) {
-			if !recorded.matches(node) {
-				return false, ErrRecordChainCorrupt
-			}
-			return true, nil
+		if found, err := pendingMatch(header.Header, node); found || err != nil {
+			return found, err
 		}
 	}
-	testHookBarrier("session_journal.work_check.after_pending", runId.String())
+	if afterPending != nil {
+		afterPending()
+	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
 		return false, err
 	}
-	if found, err := recorded.checkVaultNode(view, self.writer.sidecarId); found || err != nil {
+	if found, err := vaultMatch(view, self.writer.sidecarId); found || err != nil {
 		return found, err
 	}
 	// Sync can succeed with a head it has not verified yet. Confirm absence
@@ -807,7 +835,7 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
 		return false, err
 	}
-	if found, err := recorded.checkVaultNode(view, self.writer.sidecarId); found || err != nil {
+	if found, err := vaultMatch(view, self.writer.sidecarId); found || err != nil {
 		return found, err
 	}
 	endRevision, complete := reader.record.reader.workProofRevision(vaultId)
@@ -887,8 +915,7 @@ func (self *SidecarRecord) pendingSessionWorkNode(header *StoredRecordHeader, en
 	defer clear(body)
 	if recordEntryVersionAgentSigned(entry.Version) && recordAgentBodyOpener != nil {
 		body, _, err = recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-			header: header, sealed: body, version: entry.Version, identityPublicKey: self.writer.identityPublicKey,
-			settings: self.reader.agentSubkeys,
+			header: header, sealed: body, version: entry.Version, settings: self.reader.agentSubkeys,
 		})
 		if err != nil {
 			return nil, err

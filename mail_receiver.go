@@ -31,6 +31,11 @@
 //	          listener), stops the receiver at once: nothing serves until a listen goes through §5.4's gate again,
 //	          which a revoked grant refuses. Server side, the removal drops the receiver's TLSA (DNS-M7-02)
 //
+// On Community (owner decision 816) the receiver holds itself to §15.4's one receiver (MailReceiverArgs.Community;
+// mail_receiver_community.go): it listens only while it holds the store holding the mail repos and the listeners list
+// shows no other device of the network on smtp/25/mx, withdraws from a racing registration before its key is live,
+// and, once serving, never yields. It moves only with the mail repos' migration (mail_receiver_move.go).
+//
 // A restore_required answer re-registers the host key (§19.10): Reregister posts each held key's TLSA again, which
 // the route takes as a repeat, keeping the times this device recorded, then the served key's again naming every
 // retirement the store keeps, since the restored rows may hold a key it retired published again.
@@ -192,6 +197,9 @@ type MailReceiverArgs struct {
 	// A stream it refuses gets a TLS alert and its end before any SMTP byte, so the sender retries. Nil takes every
 	// stream.
 	Admit func(ctx context.Context, metadata []byte, spkiSha256 []byte) bool
+	// On Community, §15.4's one receiver (mail_receiver_community.go): what the rule reads and where its alarms go. Nil
+	// holds the receiver to nothing of the kind, as on Pro and Team, where api's gates and designations govern.
+	Community *MailReceiverCommunity
 	// The self-signed leaf's lifetime and backdate (§13.8); nil takes the defaults.
 	TlsSettings *SidecarTlsSettings
 	// Nil is real time.
@@ -244,12 +252,24 @@ type MailReceiver struct {
 	passLock sync.Mutex
 	tlsa     *mailReceiverTlsaRecords
 
+	// wakes the listen loop's wait and the Community pass's: a move's hook (mail_receiver_move.go)
+	communityWake chan struct{}
+	// held across a read or write of the Community record, which it guards (mail_receiver_community.go)
+	communityLock   sync.Mutex
+	communityRecord *mailReceiverCommunityFile
+
 	stateLock  sync.Mutex
 	started    bool
 	listener   MailReceiverListener
 	served     *mailReceiverServedKey
 	approvalId *Id
 	problem    string
+	// the store the held listen was admitted from under Community's rule, nil where the rule did not hold for it
+	communityStore *MailCommunityStore
+	// the held listen withdrew, or its mail repos moved out: it serves nothing more
+	communityEnded bool
+	// a move's copy rounds asked this device's key posted ahead of its listen (mail_receiver_move.go)
+	prePost bool
 }
 
 // A receiver of args.Host, which does nothing until Start.
@@ -277,15 +297,20 @@ func NewMailReceiver(args *MailReceiverArgs) (*MailReceiver, error) {
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	if community := args.Community; community != nil &&
+		(community.ListListeners == nil || community.Holder == nil || community.Store == nil || (community.Settings != nil && !community.Settings.valid())) {
+		return nil, fmt.Errorf("%w: Community's rule needs its list, holder and store", ErrMailReceiverInvalid)
+	}
 	self := &MailReceiver{
-		done:        make(chan struct{}),
-		args:        args,
-		settings:    settings,
-		tlsSettings: tlsSettings,
-		clock:       clockOrReal(args.Clock),
-		log:         log,
-		keyWake:     make(chan struct{}, 1),
-		tlsa:        newMailReceiverTlsaRecords(args.Store, args.Host),
+		done:          make(chan struct{}),
+		args:          args,
+		settings:      settings,
+		tlsSettings:   tlsSettings,
+		clock:         clockOrReal(args.Clock),
+		log:           log,
+		keyWake:       make(chan struct{}, 1),
+		tlsa:          newMailReceiverTlsaRecords(args.Store, args.Host),
+		communityWake: make(chan struct{}, 1),
 	}
 	self.tlsConfig = self.newTlsConfig(nil)
 	return self, nil
@@ -404,30 +429,51 @@ func (self *MailReceiver) Start(ctx context.Context) error {
 	return err
 }
 
-// One listen on smtp/25/<host>, its outcome kept for Status.
+// One listen on smtp/25/<host>, its outcome kept for Status. On Community the one-receiver rule admits it first
+// (communityAdmit), and a refusal, which the Problem names, asks no listen; a move's pre-post runs then
+// (mail_receiver_move.go).
 func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, error) {
-	listener, err := self.args.Listen(ctx, mailReceiverListenPrefix+self.args.Host, &SocketListenSettings{
-		Protocol:   socketListenSmtpProtocol,
-		MaxStreams: self.settings.MaxStreams,
-		Expires:    self.settings.ListenExpires,
-	})
-	if err == nil && listener == nil {
-		err = fmt.Errorf("%w: the listen answered no listener", ErrMailReceiverInvalid)
+	var store *MailCommunityStore
+	var err error
+	if self.args.Community != nil {
+		store, err = self.communityAdmit(ctx)
 	}
+	var listener MailReceiverListener
+	if err == nil {
+		listener, err = self.args.Listen(ctx, mailReceiverListenPrefix+self.args.Host, &SocketListenSettings{
+			Protocol:   socketListenSmtpProtocol,
+			MaxStreams: self.settings.MaxStreams,
+			Expires:    self.settings.ListenExpires,
+		})
+		if err == nil && listener == nil {
+			err = fmt.Errorf("%w: the listen answered no listener", ErrMailReceiverInvalid)
+		}
+	}
+	prePost := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.approvalId = nil
 		self.problem = ""
 		var pending *ApprovalPendingError
+		var refusal *mailReceiverCommunityRefusal
 		switch {
 		case errors.As(err, &pending):
 			approvalId := pending.ApprovalId
 			self.approvalId = &approvalId
+		case errors.As(err, &refusal):
+			self.problem = refusal.Error()
+			prePost = self.prePost
 		case err != nil:
 			self.problem = "listen: " + err.Error()
+		default:
+			self.communityStore = store
+			self.communityEnded = false
 		}
 	}()
+	if prePost {
+		self.prePostKeys(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -450,12 +496,18 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 		}
 		wait := self.settings.ListenRetryInterval
 		var pending *ApprovalPendingError
-		if errors.As(listenErr, &pending) {
+		var refusal *mailReceiverCommunityRefusal
+		switch {
+		case errors.As(listenErr, &pending):
 			wait = self.settings.ApprovalRetryInterval
+		case errors.As(listenErr, &refusal) && refusal.listed:
+			// another device listens: it is listed again hourly, never every retry (mail_receiver_community.go)
+			wait = self.communitySettings().RelistInterval
 		}
 		select {
 		case <-ctx.Done():
 		case <-self.clock.After(wait):
+		case <-self.communityWake:
 		}
 		// select takes either of two ready cases at random: a retry's timer taken as ctx ended reads as the end
 		if ctx.Err() != nil {
@@ -470,15 +522,22 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 func (self *MailReceiver) serveListener(ctx context.Context, listener MailReceiverListener) {
 	listenCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	func() {
+	community := func() *MailCommunityStore {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.listener = listener
+		return self.communityStore
 	}()
 	var group sync.WaitGroup
 	group.Go(func() {
 		self.runKeys(listenCtx, listener)
 	})
+	if community != nil {
+		// §15.4's settle and re-list beside the key pass (mail_receiver_community.go)
+		group.Go(func() {
+			self.runCommunity(listenCtx, listener, community)
+		})
+	}
 	if self.runDirect != nil {
 		group.Go(func() { self.runDirect(listenCtx) })
 	}
@@ -499,6 +558,7 @@ func (self *MailReceiver) serveListener(ctx context.Context, listener MailReceiv
 		defer self.stateLock.Unlock()
 		self.listener = nil
 		self.served = nil
+		self.communityStore = nil
 	}()
 	group.Wait()
 	if ctx.Err() == nil {
@@ -607,6 +667,11 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 	defer func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.communityEnded {
+			// the held listen withdrew or its mail repos moved out while this pass ran: the Problem says so, and a
+			// pass that ends after it must not leave the status saying nothing (mail_receiver_community.go)
+			return
+		}
 		self.problem = problem
 	}()
 
@@ -629,28 +694,7 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 		fail("keys", err)
 		return nextWait, liveAt
 	}
-	for _, key := range []*TlsDeviceKey{current, pending} {
-		if key == nil {
-			continue
-		}
-		_, published := self.tlsa.publishTime(key)
-		if published && !republish {
-			continue
-		}
-		testHookBarrier("mail.receiver.publish.before", "")
-		err := self.args.Publisher.PublishKeyRecord(ctx, self.args.Host, key, names, nil)
-		testHookBarrier("mail.receiver.publish.after", "")
-		if err != nil {
-			fail("key record", err)
-			continue
-		}
-		if published {
-			continue
-		}
-		if err := self.tlsa.put(key, self.clock.Now()); err != nil {
-			fail("tlsa records", err)
-		}
-	}
+	self.publishKeys(ctx, names, republish, fail, current, pending)
 
 	now := self.clock.Now()
 	keyLiveAt := func(key *TlsDeviceKey) (time.Time, bool) {
@@ -692,6 +736,12 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 			soonestLive(at)
 		}
 	}
+	if serve != nil && served == nil && !self.communityMayServe(ctx, listener) {
+		// on Community a last list right before it first serves: a withdrawal, or a list that did not read, serves
+		// nothing, and the pass asks again soon (mail_receiver_community.go)
+		serve = nil
+		nextWait = min(nextWait, self.communitySettings().SettleInterval)
+	}
 	self.setServed(listener, serve, names)
 	if err := self.tlsa.rotateOut(current, pending, serve); err != nil {
 		fail("tlsa records", err)
@@ -717,13 +767,44 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 	return max(nextWait, 0), liveAt
 }
 
-// Serves key on names, nil serving none, and sets the registration's serving to match.
+// Each held key that lacks a TLSA record posted, or with republish every held key, its first post's time recorded:
+// the key pass's first step, and a move's pre-post (mail_receiver_move.go). fail takes what failed.
+func (self *MailReceiver) publishKeys(ctx context.Context, names []string, republish bool, fail func(what string, err error), keys ...*TlsDeviceKey) {
+	for _, key := range keys {
+		if key == nil {
+			continue
+		}
+		_, published := self.tlsa.publishTime(key)
+		if published && !republish {
+			continue
+		}
+		testHookBarrier("mail.receiver.publish.before", "")
+		err := self.args.Publisher.PublishKeyRecord(ctx, self.args.Host, key, names, nil)
+		testHookBarrier("mail.receiver.publish.after", "")
+		if err != nil {
+			fail("key record", err)
+			continue
+		}
+		if published {
+			continue
+		}
+		if err := self.tlsa.put(key, self.clock.Now()); err != nil {
+			fail("tlsa records", err)
+		}
+	}
+}
+
+// Serves key on names, nil serving none, and sets the registration's serving to match. A listen that withdrew or
+// whose mail repos moved out serves nothing (mail_receiver_community.go).
 func (self *MailReceiver) setServed(listener MailReceiverListener, key *TlsDeviceKey, names []string) {
 	changed := false
 	var spkiSha256 [sha256.Size]byte
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.communityEnded {
+			key = nil
+		}
 		if key == nil {
 			changed = self.served != nil
 			self.served = nil

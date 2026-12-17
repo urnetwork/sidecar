@@ -467,7 +467,8 @@ func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*
 	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
 		return nil, CalendarCodeDestinationChanged, nil
 	}
-	call, err := calendarToolOpen(ctx, links, transport, entry)
+	// the dispatch asks no one: the write's own call opened the connection here before it filed the action
+	call, err := calendarToolOpen(ctx, links, transport, entry, nil)
 	if err != nil {
 		return nil, "", err
 	}

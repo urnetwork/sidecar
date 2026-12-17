@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,38 +123,31 @@ func installHostedSearchConformanceSettings(t *testing.T, target *GatewayTarget,
 	model := computetest.ScriptedModelDefaultName
 	profilePath, personalPath := filepath.Join(home, ".codex", "ur.config.toml"), filepath.Join(home, ".codex", "config.toml")
 	if harness == sidecartest.FakeHarnessClaudeCode {
-		profilePath, personalPath = filepath.Join(home, ".claude", "ur-settings.json"), filepath.Join(home, ".claude", "settings.json")
+		profilePath, personalPath = mcp.ClaudeGatewaySettingsPath(home), filepath.Join(home, ".claude", "settings.json")
 	}
 	personal, err := os.ReadFile(personalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refusal := mcp.HarnessGatewayRefusal(harness); refusal == nil {
-		networkId := target.network.NetworkId()
-		if networkId == nil {
-			t.Fatal("the gateway target has no network")
-		}
-		tiers := map[string]string{}
-		for _, tier := range mcp.HarnessGatewayTiers(harness) {
-			tiers[tier] = model
-		}
-		args.Gateway = &mcp.HarnessGateway{
-			Port:                    target.port,
-			NetworkId:               *networkId,
-			Tiers:                   tiers,
-			Models:                  []*mcp.HarnessGatewayModel{{Name: model, ContextWindow: 32768, MaxOutput: 8192, Tools: true, Effort: "off"}},
-			StreamIdleTimeoutMillis: sidecar.DefaultGatewaySettings().HarnessStreamIdleTimeout.Milliseconds(),
-		}
-		install()
-	} else if harness == sidecartest.FakeHarnessClaudeCode && errors.Is(refusal, mcp.ErrHarnessGatewayRefused) {
-		t.Log("Claude gateway settings use the documented settings fixture until the install adapter lands")
-		helper := shellQuote(args.UrPath) + " gateway token --harness claude-code"
-		if profilePath, err = writeClaudeConformanceSettings(home, target.BaseUrl(), model, helper); err != nil {
-			t.Fatal(err)
-		}
-	} else {
+	if refusal := mcp.HarnessGatewayRefusal(harness); refusal != nil {
 		t.Fatal(refusal)
 	}
+	networkId := target.network.NetworkId()
+	if networkId == nil {
+		t.Fatal("the gateway target has no network")
+	}
+	tiers := map[string]string{}
+	for _, tier := range mcp.HarnessGatewayTiers(harness) {
+		tiers[tier] = model
+	}
+	args.Gateway = &mcp.HarnessGateway{
+		Port:                    target.port,
+		NetworkId:               *networkId,
+		Tiers:                   tiers,
+		Models:                  []*mcp.HarnessGatewayModel{{Name: model, ContextWindow: 32768, MaxOutput: 8192, Tools: true, Effort: "off"}},
+		StreamIdleTimeoutMillis: sidecar.DefaultGatewaySettings().HarnessStreamIdleTimeout.Milliseconds(),
+	}
+	install()
 	if got, err := os.ReadFile(personalPath); err != nil || !bytes.Equal(got, personal) {
 		t.Errorf("the gateway profile wrote into %s: %v", personalPath, err)
 	}

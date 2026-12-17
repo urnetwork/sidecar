@@ -324,6 +324,24 @@ func TestSessionSpoolDropNamesBodiesDropped(t *testing.T) {
 	}
 }
 
+// A warning always names the largest runs, even in the default view ordered by recency.
+func TestSessionCapLargestWarningIndependentOfRecency(t *testing.T) {
+	world := newTestSessionCapWorld(t, nil)
+	older, _ := testSessionCapRun(t, world.testSessionJournalWorld, 2*1024*1024)
+	world.world.clock.Advance(time.Hour)
+	newer, _ := testSessionCapRun(t, world.testSessionJournalWorld, 1024)
+	state := world.check()
+	world.set(int64(float64(state.NetworkUsed)/0.85), 1)
+	sizes, err := world.storage.Sizes(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sizes.Largest) == 0 || sizes.Largest[0].RunId != older.run.RunId ||
+		len(sizes.Runs) != 2 || sizes.Runs[0].RunId != newer.run.RunId {
+		t.Fatalf("largest run and newest run: %+v", sizes)
+	}
+}
+
 // At 80% of the storage the warning names the largest runs and the bytes to free; the one tap, the person's act alone,
 // expires the oldest blobs by push time until history is under 70% of that cap, no more, and every node stays.
 func TestSessionOneTapExpiryToSeventyPercent(t *testing.T) {
@@ -372,6 +390,44 @@ func TestSessionOneTapExpiryToSeventyPercent(t *testing.T) {
 		if states := testSessionCapStates(testSessionCapRead(t, world.testSessionJournalWorld, recorder.run.RunId), sidecar.RecordKindSessionEntry); slices.ContainsFunc(states,
 			func(state sidecar.RecordEntryState) bool { return state != sidecar.RecordEntryLive }) {
 			t.Fatalf("a node went with the blobs: %v", states)
+		}
+	}
+}
+
+// Cut selection precedes every append. The second part cannot reuse the first part's space.
+// A refusal leaves the node durable, with the omitted part represented by its hash and length.
+func TestCommunitySessionCapProposedParts(t *testing.T) {
+	for _, room := range []int64{32 << 10, 48 << 10, 64 << 10} {
+		world := newTestSessionJournalWorld(t, nil, nil)
+		const limit int64 = 1 << 20
+		caps, err := sidecar.NewSessionCaps(&sidecar.SessionCapsArgs{
+			Record: world.record, Journal: world.journal, Clock: world.world.clock,
+			Sources: &sidecar.SessionCapSources{
+				StorageLimit: func(context.Context) (int64, error) {
+					t.Fatal("hosted limit")
+					return 0, nil
+				},
+				StoreStatus: func(context.Context) (*sidecar.SessionStoreStatus, error) {
+					return &sidecar.SessionStoreStatus{
+						CapBytes: limit, StoreBytes: limit*9/10 - room, StoreCounted: true,
+						HolderId: sidecar.NewId(), StoreMode: sidecar.StorageModeIsland,
+					}, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, err := caps.Check(t.Context()); err != nil || state.Capped() || state.NetworkCap-state.NetworkUsed != room {
+			t.Fatalf("before the cuts: %+v, %v", state, err)
+		}
+		node := testSessionMessage("proposed", "", "user", strings.Repeat("a", 32<<10))
+		second := []byte(`},{"type":"text","text":"` + strings.Repeat("b", 24<<10) + `"}]`)
+		node.Item = bytes.Replace(node.Item, []byte(`}]`), second, 1)
+		written := world.journalNodes(testSessionRun(), node)[0]
+		if len(written.Parts) != 2 || written.Parts[0].GetOmitted() != (room == 32<<10) ||
+			written.Parts[1].GetOmitted() != (room == 48<<10) {
+			t.Fatalf("room %d: %+v", room, written.Parts)
 		}
 	}
 }

@@ -77,35 +77,13 @@ type DaemonStoragePairReply struct {
 	Refusal  *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
-// A pairing error as its storage refusal, nil for any other error, which is the rpc's.
+// A pairing error as its storage refusal, nil for any other error, which is the rpc's (StoragePairingRefusal).
 func daemonStoragePairRefusal(err error) *DaemonStorageRefusal {
-	code := ""
-	switch {
-	case errors.Is(err, ErrIslandPairingMismatch):
-		code = StorageRefusalPairMismatch
-	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown):
-		code = StorageRefusalRefused
-	case errors.Is(err, ErrIslandPairingOffline), errors.Is(err, ErrIslandPairingClosed):
-		code = StorageRefusalPairOffline
-	default:
+	refusal := StoragePairingRefusal(err)
+	if refusal == nil {
 		return nil
 	}
-	message := ""
-	var pairingErr *islandPairingError
-	switch {
-	case errors.As(err, &pairingErr):
-		// this code's own words, without the cause
-		message = pairingErr.Error()
-	case errors.Is(err, ErrIslandPairingMismatch):
-		message = ErrIslandPairingMismatch.Error()
-	case errors.Is(err, ErrIslandPairingUnknown):
-		message = ErrIslandPairingUnknown.Error()
-	case errors.Is(err, ErrIslandPairingClosed):
-		message = ErrIslandPairingClosed.Error() + " on this device: open it first (ur pair add)"
-	case errors.Is(err, ErrIslandPairingOffline):
-		message = ErrIslandPairingOffline.Error()
-	}
-	return &DaemonStorageRefusal{Code: code, Message: message}
+	return &DaemonStorageRefusal{Code: refusal.Code, Message: refusal.Message}
 }
 
 // The reply after a pairing call on running that named peer and ended with err: the list and the peer's pairing, or

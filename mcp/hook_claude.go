@@ -30,7 +30,6 @@ func init() {
 		evidenceEvent:    "PermissionRequest",
 		holdsPaths:       true,
 		exportsTelemetry: true,
-		gatewayRefusal:   "Claude Code's gateway settings come with the Messages front, which this release does not serve yet",
 		failClosedNote:   harnessFailClosedStops,
 		otlpNames:        []string{"claude"},
 	})

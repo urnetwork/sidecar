@@ -1,0 +1,15 @@
+{
+  "track": "sig-hello-size",
+  "repos": "sidecar",
+  "after": "sig-seam-wire, sig-connect (step 3 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/rpc_subprotocol.go",
+    "sidecar/rpc_call.go",
+    "sidecar/rpc_peer.go",
+    "sidecar/stream_conn.go",
+    "sidecar/settings.go"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Hello takes up to three envelopes (§6.5): a Hello or HelloResult of up to 10,240 B (about 9.1 KB: the binding's 5.5 KB and the session proof's 3.6 KB), chunked; a peer with no Hello may hold one partial Hello for at most 10 s, then it is dropped (both settings). Today a Hello is one envelope of at most 4,080 B. Tests: a partial Hello from a peer with no Hello is dropped at 10 s, two peers don't share a buffer, a too-big Hello refuses, and a Hello in one piece still works."
+}

@@ -9,12 +9,21 @@
 //	program.list      {favorites: true}: the saved Favorites, read from one verified definition view and rechecked
 //	                  against the daemon's binding before it answers ([]ProgramFavoriteRow), read again where it
 //	                  crossed other work (a state lock held for a moment, a sync of the vault) rather than answered
-//	                  unavailable; else {part?, search?}: the list's parts (ProgramListView)
-//	program.show      {program}: the program's page (ProgramPage)
+//	                  unavailable; else {part?, search?, status?}: the list's parts (ProgramListView), each row with
+//	                  its program's status object where status is true
+//	program.show      {program}: the program's page (ProgramPage), with its status object and its shown run's plan
+//	program.status    {program?}: the program's status object (ProgramStatus), or with none every program's
+//	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
+//	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
+//	                  this device runs (ProgramItemsPage), ur program show --items
 //	program.favorite  {program, favorite}: the person's act
 //	program.stop      {program}: the person's act; aborts this device's agents of the program (ProgramStopResult)
+//	program.run       {program, inputs?, enclave?}: the person's act (PROG-M13-05); starts a run from the program's
+//	                  manifest on this device's Harness, the inputs the person's own, and opens the entry agent's view so
+//	                  ur harness follows it (ProgramRunResult); a refusal names its agent or input and why
+//	                  (ProgramRunRefusedError's text), and an enclave answers not_built
 //
-// A person's act (favorite, stop, and every later task's export, import, trust, share and schedule) is refused to a
+// A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
 // caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
 // closed reading where the caller cannot be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct, which
 // ur answers by asking on /dev/tty. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
@@ -37,6 +46,9 @@ const (
 	DaemonMethodProgramShow     = "program.show"
 	DaemonMethodProgramFavorite = "program.favorite"
 	DaemonMethodProgramStop     = "program.stop"
+	DaemonMethodProgramRun      = "program.run"
+	DaemonMethodProgramStatus   = "program.status"
+	DaemonMethodProgramItems    = "program.items"
 )
 
 // program.list's params: the saved Favorites alone, or the list's parts.
@@ -46,6 +58,25 @@ type DaemonProgramListParams struct {
 	// running, scheduled, favorites, recent, all or external; "" for every part. Not with Favorites.
 	Part   string `json:"part,omitempty"`
 	Search string `json:"search,omitempty"`
+	// Each row carries its program's status object. Not with Favorites.
+	Status bool `json:"status,omitempty"`
+}
+
+// program.status's params: one program, or "" for every program.
+type DaemonProgramStatusParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program,omitempty"`
+}
+
+// program.items's params: the program, its step, and optionally the run, a state filter, a search and a cursor.
+type DaemonProgramItemsParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	Step    string `json:"step"`
+	Run     string `json:"run,omitempty"`
+	State   string `json:"state,omitempty"`
+	Search  string `json:"search,omitempty"`
+	Cursor  string `json:"cursor,omitempty"`
 }
 
 // program.show's and program.stop's params.
@@ -61,15 +92,27 @@ type DaemonProgramFavoriteParams struct {
 	Favorite *bool  `json:"favorite"`
 }
 
+// program.run's params.
+type DaemonProgramRunParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	// Each input by name: a file input's text as its caller read it, a date as YYYY-MM-DD.
+	Inputs map[string]string `json:"inputs,omitempty"`
+	// An enclave to run in, by name; "" runs on this device. Refused not_built until PROG-M14-01.
+	Enclave string `json:"enclave,omitempty"`
+}
+
 // program.favorite's answer: the star as it stands, and whether this call wrote a version.
 type DaemonProgramFavoriteReply struct {
 	Favorite bool `json:"favorite"`
 	Changed  bool `json:"changed"`
 }
 
-// What the methods are built on: the list a call's network reaches, and whether its caller runs under a harness.
+// What the methods are built on: the list a call's network reaches, its runs, and whether its caller runs under a
+// harness.
 type programDaemonSource struct {
 	list         func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
+	run          func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 }
 
@@ -78,43 +121,73 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	if daemon == nil {
 		return nil
 	}
+	hosted := func(call *DaemonCall, network string) (*Sidecar, error) {
+		networkId, err := daemon.ResolveNetwork(call.Hello, network)
+		if err != nil {
+			return nil, err
+		}
+		sidecar, ok := daemon.SidecarForNetwork(networkId)
+		if !ok {
+			return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
+		}
+		return sidecar, nil
+	}
 	return programDaemonMethods(daemon, &programDaemonSource{
 		list: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) {
-			networkId, err := daemon.ResolveNetwork(call.Hello, network)
+			sidecar, err := hosted(call, network)
 			if err != nil {
 				return nil, err
 			}
-			sidecar, ok := daemon.SidecarForNetwork(networkId)
-			if !ok {
-				return nil, &DaemonNetworkError{Reason: "unknown", Networks: daemon.hostedNetworkNames()}
-			}
 			return sidecar.ProgramList()
 		},
-		underHarness: func(ctx context.Context, call *DaemonCall) bool {
-			if call.Hello == nil || call.Hello.PeerPid <= 0 {
-				return true
+		run: func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error) {
+			sidecar, err := hosted(call, network)
+			if err != nil {
+				return nil, err
 			}
-			// a harness of any hosted network's runs counts, wherever the call acts
-			for _, network := range daemon.Sidecars() {
-				if network.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
-					return true
-				}
+			run, err := sidecar.ProgramRun()
+			if err != nil {
+				return nil, err
 			}
-			return false
+			// ur harness --agent follows the run from its first prompt
+			args.started = func(harness *Harness, agent Id) {
+				harness.OpenView(agent)
+			}
+			return run.Start(ctx, args)
 		},
+		underHarness: programDaemonUnderHarness(daemon),
 	})
 }
 
+// Whether a call's process runs under a harness of any of daemon's hosted networks, the closed reading where the caller
+// cannot be named.
+func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *DaemonCall) bool {
+	return func(ctx context.Context, call *DaemonCall) bool {
+		if call.Hello == nil || call.Hello.PeerPid <= 0 {
+			return true
+		}
+		// a harness of any hosted network's runs counts, wherever the call acts
+		for _, network := range daemon.Sidecars() {
+			if network.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // What the program methods are built on outside ur daemon, as an app's tests and another host build them: the list a
-// call's network reaches, and whether its caller runs under a harness process, nil reading as under one, the closed
-// reading.
+// call's network reaches, its runs (nil refusing program.run as unavailable), and whether its caller runs under a
+// harness process, nil reading as under one, the closed reading.
 type DaemonProgramArgs struct {
 	List            func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error)
+	Run             func(ctx context.Context, call *DaemonCall, network string, args *ProgramRunArgs) (*ProgramRunResult, error)
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
 }
 
-// program.list, program.show, program.favorite and program.stop over args, as ur daemon serves them. The saved
-// Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused here. Nil without a list.
+// program.list, program.show, program.status, program.items, program.favorite, program.stop and program.run over
+// args, as ur daemon serves them. The saved Favorites read is ur daemon's own (ProgramDaemonMethods) and is refused
+// here. Nil without a list.
 func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if args == nil || args.List == nil {
 		return nil
@@ -123,7 +196,7 @@ func NewDaemonProgramMethods(args *DaemonProgramArgs) []*DaemonMethod {
 	if underHarness == nil {
 		underHarness = func(ctx context.Context, call *DaemonCall) bool { return true }
 	}
-	return programDaemonMethods(nil, &programDaemonSource{list: args.List, underHarness: underHarness})
+	return programDaemonMethods(nil, &programDaemonSource{list: args.List, run: args.Run, underHarness: underHarness})
 }
 
 // The methods over source; daemon serves the qualified Favorites read.
@@ -135,7 +208,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			if params.Favorites {
-				if params.Part != "" || params.Search != "" || daemon == nil {
+				if params.Part != "" || params.Search != "" || params.Status || daemon == nil {
 					return nil, fmt.Errorf("%w: program.list takes favorites=true alone, or a part and a search", ErrProgramInvalid)
 				}
 				return daemon.listProgramFavorites(ctx, call, params.Network)
@@ -148,7 +221,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 			if err != nil {
 				return nil, err
 			}
-			return list.List(ctx, &ProgramListArgs{Part: part, Search: params.Search})
+			return list.List(ctx, &ProgramListArgs{Part: part, Search: params.Search, Status: params.Status})
 		}},
 		{Name: DaemonMethodProgramShow, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramParams
@@ -207,6 +280,70 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			return list.Stop(ctx, id, true)
+		}},
+		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramRunParams
+			if err := programDaemonParams(call, DaemonMethodProgramRun, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			if source.run == nil {
+				return nil, fmt.Errorf("%w: program runs", ErrComputeComponentUnavailable)
+			}
+			return source.run(ctx, call, params.Network, &ProgramRunArgs{Program: id, Inputs: params.Inputs,
+				Enclave: params.Enclave, Confirmed: true})
+		}},
+		{Name: DaemonMethodProgramStatus, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramStatusParams
+			if err := programDaemonParams(call, DaemonMethodProgramStatus, &params); err != nil {
+				return nil, err
+			}
+			if params.Program == "" {
+				list, err := source.list(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				return list.Statuses(ctx)
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.Status(ctx, id)
+		}},
+		{Name: DaemonMethodProgramItems, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramItemsParams
+			if err := programDaemonParams(call, DaemonMethodProgramItems, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			args := &ProgramItemsArgs{Step: params.Step, State: AgentWorkState(params.State), Search: params.Search,
+				Cursor: params.Cursor}
+			if params.Run != "" {
+				run, err := ParseId(params.Run)
+				if err != nil || run == (Id{}) {
+					return nil, fmt.Errorf("%w: no valid run id", ErrProgramInvalid)
+				}
+				args.Run = &run
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.Items(ctx, id, args)
 		}},
 	}
 }

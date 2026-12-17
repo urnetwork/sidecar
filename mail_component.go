@@ -22,6 +22,8 @@
 //	          once mail turns off or the grant goes. Revoking the receiver ends its listen at once
 //	mta-sts   while the receiver listens and the device holds a §13 certificate for the network's pair, §15.5's
 //	          MTA-STS policy as this receiver's system publish (mail_mta_sts.go), ended with the receiver
+//	rotation  each rotated label of the member's past its end burned, once, by the first owner device to pass it
+//	          (mail_burner_rotate.go)
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
@@ -468,6 +470,10 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
 	self.passGroupInboxes(run, binding)
+	// a rotated label past its end burns on the owner's first device to pass it (§15.9's Rotation)
+	if _, err := self.EndRotatedBurners(ctx); err != nil {
+		self.log.Warningf("[mail]rotated labels did not all burn at their end yet: %v", err)
+	}
 	if binding.BurnerSelectors != nil {
 		// a burn another device made retires this device's selectors for the label too (MAIL-M9-03)
 		if _, err := self.RetireBurnedSelectors(ctx); err != nil {
@@ -596,6 +602,12 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
+	binding.Grace = func() *MailGrace {
+		limits, _ := sidecar.StorageLimits()
+		evs := sidecar.EvsClient()
+		return MailGraceOf(limits, evs != nil && evs.ReachesHostedStore())
+	}
 	// a mail search and IMAP SEARCH run on the Sidecar's engine, which answers unavailable until a host installs one
 	binding.Search = sidecar.Search
 	if zone, row, err := sidecar.networkLabelZoneRow(ctx); zone != nil {
@@ -727,6 +739,10 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 		},
 		Message: func(message *MailMessage) {
 			self.invalidateMonth(message.RepoId, message.Month)
+			if message.Merged {
+				// a merge's message is no new mail: nothing to judge or forward (mail_merge.go)
+				return
+			}
 			self.judgeReceiver(binding, message)
 			// an opted-in burner's mail forwarded, and a reply to a reverse alias relayed (MAIL-M9-04)
 			if _, err := self.considerForward(run.ctx, message); err != nil {
@@ -737,6 +753,8 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 			self.log.Warningf("[mail]ingest alarm %s on %s", alarm.Kind, alarm.RepoId)
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmDeposit, alarm.DepositorId, alarm.RepoId)
 		},
+		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
+		Waits:    self.mailWaits,
 		Clock:    self.clock,
 		Log:      self.log,
 		Settings: self.settings.Ingest,

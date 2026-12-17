@@ -109,7 +109,7 @@ func TestHarnessOwnedRenderKeepsSameParentAttemptsSeparate(t *testing.T) {
 		hash := sha256.Sum256(canonical)
 		recorded := snapshot.recordedContext()
 		if !proto.Equal(recorded, world.journal.callContext(runId, "")) || !recorded.GetExact() ||
-			recorded.GetRenderer() != SessionRendererHarness2 || len(recorded.GetOutputNodeIds()) != 0 ||
+			recorded.GetRenderer() != SessionRendererHarness3 || len(recorded.GetOutputNodeIds()) != 0 ||
 			!bytes.Equal(recorded.GetInputNodeId(), inputNodeId.Bytes()) || !bytes.Equal(recorded.GetSystemNodeId(), systemNodeId.Bytes()) ||
 			!bytes.Equal(recorded.GetRequestSha256(), hash[:]) || len(recorded.GetParams()) == 0 {
 			t.Fatalf("the snapshot changed the recorded context: %+v", recorded)

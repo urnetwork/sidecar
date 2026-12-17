@@ -8,8 +8,8 @@
 //	          This track registers general (file-mode refs file by file, git-mode refs' branches beside the
 //	          destination's; storage_migrate_merge_files.go, storage_migrate_merge_git.go), config (ST9's review;
 //	          storage_migrate_merge_config.go) and mailcfg (the union, the destination's record kept). Agents (the
-//	          union, D-SKILL-13's suffix; agents_merge.go), mail, the vault and listeners register from their own
-//	          tracks (M5, M7, M13a)
+//	          union, D-SKILL-13's suffix; agents_merge.go), mail (the union by message id; mail_merge.go), the vault
+//	          and listeners register from their own tracks (M5, M7, M13a)
 //	contract  every write a merge makes is create-only or held to the version it read (QD-721's IfVersion), so a rerun
 //	          after a kill takes what the last run wrote as its own; a merge that cannot take the repo whole answers
 //	          ErrStorageMergeRefused before it writes, and the engine reopens the clash without merge
@@ -66,6 +66,8 @@ type StorageMergeSettings struct {
 	ConfigPolicyMaxByteCount int64
 	// 160: the most bytes of a review item's label, the wizard's line.
 	ConfigLabelMaxByteCount int
+	// The mail merge's (mail_merge.go).
+	Mail *MailMergeSettings
 }
 
 // The merges' defaults.
@@ -75,6 +77,7 @@ func DefaultStorageMergeSettings() *StorageMergeSettings {
 		ConfigItemMaxCount:       1000,
 		ConfigPolicyMaxByteCount: 512 * 1024,
 		ConfigLabelMaxByteCount:  160,
+		Mail:                     DefaultMailMergeSettings(),
 	}
 }
 

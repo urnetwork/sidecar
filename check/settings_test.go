@@ -362,6 +362,18 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-14",
 				why:   "OpenSSH's algorithm names, ssh-mldsa44-ed25519@openssh.com among them, which the SSH wire format fixes; no host",
 			},
+			"cloud_aws_sigv4_test.go example.amazonaws.com": {
+				since: "2026-12-16",
+				why:   "AWS's published Signature Version 4 test suite, whose host is part of each signed vector",
+			},
+			"cloud_aws_sigv4_test.go iam.amazonaws.com": {
+				since: "2026-12-16",
+				why:   "IAM's published ListUsers signing example, whose host is part of its signed vector and canonical hash",
+			},
+			"cloud_aws_template_test.go rolesanywhere.amazonaws.com": {
+				since: "2026-12-16",
+				why:   "the IAM service principal the AWS template's role must trust (§11.3), a format constant and no host dialed",
+			},
 			"daemon_ssh_key_test.go openssh.com": {
 				since: "2026-12-14",
 				why:   "OpenSSH's algorithm names, sk-ssh-ed25519@openssh.com and ssh-mldsa44-ed25519@openssh.com, which the SSH wire format fixes; no host",

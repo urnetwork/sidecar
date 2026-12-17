@@ -9,9 +9,13 @@
 // dispatcher's Service mode only while the registration is held (§13.6), so edges' contracts reach it. §13.9's system
 // publish, tls/443/mta-sts, is a mail receiver's own component's alone, through ListenSystemPublish: it takes no tls/
 // grant or approval of its own, so that entry asks this device's config for the receiver's approved smtp/25/mx listen
-// grant instead, which stands in (SOCK-M8-01; socket_admission.go), and refuses with no approval filed. share/ is
-// `ur share add`'s alone (SOCK-M5-15), ur/ the platform's (SOCK-M9-01), the system publish its entry's, and a reserved
-// name has no owner: each is refused here. A <net> must be this sidecar's own network.
+// grant instead, which stands in (SOCK-M8-01; socket_admission.go), and refuses with no approval filed. A program share
+// host, tls/443/programs-<h>[.<scope>], is ProgramShareServer's alone, through ListenProgramSharePublish (DESIGN-COMPUTE
+// §29.11; PROG-M13-16): it takes no tls/ grant or approval either, the member's consent standing in at the sockets
+// service, and registers only while the share server says this device serves an active share naming the host. Every
+// other listen refuses a programs- host label. share/ is `ur share add`'s alone (SOCK-M5-15), ur/ the platform's
+// (SOCK-M9-01), the system publish its entry's, and a reserved name has no owner: each is refused here. A <net> must be
+// this sidecar's own network.
 //
 // The gate's action (§9.10, §16.6's grant row; QD-772, QD-740). A tls/ or smtp/ listen goes through Authorize as kind
 // listen with a grant's fields alone, as a server may see them: this sidecar as subject, the socket as sock:<name> and
@@ -1193,7 +1197,7 @@ func socketListenArgs(format *SocketFormatSettings, sockets *SidecarSocketSettin
 // A Listen on this component; allowShare lets share/ through for `ur share add` (SOCK-M5-15). §13.9's system publish
 // is refused here: only listenSystemPublish takes it.
 func (self *SocketComponent) listen(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool) (*SocketListener, error) {
-	return self.listenAs(ctx, address, settings, allowShare, false, nil)
+	return self.listenAs(ctx, address, settings, allowShare, false, nil, nil)
 }
 
 // What listenStore registers evs/store with: the store's mark and Genesis digest, which its claim covers, its
@@ -1213,18 +1217,32 @@ func (self *SocketComponent) listenStore(ctx context.Context, store *socketStore
 	if store == nil || store.classifier == nil {
 		return nil, fmt.Errorf("%w: a store listen needs its classifier", errSocketRegistrationInvalid)
 	}
-	return self.listenAs(ctx, &SocketAddress{Name: SocketStoreName}, nil, false, false, store)
+	return self.listenAs(ctx, &SocketAddress{Name: SocketStoreName}, nil, false, false, store, nil)
 }
 
 // §13.9's system publish on this component (SOCK-M8-01): tls/443/mta-sts in this network, on this sidecar's own
 // approved smtp/25/mx listen grant (socket_admission.go).
 func (self *SocketComponent) listenSystemPublish(ctx context.Context, settings *SocketListenSettings) (*SocketListener, error) {
-	return self.listenAs(ctx, &SocketAddress{Name: SocketSystemPublishName}, settings, false, true, nil)
+	return self.listenAs(ctx, &SocketAddress{Name: SocketSystemPublishName}, settings, false, true, nil, nil)
+}
+
+// A program share host's system publish on this component (DESIGN-COMPUTE §29.11): tls/443/<host> in this network,
+// registered while share says this device serves an active share naming host (socket_admission.go).
+func (self *SocketComponent) listenProgramSharePublish(ctx context.Context, host string, settings *SocketListenSettings, share *socketProgramShareListen) (*SocketListener, error) {
+	if share == nil || share.held == nil {
+		return nil, fmt.Errorf("%w: a share host's listen needs the share server's word", errSocketRegistrationInvalid)
+	}
+	if !socketProgramShareName("tls/443/" + host) {
+		// the host as a share record names it, canonical, never one the name's parse would rewrite
+		return nil, fmt.Errorf("%w: a share host is tls/443/programs-<h>[.<scope>]", errSocketRegistrationInvalid)
+	}
+	return self.listenAs(ctx, &SocketAddress{Name: "tls/443/" + host}, settings, false, false, nil, share)
 }
 
 // listen's body: allowShare lets share/ through, systemPublish is the system publish's own entry, the one way to its
-// name, which takes no other, and store is listenStore's, the one way to evs/store.
-func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool, store *socketStoreListen) (*SocketListener, error) {
+// name, which takes no other, store is listenStore's, the one way to evs/store, and programShare is
+// listenProgramSharePublish's, the one way to a programs- host.
+func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, allowShare bool, systemPublish bool, store *socketStoreListen, programShare *socketProgramShareListen) (*SocketListener, error) {
 	if settings == nil {
 		settings = &SocketListenSettings{}
 	}
@@ -1253,6 +1271,13 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	if (name == SocketSystemPublishName) != systemPublish {
 		// the system publish is a mail receiver's own component's, which no other caller reaches
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	}
+	if namespace == SocketNamespaceTls && socketProgramShareHostReserved(socketTlsHost(name)) != (programShare != nil) {
+		// a programs- host is the share server's alone, and the share server's listen takes no other name
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	}
+	if programShare != nil && (namespace != SocketNamespaceTls || !socketProgramShareName(name)) {
+		return nil, fmt.Errorf("%w: a share host is tls/443/programs-<h>[.<scope>]", errSocketRegistrationInvalid)
 	}
 	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {
 		return nil, err
@@ -1303,8 +1328,23 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 			return nil, err
 		}
 	}
+	// a share host likewise: the member's consent stands in at the service, and the share server's word here
+	if programShare != nil {
+		if settings.Expires != 0 {
+			return nil, fmt.Errorf("%w: a share host asks no grant, and so no expiry", errSocketRegistrationInvalid)
+		}
+		if args.AppMode != socketListenDefaultTlsAppMode {
+			return nil, fmt.Errorf("%w: a share host serves app mode http", errSocketRegistrationInvalid)
+		}
+		if generation == nil || generation.identity == nil || policy == nil {
+			return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+		}
+		if !programShare.held(self.clock.Now()) {
+			return nil, &SocketCodeError{Err: ErrSocketDenied}
+		}
+	}
 	grantExpireTime := time.Time{}
-	if !systemPublish && socketNamespaceProvidesService(namespace) {
+	if !systemPublish && programShare == nil && socketNamespaceProvidesService(namespace) {
 		if generation == nil || generation.authorize == nil {
 			return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 		}
@@ -1325,7 +1365,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	// tls/: the registration states when its publish ends as this device's config reads it, now that the gate ran
 	// (the file header's stated expiry). The system publish holds no tls/ grant of its own and states none, and so
 	// does a listen whose generation holds no identity to name its sidecar by
-	statesExpiry := namespace == SocketNamespaceTls && !systemPublish && generation != nil && generation.identity != nil
+	statesExpiry := namespace == SocketNamespaceTls && !systemPublish && programShare == nil && generation != nil && generation.identity != nil
 	statedSidecarId := Id{}
 	if statesExpiry {
 		statedSidecarId = generation.identity.SidecarId
@@ -1356,6 +1396,9 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	listener.admission = newSocketAdmission(self.settings, self.clock, self.networkId, listener.listenId, namespace, name, listener.nameTokens, args.MaxStreams)
 	if store != nil {
 		listener.admission.classifier = store.classifier
+	}
+	if programShare != nil {
+		listener.admission.programShareHeld = programShare.held
 	}
 	args.ListenId = listener.listenId
 	args.Ended = listener.ended
@@ -1471,6 +1514,31 @@ func (self *Sidecar) ListenSystemPublish(ctx context.Context, settings *SocketLi
 		return nil, opError(&SocketCodeError{Err: ErrSocketUnavailable})
 	}
 	listener, err := component.listenSystemPublish(ctx, settings)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return listener, nil
+}
+
+// A program share host's system publish (DESIGN-COMPUTE §29.11, §13.9's second; PROG-M13-16): tls/443/<host> in this
+// sidecar's network, host programs-<h> or programs-<h>.<scope>, where ProgramShareServer serves the member's active
+// shares. It takes no tls/ grant and asks no approval, the member's consent standing in at the sockets service
+// (PROG-M13-17), and registers only while held says this device serves an active share naming host under a
+// programs.share that is not off; each stream's admission asks held again (socket_admission.go). settings must leave
+// app mode http and ask no Expires. Listen refuses every programs- host, so only the share server reaches one. Errors
+// are as Listen's.
+func (self *Sidecar) ListenProgramSharePublish(ctx context.Context, host string, settings *SocketListenSettings, held func(now time.Time) bool) (*SocketListener, error) {
+	opError := func(err error) error {
+		return &net.OpError{Op: "listen", Net: "ur", Err: err}
+	}
+	component := self.socketComponent()
+	if component == nil {
+		return nil, opError(&SocketCodeError{Err: ErrSocketUnavailable})
+	}
+	if self.socketListenRevoked() {
+		return nil, opError(&SocketCodeError{Err: ErrSocketDenied})
+	}
+	listener, err := component.listenProgramSharePublish(ctx, host, settings, &socketProgramShareListen{held: held})
 	if err != nil {
 		return nil, opError(err)
 	}

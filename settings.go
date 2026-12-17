@@ -138,7 +138,7 @@ type SidecarSettings struct {
 	Ssh *SshSettings
 	// §13's bundled git (git_settings.go).
 	Git *GitSettings
-	// §20's recURd skill (skill_settings.go).
+	// §20's sidecar skill (skill_settings.go).
 	Skill *SkillSettings
 	// §21's web search (websearch_settings.go); Search is §16.10's index search.
 	WebSearch *WebSearchSettings
@@ -154,6 +154,8 @@ type SidecarSettings struct {
 	Safety *SafetySettings
 	// §28's support skill: the support log and the support client (support_settings.go).
 	Support *SupportSettings
+	// The cloud wizard for the person's own cloud (cloud_settings.go; owner decision 817).
+	Cloud *CloudSettings
 
 	// Envelopes one component's queue holds. Complete envelopes wait here without blocking the
 	// inline handler, and a full queue drops and counts (§5.4; connect/CODESTYLE.md:119). Default
@@ -1438,6 +1440,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Listeners:     DefaultListenersSettings(),
 		Safety:        DefaultSafetySettings(),
 		Support:       DefaultSupportSettings(),
+		Cloud:         DefaultCloudSettings(),
 
 		ComponentQueueMessageCount: 256,
 		ComponentQueueByteCount:    1024 * 1024,

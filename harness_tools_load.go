@@ -38,8 +38,10 @@ type harnessToolLoadProjection struct {
 	input, system             Id
 	chain                     [sha256.Size]byte
 	saltLine, instructions    string
-	budget                    Id
-	maxOutput                 int
+	// The person's standing instructions the run started with (§33.7), empty for none.
+	personInstructions string
+	budget             Id
+	maxOutput          int
 }
 
 // Read one inline, same-writer path from a verified SessionReader view. Require both
@@ -48,7 +50,8 @@ type harnessToolLoadProjection struct {
 func (self *harnessToolLoadProjection) render(view *SessionRunView, call *protocol.CallContext, patch *harnessToolLoadPatch) (*InferRequest, error) {
 	if self == nil || view == nil || view.unheld || self.saltLine == "" || self.vault == (Id{}) || self.writer == (Id{}) || self.run == (Id{}) || self.agent == (Id{}) ||
 		self.input == (Id{}) || self.system == (Id{}) || self.chain == ([sha256.Size]byte{}) ||
-		view.LogId != self.vault || view.RunId != self.run || !call.GetExact() || call.GetRenderer() != SessionRendererHarness2 ||
+		view.LogId != self.vault || view.RunId != self.run || !call.GetExact() ||
+		(call.GetRenderer() != SessionRendererHarness3 && call.GetRenderer() != SessionRendererHarness2) ||
 		!bytes.Equal(call.GetInputNodeId(), self.input[:]) || !bytes.Equal(call.GetSystemNodeId(), self.system[:]) {
 		return nil, errHarnessToolLoadRender
 	}
@@ -129,7 +132,11 @@ func (self *harnessToolLoadProjection) render(view *SessionRunView, call *protoc
 		id, child, parentKey = Id(body.GetParentNodeId()), node, key
 	}
 	slices.Reverse(path)
-	renderer := sessionHarnessRenderer{}
+	// the call rendered by this release's renderer, or by harness-2 where it was recorded before the meter's share
+	var renderer SessionRenderer = sessionHarnessRenderer{}
+	if call.GetRenderer() == SessionRendererHarness2 {
+		renderer = sessionHarness2Renderer{}
+	}
 	input, err := renderer.Context(path, &system, nil)
 	if err != nil {
 		return nil, err
@@ -221,6 +228,9 @@ func (self *harnessToolLoadProjection) matchesSections(items []*SessionRenderNod
 			return false
 		}
 		remaining[skill.Name] = skill.Text
+	}
+	if self.personInstructions != "" {
+		remaining[harnessPersonInstructionsSection] = self.personInstructions
 	}
 	if self.instructions != "" {
 		remaining[sessionHarnessSectionLast] = self.instructions

@@ -20,9 +20,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -556,11 +559,66 @@ func testSessionChain(parentChain []byte, itemSha256 []byte) [32]byte {
 
 // MAILCAL's presence check as a test sets it: what it answers for every reference, nil for standing.
 type testSessionMailPresence struct {
-	err error
+	err       error
+	reference *sidecar.SessionMailReference
 }
 
 func (self *testSessionMailPresence) Stands(ctx context.Context, reference *sidecar.SessionMailReference) error {
+	self.reference = reference
 	return self.err
+}
+
+// The mail tool records whether it withheld sign-in mail. A legacy call flag must leave that signed reference
+// intact and have no effect on the request or its hash (QD-1630).
+func TestSessionMailReferenceIgnoresLegacyCallFlag(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	recorder := newTestSessionRecorder(t, world)
+	system := recorder.message("", testSessionRebuildSystem("Summarize my mail."), "")
+	prompt := recorder.message(system, testSessionRebuildUser("What is unread?"), "")
+	asked := recorder.message(prompt, testSessionRebuildAssistant("", "", &sidecar.HarnessPiToolCall{
+		Id: "call_m", Name: "mail_read", Arguments: json.RawMessage(`{"id":"m1"}`),
+	}), "")
+	read := sidecar.NewHarnessPiEntryId()
+	reference := &sidecar.SessionMailReference{RepoId: sidecar.NewId(), MessageIds: []string{"m1"}, MaxChars: 4000, SignInWithheld: true}
+	result := testSessionRebuildResult("call_m", "mail_read", "a sign-in code from login.example (withheld)")
+	recorder.journal(sidecar.NewHarnessPiMessageEntry(read, asked, recorder.now(), result), "",
+		&sidecar.SessionToolResult{Name: "mail_read", BuiltIn: true, MailReference: reference})
+	current := recorder.call(read, system)
+	legacy := proto.CloneOf(current)
+	legacy.SignInWithheld = true
+	recorder.write(legacy)
+
+	_, _, view := world.openOn(t, recorder.run.RunId)
+	var first *sidecar.SessionRebuilt
+	for i, flag := range []bool{false, true} {
+		call, ok := view.Call(i + 1)
+		if !ok || call.Body.GetContext().GetSignInWithheld() != flag {
+			t.Fatalf("missing signed call with legacy flag %t", flag)
+		}
+		mail := &testSessionMailPresence{}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, Mail: mail})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckInexact || rebuilt.MailReferences != 1 || !reflect.DeepEqual(mail.reference, reference) {
+			t.Fatalf("legacy flag %t changed the signed mail reference or its check", flag)
+		}
+		if rebuilt.Request == nil || !bytes.Equal(rebuilt.RequestSha256[:], current.GetRequestSha256()) {
+			t.Fatalf("legacy flag %t failed to rebuild the signed request hash", flag)
+		}
+		if first != nil && !reflect.DeepEqual(rebuilt.Request, first.Request) {
+			t.Fatal("the legacy flag changed the displayed request")
+		}
+		first = rebuilt
+	}
+	for _, renderType := range []reflect.Type{
+		reflect.TypeFor[sidecar.SessionRenderInput](),
+		reflect.TypeFor[sidecar.SessionRenderContext](),
+	} {
+		if _, found := renderType.FieldByName("SignInWithheld"); found {
+			t.Errorf("%s still accepts the legacy call flag", renderType)
+		}
+	}
 }
 
 // A mail tool's result is kept by reference, never as text, and never re-rendered (QD-1631, S-REACH-6): the call that
@@ -724,9 +782,9 @@ func testSessionRebuildCall(t *testing.T, view *sidecar.SessionRunView, n int, r
 }
 
 // Only the current release's renderers check a call (QD-1631, S-RUNTIME-2). On a later release whose Harness renderer
-// is harness-3 alone, a call harness-2 rendered reads unverifiable, naming both renderers, with no fault, no alarm and
-// nothing rendered, though harness-3's render of its context differs from what harness-2 sent; that release's own
-// harness-3 call verifies. On this build, which holds harness-2, the harness-2 call verifies and the harness-3 call
+// is harness-4 alone, a call harness-2 rendered reads unverifiable, naming both renderers, with no fault, no alarm and
+// nothing rendered, though harness-4's render of its context differs from what harness-2 sent; that release's own
+// harness-4 call verifies. On this build, which holds harness-2, the harness-2 call verifies and the harness-4 call
 // reads unverifiable as a later release's; a renderer of a family no release here holds and an id that is no
 // renderer's read unverifiable too.
 func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
@@ -737,23 +795,23 @@ func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
 	earlier := recorder.call(prompt, system)
 	answer := recorder.message(prompt, testSessionRebuildAssistant("Nothing yet.", ""), "")
 	next := recorder.message(answer, testSessionRebuildUser("And now?"), "")
-	harness3 := testSessionLaterRenderer{id: "harness-3"}
-	later := recorder.callBy(harness3, next, system)
+	harness4 := testSessionLaterRenderer{id: "harness-4"}
+	later := recorder.callBy(harness4, next, system)
 	for _, renderer := range []string{"gateway-legacy-1", "harness-01"} {
 		recorder.write(&protocol.CallContext{InputNodeId: earlier.GetInputNodeId(), SystemNodeId: earlier.GetSystemNodeId(),
 			RequestSha256: earlier.GetRequestSha256(), Exact: true, Renderer: renderer, Params: earlier.GetParams()})
 	}
-	// were the earlier call checked by harness-3 it would alarm: harness-3 renders its context otherwise
-	rendered, err := sidecar.SessionRequestSha256(harness3, recorder.input(prompt, system, false))
+	// were the earlier call checked by harness-4 it would alarm: harness-4 renders its context otherwise
+	rendered, err := sidecar.SessionRequestSha256(harness4, recorder.input(prompt, system, false))
 	if err != nil || bytes.Equal(rendered[:], earlier.GetRequestSha256()) {
-		t.Fatalf("harness-3 renders the earlier call's context as harness-2 did: %v", err)
+		t.Fatalf("harness-4 renders the earlier call's context as harness-2 did: %v", err)
 	}
 	device, _, view := world.openOn(t, recorder.run.RunId)
 
 	// the later release
-	rebuilt := testSessionRebuildCall(t, view, 1, harness3)
+	rebuilt := testSessionRebuildCall(t, view, 1, harness4)
 	if rebuilt.Check != sidecar.SessionCheckUnverifiable || rebuilt.Fault != "" || rebuilt.Request != nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
-		!strings.Contains(rebuilt.Why, "earlier release") || !strings.Contains(rebuilt.Why, "harness-2") || !strings.Contains(rebuilt.Why, "harness-3") {
+		!strings.Contains(rebuilt.Why, "earlier release") || !strings.Contains(rebuilt.Why, "harness-2") || !strings.Contains(rebuilt.Why, "harness-4") {
 		t.Fatalf("the earlier release's call on the later release: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
 	}
 	for _, node := range rebuilt.Path {
@@ -761,7 +819,7 @@ func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
 			t.Errorf("a node of the earlier release's call: %s %s", node.Check, node.Why)
 		}
 	}
-	rebuilt = testSessionRebuildCall(t, view, 2, harness3)
+	rebuilt = testSessionRebuildCall(t, view, 2, harness4)
 	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Why != "" || !bytes.Equal(rebuilt.RequestSha256[:], later.GetRequestSha256()) ||
 		rebuilt.Request == nil || rebuilt.Request.ToolChoice != "auto" {
 		t.Fatalf("the later release's own call: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
@@ -838,7 +896,12 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	secondResult := recorder.message(answer, result, "evs:newer")
-	current := recorder.call(secondResult, system)
+	// this release's Harness records its calls by harness-3, whose meter shows the run's cached share
+	harness3, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := recorder.callBy(harness3, secondResult, system)
 	device, _, view := world.openOn(t, recorder.run.RunId)
 	old := testSessionRebuildCall(t, view, 1)
 	// harness-1 stays registered to replay calls recorded before the meter, so the older call verifies as recorded
@@ -853,7 +916,7 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 		}
 	}
 	rebuilt := testSessionRebuildCall(t, view, 2)
-	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Request == nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
+	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Request == nil || rebuilt.Renderer != sidecar.SessionRendererHarness3 ||
 		!bytes.Equal(rebuilt.RequestSha256[:], current.GetRequestSha256()) {
 		t.Fatalf("the new call did not verify: %+v", rebuilt)
 	}
@@ -879,7 +942,7 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 
 // A tampered call still alarms where the release holds its renderer (QD-1631): a model_call naming harness-2 whose
 // request_sha256 is not its context's, every node present, alarms as a renderer fault on this build beside the honest
-// call, which verifies; one naming harness-3 alarms so on the later release that holds harness-3; and the harness-2
+// call, which verifies; one naming harness-4 alarms so on the later release that holds harness-4; and the harness-2
 // one read on that later release is unverifiable with no fault, what a call made before an upgrade gives up.
 func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
@@ -889,8 +952,8 @@ func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
 	honest := recorder.call(prompt, system)
 	tampered := bytes.Clone(honest.GetRequestSha256())
 	tampered[0] ^= 1
-	harness3 := testSessionLaterRenderer{id: "harness-3"}
-	for _, renderer := range []string{sidecar.SessionRendererHarness2, harness3.Id()} {
+	harness4 := testSessionLaterRenderer{id: "harness-4"}
+	for _, renderer := range []string{sidecar.SessionRendererHarness2, harness4.Id()} {
 		recorder.write(&protocol.CallContext{InputNodeId: honest.GetInputNodeId(), SystemNodeId: honest.GetSystemNodeId(),
 			RequestSha256: tampered, Exact: true, Renderer: renderer, Params: honest.GetParams()})
 	}
@@ -905,8 +968,8 @@ func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
 		fault     string
 	}{
 		{n: 2, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
-		{n: 3, renderers: []sidecar.SessionRenderer{harness3}, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
-		{n: 2, renderers: []sidecar.SessionRenderer{harness3}, check: sidecar.SessionCheckUnverifiable},
+		{n: 3, renderers: []sidecar.SessionRenderer{harness4}, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
+		{n: 2, renderers: []sidecar.SessionRenderer{harness4}, check: sidecar.SessionCheckUnverifiable},
 	} {
 		rebuilt := testSessionRebuildCall(t, view, c.n, c.renderers...)
 		if rebuilt.Check != c.check || rebuilt.Fault != c.fault {

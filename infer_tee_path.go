@@ -133,7 +133,7 @@ type inferTeeInvokeRequest struct {
 	// Informational maxima: the broker holds the model's worst case (§9.7).
 	MaxInputTokens  uint32
 	MaxOutputTokens uint32
-	// The call's agent, nil for none.
+	// The agent whose budget pays for the call, nil without an agent.
 	AgentId *Id
 	// Whether the sealed body asks for a stream.
 	Stream bool
@@ -544,6 +544,8 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		return inferTeeRefuse(SupportLogTeeRefusalSealing,
 			newInferError(InferErrorTeeUnverified, "the request could not be sealed to the verified instance's key"))
 	}
+	// the bytes sealed to the instance, for the caller's cache miss label (infer_cache_miss.go)
+	inferObserveCacheBody(ctx, plan.request.Body)
 	invoke := &inferTeeInvokeRequest{
 		Name:            call.Name,
 		RequestId:       plan.requestId,
@@ -554,7 +556,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		Nonce:           invocation.nonce,
 		MaxInputTokens:  inferDirectTokens(call.Entry.ContextWindow),
 		MaxOutputTokens: inferDirectTokens(call.Entry.MaxOutput),
-		AgentId:         call.Request.AgentId,
+		AgentId:         call.Request.agentForBilling(),
 		Stream:          plan.request.Stream,
 		Method:          http.MethodPost,
 		Route:           scope.invoke,
@@ -661,12 +663,9 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 	if charge != nil && charge.Usage == nil {
 		charge = nil
 	}
-	shown := InferUsage{
-		InputTokens:     sealed.InputTokens,
-		OutputTokens:    sealed.OutputTokens,
-		CachedTokens:    sealed.CachedTokens,
-		ReasoningTokens: sealed.ReasoningTokens,
-	}
+	// every count the sealed usage holds, cache writes among them (entry 25 §50.5), and only the broker's charge
+	shown := *sealed
+	shown.ChargeNanoUsd, shown.ProviderChargeNanoUsd, shown.CoveredNanoUsd, shown.CacheMiss = 0, 0, 0, nil
 	if charge != nil {
 		shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
 		shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd

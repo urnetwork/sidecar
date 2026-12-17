@@ -104,6 +104,12 @@ func harnessToolEventHasAccounting(event *HarnessEvent) bool {
 // The line read by the model and shown in the terminal. All words come from
 // this formatter. The record supplies only the counters and enum values.
 func (self *HarnessTurnMeter) Text() string {
+	return self.text(true)
+}
+
+// The line, with the run's cached share where share, as this release writes it, and without it as calls recorded
+// before the share (session_render_harness.go's harness-2) read it.
+func (self *HarnessTurnMeter) text(share bool) string {
 	contextText := "?"
 	if self.ContextTokens != nil {
 		contextText = harnessMeterTokens(*self.ContextTokens, harnessMeterTokenUnit(self.ContextWindow))
@@ -126,9 +132,14 @@ func (self *HarnessTurnMeter) Text() string {
 	if seconds >= 60 {
 		elapsed = fmt.Sprintf("%d min", seconds/60)
 	}
+	// the run's cached input and its share of all input so far, the run's h rounded down (entry 25 §50.5, Q-CACHE-1)
+	cached := harnessMeterTokens(self.RunCachedTokens, inputUnit)
+	if share {
+		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
+	}
 	return fmt.Sprintf(harnessMeterLinePrefix+"%d | context %s of %s | in %s (cached %s) out %s | %s%s | %s",
 		self.Turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
-		harnessMeterTokens(self.RunInputTokens, inputUnit), harnessMeterTokens(self.RunCachedTokens, inputUnit),
+		harnessMeterTokens(self.RunInputTokens, inputUnit), cached,
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
 }
 
@@ -261,7 +272,8 @@ func harnessResponseUsageOf(message *HarnessPiMessage) *harnessResponseUsage {
 // Converts native inference usage to Pi counters and cost in dollars.
 func harnessPiUsageOf(usage *InferUsage) *HarnessPiUsage {
 	pi := &HarnessPiUsage{Input: int64(usage.InputTokens), Output: int64(usage.OutputTokens),
-		CacheRead: int64(usage.CachedTokens), TotalTokens: int64(usage.InputTokens + usage.OutputTokens)}
+		CacheRead: int64(usage.CachedTokens), CacheWrite: int64(usage.CacheWriteTokens),
+		TotalTokens: int64(usage.InputTokens + usage.OutputTokens)}
 	if 0 < usage.ReasoningTokens {
 		reasoning := int64(usage.ReasoningTokens)
 		pi.Reasoning = &reasoning
@@ -285,6 +297,8 @@ func (self *harnessMeterAccounting) add(usage *InferUsage) {
 	}
 	self.usage.InputTokens += min(usage.InputTokens, math.MaxUint64-self.usage.InputTokens)
 	self.usage.CachedTokens += min(usage.CachedTokens, math.MaxUint64-self.usage.CachedTokens)
+	self.usage.CacheWriteTokens += min(usage.CacheWriteTokens, math.MaxUint64-self.usage.CacheWriteTokens)
+	self.usage.CacheWriteLongTokens += min(usage.CacheWriteLongTokens, math.MaxUint64-self.usage.CacheWriteLongTokens)
 	self.usage.OutputTokens += min(usage.OutputTokens, math.MaxUint64-self.usage.OutputTokens)
 	self.usage.ChargeNanoUsd += min(usage.ChargeNanoUsd, math.MaxUint64-self.usage.ChargeNanoUsd)
 }
@@ -323,8 +337,8 @@ func harnessLegacyUsage(usage *HarnessPiUsage) *InferUsage {
 		return nil
 	}
 	amount := math.Round(usage.Cost.Total * 1e9)
-	infer := &InferUsage{InputTokens: uint64(max(usage.Input, 0)),
-		CachedTokens: uint64(max(usage.CacheRead, 0)), OutputTokens: uint64(max(usage.Output, 0))}
+	infer := &InferUsage{InputTokens: uint64(max(usage.Input, 0)), CachedTokens: uint64(max(usage.CacheRead, 0)),
+		CacheWriteTokens: uint64(max(usage.CacheWrite, 0)), OutputTokens: uint64(max(usage.Output, 0))}
 	if 0 < amount && amount < float64(math.MaxUint64) {
 		infer.ChargeNanoUsd = uint64(amount)
 	}
@@ -431,7 +445,9 @@ func (self *harnessAgent) emitResponseUsage(model string, response *harnessRespo
 	if call := response.Call; call != nil {
 		usage.InputTokens, usage.OutputTokens = call.InputTokens, call.OutputTokens
 		usage.CachedTokens, usage.ReasoningTokens = call.CachedTokens, call.ReasoningTokens
+		usage.CacheWriteTokens, usage.CacheWriteLongTokens = call.CacheWriteTokens, call.CacheWriteLongTokens
 		usage.ChargeNanoUsd = call.ChargeNanoUsd
+		usage.CacheMiss = call.CacheMiss
 	}
 	self.emit(NewHarnessUsageEvent(usage))
 }

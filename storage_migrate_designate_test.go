@@ -1,0 +1,255 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// The moves a designation and a store move record (storage_migrate_designate.go; STORAGE-814 T48; §11.13.1's
+// designate, join, move and bar rows): the designating island's whole move once its verified log designates another
+// device, a joining island's merge into a store of another Genesis, the store move's driver and destination judged in
+// the store's verified state, a move recorded once, and a whole move's run failing closed with the bar standing.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The designated row: nothing before the designation, then this island's whole move to the designated holder under the
+// island's Genesis; nothing where the island is not this device's own in use, or the designation names this device.
+func TestStorageMoveDesignatedProposesTheIslandsWholeMove(t *testing.T) {
+	net := newTestConfigNet(t)
+	holder := net.device("the store indexer", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	thisId := net.owner.sidecarId
+	genesis := net.log.State().genesisChain[:]
+	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Clone(genesis)}
+	if proposal := storageMoveDesignatedProposal(thisId, island, true, net.log.State()); proposal != nil {
+		t.Fatalf("a move with no designation: %+v", proposal)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	state := net.log.State()
+	proposal := storageMoveDesignatedProposal(thisId, island, true, state)
+	if proposal == nil {
+		t.Fatal("no move once the island's log designates another device")
+	}
+	if proposal.Reason != SidecarMigrationDesignated || proposal.Source.Mode != StorageModeIsland ||
+		storageMigrateHolder(proposal.Source) != thisId || !bytes.Equal(proposal.Source.GenesisSha256, genesis) {
+		t.Fatalf("the source: %+v", proposal)
+	}
+	if len(proposal.Destinations) != 1 || proposal.Destinations[0].Mode != StorageModeNetwork ||
+		storageMigrateHolder(proposal.Destinations[0]) != holder.sidecarId || !bytes.Equal(proposal.Destinations[0].GenesisSha256, genesis) {
+		t.Fatalf("the destination: %+v", proposal.Destinations)
+	}
+	otherId := NewId()
+	otherGenesis := bytes.Repeat([]byte{7}, len(genesis))
+	for _, inUse := range []StorageStoreRef{
+		{Mode: StorageModeNetwork, HolderId: &holder.sidecarId, GenesisSha256: bytes.Clone(genesis)},
+		{Mode: StorageModeIsland, HolderId: &otherId, GenesisSha256: bytes.Clone(genesis)},
+		{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: otherGenesis},
+		{Mode: StorageModeHosted},
+	} {
+		if proposal := storageMoveDesignatedProposal(thisId, inUse, true, state); proposal != nil {
+			t.Errorf("a move from %+v", inUse)
+		}
+	}
+	if proposal := storageMoveDesignatedProposal(thisId, island, false, state); proposal != nil {
+		t.Error("a move before the store in use was read")
+	}
+	// the holder's own island designating it is the network store in place: no move
+	if proposal := storageMoveDesignatedProposal(holder.sidecarId, StorageStoreRef{
+		Mode: StorageModeIsland, HolderId: &holder.sidecarId, GenesisSha256: bytes.Clone(genesis),
+	}, true, state); proposal != nil {
+		t.Error("a move of the designated holder's own island")
+	}
+}
+
+// The join row: this device's island in use merges into a store of another Genesis; the island's own Genesis, an
+// unknown one, another device's store in use, or a holder that is this device records nothing.
+func TestStorageMoveIslandMergeProposal(t *testing.T) {
+	thisId, holderId := NewId(), NewId()
+	islandGenesis, storeGenesis := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Clone(islandGenesis)}
+	proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, holderId, storeGenesis)
+	if proposal == nil || proposal.Reason != SidecarMigrationDesignated || !bytes.Equal(proposal.Source.GenesisSha256, islandGenesis) ||
+		storageMigrateHolder(proposal.Destinations[0]) != holderId || proposal.Destinations[0].Mode != StorageModeNetwork ||
+		!bytes.Equal(proposal.Destinations[0].GenesisSha256, storeGenesis) {
+		t.Fatalf("the island's merge: %+v", proposal)
+	}
+	for name, proposal := range map[string]*StorageMigrationProposal{
+		"the island's own store": storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, holderId, islandGenesis),
+		"an unknown Genesis":     storageMoveIslandMergeProposal(thisId, island, true, nil, holderId, storeGenesis),
+		"another island":         storageMoveIslandMergeProposal(NewId(), island, true, islandGenesis, holderId, storeGenesis),
+		"this device's store":    storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, thisId, storeGenesis),
+		"no store read":          storageMoveIslandMergeProposal(thisId, island, false, islandGenesis, holderId, storeGenesis),
+		"a network store in use": storageMoveIslandMergeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}, true, islandGenesis, holderId, storeGenesis),
+	} {
+		if proposal != nil {
+			t.Errorf("%s: %+v", name, proposal)
+		}
+	}
+}
+
+// The driver row: an Owner's consented device standing under its identity key; never a member's device of another
+// role, an Owner's read_only one, one presenting another key, a paired one or a device the store does not admit.
+func TestStorageMigrateDriverStandsForAnOwnersConsentedDevice(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, memberDevice := net.consentedMember("a member")
+	second := net.device("the owner's laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, second, 0)
+	readOnly := net.device("the owner's kiosk", net.ownerMemberId)
+	net.admitDevice(net.owner, readOnly, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	paired := net.admitPaired("the owner's phone")
+	state := net.log.State()
+	now := time.UnixMilli(net.timeMs)
+	if !storageMigrateDriverStanding(state, net.owner.sidecarId, net.owner.publicKey(), now) {
+		t.Error("the owner's first device")
+	}
+	if !storageMigrateDriverStanding(state, second.sidecarId, second.publicKey(), now) {
+		t.Error("the owner's device its consented device admitted")
+	}
+	for name, device := range map[string]testConfigDevice{
+		"another member's device": memberDevice,
+		"a read_only device":      readOnly,
+		"a paired device":         paired,
+		"a device not admitted":   net.device("a stranger", net.ownerMemberId),
+	} {
+		if storageMigrateDriverStanding(state, device.sidecarId, device.publicKey(), now) {
+			t.Errorf("%s drives", name)
+		}
+	}
+	if storageMigrateDriverStanding(state, second.sidecarId, net.owner.publicKey(), now) {
+		t.Error("a device presenting another device's key drives")
+	}
+	if storageMigrateDriverStanding(state, second.sidecarId, nil, now) {
+		t.Error("a device presenting no key drives")
+	}
+	if !storageMoveDestinationStanding(state, second.sidecarId, net.owner.sidecarId, now) ||
+		storageMoveDestinationStanding(state, net.owner.sidecarId, net.owner.sidecarId, now) ||
+		storageMoveDestinationStanding(state, paired.sidecarId, net.owner.sidecarId, now) ||
+		storageMoveDestinationStanding(state, NewId(), net.owner.sidecarId, now) {
+		t.Error("a store move's destination: a standing, unpaired device other than this one alone")
+	}
+}
+
+// The once row and the whole run: a whole move recorded pending with the bar standing, recorded again as the same
+// migration, refused at Start before anything is recorded, so no pause or resume takes it; a whole move needs its
+// source's Genesis and keeps it at the destination.
+func TestStorageMoveProposedOnceAndItsWholeRunFailsClosed(t *testing.T) {
+	ctx := t.Context()
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
+		Store: newTestMemoryStore(),
+		Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
+			t.Error("a whole move's run reached a store's client")
+			return nil, ErrStorageStoreUnreachable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thisId, holderId := NewId(), NewId()
+	genesis := bytes.Repeat([]byte{3}, 32)
+	repoIds := []Id{NewId(), NewId()}
+	proposal := func() *StorageMigrationProposal {
+		return &StorageMigrationProposal{
+			Reason:       SidecarMigrationDesignated,
+			Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Clone(genesis)},
+			Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Clone(genesis)}},
+			Repos:        []*SidecarMigrationRepo{{RepoId: repoIds[0], Admin: true}, {RepoId: repoIds[1], Admin: true}},
+		}
+	}
+	first, err := storageMoveProposeOnce(ctx, engine, proposal(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Whole || first.State != SidecarMigrationPending || len(first.Repos) != 2 {
+		t.Fatalf("the whole move: %+v", first)
+	}
+	again, err := storageMoveProposeOnce(ctx, engine, proposal(), true)
+	if err != nil || again.MigrationId != first.MigrationId {
+		t.Fatalf("recorded twice: %v, %v", again, err)
+	}
+	if merge, err := storageMoveProposeOnce(ctx, engine, proposal(), false); err != nil || merge.MigrationId == first.MigrationId || merge.Whole {
+		t.Fatalf("a merge of the same stores is another migration: %v, %v", merge, err)
+	}
+	if pending := engine.Pending(); len(pending) != 4 {
+		t.Fatalf("the bar: %d repos", len(pending))
+	}
+	state := &SidecarStorageState{}
+	engine.FillStorageStatus(state)
+	if state.Migrations != 2 || state.Migration != string(SidecarMigrationPending) {
+		t.Fatalf("the status: %+v", state)
+	}
+	if _, err := engine.Start(ctx, first.MigrationId, holderId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("a whole move started: %v", err)
+	}
+	held, err := engine.Get(first.MigrationId)
+	if err != nil || held.State != SidecarMigrationPending || held.Destination != nil {
+		t.Fatalf("a refused start changed the record: %+v, %v", held, err)
+	}
+	// it never runs, so neither a pause nor a resume takes it
+	if _, err := engine.Pause(first.MigrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationState) {
+		t.Fatalf("the pause of a whole move that never ran: %v", err)
+	}
+	if _, err := engine.Resume(ctx, first.MigrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationState) {
+		t.Fatalf("a whole move resumed: %v", err)
+	}
+	// a whole move's record left running, as another build might, is refused at its run before any store is dialed
+	running := held.clone()
+	running.MigrationId, running.State = NewId(), SidecarMigrationRunning
+	destination := running.Destinations[0].clone()
+	running.Destination = &destination
+	if err := engine.save(running); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Resume(ctx, running.MigrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("a running whole move resumed: %v", err)
+	}
+	noGenesis := proposal()
+	noGenesis.Source.GenesisSha256 = nil
+	if _, err := storageMoveProposeOnce(ctx, engine, noGenesis, true); err == nil {
+		t.Fatal("a whole move with no source Genesis")
+	}
+	another := proposal()
+	another.Destinations[0].GenesisSha256 = bytes.Repeat([]byte{4}, 32)
+	if _, err := storageMoveProposeOnce(ctx, engine, another, true); err == nil {
+		t.Fatal("a whole move into another Genesis")
+	}
+	itself := proposal()
+	itself.Destinations[0].HolderId = &thisId
+	itself.Destinations[0].Mode = StorageModeNetwork
+	if _, err := storageMoveProposeOnce(ctx, engine, itself, true); err == nil {
+		t.Fatal("a whole move into its own holder")
+	}
+	unnamed := proposal()
+	unnamed.Reason = SidecarMigrationStoreMoved
+	unnamed.Destinations[0].GenesisSha256 = nil
+	taken, err := storageMoveProposeOnce(ctx, engine, unnamed, true)
+	if err != nil || !bytes.Equal(taken.Destinations[0].GenesisSha256, genesis) {
+		t.Fatalf("a destination naming no Genesis takes the source's: %+v, %v", taken, err)
+	}
+}
+
+// A store move's act: the person's alone, and its reason and destination's mode one of the move row's.
+func TestStorageMoveActRefusesWhatTheMoveRowDoesNot(t *testing.T) {
+	sidecar := &Sidecar{}
+	if _, err := sidecar.ProposeStoreMove(t.Context(), &StorageMoveParams{
+		Reason: SidecarMigrationStoreMoved, HolderId: NewId(), Mode: StorageModeNetwork,
+	}, SidecarActUnconfirmed); !errors.Is(err, ErrStorageRefused) {
+		t.Fatalf("an unconfirmed store move: %v", err)
+	}
+	for _, params := range []*StorageMoveParams{
+		nil,
+		{Reason: SidecarMigrationStoreMoved, HolderId: NewId(), Mode: StorageModeIsland},
+		{Reason: SidecarMigrationStoreRemoved, HolderId: NewId(), Mode: StorageModeNetwork},
+		{Reason: SidecarMigrationHolderLost, HolderId: NewId(), Mode: StorageModeNetwork},
+		{Reason: SidecarMigrationDesignated, HolderId: NewId(), Mode: StorageModeNetwork},
+		{Reason: SidecarMigrationHolderStopped, HolderId: NewId(), Mode: StorageModeHosted},
+	} {
+		if _, err := sidecar.proposeStoreMove(t.Context(), params, NewId(), []byte{1}); !errors.Is(err, errInvalidSettings) {
+			t.Errorf("%+v: %v", params, err)
+		}
+	}
+}

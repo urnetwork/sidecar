@@ -158,6 +158,8 @@ func TestComputeProviderGateTransitions(t *testing.T) {
 		{id: ComputeProviderIdEngy, gate: "G-SRCH-parallel"},
 		{id: ComputeProviderIdEngy, gate: ""},
 		{id: ComputeProviderIdParallel, gate: ComputeProviderGateAny},
+		{id: ComputeProviderIdGcp, gate: ComputeProviderGateAny},
+		{id: ComputeProviderIdAws, gate: ""},
 		{id: "targon", gate: ComputeProviderGateAny},
 	} {
 		if _, err := computeProviderGateTransition(c.id, ComputeProviderStatusGated, nil, c.gate, true); err == nil {

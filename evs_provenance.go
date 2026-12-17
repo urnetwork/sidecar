@@ -10,13 +10,16 @@
 //	         EvsAgentProvenanceMessage: repo_id || ref_id || push_id || i64be(time_ms) || u32be(n) || the push's n
 //	         carried commits' oids in its order. The push id commits at most once (I-EVS-3) and the statement that
 //	         names it is the identity key's, so the signature speaks for this push alone and, in git mode, for its
-//	         commits. Its AgentCert, key id and signature ride beside agent_id. A host with no provenance signer, or an
-//	         agent whose subkey was revoked, names the agent alone, agent_asserted
-//	read     EvsCheckPushProvenance: no agent, unattributed; an agent with no certificate, agent_asserted; else
-//	         VerifyAgentProvenance under the identity key that signed the statement, the statement's time_ms as the
-//	         entry's time and SidecarAgentSubkeySettings' bound: verified, or refused, which the reader alarms as
-//	         tampering (SidecarEvsAlarmTamper) and never attributes to the agent. A writer revoked for compromise is the
-//	         caller's to judge before it asks (QD-232)
+//	         commits. Its AgentCert, key id and signature ride beside agent_id, the certificate with no signature of
+//	         its own: the statement's double signature covers it through sealed_metadata_sha256 (owner decision 821).
+//	         A host with no provenance signer, or an agent whose subkey was revoked, names the agent alone,
+//	         agent_asserted
+//	read     EvsCheckPushProvenance, on a statement the reader verified and the sealed metadata its
+//	         sealed_metadata_sha256 names: no agent, unattributed; an agent with no certificate, agent_asserted; else
+//	         VerifyAgentProvenance with the statement's signer as the sidecar the certificate must name, the
+//	         statement's time_ms as the entry's time and SidecarAgentSubkeySettings' bound: verified, or refused, which
+//	         the reader alarms as tampering (SidecarEvsAlarmTamper) and never attributes to the agent. A writer revoked
+//	         for compromise is the caller's to judge before it asks (QD-232)
 //	tainted  the run's bit rides beside them, on format 1 too from M3 (plan-MCP-format1-tainted-files, QD-042; QD-851):
 //	         a write made in a run names its bit (EvsWritePathsArgs.Tainted, EvsWriteAtTipArgs.Tainted,
 //	         EvsWriteEffect.Tainted), read as it stands; a push bound to no run carries none
@@ -107,11 +110,11 @@ func evsSignPushProvenance(provenance *protocol.EvsProvenance, sign EvsSignProve
 type EvsPushProvenanceCheck struct {
 	RepoId Id
 	RefId  Id
-	// The push's verified statement and its opened sealed metadata.
+	// The push's verified statement and its opened sealed metadata, whose bytes the statement's
+	// sealed_metadata_sha256 names as the payload check held them: the statement's double signature is what vouches
+	// for the AgentCert inside (owner decision 821).
 	Statement *EvsStatement
 	Metadata  *protocol.EvsSealedMetadata
-	// The identity key that signed the statement, as the reader's state pins it (§6.9).
-	IdentityPublicKey []byte
 	// The format's bound on certificates, the reader's own (Sidecar.Settings.AgentSubkeys).
 	Settings *SidecarAgentSubkeySettings
 }
@@ -168,7 +171,7 @@ func EvsCheckPushProvenance(check *EvsPushProvenanceCheck) (*EvsPushProvenance, 
 	}
 	message := EvsAgentProvenanceMessage(check.RepoId, check.RefId, pushId, push.GetTimeMs(), evsSealedCommitOids(check.Metadata.GetCommits()))
 	verdict, err := VerifyAgentProvenance(&AgentProvenanceCheck{
-		SidecarId: signerId, IdentityPublicKey: check.IdentityPublicKey, EntryTime: evsTime(push.GetTimeMs()),
+		SidecarId: signerId, EntryTime: evsTime(push.GetTimeMs()),
 		AgentId: agentId, Cert: provenance.GetAgentCert(), KeyId: provenance.GetAgentKeyId(),
 		Signature: provenance.GetAgentSignature(), Purpose: AgentProvenancePurposeEvsAgent, Message: message,
 		Settings: settings,
@@ -185,34 +188,18 @@ func EvsCheckPushProvenance(check *EvsPushProvenanceCheck) (*EvsPushProvenance, 
 	return read, nil
 }
 
-// A push's provenance as this client reads it: EvsCheckPushProvenance under the signer's identity key at the
-// statement's own pin, a refused subkey signature alarmed as tampering and read unattributed, with Refused set. A pin
-// before what this device retains gives the key the oldest retained rows that admit the signer give it (QD-1178).
+// A push's provenance as this client reads it: EvsCheckPushProvenance over a statement the read verified under its
+// signer's identity key at its own pin, a pin before what this device retains under the key the oldest retained rows
+// that admit the signer give it (QD-1178), and the sealed metadata its payload check bound to it; a refused subkey
+// signature alarmed as tampering and read unattributed, with Refused set. The certificate needs no key of its own:
+// the statement's double signature covers it (owner decision 821).
 func (self *EvsClient) checkPushProvenance(repoId Id, refId Id, statement *EvsStatement, metadata *protocol.EvsSealedMetadata) (*EvsPushProvenance, error) {
-	newest, err := self.verifier.config()
-	if err != nil {
-		return nil, err
-	}
-	state, err := newest.At(statement.Push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
-	if err != nil && !unjudged {
-		return nil, err
-	}
 	signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())
 	if err != nil {
 		return nil, fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
 	}
-	var identityKey []byte
-	if unjudged {
-		if identityKey, err = evsUnjudgedSignerKey(newest, signerId, statement.Push.GetAuth()); err != nil {
-			return nil, err
-		}
-	} else {
-		identityKey = state.IdentityKey(signerId)
-	}
 	read, err := EvsCheckPushProvenance(&EvsPushProvenanceCheck{
-		RepoId: repoId, RefId: refId, Statement: statement, Metadata: metadata,
-		IdentityPublicKey: identityKey, Settings: self.args.AgentSubkeys,
+		RepoId: repoId, RefId: refId, Statement: statement, Metadata: metadata, Settings: self.args.AgentSubkeys,
 	})
 	if errors.Is(err, ErrAgentProvenanceInvalid) {
 		self.alarm(repoId, refId, SidecarEvsAlarmTamper, "", &signerId)

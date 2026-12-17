@@ -28,6 +28,7 @@ package evsservice
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"google.golang.org/protobuf/proto"
@@ -191,7 +192,8 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 }
 
 // The take row's gate: repo/ read from the cluster, never the cache, arriving. Nil once it has answered: a placed
-// repo in another state its own refusal, an active one 404 NOT_FOUND.
+// repo in another state its own refusal, an active one 404 NOT_FOUND, and an arrival that names no migration, which
+// the place row never writes, a store's fault, 503.
 func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObject {
 	read, err := self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
 	if !self.answerTransition(request, err) {
@@ -199,6 +201,10 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+		if _, valid := arrivalMigrationId(read.Object); !valid {
+			self.answerTransition(request, fmt.Errorf("%w: an arriving repo with no valid migration id", sidecar.ErrEvsRepoInvalid))
+			return nil
+		}
 		return read.Object
 	case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return read.Object
@@ -210,6 +216,12 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	}
 	request.RefuseRepo(repoStateRefusal(read.Object))
 	return nil
+}
+
+// The migration an arrival names, and whether it names one: 16 bytes, not all zero, as the place row writes it.
+func arrivalMigrationId(repo *protocol.EvsRepoObject) (sidecar.Id, bool) {
+	id, err := sidecar.IdFromBytes(repo.GetMigrationId())
+	return id, err == nil && id != (sidecar.Id{})
 }
 
 // A cross-log replay or a same-log PATH_EPOCH registers its ref, including a version-zero placeholder. The replay

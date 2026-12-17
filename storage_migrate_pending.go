@@ -15,6 +15,8 @@
 
 package sidecar
 
+import "math"
+
 // One repo the bar shows.
 type SidecarMigrationBarRepo struct {
 	MigrationId Id
@@ -69,13 +71,40 @@ func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigration
 // shows, never fewer than another source counted; and Migration, the newest's state. Records that cannot be read fill
 // nothing.
 func (self *StorageMigrationEngine) FillStorageStatus(state *SidecarStorageState) {
-	migrations, err := self.List()
-	if err != nil || len(migrations) == 0 {
+	if self.load() == nil {
+		self.fillLoadedMigrationStatus(state)
+	}
+}
+
+// A status source must use memory alone. A damaged record must never yield a partial count or
+// panic during startup, even if it parsed as JSON with a null repo.
+func (self *StorageMigrationEngine) fillLoadedMigrationStatus(state *SidecarStorageState) {
+	migrations := self.migrationSnapshot()
+	if len(migrations) == 0 {
 		return
+	}
+	for _, migration := range migrations {
+		if migration.MigrationId == (Id{}) {
+			return
+		}
+		switch migration.State {
+		case SidecarMigrationPending, SidecarMigrationClashed, SidecarMigrationRunning,
+			SidecarMigrationPaused, SidecarMigrationDone, SidecarMigrationFailed:
+		default:
+			return
+		}
+		for _, repo := range migration.Repos {
+			if repo == nil || repo.ByteCount < 0 {
+				return
+			}
+		}
 	}
 	shown := map[Id]bool{}
 	byteCount := int64(0)
 	for _, repo := range storageMigrationPending(migrations) {
+		if math.MaxInt64-byteCount < repo.Repo.ByteCount {
+			return
+		}
 		byteCount += repo.Repo.ByteCount
 		shown[repo.MigrationId] = true
 	}

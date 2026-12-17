@@ -8,7 +8,7 @@
 // is refused before the agent starts.
 //
 // Tokens are estimated as Pi does, bytes over HarnessSettings.TokenEstimateByteCount, over each tool's name,
-// description and schema, the recURd skill's text, and once each, the text of a skill the tools come with (§28.4).
+// description and schema, the sidecar skill's text, and once each, the text of a skill the tools come with (§28.4).
 
 package sidecar
 
@@ -203,6 +203,18 @@ func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
 	return set
 }
 
+// The set's tools that ceiling names, in the set's order, with the skills they come with: what a run whose head lists
+// more, a launched child's (harness_cache_affinity.go), may call.
+func (self *harnessToolSet) within(ceiling []string) *harnessToolSet {
+	set := &harnessToolSet{small: self.small}
+	for i, name := range self.names {
+		if slices.Contains(ceiling, name) {
+			set.add(name, self.tools[i], self.specs[i])
+		}
+	}
+	return set
+}
+
 // Captures and counts owned declarations on a freshly selected proposal. Already captured declarations and skills
 // stay fixed, while the executable tools and specs come from the current selection.
 func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previous *harnessToolSet, coreSkill string) (int64, error) {
@@ -217,7 +229,8 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 		if !utf8.ValidString(captured.Name) || !utf8.ValidString(captured.Text) {
 			return fmt.Errorf("%w: tool skill %q", errHarnessToolTextInvalid, captured.Name)
 		}
-		if captured.Name == sessionHarnessSectionFirst || captured.Name == sessionHarnessSectionLast {
+		if captured.Name == sessionHarnessSectionFirst || captured.Name == sessionHarnessSectionLast ||
+			captured.Name == harnessPersonInstructionsSection {
 			return fmt.Errorf("%w: %q", errHarnessToolSkillReserved, captured.Name)
 		}
 		if text, seen := skills[captured.Name]; seen {
