@@ -36,7 +36,7 @@ This document refers to it rather than repeating it.
 
 ## 1. The short version
 
-- **The end-to-end tests to write (2026-12-02).** Section 10 plans 519 tests. Each is one end-to-end use case of
+- **The end-to-end tests to write (2026-12-02).** Section 10 plans 544 tests. Each is one end-to-end use case of
   DESIGN.md and DESIGN-COMPUTE.md, driven in Go through the sdk and `ur` against the real services, as a person would.
   It maps every use case to its tests. The owner decided on 2026-12-02 that all of them
   gate version 0 (section 10.9), except PAR-1 to PAR-17, added on 2026-12-06 for parallel by default (CO-67),
@@ -55,6 +55,8 @@ This document refers to it rather than repeating it.
   FL-1 to FL-6, FL-8 and FL-10, added on 2026-12-11 for frontier labs (CO-112, CO-115), and TEE-1 to TEE-14, added
   the same day for TEE placement (CO-113, CO-116), and HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, for the improvement
   loops (CO-114, CO-117), which gate the second pass instead (section 10.7). HIMP-12 gates version 0 at M14.
+  TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
+  IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16 gate the second pass.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -298,9 +300,9 @@ are the designer's notes for the TIER and CACHE tests these lanes make buildable
 ### 4.6 The second-pass fold
 
 On 2026-12-15 the owner asked to fold [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) into the designs (QD-1838).
-Entries 1 to 24 are folded. Section 10.10 holds 519 tests through IREV. Entry 17's fold (`c8f8f8efc`) brought UPD
+Entries 1 to 25 are folded. Section 10.10 holds 544 tests through CACHE. Entry 17's fold (`c8f8f8efc`) brought UPD
 after section 11's assessment of the other 400 tests, so 11.3.37 gives its targets from the handoff. Sections
-11.4.1 to 11.4.7 keep the later targets until the next assessment. Entries 25 to 30 follow in order. Once
+11.4.1 to 11.4.8 keep the later targets until the next assessment. Entries 26 to 30 follow in order. Once
 all are in, section 10 plans 622 tests ([INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md) §6).
 Each fold updates §1, 10.4 to 10.7, 10.9 and 10.10. Status in §11 remains as assessed on the recorded tips.
 
@@ -790,7 +792,7 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **519 tests** in 44 areas: 225 P0, 274 P1 and 20 P2. It assumes the first version is all of
+This section plans **544 tests** in 45 areas: 236 P0, 287 P1 and 21 P2. It assumes the first version is all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
 
@@ -890,6 +892,10 @@ Twelve joined later on 2026-12-15 for CO-132 and CO-133, an independent reviewer
 from the mentor, on by default for every program and every unattended run (CO-134): IREV-1 to IREV-12, which gate the
 second pass, after the HIMP tests. No test already in INTEGRATION.md changed its holds; those that name §31.10's
 paired model take the rename.
+Twenty-five joined later on 2026-12-15 for CO-135 and CO-136, the prompt cache maximized to minimize cost: CACHE-1 to
+CACHE-25, of which the core's twenty gate version 0, entry 25's core being built before the merge (CO-137), and
+CACHE-9 and CACHE-13 to CACHE-16 the second pass, after the IREV tests. Entry 21's TEE-1 changed its idle step; no
+test already in INTEGRATION.md changed its holds.
 
 ### 10.1 What a test is, and is not
 
@@ -1768,6 +1774,36 @@ parentheses.
 | [IREV-11](#irev-11) | With a reviewer set, the mentor's delivery consult is skipped | P1 | second pass, on M11 | stack (ScriptedModel as worker, mentor and reviewer) |
 | [IREV-12](#irev-12) | The mentor and the reviewer are named apart everywhere | P2 | second pass, on M12a | stack (a static check over the release's texts) |
 
+**CACHE.** The prompt cache, maximized to minimize cost (the core gates version 0)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [CACHE-1](#cache-1) | A run's requests keep a byte-identical head and body | P0 | M11 | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-2](#cache-2) | A release that moves the head fails its check | P0 | M11 | stack (a golden render of every head) |
+| [CACHE-3](#cache-3) | Compaction and clearing break the cache only where planned | P0 | M11 | stack (FakeInferenceProvider) |
+| [CACHE-4](#cache-4) | The meter, T7, Settings and the CLI show the hit rate | P0 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-5](#cache-5) | The bench measures h, and placement and the picker use it | P1 | M12a | stack (FakeInferenceProvider, a test catalog) |
+| [CACHE-6](#cache-6) | The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-7](#cache-7) | Retries, children and a mentor's consults stay where their prefix is warm | P0 | M12b | stack (FakeInferenceProvider's TEE half and its Messages form, FakeTeeEvidence, ScriptedModel) |
+| [CACHE-8](#cache-8) | The gateway keeps a harness's calls where their prefix is warm | P0 | M12b | stack (recorded harnesses, FakeInferenceProvider's TEE half) |
+| [CACHE-9](#cache-9) | A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | stack (FakeInferenceProvider, FakeTeeEvidence, a test clock) |
+| [CACHE-10](#cache-10) | Markers where a provider needs them, and none that can't pay | P0 | M12b | stack (FakeInferenceProvider speaking Messages and Responses, a test clock) |
+| [CACHE-11](#cache-11) | The gateway passes markers through and adds nothing to the head | P0 | M13b | stack (recorded harnesses, FakeInferenceProvider) |
+| [CACHE-12](#cache-12) | Cache writes are charged as the provider bills them | P1 | M12b | stack (FakeInferenceProvider) |
+| [CACHE-13](#cache-13) | Warm once, then fan out | P1 | second pass, on M14 | stack (ScriptedModel, FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [CACHE-14](#cache-14) | A program's head stays the same from run to run | P1 | second pass, on M13a | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-15](#cache-15) | A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-16](#cache-16) | "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-17](#cache-17) | A TEE run keeps its instance through idle gaps, its nonces fetched ahead | P0 | M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, a test clock) |
+| [CACHE-18](#cache-18) | A compaction's summary is a fork of the agent's own request | P0 | M11 | stack (FakeInferenceProvider) |
+| [CACHE-19](#cache-19) | Each miss is labeled on the device by its cause | P1 | M12a | stack (FakeInferenceProvider, a test clock) |
+| [CACHE-20](#cache-20) | Each TEE model's cached price is checked against the seller's bill | P1 | M12b | stack (FakeInferenceProvider's TEE half) |
+| [CACHE-21](#cache-21) | Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | stack (FakeInferenceProvider speaking Messages and Responses) |
+| [CACHE-22](#cache-22) | On Responses the head is a developer message, never `instructions` | P0 | M12b | stack (FakeInferenceProvider speaking Responses) |
+| [CACHE-23](#cache-23) | Long tool output goes to a file, and the turn appends less | P1 | M11 | stack (FakeInferenceProvider) |
+| [CACHE-24](#cache-24) | A model change for price waits until it pays for its cache | P1 | M12a | stack (FakeInferenceProvider) |
+| [CACHE-25](#cache-25) | The gateway passes Claude Code's `defer_loading` through | P1 | M13b | stack (recorded harnesses, FakeInferenceProvider speaking Messages) |
+
 ### 10.5 The map: every use case, and its tests
 
 Every end-to-end use case the designs state, and the tests that cover it. Where a case is several statements, its
@@ -1849,7 +1885,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-1 | Inference on the device or remote, through the embedded Harness, in apps and the terminal | [MODEL-1](#model-1), [MODEL-2](#model-2), [HIMP-12](#himp-12) |
 | CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](#model-4), [MODEL-5](#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9), [PICK-5](#pick-5), [PICK-6](#pick-6), [TEE-1](#tee-1), [TEE-10](#tee-10) |
 | CO-3 | One compute balance, apart from transfer, by credits and auto-renew | [MODEL-3](#model-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [TEEP-5](#teep-5), [TIER-1](#tier-1), [TIER-5](#tier-5) |
-| CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23) |
+| CO-4 | One local gateway config for existing harnesses | [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [DAY-1](#day-1), [INST-7](#inst-7), [INST-23](#inst-23), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | CO-5 | Enclaves: a TEE machine that boots sidecar, with an address and SSH | [ENC-1](#enc-1), [TMPL-19](#tmpl-19), [IMP-5](#imp-5), [IMP-22](#imp-22), [HIMP-4](#himp-4), [HIMP-12](#himp-12) |
 | CO-6 | The local Harness uses only sidecar's own tools | [MODEL-2](#model-2), [BOT-1](#bot-1), [HUMAN-5](#human-5), [TMPL-7](#tmpl-7), [TMPL-19](#tmpl-19), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18), [IMP-2](#imp-2), [IMP-21](#imp-21), [HIMP-8](#himp-8) |
 | CO-7 | The enclave's network and egress run by sidecar | [NET-7](#net-7), [ENC-1](#enc-1), [IMP-4](#imp-4), [IMP-16](#imp-16) |
@@ -1883,10 +1919,10 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-30 | Failed searches are charged | [TOOL-1](#tool-1) |
 | CO-31 | An honest disclaimer before the first search | [TOOL-1](#tool-1), [SAFE-2](#safe-2), [GPLAN-9](#gplan-9) |
 | CO-32 | A provider that takes no gamma waits | [MODEL-4](#model-4), [MODEL-5](#model-5) |
-| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [TEE-3](#tee-3), [TEE-14](#tee-14), [IREV-7](#irev-7) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](#net-6), [MODEL-3](#model-3), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [TEE-3](#tee-3), [TEE-14](#tee-14), [IREV-7](#irev-7), [CACHE-16](#cache-16) |
 | CO-33 (enclaves, listeners) | Disclosures for enclaves and the listeners list | [NET-6](#net-6), [ENC-1](#enc-1), [SAFE-2](#safe-2) |
 | CO-34 | The first call to a model without a TEE asks | [MODEL-3](#model-3), [MODEL-6](#model-6), [SAFE-2](#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
-| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [TIER-4](#tier-4), [TIER-11](#tier-11), [IREV-9](#irev-9) |
+| CO-35 | The owner's answers on balance, treasury and providers | [MODEL-5](#model-5), [PAY-2](#pay-2), [PAY-4](#pay-4), [PAY-5](#pay-5), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [TIER-4](#tier-4), [TIER-11](#tier-11), [IREV-9](#irev-9), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | CO-36 | Connect OAuth and OIDC services for agents | [TOOL-4](#tool-4), [IMP-9](#imp-9) |
 | CO-37 | OAuth credentials live in EVS | [ENC-3](#enc-3), [TOOL-4](#tool-4) |
 | CO-38 | Every listener listed and reachable, kept current | [NET-6](#net-6) |
@@ -1903,14 +1939,14 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-48 | ur.io works like the apps; own devices are remote harnesses | [BOT-5](#bot-5), [SITE-3](#site-3), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [IMP-7](#imp-7) |
 | CO-49 | Model weights from the api in checked, resumable chunks | [MODEL-1](#model-1), [SITE-2](#site-2) |
 | CO-50 | Programs: export, share, import, run | [PROG-1](#prog-1), [PAR-8](#par-8), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-18](#tmpl-18), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [IMP-14](#imp-14), [GPLAN-8](#gplan-8), [HIMP-14](#himp-14), [IREV-2](#irev-2) |
-| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [IREV-4](#irev-4) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [IREV-4](#irev-4), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
 | CO-52 | Run on an attached harness's model | [BOT-6](#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-9](#fl-9), [FL-10](#fl-10) |
 | CO-53 | Intel's proof with its risk stated; one switch stops chain payments | [PAY-7](#pay-7) |
 | CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [FL-9](#fl-9), [FL-10](#fl-10) |
 | CO-55 | Choose where your model calls leave | [MODEL-9](#model-9), [PAR-9](#par-9), [PICK-12](#pick-12), [GPLAN-7](#gplan-7) |
 | CO-56 | Strong models work with fewer rules, paced by a meter; small ones keep their guidance | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-13](#par-13), [DUE-6](#due-6), [DUE-7](#due-7), [THR-2](#thr-2), [THR-13](#thr-13), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-18](#hstr-18) |
 | CO-57 | The owner's answers on the Harness's two strengths | [BOT-7](#bot-7), [BOT-8](#bot-8), [ENC-2](#enc-2), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-12](#hstr-12), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16) |
-| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13) |
+| CO-58 | Make the Harness better, and cheap models much better | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-16](#tmpl-16), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-11](#hstr-11), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-13](#himp-13), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-18](#cache-18) |
 | CO-59 | The owner's answers on the amplifiers | [MODEL-10](#model-10), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [ENC-7](#enc-7), [SAFE-4](#safe-4), [PICK-8](#pick-8), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [HSTR-1](#hstr-1), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-19](#hstr-19), [HIMP-1](#himp-1), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-10](#irev-10) |
 | CO-60 | Say why pairing a stronger mentor pays, and add amplifiers to the Harness | [BOT-11](#bot-11), [THR-3](#thr-3), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [HSTR-7](#hstr-7) |
 | CO-61 | Bare `ur` opens the console: session, prompt and pills, with fewer modes | [BOT-13](#bot-13), [PICK-13](#pick-13) |
@@ -1941,13 +1977,13 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-86 | Burner mail's email-security records set right, checked regularly, and fixed with a tap | [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-23](#maildns-23) |
 | CO-87 | The owner's answers on burner mail's records: Team custom domains too; URnetwork's own records fixed at once and noted in Burner settings' history; the prompt in Burner settings with a line on Burner's home; a Team domain with no DMARC record stepped up from `p=none` with an admin's approval; the check's results kept, and a Team domain's DKIM delegated only under `ur._domainkey` | [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14) |
 | CO-88 | Manage for me: a Team's DMARC policy run by URnetwork on schedule, with no input | [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23) |
-| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18), [HSTR-5](#hstr-5), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14) |
+| CO-89 | Suggest model combinations from the goodput sweet spot, with N× tags that make the choice easy | [SITE-7](#site-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-18](#pick-18), [HSTR-5](#hstr-5), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [CACHE-5](#cache-5), [CACHE-24](#cache-24) |
 | CO-90 | The owner's answers on the model picker: a tag projected, and labeled so, until measured, then the measurement; Opus 5.5 alone in sidecar as the baseline; the kind of work set by the person or a program; ur.io/cli's number projected too; the detail line; the person's own privacy setting with a private row; and time valued at the reference model's speed | [SITE-7](#site-7), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-6](#pick-6), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10) |
 | CO-91 | The model picker, designed whole: every model and combination by task type, each with its tag | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | CO-92 | The local model on every model table and figure, highlighted as local and free | [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-10](#pick-10), [PICK-17](#pick-17), [PICK-18](#pick-18) |
 | CO-93 | Templates for new programs, whose checks, owned as code, carry the judgment | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [IREV-10](#irev-10) |
 | CO-94 | The owner's answers on program templates: the first six templates, checks first; runs in the person's agents' enclave; templates only signed with each release; weekly runs, the eval suite on a change and monthly; and a tap for each pull request | [TMPL-1](#tmpl-1), [TMPL-5](#tmpl-5), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-19](#tmpl-19) |
-| CO-95 | Strong and weak harnesses: structure set per model by measurement | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [HIMP-2](#himp-2), [IREV-11](#irev-11) |
+| CO-95 | Strong and weak harnesses: structure set per model by measurement | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [HIMP-2](#himp-2), [IREV-11](#irev-11), [CACHE-7](#cache-7) |
 | CO-96 | The owner's answers on strong and weak harnesses: frontier models weak and the rest strong until measured; one check by a paired mentor, step reviews where they pay; the model ordering its own work in a weak harness; strong and weak as the names everywhere; and a weak harness of a few general primitives | [BOT-7](#bot-7), [BOT-8](#bot-8), [PAR-17](#par-17), [DUE-3](#due-3), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18) |
 | CO-97 | Chutes paid in gamma from the compute balance, as every Bittensor provider, with USDC its fallback once Chutes confirms it in writing | [TEEP-6](#teep-6), [TEEP-11](#teep-11) |
 | CO-98 | Import skill repos as programs, each in its own enclave, talked to as a remote harness | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23) |
@@ -1965,7 +2001,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-110 | Block Wizard: clean up Burner one sender at a time, and refuse mail from blocked senders | [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
 | CO-111 | The owner's answer on Block Wizard: every block bounces, a person's included, refused in the session with the same neutral text, and the sheet that blocks a person says first that they'll be told | [BW-2](#bw-2), [BW-15](#bw-15) |
 | CO-112 | Frontier labs: each route to one named before its first use, and TEE only closing every route sidecar opens to one | [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-6](#fl-6), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9), [FL-10](#fl-10) |
-| CO-113 | Any verified seller competes for TEE work wherever its machines are, the device showing who holds each machine, within the law and the person's choices | [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14) |
+| CO-113 | Any verified seller competes for TEE work wherever its machines are, the device showing who holds each machine, within the law and the person's choices | [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14), [CACHE-5](#cache-5), [CACHE-7](#cache-7), [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-17](#cache-17) |
 | CO-114 | Harness2's learnings in sidecar's own Harness: improvement loops that checks admit, and no fork of PiG | [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14) |
 | CO-115 | The owner's answers on frontier labs: TEE only and a Team's floor close every route sidecar opens to a lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names its training setting, and `ur install <binary>`'s line and the labs' texts are built before the merge | [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-6](#fl-6), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9), [FL-10](#fl-10) |
 | CO-116 | The owner's answers on TEE placement, custody evidence, disclosure and timing | [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14) |
@@ -1987,6 +2023,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-132 | The mentor and the reviewer, told apart | [IREV-11](#irev-11), [IREV-12](#irev-12) |
 | CO-133 | An optional independent reviewer at delivery, on programs and unattended runs, another family by default | [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10) |
 | CO-134 | The owner's answers on the independent reviewer at delivery | [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11), [IREV-12](#irev-12) |
+| CO-135 | Cached tokens, much cheaper, used as much as the Harness can | [CACHE-4](#cache-4), [CACHE-10](#cache-10) |
+| CO-136 | Cache efficiency maximized to minimize cost | [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-11](#cache-11), [CACHE-12](#cache-12), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24), [CACHE-25](#cache-25) |
+| CO-137 | The owner's answers on the cache core, prices, lifetime and phasing | [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-11](#cache-11), [CACHE-12](#cache-12), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24), [CACHE-25](#cache-25) |
 | CO-138 | Hosted storage reserves its retention ahead, so a deletion today is already paid | [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
 | CO-139 | The owner's answers on reserving hosted storage retention ahead | [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29) |
 | CO-140 | Credits last a year from the last credit added, reserves kept | [TIER-30](#tier-30) |
@@ -2189,15 +2228,15 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 
 | Accessor | Tests | Which |
 |---|---|---|
-| `NewHarness` | 171 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [TIER-1](#tier-1), [TIER-4](#tier-4), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11) |
+| `NewHarness` | 185 | [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [TOOL-1](#tool-1), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [SITE-2](#site-2), [SITE-3](#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [TIER-1](#tier-1), [TIER-4](#tier-4), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-5](#irev-5), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-10](#cache-10), [CACHE-13](#cache-13), [CACHE-15](#cache-15), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24) |
 | `GetApprovals` | 102 | [START-1](#start-1), [START-2](#start-2), [START-3](#start-3), [START-4](#start-4), [START-5](#start-5), [HOME-10](#home-10), [HOME-11](#home-11), [TEAM-1](#team-1), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-4](#team-4), [TEAM-5](#team-5), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [TEAM-9](#team-9), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-4](#web-4), [WEB-6](#web-6), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [REC-2](#rec-2), [REC-3](#rec-3), [REC-6](#rec-6), [REC-7](#rec-7), [PAY-4](#pay-4), [PAY-6](#pay-6), [BOT-5](#bot-5), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-14](#bot-14), [ENC-1](#enc-1), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-5](#enc-5), [ENC-6](#enc-6), [TOOL-2](#tool-2), [TOOL-3](#tool-3), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [SAFE-3](#safe-3), [SAFE-4](#safe-4), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-3](#site-3), [SITE-5](#site-5), [LIFE-1](#life-1), [LIFE-4](#life-4), [LIFE-7](#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [TIER-13](#tier-13), [IREV-4](#irev-4) |
-| `Models` | 88 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12) |
-| `Programs` | 64 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10) |
+| `Models` | 91 | [MAIL-6](#mail-6), [MODEL-1](#model-1), [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-7](#model-7), [MODEL-8](#model-8), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [SITE-2](#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-10](#himp-10), [TIER-1](#tier-1), [TIER-15](#tier-15), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-12](#irev-12), [CACHE-5](#cache-5), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
+| `Programs` | 66 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
+| `Compute` | 64 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `GetMail` | 63 | [START-1](#start-1), [START-7](#start-7), [HOME-1](#home-1), [HOME-2](#home-2), [HOME-8](#home-8), [HOME-9](#home-9), [TEAM-7](#team-7), [MAIL-1](#mail-1), [MAIL-2](#mail-2), [MAIL-3](#mail-3), [MAIL-4](#mail-4), [MAIL-5](#mail-5), [MAIL-6](#mail-6), [MAIL-7](#mail-7), [MAIL-8](#mail-8), [FIND-2](#find-2), [ENC-4](#enc-4), [TOOL-3](#tool-3), [PROG-2](#prog-2), [SITE-4](#site-4), [SITE-6](#site-6), [LIFE-2](#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5), [TIER-22](#tier-22) |
-| `Compute` | 61 | [TEAM-9](#team-9), [MODEL-3](#model-3), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [TOOL-1](#tool-1), [LIFE-4](#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9) |
 | `GetEvs` | 41 | [START-2](#start-2), [START-6](#start-6), [START-7](#start-7), [STORE-1](#store-1), [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [HOME-1](#home-1), [TEAM-1](#team-1), [TEAM-5](#team-5), [WEB-3](#web-3), [MAIL-5](#mail-5), [REC-1](#rec-1), [REC-4](#rec-4), [REC-5](#rec-5), [REC-7](#rec-7), [FIND-1](#find-1), [FIND-3](#find-3), [FIND-4](#find-4), [SAFE-3](#safe-3), [SITE-5](#site-5), [LIFE-3](#life-3), [LIFE-5](#life-5), [PAR-11](#par-11), [SCRUB-4](#scrub-4), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-21](#inst-21), [INST-22](#inst-22), [INST-26](#inst-26), [FILE-11](#file-11) |
 | `Threads` | 28 | [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-4](#thr-4), [THR-5](#thr-5), [THR-6](#thr-6), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [SCRUB-3](#scrub-3), [SCRUB-5](#scrub-5), [SCRUB-16](#scrub-16), [OPEN-4](#open-4), [OPEN-6](#open-6), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-8](#tmpl-8), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [HSTR-10](#hstr-10), [IMP-9](#imp-9), [IMP-14](#imp-14) |
-| `AddEventListener` | 19 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5) |
+| `AddEventListener` | 20 | [START-5](#start-5), [START-6](#start-6), [PAY-3](#pay-3), [BOT-3](#bot-3), [PROG-3](#prog-3), [HELP-1](#help-1), [LIFE-1](#life-1), [LIFE-2](#life-2), [LIFE-5](#life-5), [LIFE-6](#life-6), [LIFE-7](#life-7), [DUE-4](#due-4), [OVR-3](#ovr-3), [OVR-6](#ovr-6), [TIER-4](#tier-4), [TIER-10](#tier-10), [TIER-14](#tier-14), [IREV-4](#irev-4), [IREV-5](#irev-5), [CACHE-19](#cache-19) |
 | `Disclosures` | 19 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-6](#model-6), [MODEL-7](#model-7), [TOOL-1](#tool-1), [SAFE-2](#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [IREV-7](#irev-7) |
 | `Files` | 19 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-9](#file-9), [FILE-10](#file-10), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11) |
 | `GetState` | 19 | [START-1](#start-1), [START-6](#start-6), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
@@ -2421,7 +2460,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur bridge` | 9 | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-2](#web-2), [NET-1](#net-1), [NET-2](#net-2), [NET-3](#net-3), [NET-4](#net-4), [NET-5](#net-5), [NET-7](#net-7) |
 | `ur calendar` | 1 | [TOOL-3](#tool-3) |
 | `ur claude` | 1 | [FL-4](#fl-4) |
-| `ur compute` | 35 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9) |
+| `ur compute` | 38 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [PAY-7](#pay-7), [TOOL-1](#tool-1), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-4](#tier-4), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-9](#tier-9), [TIER-16](#tier-16), [TIER-18](#tier-18), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-29](#tier-29), [TIER-30](#tier-30), [IREV-9](#irev-9), [CACHE-4](#cache-4), [CACHE-12](#cache-12), [CACHE-20](#cache-20) |
 | `ur connect` | 4 | [START-3](#start-3), [TEAM-3](#team-3), [REC-7](#rec-7), [TOOL-4](#tool-4) |
 | `ur connections` | 1 | [TOOL-4](#tool-4) |
 | `ur daemon` | 3 | [MAIL-7](#mail-7), [GATE-1](#gate-1), [SITE-4](#site-4) |
@@ -2434,9 +2473,9 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur evs` | 8 | [STORE-2](#store-2), [STORE-3](#store-3), [STORE-4](#store-4), [STORE-5](#store-5), [TEAM-5](#team-5), [FIND-1](#find-1), [LIFE-5](#life-5), [INST-26](#inst-26) |
 | `ur fetch` | 1 | [TOOL-2](#tool-2) |
 | `ur find` | 5 | [FILE-1](#file-1), [FILE-2](#file-2), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8) |
-| `ur gateway` | 10 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14) |
+| `ur gateway` | 13 | [MODEL-6](#model-6), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [GPLAN-2](#gplan-2), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | `ur git` | 4 | [FIND-4](#find-4), [BOT-1](#bot-1), [PAR-7](#par-7), [DUE-28](#due-28) |
-| `ur harness` | 110 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12) |
+| `ur harness` | 114 | [MODEL-2](#model-2), [BOT-1](#bot-1), [BOT-4](#bot-4), [BOT-5](#bot-5), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-7](#enc-7), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-8](#human-8), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [OPEN-3](#open-3), [OPEN-8](#open-8), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-16](#pick-16), [PICK-17](#pick-17), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-11](#himp-11), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [IREV-1](#irev-1), [IREV-6](#irev-6), [IREV-10](#irev-10), [IREV-12](#irev-12), [CACHE-1](#cache-1), [CACHE-7](#cache-7), [CACHE-16](#cache-16), [CACHE-24](#cache-24) |
 | `ur history` | 2 | [STORE-4](#store-4), [REC-3](#rec-3) |
 | `ur hook` | 2 | [REC-1](#rec-1), [REC-7](#rec-7) |
 | `ur id` | 1 | [MAIL-5](#mail-5) |
@@ -2453,13 +2492,13 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur logout` | 1 | [START-7](#start-7) |
 | `ur mail` | 9 | [MAIL-4](#mail-4), [MAIL-7](#mail-7), [ENC-4](#enc-4), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-4](#maildns-4), [MAILDNS-9](#maildns-9), [MAILDNS-17](#maildns-17), [TIER-22](#tier-22) |
 | `ur mcp` | 2 | [START-7](#start-7), [REC-1](#rec-1) |
-| `ur models` | 55 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6) |
+| `ur models` | 56 | [MODEL-2](#model-2), [MODEL-3](#model-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-9](#model-9), [MODEL-10](#model-10), [BOT-6](#bot-6), [BOT-8](#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [IREV-6](#irev-6), [CACHE-5](#cache-5) |
 | `ur mount` | 2 | [STORE-1](#store-1), [STORE-2](#store-2) |
 | `ur native-host` | 1 | [SITE-4](#site-4) |
 | `ur open` | 4 | [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-7](#open-7), [OPEN-10](#open-10) |
 | `ur pair` | 1 | [HOME-2](#home-2) |
 | `ur plan` | 9 | [MODEL-7](#model-7), [MODEL-8](#model-8), [GATE-4](#gate-4), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10) |
-| `ur program` | 36 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10) |
+| `ur program` | 38 | [BOT-10](#bot-10), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-3](#imp-3), [GPLAN-8](#gplan-8), [HIMP-7](#himp-7), [HIMP-14](#himp-14), [IREV-2](#irev-2), [IREV-10](#irev-10), [CACHE-9](#cache-9), [CACHE-14](#cache-14) |
 | `ur record` | 6 | [TEAM-8](#team-8), [REC-1](#rec-1), [REC-5](#rec-5), [BOT-4](#bot-4), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15) |
 | `ur redact` | 6 | [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-11](#scrub-11), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [FILE-7](#file-7) |
 | `ur redactions` | 8 | [SCRUB-1](#scrub-1), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [SCRUB-13](#scrub-13), [SCRUB-18](#scrub-18) |
@@ -2494,9 +2533,9 @@ Names of `ur` in the designs that no test uses, and why:
 
 | Service or component | Tests |
 |---|---|
-| api | 441 |
-| evs | 337 |
-| compute | 230 |
+| api | 465 |
+| evs | 344 |
+| compute | 255 |
 | connect | 92 |
 | gkm | 60 |
 | push | 59 |
@@ -2521,13 +2560,13 @@ Names of `ur` in the designs that no test uses, and why:
 | FakeCalendarServer | [MAIL-6](#mail-6), [ENC-3](#enc-3), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [SITE-3](#site-3), [PAR-15](#par-15) |
 | FakeEnclaveProvider | [PAY-3](#pay-3), [ENC-1](#enc-1), [ENC-3](#enc-3), [ENC-4](#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13), [HIMP-4](#himp-4), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-12](#himp-12), [HIMP-13](#himp-13), [HIMP-14](#himp-14), [TIER-1](#tier-1), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12), [TIER-20](#tier-20) |
 | FakeGammaChain | [PAY-7](#pay-7), [TEEP-11](#teep-11) |
-| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9) |
+| FakeInferenceProvider | [MAIL-6](#mail-6), [MODEL-3](#model-3), [MODEL-6](#model-6), [MODEL-9](#model-9), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-3](#gate-3), [BOT-2](#bot-2), [PAR-6](#par-6), [PAR-9](#par-9), [SCRUB-3](#scrub-3), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [INST-7](#inst-7), [TEEP-9](#teep-9), [PICK-1](#pick-1), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-4](#tier-4), [TIER-9](#tier-9), [TIER-13](#tier-13), [TIER-20](#tier-20), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-9](#irev-9), [CACHE-1](#cache-1), [CACHE-3](#cache-3), [CACHE-4](#cache-4), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-11](#cache-11), [CACHE-12](#cache-12), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-18](#cache-18), [CACHE-19](#cache-19), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-22](#cache-22), [CACHE-23](#cache-23), [CACHE-24](#cache-24), [CACHE-25](#cache-25) |
 | FakeInferenceProvider's TEE half | [MODEL-4](#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-4](#fl-4), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-12](#tee-12) |
 | FakeOauthIssuer | [TEAM-2](#team-2), [TOOL-4](#tool-4), [SAFE-1](#safe-1), [PAR-15](#par-15) |
 | FakeParallel | [GATE-2](#gate-2), [TOOL-1](#tool-1), [PAR-15](#par-15) |
 | FakeStores | [HOME-7](#home-7), [HOME-8](#home-8), [TEAM-1](#team-1), [TEAM-9](#team-9), [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-6](#pay-6), [LIFE-4](#life-4), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-11](#tier-11), [TIER-13](#tier-13), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-27](#tier-27), [TIER-30](#tier-30) |
 | FakeSupport | [HELP-1](#help-1), [FL-6](#fl-6) |
-| FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [IREV-7](#irev-7) |
+| FakeTeeEvidence | [MODEL-4](#model-4), [ENC-1](#enc-1), [ENC-4](#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [IREV-7](#irev-7), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-17](#cache-17) |
 | FakeWakeVendor | [REC-2](#rec-2), [LIFE-7](#life-7) |
 | FakeWeb | [BOT-2](#bot-2), [TOOL-2](#tool-2), [SAFE-1](#safe-1) |
 | GNU grep | [FIND-3](#find-3) |
@@ -2538,7 +2577,7 @@ Names of `ur` in the designs that no test uses, and why:
 | NewFakeParallel | [PAY-7](#pay-7) |
 | Node | [HSTR-2](#hstr-2), [TIER-18](#tier-18) |
 | Pebble | [TEAM-7](#team-7), [WEB-1](#web-1), [WEB-6](#web-6), [MAILDNS-12](#maildns-12), [TIER-22](#tier-22) |
-| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-8](#irev-8), [IREV-10](#irev-10), [IREV-11](#irev-11) |
+| ScriptedModel | [MAIL-6](#mail-6), [FIND-3](#find-3), [FIND-4](#find-4), [MODEL-10](#model-10), [BOT-1](#bot-1), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-10](#bot-10), [BOT-11](#bot-11), [BOT-12](#bot-12), [BOT-13](#bot-13), [BOT-14](#bot-14), [ENC-7](#enc-7), [TOOL-3](#tool-3), [SAFE-4](#safe-4), [PROG-2](#prog-2), [PROG-3](#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6), [HIMP-1](#himp-1), [HIMP-2](#himp-2), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-6](#himp-6), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11), [HIMP-14](#himp-14), [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-5](#irev-5), [IREV-8](#irev-8), [IREV-10](#irev-10), [IREV-11](#irev-11), [CACHE-7](#cache-7), [CACHE-13](#cache-13) |
 | a CT log | [WEB-1](#web-1) |
 | a SCIM client | [TEAM-2](#team-2) |
 | a client that speaks as the extension | [SITE-4](#site-4) |
@@ -2564,6 +2603,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a fixture shop | [MAIL-2](#mail-2) |
 | a fixture site | [SITE-6](#site-6) |
 | a gamma chain | [PAY-5](#pay-5) |
+| a golden render of every head | [CACHE-2](#cache-2) |
 | a headless browser | [SITE-7](#site-7), [INST-20](#inst-20), [FL-10](#fl-10), [TIER-18](#tier-18) |
 | a mail catcher for invites | [TEAM-1](#team-1) |
 | a process monitor | [HSTR-18](#hstr-18) |
@@ -2581,7 +2621,7 @@ Names of `ur` in the designs that no test uses, and why:
 | a stand-in price list | [TEE-8](#tee-8) |
 | a static check over the release's texts | [IREV-12](#irev-12) |
 | a test catalog | [IMP-22](#imp-22) |
-| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30), [IREV-4](#irev-4) |
+| a test clock | [IMP-5](#imp-5), [UPD-3](#upd-3), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-12](#upd-12), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-17](#tier-17), [TIER-19](#tier-19), [TIER-20](#tier-20), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-26](#tier-26), [TIER-27](#tier-27), [TIER-28](#tier-28), [TIER-30](#tier-30), [IREV-4](#irev-4), [CACHE-1](#cache-1), [CACHE-9](#cache-9), [CACHE-10](#cache-10), [CACHE-14](#cache-14), [CACHE-15](#cache-15), [CACHE-16](#cache-16), [CACHE-17](#cache-17), [CACHE-19](#cache-19) |
 | a test policy | [IMP-13](#imp-13) |
 | a test release | [IMP-1](#imp-1), [IMP-6](#imp-6), [IMP-12](#imp-12), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-23](#imp-23) |
 | a validating resolver | [WEB-6](#web-6), [MAIL-1](#mail-1), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-18](#maildns-18) |
@@ -2599,7 +2639,7 @@ Names of `ur` in the designs that no test uses, and why:
 | fixture packs | [IMP-16](#imp-16) |
 | fixture scanners | [IMP-23](#imp-23) |
 | promtool | [OVR-7](#ovr-7) |
-| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9), [TIER-14](#tier-14), [CACHE-8](#cache-8), [CACHE-11](#cache-11), [CACHE-25](#cache-25) |
 | recorded releases of the fake Antigravity | [GPLAN-10](#gplan-10) |
 | ripgrep 15.2.0 | [FIND-3](#find-3), [FIND-4](#find-4) |
 | scripted models | [FILE-10](#file-10) |
@@ -2658,7 +2698,7 @@ itself (10.1).
 | Bot | T4 | [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-5](#model-5), [BOT-6](#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [GPLAN-1](#gplan-1), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [TEE-3](#tee-3), [TEE-7](#tee-7) |
 | Bot | T5 | [BOT-3](#bot-3) |
 | Bot | T6 | [BOT-3](#bot-3) |
-| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [TIER-30](#tier-30) |
+| Bot | T7 | [PAY-1](#pay-1), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-4](#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9), [TIER-11](#tier-11), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-29](#tier-29), [TIER-30](#tier-30), [CACHE-4](#cache-4) |
 | Bot | T8 | [BOT-3](#bot-3), [HSTR-2](#hstr-2) |
 | Bot | T9 | [BOT-4](#bot-4), [PAR-12](#par-12), [FILE-4](#file-4) |
 | Bot | T10 | [BOT-4](#bot-4) |
@@ -2700,7 +2740,7 @@ itself (10.1).
 | Bot | T46 | [FILE-4](#file-4), [OPEN-2](#open-2) |
 | Bot | T47 | [PICK-2](#pick-2) |
 | Bot | T48 | [PICK-4](#pick-4), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-18](#pick-18), [HSTR-2](#hstr-2) |
-| Bot | T49 | [PICK-7](#pick-7), [FL-1](#fl-1), [IREV-10](#irev-10) |
+| Bot | T49 | [PICK-7](#pick-7), [FL-1](#fl-1), [IREV-10](#irev-10), [CACHE-4](#cache-4), [CACHE-16](#cache-16) |
 | Bot | T50 | [TMPL-1](#tmpl-1), [TMPL-16](#tmpl-16) |
 | Bot | T51 | [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-19](#tmpl-19), [HIMP-7](#himp-7), [IREV-10](#irev-10) |
 | Bot | T52 | [TMPL-6](#tmpl-6), [TMPL-9](#tmpl-9), [TMPL-11](#tmpl-11) |
@@ -2808,9 +2848,9 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 225 |
-| P1 | every other use case, at its milestone | 274 |
-| P2 | depth, variants and rare cases. Built last, and they gate too | 20 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 236 |
+| P1 | every other use case, at its milestone | 287 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
 features a test needs, P0 before P1 before P2:
@@ -2821,10 +2861,10 @@ features a test needs, P0 before P1 before P2:
 | 2 | M4 and M5: the network, sockets, publishing, Community's store | **P0** [HOME-3](#home-3), [HOME-4](#home-4), [WEB-1](#web-1), [WEB-2](#web-2), [WEB-3](#web-3), [NET-1](#net-1), [NET-2](#net-2), [SITE-1](#site-1); **P1** [START-3](#start-3), [HOME-2](#home-2), [HOME-5](#home-5), [HOME-6](#home-6), [HOME-10](#home-10), [WEB-4](#web-4), [WEB-6](#web-6), [NET-3](#net-3), [NET-7](#net-7), [LIFE-1](#life-1), [LIFE-3](#life-3) |
 | 3 | M6 and M7: teams, receiving mail, updates | **P0** [START-4](#start-4), [TEAM-1](#team-1), [TEAM-4](#team-4), [TEAM-5](#team-5), [MAIL-1](#mail-1), [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-8](#upd-8), [UPD-10](#upd-10), [UPD-13](#upd-13); **P1** [HOME-9](#home-9), [TEAM-2](#team-2), [TEAM-3](#team-3), [TEAM-6](#team-6), [TEAM-7](#team-7), [TEAM-8](#team-8), [MAIL-7](#mail-7), [NET-4](#net-4), [NET-5](#net-5), [SITE-5](#site-5), [LIFE-4](#life-4), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-9](#upd-9), [UPD-11](#upd-11); **P2** [TEAM-9](#team-9) |
 | 4 | M8 to M10: the apps, sending mail, search | **P0** [MAIL-2](#mail-2), [MAIL-4](#mail-4), [FIND-1](#find-1), [ENC-5](#enc-5); **P1** [STORE-4](#store-4), [HOME-7](#home-7), [HOME-8](#home-8), [MAIL-3](#mail-3), [MAIL-5](#mail-5), [FIND-2](#find-2), [PAY-6](#pay-6), [ENC-6](#enc-6), [SITE-4](#site-4), [LIFE-7](#life-7), [TIER-22](#tier-22); **P2** [HOME-11](#home-11), [MAIL-8](#mail-8), [SITE-6](#site-6), [LIFE-2](#life-2) |
-| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
+| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](#net-6), [FIND-4](#find-4), [MODEL-1](#model-1), [MODEL-3](#model-3), [MODEL-7](#model-7), [MODEL-9](#model-9), [GATE-1](#gate-1), [PAY-1](#pay-1), [PAY-4](#pay-4), [BOT-1](#bot-1), [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-6](#bot-6), [BOT-10](#bot-10), [TOOL-1](#tool-1), [TOOL-3](#tool-3), [SAFE-1](#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9), [TIER-1](#tier-1), [TIER-2](#tier-2), [TIER-3](#tier-3), [TIER-5](#tier-5), [TIER-6](#tier-6), [TIER-7](#tier-7), [TIER-8](#tier-8), [TIER-16](#tier-16), [TIER-19](#tier-19), [TIER-21](#tier-21), [TIER-23](#tier-23), [TIER-24](#tier-24), [TIER-25](#tier-25), [TIER-27](#tier-27), [TIER-30](#tier-30), [CACHE-1](#cache-1), [CACHE-2](#cache-2), [CACHE-3](#cache-3), [CACHE-18](#cache-18), [CACHE-4](#cache-4), [CACHE-7](#cache-7), [CACHE-8](#cache-8), [CACHE-17](#cache-17), [CACHE-10](#cache-10), [CACHE-22](#cache-22), [CACHE-11](#cache-11); **P1** [MAIL-6](#mail-6), [FIND-3](#find-3), [MODEL-4](#model-4), [MODEL-5](#model-5), [MODEL-6](#model-6), [MODEL-8](#model-8), [MODEL-10](#model-10), [GATE-2](#gate-2), [GATE-3](#gate-3), [GATE-4](#gate-4), [PAY-2](#pay-2), [PAY-3](#pay-3), [PAY-5](#pay-5), [PAY-7](#pay-7), [BOT-2](#bot-2), [BOT-7](#bot-7), [BOT-8](#bot-8), [BOT-9](#bot-9), [BOT-11](#bot-11), [BOT-13](#bot-13), [BOT-14](#bot-14), [TOOL-2](#tool-2), [TOOL-4](#tool-4), [SAFE-2](#safe-2), [PROG-1](#prog-1), [PROG-2](#prog-2), [PROG-3](#prog-3), [HELP-1](#help-1), [SITE-2](#site-2), [SITE-3](#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TIER-4](#tier-4), [TIER-13](#tier-13), [TIER-14](#tier-14), [TIER-15](#tier-15), [TIER-17](#tier-17), [TIER-20](#tier-20), [TIER-26](#tier-26), [TIER-28](#tier-28), [TIER-29](#tier-29), [CACHE-23](#cache-23), [CACHE-5](#cache-5), [CACHE-6](#cache-6), [CACHE-19](#cache-19), [CACHE-24](#cache-24), [CACHE-12](#cache-12), [CACHE-20](#cache-20), [CACHE-21](#cache-21), [CACHE-25](#cache-25); **P2** [MODEL-2](#model-2), [SITE-7](#site-7), [TIER-18](#tier-18) |
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
-| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47 and §49, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -2839,19 +2879,19 @@ A's CTEST tasks name are built with those tasks: the same world, one step earlie
 | weekly | every test on `stack`, with chaos and three seeds | `sidecar-e2e.sh full`, in shards |
 | before a release | the live legs | the live runner |
 
-All 892 `stack` leg-runs take at most 115 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
-each shard inside the runner's own walls of 90 minutes and four hours: 77 shards a night and 86 a week at the bounds,
+All 935 `stack` leg-runs take at most 121 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 81 shards a night and 91 a week at the bounds,
 and fewer once the first runs measure real times.
 
 **Gates.**
 
 - A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
-- Version 0 ships when its 192 tests have passed three times in a row on `stack`, and once on each live leg that
+- Version 0 ships when its 212 tests have passed three times in a row on `stack`, and once on each live leg that
   counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
 - PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
   FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
   HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10,
-  TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, and IREV-1 to IREV-12 gate the second pass alone, by the same rule: neither
+  TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, IREV-1 to IREV-12, and CACHE-9 and CACHE-13 to CACHE-16 gate the second pass alone, by the same rule: neither
   version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds
   on, and wave 8 orders them.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
@@ -2866,6 +2906,7 @@ and fewer once the first runs measure real times.
 - TIER-1 to TIER-30 gate version 0 with the rest: entry 23 is built before the merge, with M9, M12a, M13a and M14, as
   the owner decided (CO-129, Q-TIER-19). TIER-5's, TIER-7's and TIER-16's live legs hold only the stores' and
   Stripe's products.
+- CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 gate version 0 with the rest (CO-137).
 - HIMP-13, the Harness2 trial, gates only if the bench runs the trial; until then it is skipped, and the report says
   so.
 - An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
@@ -2993,7 +3034,7 @@ also dropped CTEST-M13-07's Playwright suite.
 
 | # | Question | Answer | What it sets |
 |---|---|---|---|
-| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, and IREV-1 to IREV-12, added on 2026-12-15, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). HIMP-12, added the same day, gates it too: its part of entry 22 is built before the merge, as the owner decided (CO-117). TIER-1 to TIER-22, added on 2026-12-15, and TIER-23 to TIER-30, added on 2026-12-16, gate it too: entry 23 is built before the merge, as the owner decided (CO-129). CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25, added on 2026-12-15, gate it too: entry 25's core is built before the merge, as the owner decided (CO-137). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10, TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, added on 2026-12-11, IREV-1 to IREV-12, added on 2026-12-15, and CACHE-9 and CACHE-13 to CACHE-16, added the same day, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
 | 2 | What monthly limit do the live legs' test accounts have? | "$300 plus $50 each" | $300 across model and search providers, $50 in each cloud and at each enclave provider, and nothing in the stores. The owner opens the accounts of 10.8, item 8, and only the live runner holds the keys. |
 | 3 | Which physical devices should a device leg run on? | "end to end tests are in go only"; then, on 2026-12-03, "i mean the test has to run from go. go can potentially spin up a headless browser but i would prefer to keep the test entirely in go" | 10.1: every test runs from Go, and stays entirely in Go where Go can prove the case. SITE-2 alone starts a headless browser, for the cases of CTEST-M13-07's browser suite, which it runs in place of mmm's proposed Playwright file. There is no device or browser leg, and no Swift, Kotlin or JavaScript test. |
 | 4 | Which Team price do the tests follow? | Not asked. UI-16 is the owner's later word: three seats for $10 a month or $80 a year | PAY-6 tests UI-16. DESIGN §20.4 (owner decision 27) still has $100 for 5 seats, and DESIGN-UI's "What this changes in other documents" lists the change. |
@@ -18347,15 +18388,16 @@ its cached tokens; a test clock.
 3. The kept instance sends no first token within the model's p95: the hedge goes to the run's second instance, never a
    third. The kept instance then refuses for capacity: the call moves to the second, and a refusal there draws a fresh
    pair.
-4. The test clock moves 11 minutes with no call: the next call draws a fresh pair.
+4. The test clock moves 25 minutes with no call: the next call keeps the run's instance, and the provider's cache serves its prefix.
 
 **Holds**
 
 - Every call's `AttestationResult` names one of the run's two instances until a fresh pair is drawn, and the kept
-  instance's pass is checked again whenever it lapses.
+  instance's pass is checked again whenever it lapses. Idle time alone keeps the pin. A fresh pair is drawn only
+  on a failed check, changed key, refusal or delisting (D-CACHE-20).
 - The provider's load hints, set to favor one instance, change no draw.
 
-**Also:** A gateway call from Codex keeps its instance by its run handle; one with no handle or session draws per call.
+**Also:** A gateway call from Codex keeps its instance by its run handle; one with no handle or session keeps its instance by the hash of its head, and only a head under the provider's minimum draws per call.
 Two agents of one run on the same model each keep an instance of their own.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur infer`; services: compute, api;
@@ -20498,9 +20540,722 @@ the release's texts.
 *In* `user_irev_test.go`, `TestE2eUserIrev12`. *Builds on* DESIGN-COMPUTE §49.4, §49.13 (D-IREV-1, D-IREV-12,
 Q-IREV-9, Q-IREV-11), §40.7.
 
+#### CACHE. The prompt cache, maximized to minimize cost (the core gates version 0)
+
+<a id="cache-1"></a>
+
+##### CACHE-1. A run's requests keep a byte-identical head and body
+
+*P0 · M11 · stack (FakeInferenceProvider, a test clock) · from CO-136, CO-58*
+
+Turn by turn, each request starts with the bytes of the one before, up to its last planned break, and nothing that
+varies enters the head.
+
+**Who:** dana; an agent on a TEE model whose Harness sends reminders; FakeInferenceProvider recording every request's
+bytes; a test clock that moves 40 minutes during the run; her second device.
+
+1. Dana asks the agent to fix a failing test; the run takes 14 turns, two of them with a reminder, one after a
+   7-minute wait for an approval.
+2. Her second device starts another agent on the same model and profile, with other instructions.
+
+**Holds**
+
+- Each request begins with the previous request's bytes, its meter lines and reminders as they were written; none is
+  rewritten.
+- The head holds no time, date, run, request or session id, budget, meter or reminder.
+- The two agents' heads are the same bytes, the salt's line included; they differ from the first message on, which
+  opens with each agent's instructions.
+- Rendered again under another clock, locale and host, the run's requests are the same bytes; tool schemas keep one
+  key order, and an image sent at turn 3 is the same bytes at turn 14.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur harness`; services: compute, api; outside:
+FakeInferenceProvider, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache1`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-4, D-CACHE-5, Q-CACHE-3),
+§7.4 (D-HARN-30).
+
+<a id="cache-2"></a>
+
+##### CACHE-2. A release that moves the head fails its check
+
+*P0 · M11 · stack (a golden render of every head) · from CO-136*
+
+The release test renders each head twice and a scripted run turn by turn, and fails a build that moves a byte
+unplanned.
+
+**Who:** the release's build, and three fixture changes: a date added to the skill's text, a tool list built from a
+map, and a prompt edit its notes name.
+
+1. The release test renders the head of every model, strength and profile under two clocks, run ids, locales and
+   hosts.
+2. It runs a scripted 20-turn run with one compaction and one clearing.
+3. Each fixture change is built and tested in turn.
+
+**Holds**
+
+- With no change, every head matches across the two renders, and each request starts with the last one's bytes up to a
+  planned break.
+- The date fails the test, which names the head and the first byte where the renders differ; the map's order fails it
+  too.
+- The named prompt edit passes, its notes saying each run rewrites its cache once.
+
+*Uses* services: compute; outside: a golden render of every head.
+
+*In* `user_cache_test.go`, `TestE2eUserCache2`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-7).
+
+<a id="cache-3"></a>
+
+##### CACHE-3. Compaction and clearing break the cache only where planned
+
+*P0 · M11 · stack (FakeInferenceProvider) · from CO-136, CO-58*
+
+A compaction appends its summary after the last and edits none, and clearings come in batches.
+
+**Who:** dana's long agent run on a TEE model, whose context passes its threshold twice.
+
+1. The run compacts at turn 22 and again at turn 41. Between them, a clearing would free a tenth of the working
+   budget, and later a quarter.
+2. The run goes on until its summaries pass a quarter of the working budget, and compacts again.
+
+**Holds**
+
+- After the second compaction the request holds the head, the first summary, the second, then the kept tail; the first
+  summary's bytes are unchanged, and the provider's cache serves the head and the first summary.
+- The clearing waits until it frees a quarter, then runs once.
+- The third compaction merges the summaries into one.
+
+**Also:** With entry 6's redaction folded in, a token pasted at turn 4 and confirmed at turn 30 rewrites turn 4 at
+once, whatever the cache; the next call's cached share falls, and its miss is labeled a planned break, a redaction.
+
+*Uses* sdk: `NewHarness` (Compact); services: compute, api, evs; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache3`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-6, Q-CACHE-13), §31.6
+(D-AMP-8).
+
+<a id="cache-4"></a>
+
+##### CACHE-4. The meter, T7, Settings and the CLI show the hit rate
+
+*P0 · M12a · stack (FakeInferenceProvider) · from CO-135, CO-136*
+
+Every call's usage counts cache reads and writes; the meter shows the cached input and its share by one definition of
+h; T7, Settings and `ur compute spend` show each model's.
+
+**Who:** dana; a run on a TEE model whose usage reports cached tokens in 128-token steps, and one on a Messages model
+that reports cache reads, writes by lifetime and `input_tokens` after the last breakpoint.
+
+1. The runs make 12 and 8 calls.
+2. Dana opens T7 and Settings › Models, and runs `ur compute spend --by model`.
+
+**Holds**
+
+- After each turn the meter reads `in … (cached …, n%) out …`, n being cache reads over all input so far, rounded
+  down.
+- §7.6's usage events carry fresh input, cache reads, cache writes by lifetime and output, matching the provider's own
+  usage.
+- A cache write counts as input the cache didn't serve, and the Messages run's input is its three fields summed.
+- The run under 80% after 10 calls shows its share without alarm; the alarms are the bench's and the fleet's
+  (CACHE-6).
+- T7 and `ur compute spend --by model` show each model's cached share over their window; Settings shows this device's
+  over 30 days.
+
+*Uses* sdk: `NewHarness`, `Compute` (Spend); CLI: `ur compute`; services: compute, api; outside:
+FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache4`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-1, D-CACHE-24, Q-CACHE-1),
+§50.13.
+
+<a id="cache-5"></a>
+
+##### CACHE-5. The bench measures h, and placement and the picker use it
+
+*P1 · M12a · stack (FakeInferenceProvider, a test catalog) · from CO-136, CO-89, CO-113*
+
+The bench records each model's hit rate by task type and strength, with its computed ceiling; the signed policy
+carries it, and a run with no history is priced with it.
+
+**Who:** a bench run on two TEE models over code and research tasks; dana's first run of a new program on one of them;
+two sellers with different cached-input prices.
+
+1. The bench runs, and the signed policy is built.
+2. Dana's run is placed; she opens the picker for code tasks; her second run is placed.
+
+**Holds**
+
+- The policy holds h for each model, task type and strength, over runs of 10 calls or more, all input counted, and the
+  bench reports each h beside its computed ceiling.
+- Placement's E for Dana's first run uses the bench's h for code tasks, the run and its program having no history; her
+  second run uses her first's.
+- The picker's cost per solved task uses the same h, through goodput's token classes.
+- A model and task type under the 80% floor raises an alarm naming the misses' causes from their labels.
+
+*Uses* sdk: `Models`; CLI: `ur models`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache5`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-2, D-CACHE-24), §6.6.1,
+§40.5.
+
+<a id="cache-6"></a>
+
+##### CACHE-6. The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's
+
+*P1 · M12a · stack (FakeInferenceProvider) · from CO-136*
+
+Against a 95% goal, alarms fire under the 80% floor, on a 5-point bench drop and on a 10-point fleet drop; nothing new
+reaches the server.
+
+**Who:** two release builds, the second with a change that reorders the tool list on each run; a model at 93% in the
+bench that the second build takes to 78%; a week of charge rows for a model at 91%, then a day 12 points under its
+median, and another model's day at 79%.
+
+1. The bench runs on both builds.
+2. The day's rollup lands in `compute_charge_day`.
+
+**Holds**
+
+- The second build's bench h falls 5 points or more, and from above the floor to below it, so the release is held, its
+  alarm naming the reordered tools from the miss labels, unplanned changes.
+- The fleet alert pages the on-call for both models, the 12-point drop and the day under 80%, from the sums of
+  `cached_tokens` and `input_tokens`, and names no network.
+- No charge row gains a field for it, and no network's rows are read alone.
+
+*Uses* services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache6`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-3, Q-CACHE-2).
+
+<a id="cache-7"></a>
+
+##### CACHE-7. Retries, children and a mentor's consults stay where their prefix is warm
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half and its Messages form, FakeTeeEvidence, ScriptedModel) · from
+CO-136, CO-113, CO-95*
+
+A retry, a fresh attempt, an agent's child on the same model and a mentor's consults go to the pinned instance, and a
+child's tools follow the API.
+
+**Who:** dana's agent on a TEE model, with a mentor (§31.10's paired model); three TEE instances; a second agent on a
+Messages model whose children have narrower tool sets.
+
+1. A dropped connection is retried; a check fails twice and the run takes a fresh attempt (§31.9).
+2. The agent launches two children on the same model and profile, and consults its mentor three times.
+3. The Messages agent launches a child whose tool set is half its own.
+
+**Holds**
+
+- The retry, the fresh attempt and both children go to the run's pinned instance; the provider's cache serves the
+  fresh attempt's head and the run's first message, and the children's head.
+- The mentor's consults go to one instance, each reading the last consult's prefix.
+- The Messages child's request carries its parent's whole tool list in the same order, and the Harness's guardrail
+  refuses a call to a tool outside its set; its head is read from the parent's cache.
+
+*Uses* sdk: `NewHarness`; CLI: `ur harness`; services: compute, api; outside: FakeInferenceProvider, FakeTeeEvidence,
+ScriptedModel.
+
+*In* `user_cache_test.go`, `TestE2eUserCache7`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-8, D-CACHE-10, D-CACHE-20,
+Q-CACHE-14), §50.4 (D-CACHE-5, Q-CACHE-4), §50.12, §31.9.
+
+<a id="cache-8"></a>
+
+##### CACHE-8. The gateway keeps a harness's calls where their prefix is warm
+
+*P0 · M12b · stack (recorded harnesses, FakeInferenceProvider's TEE half) · from CO-136, CO-4*
+
+A gateway call keeps its instance by run handle, else session, else the hash of its head; every provider that takes a
+routing key gets a per-user opaque one.
+
+**Who:** Codex with a run handle; a Chat Completions harness that sends no session header; a recorded Codex request
+with its own `prompt_cache_key`; two TEE instances; a direct provider, on an account URnetwork shares, that takes a
+key, as OpenAI's models before and from GPT-5.6 do.
+
+1. Codex makes 10 calls, and the other harness 10 calls in one conversation, on the TEE model.
+2. A harness sends a request whose head is under the provider's minimum.
+3. Codex's recorded request goes to the direct provider.
+
+**Holds**
+
+- Codex's calls keep one instance by the run handle; the other harness's keep one by the hash of their head, through
+  their system text and tools.
+- The short head draws per call.
+- The direct provider receives a `prompt_cache_key` derived from the member's cache secret and the run, never Codex's
+  own key, on a GPT-5.6 model as on an older one.
+
+*Uses* CLI: `ur gateway`; services: compute, api; outside: recorded harnesses, FakeInferenceProvider, FakeTeeEvidence.
+
+*In* `user_cache_test.go`, `TestE2eUserCache8`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-8, Q-CACHE-10), §6.6.1,
+§8.9.
+
+<a id="cache-9"></a>
+
+##### CACHE-9. A program's burst of runs keeps its instance and its salt
+
+*P1 · second pass, on M13a · stack (FakeInferenceProvider, FakeTeeEvidence, a test clock) · from CO-136, CO-51,
+CO-113*
+
+A program's next run within the window keeps its instance and, on the direct path, its salt and key, under the owner's
+cap; a later run draws its own.
+
+**Who:** dana's program whose eval suite runs 6 times in a row, once on a TEE model whose measured window is 20
+minutes and once on a direct model with a 30-minute lifetime; its daily schedule; the policy's cap, 30 minutes; a test
+clock.
+
+1. The suite's runs start, each within 2 minutes of the last one's last call; one of them launches a child.
+2. A seventh run starts 25 minutes after the sixth's last call; then the next day's scheduled run starts.
+
+**Holds**
+
+- On the TEE path the suite's runs keep the first run's instance, counted as one run for the fresh-pair rule, and the
+  cache serves each run's head.
+- On the direct path they share the first run's salt and routing key; the child takes its root run's salt.
+- The seventh run keeps the direct path's salt and key, within the lifetime, and draws a new TEE instance, past the
+  measured window.
+- The next day's run draws its own instance, salt and key.
+
+*Uses* sdk: `Programs`; CLI: `ur program`; services: compute, api, evs; outside: FakeInferenceProvider,
+FakeTeeEvidence, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache9`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-9, Q-CACHE-5, Q-CACHE-6),
+§50.8, §6.6.
+
+<a id="cache-10"></a>
+
+##### CACHE-10. Markers where a provider needs them, and none that can't pay
+
+*P0 · M12b · stack (FakeInferenceProvider speaking Messages and Responses, a test clock) · from CO-135, CO-136*
+
+Where a provider takes markers, the Harness marks the head's end, the latest summary and the tail within its limit,
+and leaves out marks that can't pay.
+
+**Who:** dana's agent on a Messages model and on a Responses model with explicit breakpoints, both charging 1.25 times
+input for a write; a Chat Completions model that caches by itself; a Kimi model whose write costs 1.0; an independent
+reviewer and a classifier.
+
+1. A 30-turn run on each model, with a compaction and one turn that adds 25 tool results.
+2. Each run delivers; the reviewer checks it; a classifier call runs.
+
+**Holds**
+
+- Messages requests carry at most 4 `cache_control`: at the end of the head, after the latest summary, at the tail,
+  and, after the long turn, at the previous tail; lifetimes fall from earlier markers to later.
+- Responses requests use explicit mode, with breakpoints at the same places and none in `instructions`.
+- The Chat Completions model gets no marker.
+- The reviewer's first check and the classifier's call carry no marker, in explicit mode where the provider has one,
+  so nothing is written for them; on the Kimi model every call is marked, theirs included.
+
+**Also:** Where the catalog has a Gemini 4 model, its one-shot calls carry `cache_control={"mode":"off"}` once the
+test clock passes 2027-01-12, and not before.
+
+*Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache10`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-14, D-CACHE-30,
+Q-CACHE-11), §50.12.
+
+<a id="cache-11"></a>
+
+##### CACHE-11. The gateway passes markers through and adds nothing to the head
+
+*P0 · M13b · stack (recorded harnesses, FakeInferenceProvider) · from CO-136, CO-4*
+
+The gateway passes a harness's markers through untouched, maps them or drops them by the upstream, and never moves
+text in the head.
+
+**Who:** Claude Code through the gateway, on URnetwork's shared accounts, to a Messages upstream, a Responses upstream
+with explicit breakpoints and a TEE model that caches by itself; its recorded requests, with `cache_control` on the
+system text, the last tool and the latest message.
+
+1. Claude Code makes 8 calls to each upstream.
+2. The gateway translates one recorded request twice.
+
+**Holds**
+
+- To the Messages upstream the markers on the system text and the latest message arrive untouched, in place; the
+  marker on the last tool, before the salt, is dropped.
+- To the Responses upstream they arrive as explicit breakpoints on the same blocks, the system text as a leading
+  developer message, with a per-user opaque key; to the TEE model, none.
+- Each upstream head is the harness's head with the salt's line first, the same bytes on all 8 calls, and the two
+  translations are the same bytes.
+- The record keeps each request without its markers (§24.8).
+
+*Uses* CLI: `ur gateway`; services: compute, api, evs; outside: recorded harnesses, FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache11`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-15, Q-CACHE-10), §8.3,
+§24.8.
+
+<a id="cache-12"></a>
+
+##### CACHE-12. Cache writes are charged as the provider bills them
+
+*P1 · M12b · stack (FakeInferenceProvider) · from CO-136, CO-35*
+
+A kind 1 charge counts cache writes by lifetime at the catalog's write prices, and a statement adds up to the
+provider's bill.
+
+**Who:** dana's run on a direct model whose catalog entry charges 1.25 times input for a 5-minute write and 2 times
+for an hour's; a run on a TEE model with no write price.
+
+1. The direct run makes 10 calls, writing at both lifetimes; the TEE run makes 10.
+2. Dana reads the month's statement and `ur compute spend`.
+
+**Holds**
+
+- Each kind 1 charge counts fresh input, cache reads and cache writes by lifetime, priced from the catalog, and
+  matches the provider's own usage.
+- `compute_charge_day` and `compute_charge_total` hold `cache_write_tokens`; the statement and `ur compute spend` show
+  the writes on a line of their own, and the statement's sum equals the charges'.
+- On the TEE model a write is charged as plain input, as before.
+
+*Uses* sdk: `Compute`; CLI: `ur compute`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache12`. *Builds on* DESIGN-COMPUTE §50.11 (D-CACHE-16, Q-CACHE-12), §9.4,
+§9.6.
+
+<a id="cache-13"></a>
+
+##### CACHE-13. Warm once, then fan out
+
+*P1 · second pass, on M14 · stack (ScriptedModel, FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-136,
+CO-113*
+
+Calls that go together over a shared head of 4,096 tokens or more wait for the first call's first token, then read its
+cache; the wait is bounded.
+
+**Who:** dana's agent taking three parallel attempts over a 60,000-token head, then a judge scoring them; a second
+agent's two children over a 2,000-token head; an instance that sends no first token for 40 s.
+
+1. The attempts start, then the judge's calls.
+2. The children start.
+3. Another step fans out on the slow instance.
+
+**Holds**
+
+- The first attempt goes at once; the other two go when its first token arrives, to its instance, and read the head
+  from its cache; the step's input is charged at about 72,000 tokens' worth, not 180,000.
+- The children over the short head go at once.
+- On the slow instance the others go at the p95 bound, at most 30 s, as K-140 says, and the run's wait names its
+  cause.
+- On an attended run, the waiting attempts' first tokens come soon after the first's.
+
+*Uses* sdk: `NewHarness`; services: compute, api; outside: ScriptedModel, FakeInferenceProvider, FakeTeeEvidence.
+
+*In* `user_cache_test.go`, `TestE2eUserCache13`. *Builds on* DESIGN-COMPUTE §50.7 (D-CACHE-11, Q-CACHE-7), §31.11,
+Appendix K's K-140.
+
+<a id="cache-14"></a>
+
+##### CACHE-14. A program's head stays the same from run to run
+
+*P1 · second pass, on M13a · stack (FakeInferenceProvider, a test clock) · from CO-136, CO-51*
+
+A program's fixed text and tools head every run; the date and the run's inputs open its first message.
+
+**Who:** dana's daily digest program, from a template; a test clock over three days; a template update before day 3.
+
+1. The program runs on days 1 and 2.
+2. The template updates, and day 3's run starts.
+
+**Holds**
+
+- Days 1 and 2 send the same head, the program's fixed text and tools after the skill; the date and the day's inputs
+  open the first message.
+- Day 3's head differs from the program's fixed text on, one rewrite.
+
+*Uses* sdk: `Programs`; CLI: `ur program`; services: compute, api, evs; outside: FakeInferenceProvider, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache14`. *Builds on* DESIGN-COMPUTE §50.8 (D-CACHE-12).
+
+<a id="cache-15"></a>
+
+##### CACHE-15. A pause: the miss accepted, a longer lifetime and pings only where they pay
+
+*P1 · second pass, on M12b · stack (FakeInferenceProvider, a test clock) · from CO-136*
+
+A wait past the cache's lifetime accepts the miss; a longer lifetime and keep-alive pings are used only where the
+arithmetic, from history or the policy's prior, says they save.
+
+**Who:** dana's runs on a direct model with 5-minute and 1-hour lifetimes at 1.25 and 2 times input for a write and
+0.1 for a read; a run on a TEE model; a run whose gaps between calls are mostly 10 to 40 minutes, and one whose gaps
+are under 5; a step waiting on a 25-minute job, one waiting on a 3-hour job, and a wait for Dana's approval with no
+history, under a signed-policy prior that a person answers within 8 minutes nine times in ten.
+
+1. The runs go on, and each wait comes in turn.
+
+**Holds**
+
+- The run with gaps of 10 to 40 minutes marks its head for an hour; the run with short gaps doesn't.
+- The 25-minute job's wait keeps the cache with pings, which cost less than a rewrite; the 3-hour job's wait gets
+  none, and one rewrite.
+- The approval's wait gets pings by the policy's prior, at most 11, and stops them once the prior's odds no longer
+  pay.
+- Gaps are measured from each request's start.
+- The TEE model's run gets no ping, the bench not having measured that one holds its cache, and no longer lifetime.
+
+*Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache15`. *Builds on* DESIGN-COMPUTE §50.9 (D-CACHE-13, Q-CACHE-8, Q-CACHE-9).
+
+<a id="cache-16"></a>
+
+##### CACHE-16. "Longer cache where it pays": Off buys nothing and keeps retention short
+
+*P2 · second pass, on M12b · stack (FakeInferenceProvider, a test clock) · from CO-136, CO-33*
+
+Settings' switch names what each provider keeps, and Off buys no lifetime, sends no ping and enforces in-memory
+retention.
+
+**Who:** dana with Settings' "Longer cache where it pays" on Auto, then Off; the runs of [CACHE-15](#cache-15); a run
+on an OpenAI model before GPT-5.6.
+
+1. Dana reads the switch's line, turns it Off, and the runs repeat.
+
+**Holds**
+
+- The line reads "Keeps a cached prompt at a provider up to an hour where that saves money. OpenAI may keep it up to
+  24 hours in GPU-local storage and Gemini up to 12 hours on SSD on their own; Off asks them for the shortest."
+- Off, no run buys a longer lifetime or sends a ping, the OpenAI run's requests carry
+  `prompt_cache_retention: in_memory`, and `harness.cache_longer` reads `off`.
+
+*Uses* sdk: `Models`; CLI: `ur harness`; services: compute, api; outside: FakeInferenceProvider, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache16`. *Builds on* DESIGN-COMPUTE §50.9, §50.13 (D-CACHE-18, Q-CACHE-15).
+
+<a id="cache-17"></a>
+
+##### CACHE-17. A TEE run keeps its instance through idle gaps, its nonces fetched ahead
+
+*P0 · M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, a test clock) · from CO-136, CO-113*
+
+A TEE run's calls stay on the instance its first call takes, through idle gaps, moving only on a failed check, a
+refusal, a changed key or a delisting; its nonces are fetched as each response ends.
+
+**Who:** dana's agent on a TEE model with four verified instances, whose fake keeps each prefix until load evicts it;
+a test clock; one instance that later fails its check and one that leaves the list.
+
+1. The run makes 10 calls with 90-second gaps, then waits 25 minutes for Dana's answer, then makes 5 more.
+2. The kept instance's evidence stops verifying; later, the next kept instance leaves the provider's list.
+3. Another run, in a second test, starts on the current TEE path, before entry 21 is folded in.
+
+**Holds**
+
+- Every call before the failure goes to the first call's instance, the 25-minute wait included, and from the second
+  call on the provider's cache serves the whole prefix up to the tail.
+- The failed check moves the run to a new instance, and the delisting to another; nothing else moves it.
+- After each response the device asks for that instance's one-use nonces, so the next call is sealed without a
+  discovery round trip; nonces that expire unused are fetched again at the next call, and the broker sees at most one
+  `prepare` a call.
+- Before entry 21's fold, the first call picks its instance as §6.6's step 3 does today, and later calls take the kept
+  one.
+
+*Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider, FakeTeeEvidence, a test clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache17`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-20, D-CACHE-21,
+Q-CACHE-18), §6.6.
+
+<a id="cache-18"></a>
+
+##### CACHE-18. A compaction's summary is a fork of the agent's own request
+
+*P0 · M11 · stack (FakeInferenceProvider) · from CO-136, CO-58*
+
+The summary call sends the agent's own head, body and tail, on its instance, with the compaction instruction as one
+new message, so its only fresh tokens are that instruction.
+
+**Who:** dana's agent on a TEE model with a 32,000-token working budget, appending about 3,000 tokens a call;
+FakeInferenceProvider recording each request's bytes and its cached tokens.
+
+1. The run passes its threshold and compacts.
+2. The run goes on for 20 more calls and compacts again.
+
+**Holds**
+
+- Each summary call's request is the agent's last request, byte for byte, plus one message holding the compaction
+  instruction, sent to the agent's instance; the provider serves all but that message from its cache.
+- The summary is then appended after the head and any earlier summary, and the next call reads the head and the
+  earlier summary from the cache.
+- Over the run, h settles above 80%, where a separate summary call in the same fixture settles near 60%.
+
+*Uses* sdk: `NewHarness` (Compact); services: compute, api, evs; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache18`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-22, Q-CACHE-13), §7.4.
+
+<a id="cache-19"></a>
+
+##### CACHE-19. Each miss is labeled on the device by its cause
+
+*P1 · M12a · stack (FakeInferenceProvider, a test clock) · from CO-136*
+
+The device compares the bytes a request shares with the last one against the cached tokens served, and labels each
+miss: a planned break by type, an unplanned change, or a provider miss.
+
+**Who:** dana's run with a compaction, a tool load on a provider with no deferral, a byte the fixture changes in the
+head on one call, and a provider that evicts the prefix once and lets one lifetime lapse.
+
+1. The run makes 30 calls.
+2. Dana opens the run's usage.
+
+**Holds**
+
+- The compaction and the tool load are labeled planned breaks, by type; the changed head byte an unplanned change; the
+  eviction and the lapse provider misses.
+- The labels sit in the run's record on the device; the latest shows on the run's usage.
+- No request to a URnetwork server carries a label, and no charge row gains a field.
+
+*Uses* sdk: `NewHarness`, `AddEventListener`; services: compute, api, evs; outside: FakeInferenceProvider, a test
+clock.
+
+*In* `user_cache_test.go`, `TestE2eUserCache19`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-23).
+
+<a id="cache-20"></a>
+
+##### CACHE-20. Each TEE model's cached price is checked against the seller's bill
+
+*P1 · M12b · stack (FakeInferenceProvider's TEE half) · from CO-136, CO-35*
+
+The broker compares each TEE model's served cached tokens with the seller's bill, the catalog takes the billed price,
+and the price list's cached price and blended input follow it.
+
+**Who:** a month of charge rows on two TEE models; a fake seller bill that prices one model's cached input at a tenth
+of input and the other's at half.
+
+1. The month closes and the broker runs its check.
+2. The products page's price list and `ur compute plan --prices` are read.
+
+**Holds**
+
+- The catalog's cached price for the second model becomes half of input; the first keeps a tenth, now confirmed.
+- The list's cached price and blended input for the second model follow the bill at the next read, and no line
+  claims cached input costs a tenth of input.
+- The check reads sums per model and the bill; it asks the seller nothing.
+
+*Uses* sdk: `Compute` (Tiers); CLI: `ur compute`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache20`. *Builds on* DESIGN-COMPUTE §50.11 (D-CACHE-25), §48.12.
+
+<a id="cache-21"></a>
+
+##### CACHE-21. Settings that break a prefix stay fixed for a run, or change in-band
+
+*P1 · M12b · stack (FakeInferenceProvider speaking Messages and Responses) · from CO-136*
+
+Every setting a provider counts in the prefix is set at the run's start and kept, or changed in-band where the
+provider allows; `tool_use` inputs serialize canonically.
+
+**Who:** dana's runs on a Messages model and a Responses model; a mid-run change of effort; a tool narrowed mid-run; a
+run on a Chat Completions model whose effort changes.
+
+1. Each run starts with its service tier, output schema, verbosity, parallel tool calls and image settings set.
+2. Mid-run, its effort changes and a tool is narrowed; a tool call's input map is built in two key orders.
+
+**Holds**
+
+- No request after the first changes service tier, output schema, verbosity, parallel tool calls or image settings.
+- On Messages the effort change goes in a mid-conversation system message, and on Responses in a
+  `configuration_update` item, with `allowed_tools` narrowing the tool; neither prefix breaks.
+- On the Chat Completions model the effort change is a planned break, labeled so.
+- Both key orders serialize to the same bytes.
+
+*Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache21`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-27, D-CACHE-4).
+
+<a id="cache-22"></a>
+
+##### CACHE-22. On Responses the head is a developer message, never `instructions`
+
+*P0 · M12b · stack (FakeInferenceProvider speaking Responses) · from CO-136*
+
+The Harness's head goes to Responses as a leading developer message, so no reusable text is billed uncached in
+`instructions`.
+
+**Who:** dana's run on a GPT-6.2 model through Responses, whose fake bills `instructions` uncached on every request.
+
+1. The run makes 12 calls.
+
+**Holds**
+
+- No request carries top-level `instructions`; each begins with the same developer message holding the head, the
+  salt's line first.
+- From the second call on, the head is served from the cache; the charges show no uncached head.
+
+*Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache22`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-26).
+
+<a id="cache-23"></a>
+
+##### CACHE-23. Long tool output goes to a file, and the turn appends less
+
+*P1 · M11 · stack (FakeInferenceProvider) · from CO-136*
+
+A tool result over the model's result cap is written to a file with a pointer, and the model reads the rest back when
+it needs it.
+
+**Who:** dana's agent whose test command prints 60,000 tokens of log.
+
+1. The agent runs the tests, then reads the part of the log it needs.
+
+**Holds**
+
+- The turn's result holds the log's head and tail and a pointer; the whole log is in the file and the record.
+- `result_read` returns the part asked for, appended at the tail.
+- The request after the tool call grew by the head, the tail and the pointer, not the whole log.
+
+*Uses* sdk: `NewHarness`; services: compute, api, evs; outside: FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache23`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-28), §31.5.
+
+<a id="cache-24"></a>
+
+##### CACHE-24. A model change for price waits until it pays for its cache
+
+*P1 · M12a · stack (FakeInferenceProvider) · from CO-136, CO-89*
+
+The Harness changes a run's model mid-run for price only when the price gap over the remaining input exceeds the new
+model's write of the context; a person's switch shows its cache cost first.
+
+**Who:** dana's run 80,000 tokens in on a model; a cheaper model whose saving over the run's expected remaining input
+is under, then over, its write of the context; Dana switching the model herself; a quick question to a third model.
+
+1. The Harness weighs the cheaper model twice, at the two remaining-input estimates.
+2. Dana picks another model in the picker.
+3. The agent asks the third model a quick question.
+
+**Holds**
+
+- At the smaller estimate the run keeps its model; at the larger it changes, the change labeled a planned break.
+- Dana's switch shows its cache cost before it applies, and applies when she confirms.
+- The quick question goes to a sub-agent on the third model with a short brief, not the run's whole context.
+
+*Uses* sdk: `NewHarness` (SetModel), `Models`; CLI: `ur harness`; services: compute, api; outside:
+FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache24`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-29).
+
+<a id="cache-25"></a>
+
+##### CACHE-25. The gateway passes Claude Code's `defer_loading` through
+
+*P1 · M13b · stack (recorded harnesses, FakeInferenceProvider speaking Messages) · from CO-136, CO-4*
+
+A Messages upstream gets Claude Code's deferred tool definitions as Claude Code sent them, so a tool it loads later
+keeps the cached prefix.
+
+**Who:** Claude Code through the gateway to a Messages upstream, its recorded requests deferring 40 MCP tools; a TEE
+model that caches by itself.
+
+1. Claude Code makes 6 calls, loading two deferred tools on the fourth.
+2. The same requests go to the TEE model.
+
+**Holds**
+
+- The Messages upstream receives `defer_loading` on the same tools, untouched; the fourth call's head is served from
+  the cache.
+- The TEE model gets the tools as its form allows, and the gateway adds no text to the head.
+
+*Uses* CLI: `ur gateway`; services: compute, api; outside: recorded harnesses, FakeInferenceProvider.
+
+*In* `user_cache_test.go`, `TestE2eUserCache25`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-31), §8.3.
+
 ## 11. Build targets (2026-12-16)
 
-*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. Entries 18 to 24 also joined after assessment. Their targets remain in 11.4.1 to 11.4.7 until the next assessment. It changes no test in section 10 and no gate.*
+*Added 2026-12-16 for the developer who builds section 10's tests, at sidecar `02fed6388`, server `1cf66b7db` and sdk `f4c3bac0`. Seven assessors read each of the 400 tests then in 10.10 against the code at those tips, read-only (no build or test ran), and recorded what it drives, where its test goes, what harness it runs on and what it waits on. This section is their record. UPD-1 to UPD-13 joined 10.10 with entry 17's fold after that pass; 11.3.37 gives them from their handoff and the code. Entries 18 to 25 also joined after assessment. Their targets remain in 11.4.1 to 11.4.8 until the next assessment. It changes no test in section 10 and no gate.*
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the tests by status, priority and area.
@@ -20542,7 +21297,7 @@ Q-IREV-9, Q-IREV-11), §40.7.
 | waits: harness | 5 | 0 | 4 | 1 | 5 |
 | **All** | **400** | **157** | **228** | **15** | **124** |
 
-UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. FL-1 to FL-10 (11.4.3), which joined with entry 20's fold, wait on the product too, since no code on the tips builds §47's checks, `ur install`'s line or the labs' training lines: 5 P0, 4 P1 and 1 P2. With the tests added through entry 24, 10.10 holds 519 tests.
+UPD-1 to UPD-13 (11.3.37), which joined 10.10 after this count, all wait on the product: 8 P0 and 5 P1. GPLAN-1 to GPLAN-10 (11.4.1), which joined with entry 18's fold, all wait on the product too, since no code on the tips builds §46 yet: 4 P0 and 6 P1. BW-1 to BW-16 (11.4.2), which joined with entry 19's fold, wait on the product too, since no code on the tips builds §15.9.2's blocks, block sets or wizard: 8 P0, 7 P1 and 1 P2. FL-1 to FL-10 (11.4.3), which joined with entry 20's fold, wait on the product too, since no code on the tips builds §47's checks, `ur install`'s line or the labs' training lines: 5 P0, 4 P1 and 1 P2. With the tests added through entry 25, 10.10 holds 544 tests.
 
 By area, in 10.10's order:
 
@@ -21717,7 +22472,7 @@ The areas with the most tests to build now are LIFE (7), TEAM (6), DAY (4), NET 
 
 ### 11.4 Second-pass tests not yet in 10.10
 
-These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 24 stay in 11.4.1 to 11.4.7 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
+These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries the fold has not reached (4.6), as [INTEGRATION-SECOND-PASS.md](INTEGRATION-SECOND-PASS.md), [COMPUTE-PLANS-E2E-HANDOFF.md](COMPUTE-PLANS-E2E-HANDOFF.md) and [PROMPT-CACHE-E2E-HANDOFF.md](PROMPT-CACHE-E2E-HANDOFF.md) give them. Each links to its text in the entry. Where a handoff or the code makes the status clear, it is given; "after the fold lands" means the test is second-pass work whose entry is not folded yet, and it was not assessed against the code. When the fold brings an entry's tests into 10.10, they join 11.3 at the next assessment; entries 18 to 25 stay in 11.4.1 to 11.4.8 until then. Until then build the version-0 ones from the entry's text, as the handoffs say.
 
 #### 11.4.1 Entry 18, GPLAN: Google AI plans: the person's own Antigravity, run by sidecar
 
@@ -21879,31 +22634,31 @@ These are the tests of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entries th
 
 | Test | Pri. | Milestone | Status | Built by, or waits on |
 |---|---|---|---|---|
-| [CACHE-1](DESIGN-SECOND-PASS.md#cache-1) A run's requests keep a byte-identical head and body | P0 | M11 | waits: product | cache-prefix-contract (45) |
-| [CACHE-2](DESIGN-SECOND-PASS.md#cache-2) A release that moves the head fails its check | P0 | M11 | waits: product | cache-prefix-contract (45); a golden render of every head |
-| [CACHE-3](DESIGN-SECOND-PASS.md#cache-3) Compaction and clearing break the cache only where planned | P0 | M11 | waits: product | cache-prefix-contract (45) |
-| [CACHE-4](DESIGN-SECOND-PASS.md#cache-4) The meter, T7, Settings and the CLI show the hit rate | P0 | M12a | waits: product | cache-hit-rate (45) |
-| [CACHE-5](DESIGN-SECOND-PASS.md#cache-5) The bench measures h, and placement and the picker use it | P1 | M12a | waits: product | cache-bench-alarms (44) |
-| [CACHE-6](DESIGN-SECOND-PASS.md#cache-6) The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | waits: product | cache-bench-alarms (44) |
-| [CACHE-7](DESIGN-SECOND-PASS.md#cache-7) Retries, children and a mentor's consults stay where their prefix is warm | P0 | M12b | waits: product | cache-harness-affinity (45) |
-| [CACHE-8](DESIGN-SECOND-PASS.md#cache-8) The gateway keeps a harness's calls where their prefix is warm | P0 | M12b | waits: product | cache-affinity-pin-keys (45) |
-| [CACHE-9](DESIGN-SECOND-PASS.md#cache-9) A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | waits: product | the second pass |
-| [CACHE-10](DESIGN-SECOND-PASS.md#cache-10) Markers where a provider needs them, and none that can't pay | P0 | M12b | waits: product | cache-markers-forms (45) |
-| [CACHE-11](DESIGN-SECOND-PASS.md#cache-11) The gateway passes markers through and adds nothing to the head | P0 | M13b | waits: product | cache-markers-forms (45) |
-| [CACHE-12](DESIGN-SECOND-PASS.md#cache-12) Cache writes are charged as the provider bills them | P1 | M12b | waits: product | cache-write-prices (46) |
-| [CACHE-13](DESIGN-SECOND-PASS.md#cache-13) Warm once, then fan out | P1 | second pass, on M14 | waits: product | the second pass |
-| [CACHE-14](DESIGN-SECOND-PASS.md#cache-14) A program's head stays the same from run to run | P1 | second pass, on M13a | waits: product | the second pass |
-| [CACHE-15](DESIGN-SECOND-PASS.md#cache-15) A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | waits: product | the second pass |
-| [CACHE-16](DESIGN-SECOND-PASS.md#cache-16) "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | waits: product | the second pass |
-| [CACHE-17](DESIGN-SECOND-PASS.md#cache-17) A TEE run keeps its instance through idle gaps, its nonces fetched ahead | P0 | M12b | waits: product | cache-affinity-pin-keys (45) |
-| [CACHE-18](DESIGN-SECOND-PASS.md#cache-18) A compaction's summary is a fork of the agent's own request | P0 | M11 | waits: product | cache-prefix-contract (45) |
-| [CACHE-19](DESIGN-SECOND-PASS.md#cache-19) Each miss is labeled on the device by its cause | P1 | M12a | waits: product | cache-hit-rate (45) |
-| [CACHE-20](DESIGN-SECOND-PASS.md#cache-20) Each TEE model's cached price is checked against the seller's bill | P1 | M12b | waits: product | cache-price-check-dcache25 (46); a fake seller bill |
-| [CACHE-21](DESIGN-SECOND-PASS.md#cache-21) Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | waits: product | cache-harness-affinity, cache-markers-forms (45) |
-| [CACHE-22](DESIGN-SECOND-PASS.md#cache-22) On Responses the head is a developer message, never `instructions` | P0 | M12b | waits: product | cache-prefix-contract, cache-markers-forms (45) |
-| [CACHE-23](DESIGN-SECOND-PASS.md#cache-23) Long tool output goes to a file, and the turn appends less | P1 | M11 | waits: product | cache-prefix-contract (45) |
-| [CACHE-24](DESIGN-SECOND-PASS.md#cache-24) A model change for price waits until it pays for its cache | P1 | M12a | waits: product | cache-harness-affinity (45) |
-| [CACHE-25](DESIGN-SECOND-PASS.md#cache-25) The gateway passes Claude Code's `defer_loading` through | P1 | M13b | waits: product | cache-markers-forms (45) |
+| [CACHE-1](#cache-1) A run's requests keep a byte-identical head and body | P0 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-2](#cache-2) A release that moves the head fails its check | P0 | M11 | waits: product | cache-prefix-contract (45); a golden render of every head |
+| [CACHE-3](#cache-3) Compaction and clearing break the cache only where planned | P0 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-4](#cache-4) The meter, T7, Settings and the CLI show the hit rate | P0 | M12a | waits: product | cache-hit-rate (45) |
+| [CACHE-5](#cache-5) The bench measures h, and placement and the picker use it | P1 | M12a | waits: product | cache-bench-alarms (44) |
+| [CACHE-6](#cache-6) The 95% goal's alarms: the 80% floor, the bench's drop and the fleet's | P1 | M12a | waits: product | cache-bench-alarms (44) |
+| [CACHE-7](#cache-7) Retries, children and a mentor's consults stay where their prefix is warm | P0 | M12b | waits: product | cache-harness-affinity (45) |
+| [CACHE-8](#cache-8) The gateway keeps a harness's calls where their prefix is warm | P0 | M12b | waits: product | cache-affinity-pin-keys (45) |
+| [CACHE-9](#cache-9) A program's burst of runs keeps its instance and its salt | P1 | second pass, on M13a | waits: product | the second pass |
+| [CACHE-10](#cache-10) Markers where a provider needs them, and none that can't pay | P0 | M12b | waits: product | cache-markers-forms (45) |
+| [CACHE-11](#cache-11) The gateway passes markers through and adds nothing to the head | P0 | M13b | waits: product | cache-markers-forms (45) |
+| [CACHE-12](#cache-12) Cache writes are charged as the provider bills them | P1 | M12b | waits: product | cache-write-prices (46) |
+| [CACHE-13](#cache-13) Warm once, then fan out | P1 | second pass, on M14 | waits: product | the second pass |
+| [CACHE-14](#cache-14) A program's head stays the same from run to run | P1 | second pass, on M13a | waits: product | the second pass |
+| [CACHE-15](#cache-15) A pause: the miss accepted, a longer lifetime and pings only where they pay | P1 | second pass, on M12b | waits: product | the second pass |
+| [CACHE-16](#cache-16) "Longer cache where it pays": Off buys nothing and keeps retention short | P2 | second pass, on M12b | waits: product | the second pass |
+| [CACHE-17](#cache-17) A TEE run keeps its instance through idle gaps, its nonces fetched ahead | P0 | M12b | waits: product | cache-affinity-pin-keys (45) |
+| [CACHE-18](#cache-18) A compaction's summary is a fork of the agent's own request | P0 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-19](#cache-19) Each miss is labeled on the device by its cause | P1 | M12a | waits: product | cache-hit-rate (45) |
+| [CACHE-20](#cache-20) Each TEE model's cached price is checked against the seller's bill | P1 | M12b | waits: product | cache-price-check-dcache25 (46); a fake seller bill |
+| [CACHE-21](#cache-21) Settings that break a prefix stay fixed for a run, or change in-band | P1 | M12b | waits: product | cache-harness-affinity, cache-markers-forms (45) |
+| [CACHE-22](#cache-22) On Responses the head is a developer message, never `instructions` | P0 | M12b | waits: product | cache-prefix-contract, cache-markers-forms (45) |
+| [CACHE-23](#cache-23) Long tool output goes to a file, and the turn appends less | P1 | M11 | waits: product | cache-prefix-contract (45) |
+| [CACHE-24](#cache-24) A model change for price waits until it pays for its cache | P1 | M12a | waits: product | cache-harness-affinity (45) |
+| [CACHE-25](#cache-25) The gateway passes Claude Code's `defer_loading` through | P1 | M13b | waits: product | cache-markers-forms (45) |
 
 #### 11.4.9 Entry 26, DEC: Devices, mail, support and model calls after the December decisions
 
