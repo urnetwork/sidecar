@@ -643,9 +643,13 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 		t.Fatalf("%d context entries", len(contexts))
 	}
 	body := contexts[1].Body.(*protocol.ContextBody)
-	sum := sha256.Sum256([]byte(instructions))
+	// the hash of the file after redaction (RECORD.md section 5), never of its bytes as they are, which hold a secret
+	redacted, _ := env.redactor.Redact([]byte(instructions))
+	sum := sha256.Sum256(redacted)
+	raw := sha256.Sum256([]byte(instructions))
 	if body.Stage != 2 || len(body.InstructionFiles) != 1 || body.InstructionFiles[0].Name != "CLAUDE.md" || !bytes.Equal(body.InstructionFiles[0].Sha256, sum[:]) ||
-		body.InstructionFiles[0].Size != uint64(len(instructions)) || body.InstructionFiles[0].Scope != ingestInstructionScopeProject {
+		bytes.Equal(body.InstructionFiles[0].Sha256, raw[:]) || body.InstructionFiles[0].Size != uint64(len(instructions)) ||
+		body.InstructionFiles[0].Scope != ingestInstructionScopeProject {
 		t.Errorf("the restated context: %+v", body)
 	}
 	if encoded, _ := proto.Marshal(body); bytes.Contains(encoded, []byte("Nested rules")) || bytes.Contains(encoded, []byte(ingestTestSecret)) {
@@ -672,8 +676,9 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 	}
 }
 
-// A changed file past Ingest.FileByteCount goes by its hash in the change row, with no blob and an oversize gap.
-func TestOverCapFileIsHashOnlyAndGapped(t *testing.T) {
+// A changed file past Ingest.FileByteCount goes in the change row by its path alone, with no hash, since its bytes are
+// never redacted (RECORD.md section 5's file hashes), no blob and an oversize gap.
+func TestOverCapFileIsPathOnlyAndGapped(t *testing.T) {
 	restoreEnv := newRestoreTestEnv(t)
 	env := newIngestTestEnv(t)
 	env.cwd = restoreEnv.dir
@@ -691,7 +696,7 @@ func TestOverCapFileIsHashOnlyAndGapped(t *testing.T) {
 		t.Fatalf("change entries: %+v", changes)
 	}
 	change := changes[0].Body.(*protocol.ChangeBody)
-	if len(change.Paths) != 1 || !bytes.Equal(change.Paths[0].AfterSha256, sha256Of([]byte(large))) || len(change.Paths[0].BlobEntryId) != 0 || change.ShellCount != 1 {
+	if len(change.Paths) != 1 || len(change.Paths[0].AfterSha256) != 0 || len(change.Paths[0].BlobEntryId) != 0 || change.ShellCount != 1 {
 		t.Errorf("the change body: %+v", change)
 	}
 	if blobs := env.writer.of(sidecar.RecordKindBlob); len(blobs) != 0 {
