@@ -9,8 +9,9 @@
 //   - the provider's effort table (§6.4): §6.3's effort words to the provider's own parameter, which inferProviderEffort
 //     reads, so the router never sends an effort the table lacks or the model does not list;
 //   - its request builder: the provider's body for one call, its model id, zero-retention flag and route from the
-//     policy alone (§5.4), never from the unsigned catalog (R1-14), the cache salt the system text's first line, and
-//     on the direct path the caller value in its user field;
+//     policy alone (§5.4), never from the unsigned catalog (R1-14), the cache salt the system text's first line, the
+//     run's routing key where the path gives one (entry 25 §50.6), and on the direct path the caller value in its user
+//     field;
 //   - its stream parser: the provider's answer into InferEvents, ending with what the provider reported;
 //   - its receipt check: a direct provider's signed receipt read on the device, whose model and zero retention
 //     inferProviderCheckReceiptModel holds to the policy's entry (§6.6);
@@ -71,6 +72,10 @@ type InferProviderRequestArgs struct {
 	Upstreams []string
 	// The system text's first line is the run's cache salt, [ur:<hex>] (§6.6, QD-1653).
 	CacheSaltLine string
+	// The run's routing key (InferCacheSaltRoutingKey), where the model's provider takes one (DESIGN-SECOND-PASS.md entry
+	// 25 §50.6, D-CACHE-8): the half writes it where its API documents a key, prompt_cache_key on an OpenAI-shaped body,
+	// and nowhere else; empty sends none. A hint where to route, never a namespace: the salt line is the isolation.
+	CacheRoutingKey string
 	// On the direct path, 16 random bytes for the API's caller field, user in OpenAI's or metadata.user_id in
 	// Anthropic's, so the body's hash confirms no guess (§6.6); nil on the TEE path.
 	CallerValue []byte

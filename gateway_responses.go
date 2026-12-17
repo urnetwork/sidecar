@@ -16,7 +16,8 @@
 //	           gateway_messages.go), and words the router's failures of its calls itself where its API needs other
 //	           words than the shared ones (Messages' overflow)
 //	bind       the token's run handle binds the call's run and the union of marks the router checks (§8.9,
-//	           gateway_bind.go), a refusal there a 503: nothing goes upstream unbound
+//	           gateway_bind.go), a refusal there a 503: nothing goes upstream unbound; the call names where its prefix
+//	           is warm, its run handle's run, else its session, else its head (gateway_cache_affinity.go, §50.6)
 //	check      the router checks the call as it would dispatch it (§6.4): a refusal answers in the API's words before
 //	           anything is recorded or sent, disclosure_required among them, naming the id, its summary line and the
 //	           fix (D-GW-6); the gateway never prompts, since no person is attached to a harness's call
@@ -482,6 +483,8 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	runId, agentId := binding.RunId, caller.Grant.AgentId
 	inferRequest.RunId, inferRequest.AgentId = &runId, &agentId
 	inferRequest.Binding = binding.InferBinding()
+	// where the call's prefix is warm: its run handle's run, else its session, else its head (entry 25 §50.6)
+	inferRequest.affinity = gatewayCacheAffinity(self.settings, binding, sessionId, inferRequest)
 	inferRequest.Budget = &InferBudgetRef{Kind: InferBudgetGrant, Id: caller.Grant.GrantId}
 	if err := router.Check(ctx, inferRequest); err != nil {
 		return nil, self.callError(ctx, prepared, inferErrorOf(err))
