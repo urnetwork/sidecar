@@ -381,6 +381,7 @@ rpc_pins.go
 rpc_restricted.go
 rpc_search_leg.go
 rpc_send.go
+rpc_session_proof.go
 rpc_subprotocol.go
 service_tls.go
 service_tls_connect.go
