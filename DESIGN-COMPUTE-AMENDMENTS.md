@@ -9,6 +9,13 @@ amends ends with a line naming it. This file keeps only what the fold could not 
 index of where each answer now stands. Its text before the fold, every item as recorded, is in git history: sidecar
 50d617c3f.
 
+Four of the plan's readings had left this file before the fold: QD-1248 to QD-1251, which the owner folded into
+DESIGN-COMPUTE.md §3.3 and §26 on 2026-11-24, in the change that lined §26 up with
+[owner decision 778](DESIGN.md#od-778) (sidecar e9478d45), and which track dr18-compute-fences then took out (6291c6284;
+their items as recorded are in its parent). The fold did not index them. Since 2026-12-17 (the amendments audit's AU-14)
+each stands in DESIGN-COMPUTE.md as the others do, in a paragraph that begins "Amended by the owner" and names where
+the owner's own words carry it, which govern, and the index below lists them.
+
 Since 2026-12-06 every other design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)
 ([HANDOFF.md](HANDOFF.md) section 11), and nothing new is added here. The second pass's entries quote DESIGN-COMPUTE.md
 as the fold left it.
@@ -70,6 +77,10 @@ it, and this answer stays here as the record of what stood before.
 | QD-1245 | the plan's reading | §10.5 |
 | QD-1246 | the plan's reading | §14.3 |
 | QD-1247 | the plan's reading | §4.6 |
+| QD-1248 | the plan's reading | §26.7, folded by the owner (e9478d45) |
+| QD-1249 | the plan's reading | §26.5, folded by the owner (e9478d45) |
+| QD-1250 | the plan's reading | §3.3, folded by the owner (e9478d45) |
+| QD-1251 | the plan's reading | §26.5, folded by the owner (e9478d45) |
 | QD-1252 | the plan's reading | §9.4 |
 | QD-1253 | the plan's reading | §15.4 |
 | QD-1254 | the plan's reading | Appendix D |

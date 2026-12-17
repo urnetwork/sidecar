@@ -1101,6 +1101,8 @@ On Community the last column's evs and gkm are no server of URnetwork's (owner d
 
 The dependency rule holds: these pieces import `connect` and the sidecar root, never `server` or `sdk` (owner rule 2).
 
+**Amended by the owner 2026-11-24 (QD-1250, the plan's reading).** May the viewer's reach evaluation for listeners live in `device/`, which §3.3 puts in the root package that may not import `device/`? *Answer:* Yes: the viewer's reach evaluation for listeners lives in `device/` (`BridgeListenerReach`, proposed), the same evaluation the bridge's hook runs, and cli and the sdk install it into the root through a seam. The root keeps everything else §3.3 lists for listeners in `listeners_*.go`: discovery, the classifier, the publisher and the viewer's merge. The owner folded it the same day into the Listeners row above and §26.7's badge, in the change that lined §26 up with [owner decision 778](DESIGN.md#od-778) (e9478d45), and the owner's words govern; the build names the seam `ListenersReachFunction` (LSTN-M13-04). Why: the root may not import `device/` (D-SDK-20, check/layering_test.go), and a copy of the rule evaluation in the root would be a second implementation of the hook's rules that could drift.
+
 *Answers folded elsewhere that also amend this section:* QD-1244 (§10.2).
 
 ### 3.4 Flows
@@ -8695,6 +8697,10 @@ The `ip` is the host's overlay address as the config gives it (DESIGN §17.4), n
 - **Its own state.** The bridge's state (`AddChangeCallback`, DESIGN §18.6) gives its maps, forwards, address and names; the daemon's registrations give its `sock` and `tls` entries; rule 0's list, `BridgeState.daemon_listeners` (DESIGN §17.8), tells its own listeners apart. On an app the sidecar role, which writes EVS, takes the VPN component's forwards from `GetBridgeStatus()`, since the component runs them and writes no EVS.
 - **Caps.** 512 entries a device, maps, forwards, `tls`, `ssh` and `sock` entries first, then sockets by port, `truncated` set past it; a description at most 64 characters, control characters and untrusted-data marker look-alikes removed.
 
+**Amended by the owner 2026-11-24 (QD-1249, the plan's reading).** What fields carry §26.5's Windows `v4?` mark and the rest of `desc_by`, and what are the live ask's `LISTENERS` and `LISTENERS_RESULT` bodies? *Answer:* In protocol/listeners.proto: the listeners file's `desc_by` is an enum of every description source §26.5 lists, not only `program` and `label`; a boolean `v4_uncertain` carries the Windows `v4?` mark, an IPv4 listener whose dual-stack state is unknown; and the live ask's messages are `LISTENERS {device_scope, include_own_view}` and `LISTENERS_RESULT {file, own_view_entries}`. The owner folded it the same day into the Dual stack bullet above, 26.6's file and 26.8's live ask, in the change that lined §26 up with [owner decision 778](DESIGN.md#od-778) (e9478d45), and the owner's words govern: `desc_by` takes every source a description takes in 26.4, and `LISTENERS_RESULT` also carries `asker_view` since [owner decision 816](DESIGN.md#od-816) (26.8). Why: complete and deterministic.
+
+**Amended by the owner 2026-11-24 (QD-1251, the plan's reading).** Should listeners list UDP services above the ephemeral port threshold, since Q-LSTN-6's own WireGuard example on port 51820 is never listed under §26.5's rule? *Answer:* §26.5's rule stands, and a UDP socket above its OS's ephemeral threshold is listed only once its person labels it (`ur listeners label 51820/udp`), so WireGuard on 51820 appears once labeled. The owner folded it the same day into the UDP bullet above, in the change that lined §26 up with [owner decision 778](DESIGN.md#od-778) (e9478d45), and the owner's words govern. Why: it keeps the rule, which lists no client's socket, and gives the person the one act that lists a server on a high port; listing every bound UDP socket would list every client's ephemeral socket too.
+
 ### 26.6 Publishing, visibility and hiding
 
 **The repo.** One a network, of a new kind, `listeners`, shaped as the team directory is (DESIGN §11.12, §16.11):
@@ -8791,6 +8797,8 @@ Private
 
 **The network's narrowing.** Those who write the network's policy (DESIGN §7.5's roles) may narrow who publishes with the document's `listeners` block, `{"publish": ["tag:server", "autogroup:member"]}`, every subject by default; a device it leaves out publishes `withheld: "network"`. It never widens past the default.
 
+*Answers folded elsewhere that also amend this section:* QD-1249 (§26.5).
+
 ### 26.7 Reaching a listed entry
 
 CO-38 has any client of the network send to `ip:port` and reach the service. DESIGN's policy delivers part of that today, and the listeners rule the rest:
@@ -8830,6 +8838,10 @@ CO-38 has any client of the network send to `ip:port` and reach the service. DES
 | `offline` | the host's list is over 30 minutes old and the host answers no live ask |
 | `this device only`, `not over the overlay`, `map it` | own-view entries (26.4) |
 
+**Amended by the owner 2026-11-24 (QD-1248, the plan's reading).** Where does §26.7's `Deliver` run on an app host, where `ur tun` does not run? *Answer:* On an app host, the apps' VPN component ([owner decision 197](DESIGN.md#od-197)), where no `ur tun` runs, a listed flow is delivered through the VPN component's existing map, which keeps the non-loopback map after C16, to the listed entry's non-loopback address, never to loopback; a loopback-only entry there is shown as unreachable from other devices. The owner folded it the same day into the Delivery bullet above and D-LSTN-10, in the change that lined §26 up with [owner decision 778](DESIGN.md#od-778) (e9478d45), and the owner's words govern. Why: the rule's intent on the host that exists; refusing delivery on app hosts would leave a phone's listed services unreachable.
+
+*Answers folded elsewhere that also amend this section:* QD-1250 (§3.3).
+
 ### 26.8 Views, ages, the live ask and Bonjour browsers
 
 - **The merge.** A viewer reads every `s/` file, leasing that prefix while the section is open (DESIGN §11.10), and joins each with the config: the device's client name and private name, its member or tag, its overlay address, and whether it is still admitted. It groups the entries by device, the person's own first, then each member's, then the tagged sidecars, each list with its age. On a Community island the viewer's store holds only its island's files, so the merge takes every other device's from the live ask (below).
@@ -8867,6 +8879,8 @@ CO-38 has any client of the network send to `ip:port` and reach the service. DES
 
 `disclosure` is `acknowledged`, `required` (the person has not acknowledged `listeners:publish`) or `grace` (a new version within its grace, still publishing); `lists` is `all`, or `own` where this device's store holds only its own island's files (D-LSTN-14); `whose` is `this_device`, `own` (the person's other devices), `member` or `tagged`, and gives the order; a device's address, private name and badges come from the config, or on an island from the peer's `asker_view`, and `updated` is its list's write time, or the live answer's; `withheld` is 26.6's word or null; `badge` is 26.7's, on a device `waiting`, `offline`, `no_address` or `not_from_here`, on an entry also `reachable`, `blocked` or `shared_port`, and `rule` names what admits the entry or, for `blocked`, the rule that would open it; an entry carries `hidden` and an own-view kind (`this_device_only`, `not_over_overlay`, `map_it`) only when `include_own_view` asks.
 
+*Answers folded elsewhere that also amend this section:* QD-1249 (§26.5).
+
 ### 26.9 Agents
 
 ```json
@@ -8897,6 +8911,8 @@ CO-38 has any client of the network send to `ip:port` and reach the service. DES
 **Every surface reads `Listeners()`** (D-LSTN-14). The apps' section, the desktop menu (DESIGN-UI.md's D3) and `ur listeners` all show what `Listeners().List` returns, so they agree on every tier. Where the store holds every device's list, on Pro and Team or with a Community network store, `List` returns each device's stored list with its age, and `Refresh` brings one device current. On a Community island ([owner decision 816](DESIGN.md#od-816)), `List` returns from the island this device's own list and those of the sidecars it admitted, and every other device's entries only as a live ask brought them, marked asked live with the answer's age; so the section and `ur listeners` call `Refresh("")` when they open, which asks each online client of the network, a paired device over the pairing and any other over DESIGN §8's D-ACL-28 session, the desktop menu asks each online device by `Refresh(sidecarId)` within 26.8's bounds, and each shows a peer that did not answer as `offline`, never as a device with no listeners.
 
 No CO-33 disclosure is needed beyond `listeners:publish`: nothing here leaves the network, and URnetwork's servers see what 26.11 says; DESIGN §17.7.1's notice stays its own (26.6).
+
+*Answers folded elsewhere that also amend this section:* QD-1248 (§26.7).
 
 ### 26.11 Who sees what
 
