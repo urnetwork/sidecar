@@ -141,7 +141,8 @@ func newMailSmtpMailbox(store mailStore, deposit mailSendDepositRepo, dsnRecipie
 }
 
 // The binary names under family's 256 shards, each decoded, those of byteCount bytes alone. An absent family or
-// shard holds none.
+// shard holds none. Listed at the holder alone (mail_store.go's holder row): o/ and or/ are what a prover host takes an
+// entry by, so away from the holder they answer its absence, never the cache's listing.
 func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byteCount int) ([][]byte, error) {
 	keys := [][]byte{}
 	err := self.eachSharded(ctx, family, byteCount, func(shard string, shardKeys [][]byte) error {
@@ -157,7 +158,8 @@ func (self *mailSmtpMailbox) listSharded(ctx context.Context, family string, byt
 // listSharded a shard at a time, shards in their names' order and each shard's names sorted: what a merge with a
 // sorted run reads beside it, holding one shard's names at a time (mail_send_result.go's send watch).
 func (self *mailSmtpMailbox) eachSharded(ctx context.Context, family string, byteCount int, visit func(shard string, keys [][]byte) error) error {
-	shards, err := self.store.List(ctx, family)
+	holder := mailStoreHolderOf(self.store)
+	shards, err := holder.listAtHolder(ctx, family)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil
 	}
@@ -169,7 +171,7 @@ func (self *mailSmtpMailbox) eachSharded(ctx context.Context, family string, byt
 		if len(shard) != 2 || strings.Trim(shard, "0123456789abcdef") != "" {
 			continue
 		}
-		names, err := self.store.List(ctx, family+"/"+shard)
+		names, err := holder.listAtHolder(ctx, family+"/"+shard)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}

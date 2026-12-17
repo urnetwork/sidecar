@@ -41,8 +41,13 @@
 //	         under mailQueuedVersionBit, which a writer's IfVersion carries back to name the change, and a queued removal
 //	         reads absent. Every other read asks not to wait (EvsReadArgs.NoWait): what the cache cannot answer while the
 //	         holder is away answers EVS_HOLDER_OFFLINE at once
-//	holder   readAtHolder and writeAtHolder (mailStoreAtHolder) read and write at the holder alone, never the cache or the
-//	         queue: what or/'s hand-off commits through (mail_smtp_mailbox.go's WriteOutcomesAtHolder)
+//	list     a listing away from the holder is evs's from the cache (evs_list_offline.go; QD-1886): the listing this
+//	         device verified at the newest head, with its own waiting changes over it, so the sent copy's writers
+//	         (MailIndexWriter, MailFlagWriter) find the month's newest segments and write them through the queue; a
+//	         segment another device wrote meanwhile meets PATH_CONFLICT at delivery and the writer reads again
+//	holder   readAtHolder, writeAtHolder and listAtHolder (mailStoreAtHolder) read, write and list at the holder alone,
+//	         never the cache or the queue: what or/'s hand-off commits through (mail_smtp_mailbox.go's
+//	         WriteOutcomesAtHolder), and what o/ and or/ list, so no prover host judges an entry from the cache
 //	queued   queuedPaths names the paths a waiting change of this repo and ref writes: what o/ lists while the holder
 //	         is away (SmtpHolderMailbox.ListQueuedOutbox)
 //
@@ -213,6 +218,9 @@ type mailStoreAtHolder interface {
 	// Write, committed at the holder or not at all, never queued: ErrMailStoreQueued where a change of one of its paths
 	// waits, and the holder's absence at once.
 	writeAtHolder(ctx context.Context, writes []*mailStoreWrite) ([]uint64, error)
+	// List as the holder answers it, never the cache's listing or a queued change: the holder's absence, an
+	// *EvsHolderOfflineError, at once.
+	listAtHolder(ctx context.Context, directory string) ([]string, error)
 	// The paths under directory that a waiting change of this store's repo and ref writes, none where nothing waits.
 	queuedPaths(ctx context.Context, directory string) ([]string, error)
 }
@@ -240,9 +248,26 @@ func (self *mailStoreHeldHere) writeAtHolder(ctx context.Context, writes []*mail
 	return self.store.Write(ctx, writes)
 }
 
+// See mailStoreAtHolder: the store's own listing.
+func (self *mailStoreHeldHere) listAtHolder(ctx context.Context, directory string) ([]string, error) {
+	return self.store.List(ctx, directory)
+}
+
 // See mailStoreAtHolder: nothing queues here.
 func (self *mailStoreHeldHere) queuedPaths(ctx context.Context, directory string) ([]string, error) {
 	return nil, nil
+}
+
+// A store whose listings are the holder's alone (mailStoreAtHolder.listAtHolder), its reads and writes the store's own:
+// what the sent copy's writers list through (mail_send.go's keepSentCopy), so no copy is planned from the cache's
+// listing while the holder is away.
+type mailStoreListedAtHolder struct {
+	mailStore
+}
+
+// See mailStoreAtHolder.listAtHolder.
+func (self *mailStoreListedAtHolder) List(ctx context.Context, directory string) ([]string, error) {
+	return mailStoreHolderOf(self.mailStore).listAtHolder(ctx, directory)
 }
 
 // A writer that keeps what it is given up to a bound, and refuses past it.
@@ -387,17 +412,36 @@ func (self *mailEvsStore) Erasures(ctx context.Context, afterVersion uint64) ([]
 	return self.repo.ReadErasures(ctx, afterVersion)
 }
 
-// List's verified children.
+// List's verified children: away from the holder the cache's listing with the queue's changes over it (the file
+// header's list row).
 func (self *mailEvsStore) List(ctx context.Context, directory string) ([]string, error) {
 	listing, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Path: directory})
 	if err != nil {
 		return nil, err
 	}
+	return mailListingNames(listing), nil
+}
+
+// See mailStoreAtHolder: List's answer where the holder gave it, and the holder's absence where the cache did. The
+// cache's answer carries no dial error, so the absence's Err is nil.
+func (self *mailEvsStore) listAtHolder(ctx context.Context, directory string) ([]string, error) {
+	listing, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Path: directory})
+	if err != nil {
+		return nil, err
+	}
+	if offline := listing.Offline; offline != nil {
+		return nil, &EvsHolderOfflineError{HolderId: offline.HolderId, Holder: offline.Holder, Since: offline.Since}
+	}
+	return mailListingNames(listing), nil
+}
+
+// A listing's names.
+func mailListingNames(listing *EvsListing) []string {
 	names := make([]string, 0, len(listing.Entries))
 	for _, entry := range listing.Entries {
 		names = append(names, string(entry.Name))
 	}
-	return names, nil
+	return names
 }
 
 // The path's newest change waiting in this device's write queue (the file header's read row): its content in a blob
