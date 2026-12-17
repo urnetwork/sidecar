@@ -71,6 +71,8 @@ type inferModelsListTool struct {
 
 // One model as models_list gives it.
 type inferModelsListEntry struct {
+	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	MeasuredOn      string                `json:"measured_on,omitempty"`
 	// The canonical name at its default effort, or the first effort the agent may call it at, plain or between the
 	// markers.
 	Name     string       `json:"name"`
@@ -172,12 +174,13 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 			continue
 		}
 		listed := &inferModelsListEntry{
-			Label:                  entry.Label,
-			Provider:               entry.Provider,
-			Efforts:                []InferEffort{},
-			ContextWindow:          entry.ContextWindow,
-			Tools:                  entry.Tools,
-			HarnessStrength:        entry.HarnessStrength,
+			Label:           entry.Label,
+			Provider:        entry.Provider,
+			Efforts:         []InferEffort{},
+			ContextWindow:   entry.ContextWindow,
+			Tools:           entry.Tools,
+			HarnessStrength: entry.HarnessStrength,
+			HarnessSettings: entry.HarnessSettings.clone(), MeasuredOn: entry.MeasuredOn,
 			Measured:               entry.Measured,
 			DisclosureAcknowledged: true,
 		}

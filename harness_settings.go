@@ -58,6 +58,8 @@ type HarnessSettings struct {
 	NoProgressTurnCount     int
 	WeakNoProgressTurnCount int
 	ProgressHistoryCount    int
+	// Maximum file cards an agent can request through ur open, which only lists matches.
+	OpenCardCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
@@ -298,6 +300,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ReaderTargetCount:       1024,
 		MaxTurnCount:            100,
 		WeakMaxTurnCount:        1000,
+		OpenCardCount:           5,
 		RetryCount:              3,
 		RetryBase:               2 * time.Second,
 		HeldRetryCount:          3,

@@ -150,7 +150,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 			return nil, fmt.Errorf("Unavailable. Usage: %s", command.help())
 		}
 		remaining := words[len(prefix):]
-		data, err := command.arguments(remaining, input.Stdin, compileHarnessToolSchema(shape), self.harness.settings.ToolRefusalByteCount)
+		data, err := command.arguments(ctx, self.harness, remaining, input.Stdin, compileHarnessToolSchema(shape), self.harness.settings.ToolRefusalByteCount)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +163,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	if help && len(lines) > 0 {
 		return &harnessUrInvocation{tool: &harnessUrTool{help: strings.Join(lines, "\n")}, spec: spec, args: args}, nil
 	}
-	return nil, errors.New("That command is unavailable in this run. Try ur help.")
+	return nil, errors.New("No such command in this run. Try ur help.")
 }
 
 // Limit models show to a single allowed name without looking up hidden models in another catalog.
@@ -202,7 +202,10 @@ func (self *harnessAgent) urHint(ctx context.Context, name string) string {
 			return "Use " + command.help() + "."
 		}
 	}
-	return ""
+	if _, _, declared := self.toolSet.tool(name); declared || harnessWeakBoundary(name) {
+		return ""
+	}
+	return "Only a typed boundary tool can load here. Try ur help."
 }
 
 // Show the typed card for an admitted command while keeping the original name for correlation.

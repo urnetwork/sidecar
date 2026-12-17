@@ -99,11 +99,12 @@ type urHarnessShowPathRow struct {
 
 // What ur harness show answers.
 type urHarnessShowReply struct {
-	Strength  sidecar.HarnessStrength `json:"harness,omitempty"`
-	RunId     string                  `json:"run_id"`
-	CallCount int                     `json:"call_count"`
-	Nodes     []*urHarnessShowNode    `json:"nodes,omitempty"`
-	Call      *urHarnessShowCall      `json:"call,omitempty"`
+	Settings  *sidecar.HarnessModelSettings `json:"harness_settings,omitempty"`
+	Strength  sidecar.HarnessStrength       `json:"harness,omitempty"`
+	RunId     string                        `json:"run_id"`
+	CallCount int                           `json:"call_count"`
+	Nodes     []*urHarnessShowNode          `json:"nodes,omitempty"`
+	Call      *urHarnessShowCall            `json:"call,omitempty"`
 	// The text was withheld: the caller prints to no terminal.
 	Stubbed bool `json:"stubbed,omitempty"`
 }
@@ -196,13 +197,20 @@ func urHarnessShowReplyOf(view *sidecar.SessionRunView, params *urHarnessShowPar
 			continue
 		}
 		var change struct {
-			Strength sidecar.HarnessStrength `json:"harnessStrength"`
-			Legacy   string                  `json:"harnessMode"`
+			Settings *sidecar.HarnessModelSettings `json:"harnessSettings"`
+			Strength sidecar.HarnessStrength       `json:"harnessStrength"`
+			Legacy   string                        `json:"harnessMode"`
 		}
 		if err := json.Unmarshal(node.Body.GetItem(), &change); err != nil || (change.Strength != "" && change.Legacy != "") {
 			continue
 		}
 		if change.Strength != "" {
+			if change.Strength != sidecar.HarnessStrengthStrong && change.Strength != sidecar.HarnessStrengthWeak {
+				continue
+			}
+			if reply.Settings == nil {
+				reply.Settings = change.Settings
+			}
 			reply.Strength = change.Strength
 		} else {
 			switch change.Legacy {
@@ -330,6 +338,9 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 		cli.printf("Strong harness\n%s\n", urHarnessStrengthExplanation)
 	case sidecar.HarnessStrengthWeak:
 		cli.printf("Weak harness\n%s\n", urHarnessStrengthExplanation)
+	}
+	if line := urHarnessSettingsLine(reply.Settings); line != "" {
+		cli.printf("%s\n", line)
 	}
 	if reply.Call == nil {
 		cli.printf("run %s: %d nodes, %d model calls\n", reply.RunId, len(reply.Nodes), reply.CallCount)

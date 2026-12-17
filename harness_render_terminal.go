@@ -261,7 +261,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventMessageEnd:
 		self.messageEndWithLock(ctx, prefix, event.Message())
 	case HarnessEventToolExecutionStart:
-		name := harnessTerminalString(event, "toolName")
+		name := harnessTerminalToolName(event)
 		self.writeLine(prefix + self.style(harnessTerminalCyan, "● ") + self.style(harnessTerminalBold, HarnessSanitizeLine(name)) +
 			" " + self.argsSummary(event.Field("args")))
 	case HarnessEventToolExecutionUpdate:
@@ -651,9 +651,20 @@ func harnessTerminalCut(text string, count int) string {
 	return string(runes[:max(0, count-1)]) + "…"
 }
 
+// A command card names the built-in which actually ran. The ur call id still joins the two events.
+func harnessTerminalToolName(event *HarnessEvent) string {
+	name := harnessTerminalString(event, "toolName")
+	if name == harnessToolUr {
+		if target := harnessTerminalString(event, "commandTool"); target != "" {
+			return target
+		}
+	}
+	return name
+}
+
 // tool_execution_end: the card's end, with the result's diff colored where its details carry one, else its last lines.
 func (self *HarnessTerminalRenderer) toolEndWithLock(prefix string, event *HarnessEvent) {
-	name := HarnessSanitizeLine(harnessTerminalString(event, "toolName"))
+	name := HarnessSanitizeLine(harnessTerminalToolName(event))
 	isError := false
 	event.Decode("isError", &isError)
 	durationMs := int64(-1)
