@@ -129,7 +129,7 @@ func (self *Daemon) WatchProgramSchedules(ctx context.Context, networkId Id, run
 	}
 	device := identity.SidecarId
 	scheduler := &ProgramScheduler{
-		Standing: standing, Clock: local.settings.ClockOrReal(), RunnerId: device, Run: run, Decision: local.programScheduleDecision,
+		Standing: standing, Clock: local.settings.ClockOrReal(), review: local.programStandingReview, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
 		Eligible: func(ctx context.Context, id Id) error {
 			current, ok := self.SidecarForNetwork(networkId)
 			if !ok || current != local || id != device || listenersSidecarTagged(local) {

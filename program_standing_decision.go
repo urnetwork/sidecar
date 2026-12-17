@@ -18,6 +18,7 @@ import (
 // The checked basis and ordinary evidence channel for one local action.
 // No host-provided field or external approval request can set this value.
 type programStandingDecision struct {
+	scope   *ProgramStandingApproval
 	member  Id
 	runner  Id
 	run     Id
@@ -152,12 +153,33 @@ func (self *Sidecar) programStandingEvidence(ctx context.Context, action *Sideca
 		*action.RunId != call.run.Id() || *action.AgentId != call.run.AgentId() || action.Uses > 1 || len(action.Template) != 0 || call.run.Tainted() {
 		return nil, ErrProgramScheduleRefused
 	}
-	origin := call.run.schedule
 	stored, err := ParseStoredCanonicalAction(action.Canonical)
 	if err != nil {
 		return nil, err
 	}
 	if SidecarActionKind(stored.Action.GetKind()) != action.Kind {
+		return nil, ErrProgramScheduleRefused
+	}
+	review, err := self.programStandingReview(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	if !programStandingActionCovered(review.scope, call.toolName, stored.Action, call.run.Tainted()) {
+		return nil, ErrProgramScheduleRefused
+	}
+	review.action = sha256.Sum256(stored.Bytes)
+	return review, nil
+}
+
+// An untainted ordinary write and an outward calendar proposal use
+// the same current proof. Only the latter can have an action digest.
+func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCall) (*programStandingDecision, error) {
+	if call == nil || call.run == nil || call.run.schedule == nil || !call.run.scheduleRestricted || call.run.Tainted() ||
+		ctx.Value(approvalScheduleContextKey{}) != call.run.schedule || ctx.Err() != nil {
+		return nil, ErrProgramScheduleRefused
+	}
+	origin := call.run.schedule
+	if !origin.activeScheduledCall(call.run) {
 		return nil, ErrProgramScheduleRefused
 	}
 	grant, err := self.programScheduleApproval(ctx, origin.approval)
@@ -198,13 +220,33 @@ func (self *Sidecar) programStandingEvidence(ctx context.Context, action *Sideca
 	if checked.Verdict != ProgramStandingProceed || scope == nil || scope.Schedule.ManifestSha256 != origin.manifest ||
 		scope.Schedule.ProgramId != origin.program || scope.Schedule.ScheduleId != origin.schedule ||
 		scope.RunBudget.Amount < origin.runNanoUsd || scope.MonthBudget.Amount < origin.monthNanoUsd ||
-		!programStandingActionCovered(scope, call.toolName, stored.Action, call.run.Tainted()) {
+		!scope.CoversTool(call.toolName) {
 		return nil, ErrProgramScheduleRefused
 	}
 	if err := view.scheduledRoot(ctx, call.run.Id(), call.run.AgentId(), origin.program, origin.schedule); err != nil {
 		return nil, err
 	}
+	if !origin.activeScheduledCall(call.run) || ctx.Err() != nil || call.run.Tainted() {
+		return nil, ErrProgramScheduleRefused
+	}
 	digest := sha256.Sum256(grant.action)
 	return &programStandingDecision{member: grant.member, runner: runner, run: call.run.Id(), agent: call.run.AgentId(),
-		channel: grant.channel, basis: &protocol.StandingBasis{ApprovalId: origin.approval.Bytes(), PayloadSha256: digest[:]}, action: sha256.Sum256(stored.Bytes)}, nil
+		channel: grant.channel, basis: &protocol.StandingBasis{ApprovalId: origin.approval.Bytes(), PayloadSha256: digest[:]}, scope: scope}, nil
+}
+
+// A pending or completed claim alone cannot authorize work. Only a run
+// registered on the active execution may present a scheduled action.
+func (self *programScheduledRun) activeScheduledCall(run *HarnessRun) bool {
+	life := &self.life
+	life.stateLock.Lock()
+	defer life.stateLock.Unlock()
+	if !life.started || life.closed || life.outcome != nil || life.pauseExpired {
+		return false
+	}
+	for _, agent := range life.agents {
+		if agent.run == run {
+			return true
+		}
+	}
+	return false
 }

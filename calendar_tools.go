@@ -157,8 +157,10 @@ func NewCalendarTools(args *CalendarToolsArgs) (*CalendarTools, error) {
 
 // One call as the core sees it: who makes it, its run's taint, and the run's gate.
 type CalendarToolEnv struct {
-	AgentId Id
-	RunId   Id
+	// A lost tool context must not drop a native run's scheduled restriction.
+	scheduled bool
+	AgentId   Id
+	RunId     Id
 	// The tool call's id, which keys an addition's UIDs (CalendarWriteKey).
 	ToolCallId string
 	// Whether the run reads tainted now: a Harness run's own; for MCP, every session (Q-CONN-14).
@@ -566,6 +568,7 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 	}
 	run := call.Run()
 	env := &CalendarToolEnv{
+		scheduled:  run.scheduleRestricted,
 		AgentId:    call.AgentId(),
 		RunId:      run.Id(),
 		ToolCallId: call.ToolCallId(),

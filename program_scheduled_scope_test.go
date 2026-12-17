@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -105,8 +106,132 @@ func TestScheduledFetchUnapprovedHost(t *testing.T) {
 	if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
 		t.Fatal(err)
 	}
-	world.inputs = []string{"https://reports.example/allowed"}
+	world.personSays("https://reports.example/allowed")
 	if got := world.tool.RunTier(world.newCall(), []byte(`{"url":"https://reports.example/allowed"}`)); got != HarnessToolTierOutward {
 		t.Error("listed URL skipped the scheduled approval after taint")
+	}
+}
+
+// The fixture models one already admitted agent. The review callback
+// stands in for a read of the current verified schedule on each use.
+func testScheduledInvocation(t *testing.T, tool string, scope *ProgramStandingScope) (context.Context, *HarnessCall) {
+	t.Helper()
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	start := testScheduledOrigin()
+	start.Approval.Tools = []string{tool}
+	start.Approval.Scope = *scope
+	origin := start.origin()
+	ctx := origin.bind(t.Context())
+	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: start.RunId, AgentId: NewId(), Runs: runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin.review = func(context.Context, *HarnessCall) (*programStandingDecision, error) {
+		current := &ProgramStandingApproval{Tools: []string{tool}, Scope: *scope}
+		return &programStandingDecision{scope: current, run: run.Id(), agent: run.AgentId()}, nil
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: run, ToolName: tool, AgentName: "entry", Profile: HarnessProfileLocal})
+	return harnessCallContext(ctx, call), call
+}
+
+// Before untrusted input, an ordinary connected send uses the connection
+// consent. A scheduled send also needs its exact connection and method.
+func TestScheduledServiceMethodAndConnection(t *testing.T) {
+	scope := &ProgramStandingScope{Connections: []*ProgramStandingConnection{{Label: "work", Methods: []string{"POST"}}}}
+	ctx, call := testScheduledInvocation(t, ServiceToolCall, scope)
+	env := serviceHarnessEnv(call)
+	write := testServiceWriteCall()
+	write.Class = ServiceRuleSend
+	if env.writeNeedsReview(ctx, write) {
+		t.Fatal("approved clean call asked")
+	}
+	write.Method = "DELETE"
+	ordinary := &ServiceToolEnv{Tainted: func() bool { return false }}
+	if !env.writeNeedsReview(ctx, write) || !env.writeNeedsReview(t.Context(), write) || ordinary.writeNeedsReview(t.Context(), write) {
+		t.Fatal("schedule and ordinary service consent conflated")
+	}
+	if got := env.requestReasons(ctx); len(got) != 1 || got[0] != approvalScheduledScopeReason {
+		t.Fatal("clean review", got)
+	}
+	write.Method = "POST"
+	write.Label = "home"
+	if !env.writeNeedsReview(ctx, write) {
+		t.Fatal("connection changed")
+	}
+	write.Label = "work"
+	scope.Connections = nil
+	if !env.writeNeedsReview(ctx, write) {
+		t.Fatal("scope narrowed after preview")
+	}
+	scope.Connections = []*ProgramStandingConnection{{Label: "work", Methods: []string{"POST"}}}
+	if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	if !env.writeNeedsReview(ctx, write) {
+		t.Fatal("scheduled send after an untrusted read")
+	}
+	if got := env.requestReasons(ctx); len(got) != 1 || got[0] != RunTaintUntrustedData {
+		t.Fatal("changed taint", got)
+	}
+}
+
+// Every member of the recipient list is checked, including same-network
+// addresses. A cached ordinary approval cannot enlarge the schedule.
+func TestScheduledMailAllRecipients(t *testing.T) {
+	scope := &ProgramStandingScope{MailRecipients: []string{"a@example.test"}, MailDomains: []string{"team.example.test"}}
+	ctx, call := testScheduledInvocation(t, "mail_send", scope)
+	run, agent := call.run.Id(), call.run.AgentId()
+	action := MailConfigActionArgs{RunId: &run, AgentId: &agent}
+	covers := call.run.schedule.coversMail
+	list := []string{"a@example.test", "b@team.example.test"}
+	if !covers(ctx, action, list) || covers(ctx, action, append(list, "c@team.example.test.extra")) || covers(ctx, action, nil) {
+		t.Fatal("wrong scheduled recipients")
+	}
+	agent = NewId()
+	if covers(ctx, action, list) {
+		t.Fatal("another agent's approval")
+	}
+}
+
+// The link id and account target must still agree for an unattended
+// change to an event without attendees.
+func TestScheduledCalendarCurrentTarget(t *testing.T) {
+	link := &CalendarLink{Label: "personal", Form: CalendarLinkFormCaldav, Account: "https://calendar.example.test/a/",
+		Url: "https://calendar.example.test/a/personal/", Salt: make([]byte, calendarLinkSaltByteCount), Calendar: &CalendarLinkCalendar{Name: "Personal"}}
+	target, err := CalendarLinkTarget(link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := NewId()
+	scope := &ProgramStandingScope{Calendars: []*ProgramStandingCalendar{{Link: repo, Target: ProgramSha256(target)}}}
+	ctx, call := testScheduledInvocation(t, CalendarToolUpdate, scope)
+	env := &CalendarToolEnv{RunId: call.run.Id(), AgentId: call.AgentId()}
+	calendar := &calendarToolCall{entry: &CalendarLinkEntry{RepoId: repo, Link: link}}
+	if env.scheduledCalendarReview(ctx, CalendarToolUpdate, calendar) {
+		t.Fatal("current target refused")
+	}
+	link.Account = "https://calendar.example.test/b/"
+	if !env.scheduledCalendarReview(ctx, CalendarToolUpdate, calendar) {
+		t.Fatal("changed account accepted")
+	}
+}
+
+// An allowed host at classification time must be checked again before
+// leaving. An offline or narrowed approval cannot be inferred from it.
+func TestScheduledFetchRechecksHost(t *testing.T) {
+	scope := &ProgramStandingScope{FetchHosts: []string{"reports.example"}}
+	ctx, call := testScheduledInvocation(t, WebFetchToolName, scope)
+	url := "https://reports.example/notes"
+	if call.scheduledFetchReview(url) || !call.scheduledFetchAllowed(ctx, url) {
+		t.Fatal("approved read refused")
+	}
+	scope.FetchHosts = nil
+	if call.scheduledFetchAllowed(ctx, url) {
+		t.Fatal("scope narrowed")
+	}
+	scope.FetchHosts = []string{"reports.example"}
+	call.run.schedule.review = nil
+	if call.scheduledFetchAllowed(ctx, url) {
+		t.Fatal("missing proof")
 	}
 }

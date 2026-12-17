@@ -15,6 +15,8 @@ import (
 // approval without changing this record or enlarging a child's authority.
 type programScheduledRun struct {
 	life         programScheduledExecution
+	review       func(context.Context, *HarnessCall) (*programStandingDecision, error)
+	fetchHosts   []string
 	clock        Clock
 	deadline     time.Time
 	pauseLimit   time.Duration
@@ -38,7 +40,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	run := &programScheduledRun{deadline: self.Deadline, pauseLimit: time.Duration(approval.Schedule.PauseLimitMinutes) * time.Minute,
 		approval: self.ApprovalId, program: approval.Schedule.ProgramId, schedule: approval.Schedule.ScheduleId, root: self.RunId,
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
-		tools: slices.Clone(approval.Tools), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
+		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	if self.Version != nil {
 		run.version = self.Version.EntryId
 	}

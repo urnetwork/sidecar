@@ -755,7 +755,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	for _, item := range live {
 		actionEvents = append(actionEvents, item.actionEvent(ownAddresses))
 	}
-	if env.Tainted || calendarActionReachesPeople(actionEvents) {
+	if env.Tainted || calendarActionReachesPeople(actionEvents) || env.scheduledCalendarReview(ctx, tool, call) {
 		return self.writeOutward(ctx, env, call, live, actionEvents, result)
 	}
 	if err := self.takeWrites(env.AgentId, len(live)); err != nil {

@@ -27,6 +27,8 @@ var (
 // The terminal callback runs outside the writer lock. A refusal or error
 // consumes that occurrence and is returned for display to the person.
 type ProgramScheduler struct {
+	// Only the locally verified daemon installs a reader for scheduled actions.
+	review func(context.Context, *HarnessCall) (*programStandingDecision, error)
 	// A device-level watch pins the vault and each activation separately.
 	// A delayed wake may never claim its replacement.
 	vault      Id
@@ -377,6 +379,7 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	if err == nil {
 		origin := start.origin()
 		origin.clock = self.Clock
+		origin.review = self.review
 		err = self.Run(origin.bind(ctx), start)
 	}
 	switch {
