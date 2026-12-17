@@ -17,10 +17,10 @@ func TestHarnessUrArguments(t *testing.T) {
 		line string
 		want []string
 	}{
-		{`ur find "release notes" --path ur://acme/docs`, []string{"find", "release notes", "--path", "ur://acme/docs"}},
-		{`rg -n 'parse_config' ur://acme/app`, []string{"rg", "-n", "parse_config", "ur://acme/app"}},
-		{`open notes/week\ 1.md`, []string{"open", "notes/week 1.md"}},
-		{`agents summary "I read \"it\""`, []string{"agents", "summary", `I read "it"`}},
+		{line: `ur find "release notes" --path ur://acme/docs`, want: []string{"find", "release notes", "--path", "ur://acme/docs"}},
+		{line: `rg -n 'parse_config' ur://acme/app`, want: []string{"rg", "-n", "parse_config", "ur://acme/app"}},
+		{line: `open notes/week\ 1.md`, want: []string{"open", "notes/week 1.md"}},
+		{line: `agents summary "I read \"it\""`, want: []string{"agents", "summary", `I read "it"`}},
 	} {
 		words, err := harnessUrWords(row.line)
 		if err != nil || !slices.Equal(words, row.want) {
@@ -58,8 +58,8 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		id, contains string
 		failed       bool
 	}{
-		{"h", "ur ls", false}, {"list", "", false}, {"boundary", "agent_send", true},
-		{"person", "person", true}, {"shell", "shell", true}, {"input", "stand-in", true},
+		{id: "h", contains: "ur ls", failed: false}, {id: "list", contains: "", failed: false}, {id: "boundary", contains: "agent_send", failed: true},
+		{id: "person", contains: "person", failed: true}, {id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
 	} {
 		result := harnessToolsLoadResult(t, world, agent, row.id)
 		if result.ToolName() != harnessToolUr || result.IsError() != row.failed || !strings.Contains(result.Text(), row.contains) {
@@ -84,7 +84,7 @@ func TestHarnessUrKeepsGateAndTaint(t *testing.T) {
 		}
 		return &HarnessToolResult{Text: "untrusted", Trust: HarnessToolUntrusted}, nil
 	}}
-	write := &harnessTestOutwardTool{&harnessTestTool{name: "evs_write", tier: HarnessToolTierOutward,
+	write := &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "evs_write", tier: HarnessToolTierOutward,
 		schema: []byte(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`),
 		outward: func(call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
 			asked++
