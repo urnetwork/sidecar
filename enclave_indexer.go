@@ -95,24 +95,37 @@ func (self *EnclaveIndexerServingGate) receiving(now time.Time) (bool, time.Time
 	if self == nil {
 		return true, time.Time{}
 	}
+	allowed, at, _ := self.reception(now)
+	return allowed, at
+}
+
+// An unknown designation denies a stream but proves nothing to the
+// keeper. A known pending grant or notice is an explicit negative answer.
+func (self *EnclaveIndexerServingGate) reception(now time.Time) (bool, time.Time, error) {
 	if self.State == nil || self.MayListen == nil {
-		return false, time.Time{}
+		return false, time.Time{}, ErrEnclaveIndexerUnavailable
 	}
 	state, err := self.State()
 	if err != nil {
-		return false, time.Time{}
+		return false, time.Time{}, err
 	}
 	ok, at := self.eligible(state, now)
 	if !ok {
-		return false, time.Time{}
+		return false, time.Time{}, ErrEnclaveIndexerUnavailable
 	}
 	// Opening services may have waited for a config key. An intervening
 	// revocation or change of mail mode requires a fresh decision.
 	current, err := self.State()
-	if err != nil || current == nil || current.n != state.n || current.chain != state.chain || !self.MayListen() {
-		return false, time.Time{}
+	if err != nil {
+		return false, time.Time{}, err
 	}
-	return at.IsZero(), at
+	if current == nil || current.n != state.n || current.chain != state.chain {
+		return false, time.Time{}, ErrEnclaveSettingsConflict
+	}
+	if !self.MayListen() {
+		return false, time.Time{}, nil
+	}
+	return at.IsZero(), at, nil
 }
 
 // Role readiness starts billing. Reception is a later change within running.

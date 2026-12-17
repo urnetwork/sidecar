@@ -5,9 +5,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // An observation could not be matched to the two standing indexers.
@@ -56,7 +59,11 @@ func (self *MailReceiver) IndexerReception(sidecarId Id) (*MailReceiverStatus, e
 		return nil, ErrEnclaveIndexerHandoff
 	}
 	status := self.Status()
-	if allowed, _ := gate.receiving(self.clock.Now()); !allowed {
+	allowed, _, err := gate.reception(self.clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
 		status.Serving = false
 	}
 	return &status, nil
@@ -97,6 +104,13 @@ func (self *EnclaveIndexerHandoff) Advance(ctx context.Context) (*EnclaveIndexer
 	state, indexer, err := self.pair(nextId)
 	if err != nil {
 		return nil, err
+	}
+	bootstrap, err := ParseEnclaveBootstrap(self.Next.Bootstrap, self.Settings.Formats)
+	if err != nil || bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER ||
+		bootstrap.GetIncarnation() != self.Next.Incarnation || !bytes.Equal(bootstrap.GetNetworkId(), state.NetworkId().Bytes()) ||
+		!bytes.Equal(bootstrap.GetSidecarId(), nextId.Bytes()) || !bytes.Equal(bootstrap.GetEnclaveId(), self.EnclaveId.Bytes()) ||
+		self.Next.StepMs > self.Clock.Now().UnixMilli() {
+		return nil, ErrEnclaveIndexerHandoff
 	}
 	check := func() error {
 		if err := ctx.Err(); err != nil {

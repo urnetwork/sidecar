@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -55,10 +56,17 @@ func testIndexerReplacement(t *testing.T) (*EnclaveIndexerHandoff, *mailReceiver
 	world.newReceiver(func(args *MailReceiverArgs) { args.Indexer = &nextGate })
 	world.receiver.listener = world.listener
 	world.receiver.keyPass(world.ctx, world.listener, false)
+	_, args := testEnclaveBootstrap(t)
+	args.NetworkId, args.SidecarId, args.EnclaveId = net.log.State().NetworkId(), next.sidecarId, designation.EnclaveId
+	args.Role, args.Incarnation = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 2
+	bootstrap, err := NewEnclaveBootstrap(args, gate.Settings.Formats)
+	if err != nil {
+		t.Fatal(err)
+	}
 	handoff := &EnclaveIndexerHandoff{
 		EnclaveId: designation.EnclaveId, DeviceId: net.owner.sidecarId, OldId: gate.SidecarId,
 		Next: &EnclaveProvisionState{
-			Step: EnclaveStepRunning, Incarnation: 2, StepMs: world.clock.Now().UnixMilli(),
+			Step: EnclaveStepRunning, Incarnation: 2, Bootstrap: bootstrap, StepMs: world.clock.Now().UnixMilli(),
 			SidecarId: &next.sidecarId, Tries: 1,
 		},
 		State: gate.State, Services: gate.Services, Clock: world.clock, Settings: gate.Settings,
@@ -154,5 +162,20 @@ func TestIndexerHandoffBrokerOutageFailsNothing(t *testing.T) {
 	handoff.OldId = NewId()
 	if _, err := handoff.Advance(t.Context()); !errors.Is(err, ErrEnclaveIndexerHandoff) || old.drained {
 		t.Fatalf("acted on another pair: %v", err)
+	}
+}
+
+// An unreadable designation cannot turn a stale status into a failed
+// replacement. The provisioning record must also match the signed pair.
+func TestIndexerHandoffUnknownDesignationDoesNotStop(t *testing.T) {
+	handoff, world, old := testIndexerReplacement(t)
+	world.clock.Advance(time.Hour)
+	world.receiver.args.Indexer.State = func() (*ConfigState, error) { return nil, context.DeadlineExceeded }
+	if _, err := handoff.Advance(t.Context()); !errors.Is(err, context.DeadlineExceeded) || old.drained {
+		t.Fatalf("unreadable designation: %v", err)
+	}
+	handoff.Next.Incarnation++
+	if _, err := handoff.Advance(t.Context()); !errors.Is(err, ErrEnclaveIndexerHandoff) || old.drained {
+		t.Fatalf("stale provisioning: %v", err)
 	}
 }
