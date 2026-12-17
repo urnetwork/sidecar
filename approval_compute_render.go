@@ -489,7 +489,7 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("egress_mode", "unset"))
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
-			if self.compute.DisclosureId == "enclave:cathedral" {
+			if self.compute.DisclosureId == "enclave:cathedral" && enclave.GetLabel() == "" {
 				meaning += ". " + enclaveIndexerCathedralMailWarning
 			}
 		}
