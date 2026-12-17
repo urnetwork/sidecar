@@ -8,6 +8,9 @@
 //	            it lands
 //	promo       the unexpired promotional credit left, which pays no search (§9.11)
 //	state       §9.9's, as compute_suspend last set it; a network with no account reads active, version 0
+//	expires     the date the free balance lapses, a year after the last credit added, or a lifetime past the
+//	            terms' effective time for credit added before them (DESIGN-SECOND-PASS.md §48.7, D-TIER-39); none
+//	            while the rule is off or the network has no account
 //
 // From low on, §9.9's notice also names the enclaves a suspension would stop and the days the network's indexer
 // enclave's reserve and grace leave, which ENC's rates give (ComputeEnclaveRates); none registered names none.
@@ -43,6 +46,8 @@ type ComputeBalanceState struct {
 	// nil where it has none (§9.9).
 	AtRiskEnclaveIds []operator.Id
 	IndexerDaysLeft  *int64
+	// When the free balance expires (§48.7); nil while the rule is off or the network has no account.
+	CreditExpireTime *time.Time
 }
 
 // networkId's balance now (see the file header).
@@ -79,6 +84,7 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
+			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
 		}
 		return nil
 	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)

@@ -7,8 +7,9 @@
 //	answer  ComputeBalanceAnswer, the device's computeBalanceAnswer (sidecar/compute_client_api.go): available,
 //	        held, the balance the states read, promo, §9.9's state by its word and the account's version, both
 //	        auto-renew modes with whether threshold is off and why, whether this caller may buy (§9.10) and whether
-//	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, and from low on the
-//	        enclaves a suspension would stop and the indexer enclave's days left
+//	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, from low on the
+//	        enclaves a suspension would stop and the indexer enclave's days left, and the date the free balance
+//	        expires once the rule is in force (DESIGN-SECOND-PASS.md §48.7, D-TIER-39), absent before
 //
 // The figures are ids and typed numbers only (I-13): no card, customer or subscription id, the payer an opaque member
 // id. Times are Unix milliseconds.
@@ -43,6 +44,9 @@ type ComputeBalanceAnswer struct {
 	AtRiskEnclaveIds []operator.Id         `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                `json:"indexer_days_left,omitempty"`
 	UpdateTimeMs     int64                 `json:"update_time_ms"`
+	// When the free balance expires, Unix milliseconds (§48.7): T7's and `ur compute status`'s "Credits expire Dec 16,
+	// 2027"; absent while the rule is off.
+	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms,omitempty"`
 }
 
 // The answer of a balance, its auto-renew and the caller's rights.
@@ -62,6 +66,10 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 	}
 	if !balance.UpdateTime.IsZero() {
 		answer.UpdateTimeMs = balance.UpdateTime.UnixMilli()
+	}
+	if balance.CreditExpireTime != nil {
+		expire := balance.CreditExpireTime.UnixMilli()
+		answer.CreditExpireTimeMs = &expire
 	}
 	return answer
 }

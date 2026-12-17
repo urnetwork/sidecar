@@ -14,7 +14,8 @@
 // figures here as fields: the tiers' prices and grants, credits in $5 steps, crypto's quantity, pay as you go's
 // threshold, block, billing threshold and cap, storage's GB-month price over a 730-hour month and the retention
 // reserve's 30 days, the reserve estimate's 1 credit, the month reserve's 30 days and 3-day warning, and the reserves'
-// 400 days.
+// 400 days. Its 2026-12-16 amendment (D-TIER-39, CO-140; tier-credit-expiry) adds credit expiry's year, its notices at
+// 30 and 7 days, its job's day and batch, and the terms' effective time, unset until the owner publishes them.
 
 package model
 
@@ -297,6 +298,27 @@ type ComputeLedgerSettings struct {
 	MonthReserveWarning time.Duration
 	// §48.17: a reserve's rows, and what it returned, are kept 400 days, as the day rollups are.
 	ReserveRetention time.Duration
+	// §48.7's credit expiry (D-TIER-39, CO-140; tier-credit-expiry): a network's free balance, a Team's shared one,
+	// lapses CreditLifetimeMonthCount calendar months (12, a year) after the last credit added to it, a purchase, a
+	// compute plan's grant or a pay-as-you-go block, each moving compute_account.credit_expire_time; a promotion, an
+	// adjustment and a reversal move nothing. Calendar months, not a fixed duration, so a year from Dec 16, 2026 is
+	// Dec 16, 2027 whatever leap day lies between. Must be positive.
+	CreditLifetimeMonthCount int
+	// The notices before the date, to the Owners and Billing admins: 30 and 7 days. Each positive; the job owes one
+	// at the smallest offset the time left falls within, so a date it first sees 6 days ahead owes the 7-day notice
+	// alone.
+	CreditExpiryNoticeOffsets []time.Duration
+	// compute_credit_expiry's run: daily, beside compute_promo_lapse. A reading: §48.7 says "at the date" and names no
+	// cadence, and a day is the date's grain.
+	CreditExpiryInterval time.Duration
+	// The networks one page of compute_credit_expiry reads, by its network-id cursor; a run reads pages until one comes
+	// back short: 500. A reading: §48.7 names no figure.
+	CreditExpiryBatchCount int
+	// When the new terms take effect (§48.7's "Credits sold before the rule, if any, start their year on the day the
+	// new terms take effect, with notice"): every network's date is at least a lifetime past it. nil, the default
+	// until the owner publishes the terms, keeps the rule off: compute_credit_expiry lapses nothing and owes no notice,
+	// and the balance route names no date, while credits added still move the stored date.
+	CreditExpiryTermsTime *time.Time
 
 	// D-BAL-11: at most 10 disputes a network a UTC day; disputes from at least 3 networks past 0.5% of a provider's
 	// requests in a day page (DisputePageBasisPoints 50, in hundredths of a percent).
@@ -395,6 +417,42 @@ func (self *ComputeLedgerSettings) StorageNanoUsd(heldBytes int64, held time.Dur
 // The retention reserve's target for held bytes (§48.11): StorageNanoUsd over StorageRetentionTime.
 func (self *ComputeLedgerSettings) StorageRetentionTargetNanoUsd(heldBytes int64) int64 {
 	return self.StorageNanoUsd(heldBytes, self.StorageRetentionTime)
+}
+
+// The date a credit added at added carries the balance to (§48.7): CreditLifetimeMonthCount calendar months on, in
+// UTC.
+func (self *ComputeLedgerSettings) CreditExpireTimeAfter(added time.Time) time.Time {
+	return added.UTC().AddDate(0, self.CreditLifetimeMonthCount, 0)
+}
+
+// Whether §48.7's expiry is in force: the terms' effective time is set and the lifetime is positive. Off, nothing
+// lapses and no date is shown (CreditExpiryTermsTime).
+func (self *ComputeLedgerSettings) CreditExpiryInForce() bool {
+	return self.CreditExpiryTermsTime != nil && 0 < self.CreditLifetimeMonthCount
+}
+
+// The earliest date any balance can expire on: a lifetime after the terms take effect, which credits added before
+// them start their year at (§48.7). nil while the rule is off.
+func (self *ComputeLedgerSettings) CreditExpiryFloor() *time.Time {
+	if !self.CreditExpiryInForce() {
+		return nil
+	}
+	floor := self.CreditExpireTimeAfter(*self.CreditExpiryTermsTime)
+	return &floor
+}
+
+// The date a balance whose stored compute_account.credit_expire_time is stored expires on: the later of it and the
+// floor, a stored nil (credit added before the column, or none) taking the floor. nil while the rule is off.
+func (self *ComputeLedgerSettings) CreditExpireTimeOf(stored *time.Time) *time.Time {
+	floor := self.CreditExpiryFloor()
+	if floor == nil {
+		return nil
+	}
+	if stored != nil && floor.Before(*stored) {
+		expire := stored.UTC()
+		return &expire
+	}
+	return floor
 }
 
 // The tier's price and grant, nil for a tier TierPlans does not hold.
@@ -552,6 +610,11 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		MonthReserveTime:            30 * day,
 		MonthReserveWarning:         3 * day,
 		ReserveRetention:            400 * day,
+		CreditLifetimeMonthCount:    12,
+		CreditExpiryNoticeOffsets:   []time.Duration{30 * day, 7 * day},
+		CreditExpiryInterval:        day,
+		CreditExpiryBatchCount:      500,
+		CreditExpiryTermsTime:       nil,
 
 		DisputeNetworkDayMaxCount: 10,
 		DisputePageNetworkCount:   3,
