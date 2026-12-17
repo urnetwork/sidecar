@@ -1,0 +1,340 @@
+// ur update (DESIGN-COMPUTE §45, D-UPD-1 to D-UPD-17; DESIGN §4.10; CO-105, CO-107): ur checks the release statement
+// both release keys signed and, on Linux, updates itself.
+//
+//	ur update [--yes]            check now; for a newer release, the preview and one question on /dev/tty, then the
+//	                             update; otherwise "ur <version> is the newest", or who updates this ur (45.5)
+//	ur update --check            check and say, changing nothing: exit 0 up to date, 2 a newer release is out, 1 the
+//	                             check failed
+//	ur update --dry-run          the preview, every step as it would run, and nothing done, with no sudo
+//	ur update --rollback [--yes] a script install back to the kept previous release, after one question
+//	ur update --self-test        what the update runs on a new release once its link moved: this build's pinned release
+//	                             keys parse, and its folder holds itself
+//
+// Who updates which ur is cmd_update_install.go's (45.5): ur writes files only for a script install on Linux and runs
+// a package manager only for a package of URnetwork's it recognizes; everywhere else it checks and names who updates
+// it. The check and its trust are cmd_update_check.go's and cmd_update_keys.go's (45.7), the script install's switch
+// cmd_update_switch.go's (45.8), the package install's cmd_update_package.go's (45.9), and the rule that keeps an
+// agent from answering for the person cmd_update_caller.go's (45.12).
+//
+// Refusals, before anything is read or written: as root, "Run ur update as yourself. It asks sudo for the steps that
+// need root." (ur never runs as root, R-UPD-8); an update, a rollback or --yes to a caller with a harness process among
+// its ancestors (DESIGN §5.8), while --check, --dry-run and --self-test change nothing and run anywhere. With no
+// terminal and no --yes, ur update checks and says, changing nothing; --yes with no terminal goes on only where
+// `sudo -n` needs no password (D-UPD-13).
+//
+// The daily check, its --daily and /etc/ur/update.json, `ur status`'s line and the daemons' restart at their idle minute
+// (45.10, D-UPD-9, D-UPD-11) are the daily check's, which builds on this file; until it lands a running daemon keeps its
+// release until it restarts, and the preview says so.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// What `ur update` answers as root.
+var errUrUpdateAsRoot = errors.New("Run ur update as yourself. It asks sudo for the steps that need root.")
+
+// What it answers an agent: an update is the person's own act (D-UPD-13, DESIGN §5.8).
+var errUrUpdateUnderHarness = errors.New("ur update installs only at the person's own act, never under a harness process (an agent's shell); ur update --check and --dry-run change nothing and run anywhere")
+
+// ur update's tunables and the places it reads and writes (§45.6, §45.7). The paths are settings so a test lays an
+// install out under a temporary folder; their defaults are §45.6's.
+type urUpdateSettings struct {
+	// Where the release statement and the signed sums are read: https://ur.io/app/ur, holding latest.json,
+	// <version>/SHA256SUMS with both its signatures, and keys/release-keys-<n>.json (DESIGN §4.10).
+	StatementBaseUrl string
+	// Where a release's archives and packages are fetched: the GitHub release of the build repository, each file at
+	// v<version>/<name> (DESIGN §2.8's ext-17).
+	ArtifactBaseUrl string
+	// The release notes' link the preview names, v<version> after it.
+	ReleaseNotesBaseUrl string
+
+	// latest.json's cap before it is verified: 64 KiB (D-UPD-17).
+	StatementByteCount int64
+	// SHA256SUMS's cap before it is verified: 1 MiB, as ur release verify reads it (D-UPD-17).
+	SumsByteCount int64
+	// Each signature's cap before it is verified: 16 KiB (D-UPD-17).
+	SignatureByteCount int64
+	// Each key statement's cap before it is verified: 64 KiB (D-UPD-17).
+	KeyStatementByteCount int64
+	// The most key statements one check reads past this build's pair: 64, far past a rotation a year; a chain longer
+	// than this stops the check, which names it.
+	KeyStatementCount int
+
+	// How long one read of a statement, the sums, a signature or a key statement may take: 1 min.
+	FileTimeout time.Duration
+	// How long one archive or package download may take: 30 min, a release on a slow link.
+	ArtifactTimeout time.Duration
+	// How many redirects one request follows: 10, past GitHub's one to its object store.
+	RedirectCount int
+	// How long each half of the new release's self-test may run: 30 s (§45.8's test).
+	SelfTestTimeout time.Duration
+	// How long ur update waits for the person's daemon to say whether a harness started it: 5 s; past it, or with no
+	// daemon, the process names decide (cmd_update_caller.go).
+	CallerTimeout time.Duration
+	// How many of a process's ancestors the caller rule reads: 64, past any terminal, multiplexer and harness chain.
+	CallerAncestorDepthCount int
+	// The process names that read as a harness when no daemon answers (cmd_update_caller.go), as GatewaySettings'
+	// HarnessProcessNames read: node runs Claude Code from npm. A name matches as itself or followed by "-".
+	HarnessProcessNames []string
+
+	// How far ahead of the api's time the computer's clock may run before ur names it and judges by the api's time:
+	// a day (§45.7's ahead).
+	ClockAheadAllowance time.Duration
+	// How far behind the later of the api's time and the newest signed time the clock may run before ur names it:
+	// 1 h, past ordinary skew; any distance behind a statement's own signed time is named (§45.7's behind and before).
+	ClockBehindAllowance time.Duration
+	// How old the api's time may be and still count: a day (§45.7, "with no api time from the last day, the clock alone
+	// counts").
+	ApiTimeLife time.Duration
+
+	// Where a script install's link lives: /usr/local/bin, holding ur, git-remote-ur and git-credential-ur (§45.6).
+	ScriptBinDirectory string
+	// Where a script install keeps its releases: /usr/local/lib/ur, a folder for each and .incoming (§45.6).
+	ScriptLibDirectory string
+	// How many releases a script install keeps: 2, the one in use and the one before it (§45.6, D-UPD-6). Less than 2
+	// keeps 2: the update's way back needs the one before.
+	ScriptKeptReleaseCount int
+	// The most entries a release archive may hold, read in its second check: 256, far past ur, ur-engine and their
+	// notices.
+	ArchiveEntryCount int
+	// Where a package puts ur: /usr/bin/ur (DESIGN §4.10).
+	PackageBinPath string
+	// Where the next package is checked in root's folder before its manager installs it: /var/cache/ur (§45.9).
+	PackageCacheDirectory string
+	// The package name and the vendor URnetwork's packages carry (build/all/ur/nfpm.yaml): ur, URnetwork. A package
+	// of another name or vendor owning ur is named "not URnetwork's" and left alone.
+	PackageName   string
+	PackageVendor string
+	// A cloud indexer's or enclave's image marker: /etc/ur/image (§45.5, §11.3).
+	ImageMarkerPath string
+	// Where a snap's files are: /snap.
+	SnapDirectory string
+	// Homebrew's prefixes: an executable under one came by brew.
+	HomebrewPrefixes []string
+}
+
+// The defaults, a fresh value each call.
+func defaultUrUpdateSettings() *urUpdateSettings {
+	return &urUpdateSettings{
+		StatementBaseUrl:    "https://ur.io/app/ur",
+		ArtifactBaseUrl:     "https://github.com/urnetwork/build/releases/download",
+		ReleaseNotesBaseUrl: "https://github.com/urnetwork/build/releases/tag",
+
+		StatementByteCount:    64 * 1024,
+		SumsByteCount:         1024 * 1024,
+		SignatureByteCount:    16 * 1024,
+		KeyStatementByteCount: 64 * 1024,
+		KeyStatementCount:     64,
+
+		FileTimeout:              1 * time.Minute,
+		ArtifactTimeout:          30 * time.Minute,
+		RedirectCount:            10,
+		SelfTestTimeout:          30 * time.Second,
+		CallerTimeout:            5 * time.Second,
+		CallerAncestorDepthCount: 64,
+		HarnessProcessNames:      []string{"claude", "node", "codex", "gemini", "grok", "opencode", "cursor-agent", "agy", "qwen"},
+
+		ClockAheadAllowance:  24 * time.Hour,
+		ClockBehindAllowance: 1 * time.Hour,
+		ApiTimeLife:          24 * time.Hour,
+
+		ScriptBinDirectory:     "/usr/local/bin",
+		ScriptLibDirectory:     "/usr/local/lib/ur",
+		ScriptKeptReleaseCount: 2,
+		ArchiveEntryCount:      256,
+		PackageBinPath:         "/usr/bin/ur",
+		PackageCacheDirectory:  "/var/cache/ur",
+		PackageName:            "ur",
+		PackageVendor:          "URnetwork",
+		ImageMarkerPath:        "/etc/ur/image",
+		SnapDirectory:          "/snap",
+		HomebrewPrefixes:       []string{"/opt/homebrew", "/home/linuxbrew/.linuxbrew", "/usr/local/Cellar"},
+	}
+}
+
+// What ur update reads of the computer and runs on it: the system's in production, a test's stand-ins otherwise.
+type urUpdateHost struct {
+	// The system and architecture this ur was built for: runtime's.
+	goos   string
+	goarch string
+	// This build's release version, empty in a build from source: sidecar.Version.
+	version string
+	// The wall clock.
+	now func() time.Time
+	// The effective user id: 0 is root; -1 where the system has none (Windows).
+	euid func() int
+	// The running executable, as os.Executable names it.
+	executable func() (string, error)
+	// A program's path on PATH.
+	lookPath func(name string) (string, error)
+	// Runs argv, answering its standard output and standard error together; a step through sudo has sudo first.
+	run func(ctx context.Context, argv []string) ([]byte, error)
+	// This person's update state and download folders: $XDG_STATE_HOME/ur and $XDG_CACHE_HOME/ur/update on Linux.
+	stateDirectory func(cli *urCli) (string, error)
+	cacheDirectory func(cli *urCli) (string, error)
+	// This build's release key pair and its number (cmd_update_keys.go): the pins, none in a source build.
+	releaseKeys func() (*urUpdateKeyPair, error)
+	// The api's time now, from its last answer, and whether there is one from the last ApiTimeLife (§45.7).
+	apiTime func(ctx context.Context) (time.Time, bool)
+	// Whether a harness process is among this process's ancestors (cmd_update_caller.go). An error refuses.
+	underHarness func(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error)
+	// The line the preview gives for the person's daemons after the switch, from the release before to after.
+	daemonsLine func(from string, to string) string
+}
+
+// The system's.
+func newUrUpdateHost() *urUpdateHost {
+	return &urUpdateHost{
+		goos:       runtime.GOOS,
+		goarch:     runtime.GOARCH,
+		version:    sidecar.Version,
+		now:        time.Now,
+		euid:       os.Geteuid,
+		executable: os.Executable,
+		lookPath:   exec.LookPath,
+		run:        urUpdateRunCommand,
+		stateDirectory: func(cli *urCli) (string, error) {
+			// the instances' folders' parent: $XDG_STATE_HOME/ur on Linux, §45.10's state
+			directory, err := cli.stateDirectory(cli.instance)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Dir(directory), nil
+		},
+		cacheDirectory: func(cli *urCli) (string, error) {
+			directory, err := os.UserCacheDir()
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(directory, "ur", "update"), nil
+		},
+		releaseKeys: urUpdateBuiltInKeys,
+		// no component keeps the api's time from its last answer yet, so the clock and the newest signed time count
+		apiTime:      func(ctx context.Context) (time.Time, bool) { return time.Time{}, false },
+		underHarness: urUpdateUnderHarness,
+		daemonsLine: func(from string, to string) string {
+			return fmt.Sprintf("a running daemon keeps %s until it restarts; ur status names it", from)
+		},
+	}
+}
+
+// Runs argv with no terminal of its own beyond what sudo opens for a password.
+func urUpdateRunCommand(ctx context.Context, argv []string) ([]byte, error) {
+	if len(argv) == 0 {
+		return nil, errors.New("no command")
+	}
+	return exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
+}
+
+func init() {
+	registerUrCommand(&urCommand{
+		name: "update",
+		usage: "  ur update [--yes]\n" +
+			"  ur update --check\n" +
+			"  ur update --dry-run\n" +
+			"  ur update --rollback [--yes]\n" +
+			"  ur update --self-test",
+		summary: "check the signed release statement and update ur to the newest release",
+		run:     runUrUpdate,
+	})
+}
+
+// One ur update. Not safe for concurrent use: one command runs it.
+type urUpdater struct {
+	cli      *urCli
+	settings *urUpdateSettings
+	host     *urUpdateHost
+	// the client its requests share, made at the first (cmd_update_check.go)
+	client *http.Client
+}
+
+// An updater on this ur's settings and host.
+func (self *urCli) updater() *urUpdater {
+	settings := self.settings.Update
+	if settings == nil {
+		settings = defaultUrUpdateSettings()
+	}
+	host := self.updateHost
+	if host == nil {
+		host = newUrUpdateHost()
+	}
+	return &urUpdater{cli: self, settings: settings, host: host}
+}
+
+// ur update: the refusals, then --self-test, --rollback, or the check and what follows it for this install.
+func runUrUpdate(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	updater := cli.updater()
+	if updater.host.euid() == 0 {
+		return errUrUpdateAsRoot
+	}
+	if urOptionBool(options, "--self-test") {
+		return updater.selfTest()
+	}
+	check := urOptionBool(options, "--check")
+	dryRun := urOptionBool(options, "--dry-run")
+	rollback := urOptionBool(options, "--rollback")
+	yes := urOptionBool(options, "--yes")
+	if !check && !dryRun {
+		under, err := updater.host.underHarness(ctx, cli, updater.settings)
+		if err != nil || under {
+			return errUrUpdateUnderHarness
+		}
+	}
+	install, err := updater.findInstall(ctx)
+	if err != nil {
+		return err
+	}
+	if rollback {
+		return updater.rollback(ctx, install, yes)
+	}
+	if install.kind == urUpdateInstallSource {
+		// nothing to compare a release with, and nothing to update
+		if check {
+			return &urExitError{code: urExitFailed, err: errors.New(install.who)}
+		}
+		cli.printf("%s\n", install.who)
+		return nil
+	}
+	result, err := updater.check(ctx)
+	if err != nil {
+		if check {
+			return &urExitError{code: urExitFailed, err: err}
+		}
+		return err
+	}
+	updater.printCheck(result)
+	if check {
+		if result.newer() {
+			return &urExitError{code: urUpdateExitNewer, err: fmt.Errorf("ur %s is out (this is %s)", result.statement.Version, updater.host.version)}
+		}
+		return nil
+	}
+	if !result.newer() {
+		return nil
+	}
+	switch install.kind {
+	case urUpdateInstallScript:
+		return updater.updateScript(ctx, install, result, dryRun, yes)
+	case urUpdateInstallPackage:
+		return updater.updatePackage(ctx, install, result, dryRun, yes)
+	}
+	cli.printf("%s\n", install.who)
+	return nil
+}
+
+// `ur update --check`'s exit when a newer release is out (§45.12).
+const urUpdateExitNewer = 2
