@@ -82,7 +82,7 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 				continue
 			}
 			version := &programScheduleVersion{
-				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()),
+				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramScheduleBody{}

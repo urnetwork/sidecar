@@ -830,7 +830,10 @@ const programScheduleStateActive uint32 = 1
 // One kind-59 version in the vault or the writer's journal: its signed header's action_id, and its body where the body
 // still reads.
 type programScheduleVersion struct {
-	entryId Id
+	// The signed entry time anchors the first interval and counts actual
+	// starts in their UTC day, independently of delayed due times.
+	writtenMillis int64
+	entryId       Id
 	// nil where the version is erased or expired, or its body does not read: its header alone stands
 	body     *protocol.ProgramScheduleBody
 	leaf     [sha256.Size]byte
@@ -893,7 +896,7 @@ func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJ
 			return nil, fmt.Errorf("%w: a schedule journal entry's body", ErrRecordChainCorrupt)
 		}
 		versions = append(versions, &programScheduleVersion{
-			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf,
+			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, writtenMillis: header.Header.GetTimeMillis(),
 			actionId: bytes.Clone(header.Header.GetActionId()),
 		})
 	}
