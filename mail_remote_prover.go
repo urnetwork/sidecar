@@ -91,7 +91,7 @@ func (self *MailClient) remoteProver() (*mailRemoteProver, error) {
 	if factory == nil {
 		return nil, ErrMailRemoteSendInternet
 	}
-	filer := &mailRemoteFiler{client: self, unattempted: map[string]bool{}}
+	filer := &mailRemoteFiler{client: self, active: map[string]mailRemoteFilingTarget{}}
 	sender, err := factory(filer)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,6 @@ func (self *MailClient) remoteProver() (*mailRemoteProver, error) {
 		settings: self.remoteSettings(),
 		ctx:      ctx,
 		cancel:   cancel,
-		proving:  map[string]bool{},
 	}
 	state.prover = prover
 	return prover, nil
@@ -124,14 +123,12 @@ type mailRemoteProver struct {
 
 	stateLock sync.Mutex
 	closed    bool
-	// the effect keys being proved now
-	proving map[string]bool
 }
 
 // The prove step of file_sent's effect (mailRemoteProve): the filed message kept in a blob and proved in the
 // background. A reply filed before, a retry's, proves nothing new: the run that filed it proves it. An error leaves the
 // use uncertain, the receiver's or/ holding the send queued.
-func (self *mailRemoteProver) proveFiled(ctx context.Context, effectKey []byte, notAfter time.Time, reply *MailRemoteReply, wire *mailRemoteSendResult) error {
+func (self *mailRemoteProver) proveFiled(receiverId Id, effectKey []byte, notAfter time.Time, reply *MailRemoteReply, wire *mailRemoteSendResult) error {
 	if !wire.Filed || len(wire.Internet) == 0 || reply.Body == nil {
 		reply.Close()
 		return nil
@@ -155,7 +152,7 @@ func (self *mailRemoteProver) proveFiled(ctx context.Context, effectKey []byte, 
 		CreateTime:       time.UnixMilli(wire.CreateTimeMillis).UTC(),
 		ApprovalNotAfter: notAfter,
 	}
-	if !self.start(outbound, message) {
+	if !self.start(receiverId, outbound, message) {
 		message.Close()
 		return fmt.Errorf("%w: the prover closed", ErrMailSendUncertain)
 	}
@@ -164,29 +161,21 @@ func (self *mailRemoteProver) proveFiled(ctx context.Context, effectKey []byte, 
 
 // Starts message's proving in its own goroutine, which closes message's blob as it ends: false where the prover closed
 // or the same send is being proved now, nothing started.
-func (self *mailRemoteProver) start(message *SmtpOutboundMessage, blob *Blob) bool {
+func (self *mailRemoteProver) start(receiverId Id, message *SmtpOutboundMessage, blob *Blob) bool {
 	key := string(message.EffectKey)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed {
 		return false
 	}
-	if self.proving[key] {
+	if !self.filer.begin(key, receiverId, message.SendId) {
 		// the run that started it proves it
 		blob.Close()
 		return true
 	}
-	self.proving[key] = true
-	// filed by this call and never attempted: the receiver's queued outcomes are its filing's (mailRemoteFiler)
-	self.filer.unattemptedSend(message.EffectKey, true)
 	self.workers.Go(func() {
-		defer func() {
-			self.filer.unattemptedSend(message.EffectKey, false)
-			self.stateLock.Lock()
-			delete(self.proving, key)
-			self.stateLock.Unlock()
-			blob.Close()
-		}()
+		defer blob.Close()
+		defer self.filer.end(key)
 		self.run(message)
 	})
 	return true
@@ -197,8 +186,6 @@ func (self *mailRemoteProver) run(message *SmtpOutboundMessage) {
 	domainCount := smtpDomainCount(message.Recipients)
 	for attempt := 1; ; attempt += 1 {
 		result, err := self.sender.Send(self.ctx, message)
-		// from here or/ holds what this device's attempts wrote, whatever this one reached
-		self.filer.unattemptedSend(message.EffectKey, false)
 		if self.ctx.Err() != nil {
 			return
 		}
@@ -245,9 +232,8 @@ func (self *mailRemoteProver) close() {
 	self.sender.Close()
 }
 
-// A proved send's filing at the receiver (MailRemoteFiling): outcomes, file_outcomes and file_dsn to the receiver the
-// client's place names at each call. A local place answers ErrMailRemoteNotFiled: the receiver's or/ is no longer this
-// device's to write through. Until a send's first attempt returns, the queued outcomes or/ holds for it are the
+// A proved send's filing at the receiver (MailRemoteFiling): outcomes, file_outcomes and file_dsn to the original
+// receiver only. Until a send's first attempted write, the queued outcomes or/ holds for it are the
 // receiver's filing's, which no attempt wrote, so outcomes reads them as none: an SmtpSender reading them would take
 // them for another attempt's live claim, wait for its takeover and send as a resend (smtp_sender.go's replay). Safe
 // for concurrent use.
@@ -255,52 +241,62 @@ type mailRemoteFiler struct {
 	client *MailClient
 
 	stateLock sync.Mutex
-	// the effect keys of sends filed and not yet attempted here
-	unattempted map[string]bool
+	active    map[string]mailRemoteFilingTarget
 }
 
-// Marks the send under effectKey filed and not yet attempted, or attempted (or ended) where unattempted is false.
-func (self *mailRemoteFiler) unattemptedSend(effectKey []byte, unattempted bool) {
+// The receiver that filed the send, and whether an attempt has begun to write its own claim. A sender with
+// no measurement can return queued without ever writing, so the first Send returning is not a claim.
+type mailRemoteFilingTarget struct {
+	receiverId Id
+	sendId     Id
+	attempted  bool
+}
+
+// Claims a filed send once for this prover.
+func (self *mailRemoteFiler) begin(key string, receiverId Id, sendId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.unattempted == nil {
-		self.unattempted = map[string]bool{}
+	if _, present := self.active[key]; present {
+		return false
 	}
-	if unattempted {
-		self.unattempted[string(effectKey)] = true
-	} else {
-		delete(self.unattempted, string(effectKey))
-	}
+	self.active[key] = mailRemoteFilingTarget{receiverId: receiverId, sendId: sendId}
+	return true
 }
 
-// Whether the send under effectKey is filed and not yet attempted here.
-func (self *mailRemoteFiler) isUnattempted(effectKey []byte) bool {
+// Releases the target when proving ends.
+func (self *mailRemoteFiler) end(key string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.unattempted[string(effectKey)]
+	delete(self.active, key)
 }
 
-// The call's way to the receiver now.
-func (self *mailRemoteFiler) call(ctx context.Context) (*mailRemoteCall, error) {
-	remote, err := self.client.remoteFor(ctx)
-	if err != nil {
-		return nil, err
+// Reads the target, marking any possible claim before sending it, even if its acknowledgement is lost.
+func (self *mailRemoteFiler) target(key string, claim bool) mailRemoteFilingTarget {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	target, ok := self.active[key]
+	if ok && claim {
+		target.attempted = true
+		self.active[key] = target
 	}
-	if remote == nil {
-		return nil, ErrMailRemoteNotFiled
-	}
-	return remote, nil
+	return target
 }
 
 // One filing call's answer into value.
 func (self *mailRemoteFiler) ask(ctx context.Context, call string, request *mailRemoteFilingRequest, value any) error {
-	remote, err := self.call(ctx)
+	remote, err := self.client.remoteFor(ctx)
 	if err != nil {
 		return err
+	}
+	if remote == nil || self.target(string(request.EffectKey), false).receiverId != remote.receiverId() {
+		return ErrMailRemoteNotFiled
 	}
 	data, err := mailRemoteJson(request)
 	if err != nil {
 		return err
+	}
+	if call == MailRemoteCallFileOutcomes {
+		self.target(string(request.EffectKey), true)
 	}
 	reply, err := remote.send(ctx, call, data)
 	if err != nil {
@@ -309,20 +305,24 @@ func (self *mailRemoteFiler) ask(ctx context.Context, call string, request *mail
 	return mailRemoteReplyInto(reply, value)
 }
 
-// See MailRemoteFiling: ErrSmtpMailboxNotFound where the receiver holds no record under the key.
+// See MailRemoteFiling. A missing or replaced filing cannot authorize a fresh attempt.
 func (self *mailRemoteFiler) ReadOutcomes(ctx context.Context, effectKey []byte) ([]*SmtpDomainOutcome, error) {
 	wire := &mailRemoteOutcomesResult{}
 	if err := self.ask(ctx, MailRemoteCallOutcomes, &mailRemoteFilingRequest{EffectKey: effectKey}, wire); err != nil {
 		return nil, err
 	}
 	if !wire.Found {
-		return nil, ErrSmtpMailboxNotFound
+		return nil, ErrMailRemoteNotFiled
 	}
-	_, outcomes, err := mailDecodeSendOutcomes(wire.Record)
+	sendId, outcomes, err := mailDecodeSendOutcomes(wire.Record)
 	if err != nil {
 		return nil, fmt.Errorf("%w: a record that does not parse", ErrMailRemoteRefused)
 	}
-	if self.isUnattempted(effectKey) {
+	target := self.target(string(effectKey), false)
+	if sendId == (Id{}) || target.sendId != sendId {
+		return nil, ErrMailRemoteNotFiled
+	}
+	if !target.attempted {
 		// the filing's queued outcomes, no attempt's (see the type)
 		outcomes = slices.DeleteFunc(outcomes, func(outcome *SmtpDomainOutcome) bool { return outcome.Outcome == SmtpOutcomeQueued })
 	}

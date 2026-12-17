@@ -44,6 +44,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -640,7 +641,7 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 			return nil, fmt.Errorf("%w: an outward send with no use", ErrMailClientInvalid)
 		}
 	} else {
-		if !self.remoteEffectKeyValid(request.EffectKey) {
+		if len(request.EffectKey) != mailEffectKeyByteCount || !self.remoteEffectKeyValid(request.EffectKey) {
 			return nil, ErrMailClientInvalid
 		}
 		if filing != nil && len(outside) == 0 {
@@ -657,7 +658,18 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 				return nil, ErrMailRemoteSendModeChanged
 			}
 		}
-		act := &mailRemoteAct{kind: SidecarActionMail, effectKey: request.EffectKey}
+		peer, ok := StoragePeerOf(ctx)
+		if !ok {
+			return nil, ErrMailRemoteRefused
+		}
+		data, err := mailRemoteJson(request)
+		if err != nil {
+			return nil, err
+		}
+		act := &mailRemoteAct{kind: SidecarActionMail, effectKey: request.EffectKey, origin: &mailRemoteSendOrigin{
+			SidecarId: peer.SidecarId, KeyHash: bridge.SigningKeyHash(peer.IdentityPublicKey),
+			RequestHash: sha256.Sum256(data), Proves: filing != nil,
+		}}
 		if 0 < request.ApprovalNotAfterMillis {
 			act.notAfter = time.UnixMilli(request.ApprovalNotAfterMillis)
 		}
@@ -801,7 +813,9 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 		message := filing.fill(reply)
 		payload, err := mailRemoteJson(reply)
 		if err != nil {
-			filing.close()
+			if message != nil {
+				message.Close()
+			}
 			return nil, nil, err
 		}
 		if message == nil {
@@ -819,10 +833,19 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 	return nil, nil, ErrMailClientInvalid
 }
 
-// outcomes, file_outcomes and file_dsn (the file header's sends row): each for a send filed under the key alone, one
-// whose or/ record stands with no o/ entry beside it, so a paired device writes no outcome of a send this device's
-// outbox holds for its own prover hosts. A record's domains are held to the filed record's.
+// A filing belongs to the paired desktop that made it. The effect key alone is public to other paired devices
+// through send_result. Require the same authenticated peer, a completed file_sent and its original set of domains.
 func (self *MailClient) serveRemoteFiling(ctx context.Context, call string, request *mailRemoteFilingRequest) ([]byte, io.Reader, error) {
+	checkpoint, err := self.readSendCheckpoint(mailSendCheckpointName(request.EffectKey))
+	if err != nil {
+		return nil, nil, err
+	}
+	peer, ok := StoragePeerOf(ctx)
+	if !ok || checkpoint == nil || !checkpoint.Complete || !checkpoint.Queued || checkpoint.Remote == nil ||
+		!checkpoint.Remote.Proves || checkpoint.Remote.SidecarId != peer.SidecarId ||
+		checkpoint.Remote.KeyHash != bridge.SigningKeyHash(peer.IdentityPublicKey) || !self.clock.Now().Before(checkpoint.Expires) {
+		return nil, nil, ErrMailRemoteNotFiled
+	}
 	mailbox, err := self.filingMailbox()
 	if err != nil {
 		return nil, nil, err
@@ -836,6 +859,9 @@ func (self *MailClient) serveRemoteFiling(ctx context.Context, call string, requ
 		return nil, nil, ErrMailRemoteNotFiled
 	case err != nil:
 		return nil, nil, err
+	}
+	if sendId != checkpoint.SendId || sendId != checkpoint.EffectRef {
+		return nil, nil, ErrMailRemoteNotFiled
 	}
 	if file, err := mailbox.ReadOutbox(ctx, request.EffectKey); err == nil {
 		file.Close()
@@ -852,13 +878,18 @@ func (self *MailClient) serveRemoteFiling(ctx context.Context, call string, requ
 		return mailRemoteServeJson(&mailRemoteOutcomesResult{Found: true, Record: record}, nil)
 	case MailRemoteCallFileOutcomes:
 		_, outcomes, err := mailDecodeSendOutcomes(request.Record)
-		if err != nil || len(outcomes) == 0 {
+		if err != nil || len(outcomes) == 0 || len(outcomes) != len(standing) {
 			return nil, nil, ErrMailClientInvalid
 		}
+		domains := make(map[string]bool, len(standing))
+		for _, filed := range standing {
+			domains[filed.Domain] = true
+		}
 		for _, outcome := range outcomes {
-			if !slices.ContainsFunc(standing, func(filed *SmtpDomainOutcome) bool { return filed.Domain == outcome.Domain }) {
-				return nil, nil, fmt.Errorf("%w: an outcome for a domain the send does not name", ErrMailClientInvalid)
+			if !domains[outcome.Domain] {
+				return nil, nil, fmt.Errorf("%w: a repeated or unfiled domain", ErrMailClientInvalid)
 			}
+			delete(domains, outcome.Domain)
 		}
 		err = mailbox.WriteOutcomes(ctx, request.EffectKey, outcomes)
 		self.noteRemoteServed()
@@ -918,7 +949,7 @@ func (self *mailRemoteFiling) queueFor(queue mailSendQueue) mailSendQueue {
 
 // What the reply names beside the result, the body the message, nil where this call filed nothing new (a retry's):
 // the reply then says filed false.
-func (self *mailRemoteFiling) fill(reply *mailRemoteSendResult) io.Reader {
+func (self *mailRemoteFiling) fill(reply *mailRemoteSendResult) io.ReadCloser {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.message == nil {

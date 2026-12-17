@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -48,14 +49,38 @@ type mailRemoteProverTestSender struct {
 	messages  []*SmtpOutboundMessage
 	bodies    [][]byte
 	earlier   [][]*SmtpDomainOutcome
-	sent      chan struct{}
+	sent      chan error
 	closed    bool
+	// One call with no prover measurement. It returns queued before writing a claim.
+	cold bool
 }
 
-func (self *mailRemoteProverTestSender) Send(ctx context.Context, message *SmtpOutboundMessage) (*SmtpSendResult, error) {
+// Reports a completed filing or the first error so a failed attempt never leaves the test waiting for a retry.
+func (self *mailRemoteProverTestSender) Send(ctx context.Context, message *SmtpOutboundMessage) (result *SmtpSendResult, err error) {
+	defer func() {
+		if err != nil {
+			select {
+			case self.sent <- err:
+			case <-ctx.Done():
+			}
+		}
+	}()
 	earlier, err := self.filing.ReadOutcomes(ctx, message.EffectKey)
 	if err != nil {
 		return nil, err
+	}
+	cold := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		wasCold := self.cold
+		self.cold = false
+		return wasCold
+	}()
+	if cold {
+		return &SmtpSendResult{EffectKey: bytes.Clone(message.EffectKey), Domains: []*SmtpDomainOutcome{
+			{Domain: "example.com", Outcome: SmtpOutcomeQueued},
+			{Domain: "example.net", Outcome: SmtpOutcomeQueued},
+		}}, nil
 	}
 	reader := NewBlobReader(message.Source)
 	body, err := io.ReadAll(reader)
@@ -63,7 +88,7 @@ func (self *mailRemoteProverTestSender) Send(ctx context.Context, message *SmtpO
 	if err != nil {
 		return nil, err
 	}
-	result := &SmtpSendResult{EffectKey: bytes.Clone(message.EffectKey)}
+	result = &SmtpSendResult{EffectKey: bytes.Clone(message.EffectKey)}
 	for _, recipient := range message.Recipients {
 		_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
 		if !ok {
@@ -84,7 +109,7 @@ func (self *mailRemoteProverTestSender) Send(ctx context.Context, message *SmtpO
 	self.bodies = append(self.bodies, body)
 	self.earlier = append(self.earlier, earlier)
 	self.stateLock.Unlock()
-	self.sent <- struct{}{}
+	self.sent <- nil
 	return result, nil
 }
 
@@ -111,7 +136,7 @@ func newMailRemoteProverTestPair(t *testing.T, receiverProves bool, proves bool)
 	pair := &mailRemoteProverTestPair{
 		mailRemoteTestPair: &mailRemoteTestPair{t: t, receiver: receiver, paired: newMailClientTestWorld(t), link: &mailRemoteTestLink{online: true, paired: true}, mailboxId: mailboxId},
 		parts:              parts,
-		sender:             &mailRemoteProverTestSender{sent: make(chan struct{}, 4)},
+		sender:             &mailRemoteProverTestSender{sent: make(chan error, 4)},
 	}
 	if receiverProves {
 		binding, _, err := receiver.client.bound()
@@ -275,7 +300,9 @@ func TestMailRemoteProverPairedProvesItsOwnSend(t *testing.T) {
 	}
 	effectKey := mailConfigTestEffectKey(pair.paired.gate.actions[0].Canonical)
 	// E proves in the background: the test sender says when it has filed its outcomes at R
-	<-pair.sender.sent
+	if err := <-pair.sender.sent; err != nil {
+		t.Fatal(err)
+	}
 	pair.sender.stateLock.Lock()
 	message, body, earlier := pair.sender.messages[0], pair.sender.bodies[0], pair.sender.earlier[0]
 	pair.sender.stateLock.Unlock()
@@ -374,6 +401,11 @@ func TestMailRemoteProverRefusesWhatCannotGo(t *testing.T) {
 	if err := post(MailRemoteCallSend, outward); !errors.Is(err, ErrMailClientInvalid) {
 		t.Fatalf("an outward send with no use: %v", err)
 	}
+	short := *outward
+	short.EffectKey = unfiled[:len(unfiled)-1]
+	if err := post(MailRemoteCallFileSent, &short); !errors.Is(err, ErrMailClientInvalid) || len(pair.parts.snapshot()) != 0 {
+		t.Fatalf("an incomplete key reached delivery: %v", err)
+	}
 	if err := post(MailRemoteCallSend, &mailRemoteSendRequest{From: outward.From, To: outward.To, Subject: "x", Text: "y", EffectKey: unfiled}); !errors.Is(err, ErrMailRemoteSendModeChanged) {
 		t.Fatalf("a queued send to a receiver that proves nothing: %v", err)
 	}
@@ -398,5 +430,258 @@ func TestMailRemoteProverRefusesWhatCannotGo(t *testing.T) {
 	}
 	if err := post(MailRemoteCallFileOutcomes, &mailRemoteFilingRequest{EffectKey: unfiled, Record: record}); !errors.Is(err, ErrMailRemoteNotFiled) {
 		t.Fatalf("file_outcomes for R's own entry: %v", err)
+	}
+}
+
+// A paired desktop's filing survives a receiver restart. A second paired device can read send_result, including
+// the effect key, but cannot use it to report outcomes or delivery failures, or present a different draft.
+func TestMailRemoteProverFilingBelongsToThePeerAndDraft(t *testing.T) {
+	ctx := t.Context()
+	pair := newMailRemoteProverTestPair(t, false, true)
+	key := mailConfigTestEffectKey([]byte("paired send"))
+	draft := mailRemoteSendRequestOf(testMailRemoteProverSend())
+	draft.EffectKey = key
+	other := pair.peer.clone()
+	other.SidecarId = NewId()
+	rekeyed := pair.peer.clone()
+	rekeyed.IdentityPublicKey = []byte("a different identity key")
+	// The route has admitted each of these devices. The receipt must still name the original sender.
+	judge := func(ctx context.Context, peer *StoragePeer, call string) error {
+		if peer.SidecarId == pair.peer.SidecarId || peer.SidecarId == other.SidecarId {
+			return nil
+		}
+		return ErrMailRemoteRefused
+	}
+	handler := pair.receiver.client.remoteHandler(judge)
+	post := func(peer *StoragePeer, call string, value any, out any) error {
+		t.Helper()
+		data, err := mailRemoteJson(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := mailRemoteTestPost(ctx, handler, peer, call, data)
+		if err != nil {
+			return err
+		}
+		return mailRemoteReplyInto(reply, out)
+	}
+	first := &mailRemoteSendResult{}
+	if err := post(pair.peer, MailRemoteCallFileSent, draft, first); err != nil || !first.Filed {
+		t.Fatalf("first filing %+v: %v", first, err)
+	}
+	binding, _, err := pair.receiver.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := reopenMailSendClient(t, pair.receiver, pair.parts, binding)
+	handler = reopened.remoteHandler(judge)
+	again := &mailRemoteSendResult{}
+	if err := post(pair.peer, MailRemoteCallFileSent, draft, again); err != nil || again.Filed || first.SendId != again.SendId {
+		t.Fatalf("replayed filing %+v: %v", again, err)
+	}
+	changed := *draft
+	changed.Subject = "Different"
+	if err := post(pair.peer, MailRemoteCallFileSent, &changed, again); !errors.Is(err, ErrMailRemoteRefused) {
+		t.Fatalf("a different draft reused the key: %v", err)
+	}
+	view := &SmtpSendResult{}
+	if err := post(other, MailRemoteCallSendResult, &mailRemoteSendResultRequest{SendId: first.SendId}, view); err != nil || !bytes.Equal(view.EffectKey, key) {
+		t.Fatalf("send_result %+v: %v", view, err)
+	}
+	update := func(domains ...string) *mailRemoteFilingRequest {
+		t.Helper()
+		outcomes := []*SmtpDomainOutcome{}
+		for _, domain := range domains {
+			outcomes = append(outcomes, &SmtpDomainOutcome{Domain: domain, Outcome: SmtpOutcomeSent, UpdateTime: testMailRemoteProverTime})
+		}
+		record, err := mailRemoteOutcomeRecordBytes(Id{}, outcomes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &mailRemoteFilingRequest{EffectKey: key, Record: record}
+	}
+	valid := update("example.com", "example.net")
+	for _, peer := range []*StoragePeer{other, rekeyed} {
+		if err := post(peer, MailRemoteCallFileSent, draft, again); !errors.Is(err, ErrMailRemoteRefused) {
+			t.Fatalf("another peer replayed the original send: %v", err)
+		}
+		for call, request := range map[string]*mailRemoteFilingRequest{
+			MailRemoteCallFileOutcomes: valid,
+			MailRemoteCallFileDsn:      {EffectKey: key, Dsn: []byte("Subject: unfiled\r\n\r\ntext")},
+			MailRemoteCallOutcomes:     {EffectKey: key},
+		} {
+			if err := post(peer, call, request, &struct{}{}); !errors.Is(err, ErrMailRemoteNotFiled) {
+				t.Fatalf("%s from another peer: %v", call, err)
+			}
+		}
+	}
+	for _, bad := range []*mailRemoteFilingRequest{update("example.net"), update("example.net", "example.net"), update("example.com", "other.example")} {
+		if err := post(pair.peer, MailRemoteCallFileOutcomes, bad, &struct{}{}); !errors.Is(err, ErrMailClientInvalid) {
+			t.Fatalf("replaced the original set of domains: %v", err)
+		}
+	}
+	if err := post(pair.peer, MailRemoteCallFileOutcomes, valid, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := reopened.SendResult(ctx, first.SendId); err != nil || len(result.Domains) != 2 || result.Domains[0].Outcome != SmtpOutcomeSent {
+		t.Fatalf("send_result after the original sender's filing %+v: %v", result, err)
+	}
+	if len(pair.parts.snapshot()) != 1 {
+		t.Fatal("expected just the member deposit")
+	}
+	checkpoint, err := reopened.readSendCheckpoint(mailSendCheckpointName(key))
+	if err != nil || checkpoint == nil {
+		t.Fatalf("missing send checkpoint: %v", err)
+	}
+	reopened.clock = &mailTestClock{now: checkpoint.Expires}
+	if err := post(pair.peer, MailRemoteCallFileOutcomes, valid, &struct{}{}); !errors.Is(err, ErrMailRemoteNotFiled) {
+		t.Fatalf("accepted an update after the filing expired: %v", err)
+	}
+}
+
+// A cold prover has no measured cap. It reads queued without writing a claim. Its next attempt must still be
+// the first, and once a claim is made the sending device must see it, and never continue on another receiver.
+func TestMailRemoteProverFirstClaimAndReceiverChange(t *testing.T) {
+	ctx := t.Context()
+	pair := newMailRemoteProverTestPair(t, false, true)
+	key := mailConfigTestEffectKey([]byte("cold prover"))
+	draft := mailRemoteSendRequestOf(testMailRemoteProverSend())
+	draft.EffectKey = key
+	data, err := mailRemoteJson(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := mailRemoteTestPost(ctx, pair.handler, pair.peer, MailRemoteCallFileSent, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := &mailRemoteSendResult{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil || !wire.Filed {
+		t.Fatalf("filing %+v: %v", wire, err)
+	}
+	prover, err := pair.paired.client.remoteProver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	filer := prover.filer
+	if !filer.begin(string(key), pair.receiver.device, wire.SendId) {
+		t.Fatal("could not start the pending send")
+	}
+	defer filer.end(string(key))
+	for range 2 {
+		if earlier, err := filer.ReadOutcomes(ctx, key); err != nil || len(earlier) != 0 {
+			t.Fatalf("the filing was read as a claim: %+v, %v", earlier, err)
+		}
+	}
+	queued := []*SmtpDomainOutcome{
+		{Domain: "example.com", Outcome: SmtpOutcomeQueued, UpdateTime: testMailRemoteProverTime},
+		{Domain: "example.net", Outcome: SmtpOutcomeQueued, UpdateTime: testMailRemoteProverTime},
+	}
+	if err := filer.WriteOutcomes(ctx, key, queued); err != nil {
+		t.Fatal(err)
+	}
+	if earlier, err := filer.ReadOutcomes(ctx, key); err != nil || len(earlier) != 2 {
+		t.Fatalf("lost a real claim: %+v, %v", earlier, err)
+	}
+	binding, _, err := pair.paired.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding.Remote.(*mailRemoteTestBinding).receiver.SidecarId = NewId()
+	calls := len(pair.link.calls)
+	if err := filer.DepositDsn(ctx, key, []byte("Subject: returned\r\n\r\ntext")); !errors.Is(err, ErrMailRemoteNotFiled) || len(pair.link.calls) != calls {
+		t.Fatalf("a delivery failure went to a new receiver: %v", err)
+	}
+}
+
+// A sender waiting for its prover's first measurement has not tried a connection. Once it is ready it
+// must have no earlier claim to wait for, even though the first Send already returned queued.
+func TestMailRemoteProverColdAttemptNeverClaims(t *testing.T) {
+	pair := newMailRemoteProverTestPair(t, false, true)
+	pair.sender.cold = true
+	pair.paired.client.clock = &mailTestClock{now: testMailRemoteProverTime}
+	if _, err := pair.paired.client.Send(t.Context(), testMailRemoteProverSend()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-pair.sender.sent; err != nil {
+		t.Fatal(err)
+	}
+	pair.sender.stateLock.Lock()
+	defer pair.sender.stateLock.Unlock()
+	if len(pair.sender.earlier) != 1 || len(pair.sender.earlier[0]) != 0 {
+		t.Fatalf("the first measured attempt saw a claim: %+v", pair.sender.earlier)
+	}
+}
+
+// The prover must not deliver a filed message to a recipient the originating gate never presented.
+func TestMailRemoteProverHoldsTheEnvelopeToTheApproval(t *testing.T) {
+	pair := newMailRemoteProverTestPair(t, false, true)
+	binding, _, err := pair.paired.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding.Remote.(*mailRemoteTestBinding).caller.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == MailRemoteRoutePrefix+MailRemoteCallFileSent {
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(bytes.ReplaceAll(data, []byte("hidden@example.net"), []byte("other@example.net"))))
+		}
+		pair.handler.ServeHTTP(w, r)
+	})
+	if _, err := pair.paired.client.Send(t.Context(), testMailRemoteProverSend()); !errors.Is(err, ErrMailSendUncertain) {
+		t.Fatalf("a changed envelope was not held: %v", err)
+	}
+	pair.paired.client.closeRemoteProver()
+	if len(pair.sender.messages) != 0 {
+		t.Fatal("proved a different envelope")
+	}
+}
+
+// A desktop replying through a phone proves under the live burner's own domain. Its next reply after
+// a pause reaches the receiver's policy, but cannot start a new proof.
+func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
+	ctx := t.Context()
+	pair := newMailRemoteProverTestPair(t, false, true)
+	receiver := pair.receiver.client
+	config, err := receiver.syncedConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: pair.mailboxId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain := info.Label + ".acme.root.example"
+	args := &MailReplyArgs{
+		From: "shop@" + domain, To: []string{"orders@store.example"}, Subject: "Order", Text: "Thanks.",
+		InReplyTo: "order-77@store.example",
+	}
+	sent, err := pair.paired.client.Reply(ctx, args)
+	if err != nil || len(sent.EffectKey) == 0 {
+		t.Fatalf("reply %+v: %v", sent, err)
+	}
+	if err := <-pair.sender.sent; err != nil {
+		t.Fatal(err)
+	}
+	if pair.sender.messages[0].Flags&SmtpFlagBurner == 0 ||
+		!bytes.Contains(pair.sender.bodies[0], []byte("Message-ID: <"+MailOutboxMessageId(sent.SendId, domain)+">")) ||
+		!bytes.Contains(pair.sender.bodies[0], []byte("In-Reply-To: <order-77@store.example>")) {
+		t.Fatal("lost the burner or reply headers")
+	}
+	if burners, err := receiver.Burners(ctx); err != nil || len(burners) != 1 || !burners[0].Replying {
+		t.Fatalf("burner after the send %+v: %v", burners, err)
+	}
+	if err := receiver.PauseBurner(ctx, info.Label, true); err != nil {
+		t.Fatal(err)
+	}
+	args.Text = "A second reply."
+	if _, err := pair.paired.client.Reply(ctx, args); !errors.Is(err, ErrMailConfigNoGrant) {
+		t.Fatalf("a paused burner sent a reply: %v", err)
+	}
+	pair.paired.client.closeRemoteProver()
+	if len(pair.sender.messages) != 1 {
+		t.Fatalf("proved %d replies", len(pair.sender.messages))
 	}
 }

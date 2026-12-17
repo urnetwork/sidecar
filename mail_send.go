@@ -480,16 +480,29 @@ func mailSendStandingEffectKey() []byte {
 // and the queue. effectKey is the use's, nil for a send to members alone, which queues nothing.
 func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, effectKey []byte, checkpointName string) (result *MailSendResult, err error) {
 	row, authority, fromAddress := plan.row, plan.authority, plan.fromAddress
-	// A retry may find its queue committed before the gate recorded the answer.
-	if replay, err := self.priorSend(ctx, plan, content, effectKey); err != nil || replay != nil {
-		return replay, err
-	}
 	var checkpoint *mailSendCheckpoint
+	var origin *mailRemoteSendOrigin
+	if act, ok := mailRemoteActOf(ctx); ok {
+		origin = act.origin
+	}
 	if checkpointName != "" {
 		checkpoint, err = self.readSendCheckpoint(checkpointName)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, err)
 		}
+		if checkpoint != nil && (checkpoint.Remote != nil || origin != nil) &&
+			(checkpoint.Remote == nil || origin == nil || *checkpoint.Remote != *origin) {
+			return nil, ErrMailRemoteRefused
+		}
+	}
+	// A retry may find its queue committed before the gate recorded the answer. Match the caller first.
+	if replay, err := self.priorSend(ctx, plan, content, effectKey); err != nil || replay != nil {
+		if origin != nil && checkpoint == nil && replay != nil {
+			return nil, ErrMailRemoteRefused
+		}
+		return replay, err
+	}
+	if checkpointName != "" {
 		if checkpoint != nil && checkpoint.Complete {
 			if checkpoint.Queued {
 				return content.replayedSend(checkpoint.EffectRef, effectKey)
@@ -656,7 +669,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		if checkpoint == nil {
 			checkpoint = &mailSendCheckpoint{
 				SendId: result.SendId, Time: now, Expires: mailSendCheckpointExpiry(ctx, plan.binding.Gate, now),
-				OpaqueId: opaqueId, PlanDigest: digest,
+				OpaqueId: opaqueId, PlanDigest: digest, Remote: origin,
 			}
 			if err := self.writeSendCheckpoint(checkpointName, checkpoint); err != nil {
 				return nil, err

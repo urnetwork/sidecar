@@ -521,6 +521,8 @@ type mailRemoteAct struct {
 	outcome   *SidecarOutcome
 	// a send's: the approval's not_after on the paired device, whence its o/ entry's retry window; zero for none
 	notAfter time.Time
+	// The paired sender and its request, kept in the receiver's send checkpoint.
+	origin *mailRemoteSendOrigin
 	// a proved send's (file_sent): what takes the internet part in place of the outbox, nil for every other act
 	filing mailRemoteSendFiling
 }

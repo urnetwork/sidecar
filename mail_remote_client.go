@@ -28,10 +28,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -325,7 +327,7 @@ func (self *mailRemoteCall) sendDraft(ctx context.Context, args *MailSendArgs, r
 	if err := self.awayError(); err != nil {
 		return nil, err
 	}
-	request := mailRemoteSendRequestOf(args)
+	request := mailRemoteSendRequestOf(mailSendCopyArgs(args))
 	request.Reply = reply
 	if !outside && !tainted {
 		// to members alone, untainted: W, at once, as it is locally (§15.10's step 1)
@@ -404,10 +406,12 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 	if !from.Zone.OfNetwork(row) {
 		return nil, ErrMailSendFromRefused
 	}
-	stored, err := mailSendAction(args, &mailSendPlan{fromAddress: from.LocalPart + "@" + fromDomain, recipients: recipients}, settings)
+	plan := &mailSendPlan{row: row, fromAddress: from.LocalPart + "@" + fromDomain, recipients: recipients}
+	stored, err := mailSendAction(args, plan, settings)
 	if err != nil {
 		return nil, err
 	}
+	effect.outside = plan.outsideRecipients()
 	self.client.registerRemoteLookups(binding.Gate)
 	action := &SidecarAction{
 		Kind:      SidecarActionMail,
@@ -451,7 +455,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 
 // The prove step of a file_sent effect: takes the reply, its body the message, once the receiver filed it, and closes
 // the reply (mail_remote_prover.go).
-type mailRemoteProve func(ctx context.Context, effectKey []byte, notAfter time.Time, reply *MailRemoteReply, wire *mailRemoteSendResult) error
+type mailRemoteProve func(receiverId Id, effectKey []byte, notAfter time.Time, reply *MailRemoteReply, wire *mailRemoteSendResult) error
 
 // An outward send's effect on this device's gate: the remote call carrying the use's key and the approval's not_after,
 // send or file_sent, its answer kept for gatedSend; for file_sent, prove proves the reply's message. Safe for
@@ -460,6 +464,8 @@ type mailRemoteSendEffect struct {
 	call    *mailRemoteCall
 	name    string
 	request *mailRemoteSendRequest
+	// The approved internet recipients, in envelope order.
+	outside []string
 	// file_sent's, nil for send
 	prove mailRemoteProve
 
@@ -494,7 +500,12 @@ func (self *mailRemoteSendEffect) Run(ctx context.Context, effectKey []byte) ([]
 		return nil, err
 	}
 	if self.prove != nil {
-		if err := self.prove(ctx, effectKey, notAfter, reply, wire); err != nil {
+		if wire.Filed && (wire.SendId == (Id{}) || !bytes.Equal(wire.EffectKey, effectKey) ||
+			len(wire.Internet) == 0 || !slices.Equal(wire.Internet, self.outside) || reply.Body == nil) {
+			reply.Close()
+			return nil, fmt.Errorf("%w: the filing does not match the approved send", ErrMailSendUncertain)
+		}
+		if err := self.prove(self.call.receiverId(), effectKey, notAfter, reply, wire); err != nil {
 			return nil, err
 		}
 	} else {
