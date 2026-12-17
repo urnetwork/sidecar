@@ -14,7 +14,8 @@
 //	before   the hash the path's earlier change sealed that state under (SealedAfterSha256), else, where the
 //	         point's base is that state and holds its bytes within the cap (the walk's copy or HEAD's blob), those
 //	         bytes redacted; else empty, unknown
-//	blob     SHA-256 of BlobBody.content, the after's sealed hash, which the writer holds it to (record_body.go)
+//	blob     SHA-256 of BlobBody.content, the after's sealed hash, and its size the content's (QD-1925), which the
+//	         writer holds a redacted blob to (record_body.go)
 //	event    a file event's after_sha256 is its path's change row's after (ingest_fsevents.go)
 //
 // The redactor's key changes at each unlock (record_redact.go), so bytes holding a secret hash differently in two
@@ -153,8 +154,10 @@ func (self *RestorePoint) baseBytesOf(ctx context.Context, path string, state *R
 }
 
 // One instruction file's hash after redaction (RECORD.md section 5: InstructionFile.sha256 the same of that file) and
-// its size: read within byteCount, its text redacted for the hash alone and never kept; past the cap its size alone,
-// the hash empty, since bytes the device never redacted have no hash after redaction. False where it can't be read.
+// its size: read within byteCount, its text redacted for the hash and size alone and never kept, the size that of the
+// bytes as sealed (QD-1925); past the cap the file's own size, the hash empty, since bytes the device never redacted
+// have no hash after redaction (QD-1924), and with no hash there is no redacted length to tell from it. False where it
+// can't be read.
 func ingestSealedFileHash(redactor *sidecar.Redactor, file io.Reader, byteCount int64) ([]byte, uint64, bool) {
 	content, err := io.ReadAll(io.LimitReader(file, byteCount+1))
 	if err != nil {
@@ -167,6 +170,6 @@ func ingestSealedFileHash(redactor *sidecar.Redactor, file io.Reader, byteCount 
 		}
 		return nil, uint64(int64(len(content)) + rest), true
 	}
-	sealed, _, _ := ingestSealedSha256(redactor, content)
-	return sealed, uint64(len(content)), true
+	sealed, redacted, _ := ingestSealedSha256(redactor, content)
+	return sealed, uint64(len(redacted)), true
 }

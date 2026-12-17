@@ -509,7 +509,9 @@ func (self *Ingest) captureBlobWithLock(ctx context.Context, run *ingestRun, cha
 			Content:  redacted,
 			Sha256:   sealedSha256,
 			Redacted: len(matches) != 0,
-			Size:     uint64(change.After.Size),
+			// the bytes as sealed, as the hash is (QD-1925): the file's own size less the content would give the
+			// redacted values' length
+			Size: uint64(len(redacted)),
 		},
 	})
 	if err != nil {

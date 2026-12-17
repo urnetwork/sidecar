@@ -643,12 +643,13 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 		t.Fatalf("%d context entries", len(contexts))
 	}
 	body := contexts[1].Body.(*protocol.ContextBody)
-	// the hash of the file after redaction (RECORD.md section 5), never of its bytes as they are, which hold a secret
+	// the hash and size of the file after redaction (RECORD.md section 5, QD-1925), never of its bytes as they are,
+	// which hold a secret
 	redacted, _ := env.redactor.Redact([]byte(instructions))
 	sum := sha256.Sum256(redacted)
 	raw := sha256.Sum256([]byte(instructions))
 	if body.Stage != 2 || len(body.InstructionFiles) != 1 || body.InstructionFiles[0].Name != "CLAUDE.md" || !bytes.Equal(body.InstructionFiles[0].Sha256, sum[:]) ||
-		bytes.Equal(body.InstructionFiles[0].Sha256, raw[:]) || body.InstructionFiles[0].Size != uint64(len(instructions)) ||
+		bytes.Equal(body.InstructionFiles[0].Sha256, raw[:]) || body.InstructionFiles[0].Size != uint64(len(redacted)) ||
 		body.InstructionFiles[0].Scope != ingestInstructionScopeProject {
 		t.Errorf("the restated context: %+v", body)
 	}

@@ -86,6 +86,7 @@ func TestSealedHashesAreOfTheRedactedBytes(t *testing.T) {
 	}
 	blob := blobs[0].Body.(*protocol.BlobBody)
 	if !blob.Redacted || bytes.Contains(blob.Content, []byte(ingestTestSecret)) || !bytes.Equal(blob.Sha256, sha256Of(blob.Content)) ||
+		blob.Size != uint64(len(blob.Content)) || blob.Size == uint64(len(edited)) ||
 		!bytes.Equal(blob.Sha256, rows[0].AfterSha256) || len(rows[0].BlobEntryId) != 16 {
 		t.Errorf("the blob's hash is not its content's as sealed: %+v", blob)
 	}
@@ -220,7 +221,8 @@ func TestOverCapFileSealsNoHash(t *testing.T) {
 	}
 }
 
-// ingestSealedFileHash: within the cap the hash of the bytes after redaction and their size, past it the size alone.
+// ingestSealedFileHash: within the cap the hash and size of the bytes after redaction (QD-1925), past it the file's
+// own size alone (QD-1924).
 func TestSealedFileHashWithinAndPastTheCap(t *testing.T) {
 	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
@@ -229,7 +231,7 @@ func TestSealedFileHashWithinAndPastTheCap(t *testing.T) {
 	text := "rules\n" + ingestTestSecret + "\n"
 	redacted, _ := redactor.Redact([]byte(text))
 	sealed, size, ok := ingestSealedFileHash(redactor, bytes.NewReader([]byte(text)), int64(len(text)))
-	if want := sha256.Sum256(redacted); !ok || !bytes.Equal(sealed, want[:]) || size != uint64(len(text)) {
+	if want := sha256.Sum256(redacted); !ok || !bytes.Equal(sealed, want[:]) || size != uint64(len(redacted)) {
 		t.Errorf("within the cap: %x %d %t", sealed, size, ok)
 	}
 	sealed, size, ok = ingestSealedFileHash(redactor, bytes.NewReader([]byte(text)), int64(len(text))-1)
