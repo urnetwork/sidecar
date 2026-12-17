@@ -42,10 +42,15 @@ func newTestIndexerGrantWorld(t *testing.T) *testIndexerGrantWorld {
 			&protocol.AclRepo{RepoId: testConfigId("owner mailbox").Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: net.ownerMemberId.Bytes()},
 			&protocol.AclRepo{RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: net.member.Bytes(), ConsentedSidecarIds: [][]byte{net.sponsorDevice.sidecarId.Bytes()}})
 	})
+	deviceId := net.sponsorDevice.sidecarId
+	// The device is already a mailbox admin before any review. Reading
+	// the provider must leave this permission and the signed head alone.
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		Header: net.header(), RepoId: mailbox.Bytes(), SidecarId: deviceId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
 	clock := newMailReceiverTestClock()
 	clock.now = time.UnixMilli(net.timeMs)
 	config := newTestMemberConfigWorld(t)
-	deviceId := net.sponsorDevice.sidecarId
 	config.authority.members[deviceId] = net.member
 	config.authority.consented[deviceId] = true
 	config.authority.approvalCapable[deviceId] = true
@@ -61,35 +66,53 @@ func newTestIndexerGrantWorld(t *testing.T) *testIndexerGrantWorld {
 		Config: config.storeOf(t, deviceId), Clock: clock,
 		State:    func() (*ConfigState, error) { return net.log.State(), nil },
 		Services: ConfigIndexerServicesOpener(func(uint64) *EvsRepoKey { return key }),
+		Seats: &EnclaveIndexerSeats{
+			Share: func(ctx context.Context, share *protocol.EvsShare) error {
+				share.Header = net.header()
+				net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_EVS_SHARE, share)
+				return nil
+			},
+			Revoke: func(ctx context.Context, revoke *protocol.RepoRevoke) error {
+				revoke.Header = net.header()
+				net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
+				return nil
+			},
+			Covered: func(ctx context.Context, id Id, advance bool) (uint64, error) {
+				if id != mailbox {
+					t.Fatal("rotation of another mailbox")
+				}
+				return net.log.Pin().GetVersion(), nil
+			},
+		},
 		Verify: func(ctx context.Context, id, sidecarId Id) (EnclaveIndexerConsent, error) {
 			world.verified = append(world.verified, sidecarId)
-			net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
-				Header: net.header(), RepoId: mailbox.Bytes(), SidecarId: deviceId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
-			})
-			clock.now = time.UnixMilli(net.timeMs)
-			world.grant.Seats = &EnclaveIndexerSeats{
-				Share: func(ctx context.Context, share *protocol.EvsShare) error {
-					share.Header = net.header()
-					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_EVS_SHARE, share)
-					return nil
-				},
-				Revoke: func(ctx context.Context, revoke *protocol.RepoRevoke) error {
-					revoke.Header = net.header()
-					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
-					return nil
-				},
-				Covered: func(ctx context.Context, id Id, advance bool) (uint64, error) {
-					if id != mailbox {
-						t.Fatal("rotation of another mailbox")
-					}
-					return net.log.Pin().GetVersion(), nil
-				},
-			}
 			return world.consent, nil
 		},
 		Check: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) { return &world.verdict, nil },
 	}
 	return world
+}
+
+// A change to the signed access log during provider verification must
+// still invalidate the entire review, even when the label stays put.
+func TestIndexerGrantReviewRejectsChangedAccess(t *testing.T) {
+	world := newTestIndexerGrantWorld(t)
+	net := world.net
+	before := net.log.Pin().GetVersion()
+	if _, err := world.grant.Review(t.Context()); err != nil || net.log.Pin().GetVersion() != before {
+		t.Fatal("the preview changed authority", err)
+	}
+	verify := world.grant.Verify
+	world.grant.Verify = func(ctx context.Context, id, sidecarId Id) (EnclaveIndexerConsent, error) {
+		net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+			Header: net.header(), RepoId: world.mailbox.Bytes(), SidecarId: net.sponsorDevice.sidecarId.Bytes(),
+			Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE,
+		})
+		return verify(ctx, id, sidecarId)
+	}
+	if review, err := world.grant.Review(t.Context()); !errors.Is(err, ErrEnclaveSettingsConflict) || review != nil || world.config.vault.writeCount != 0 {
+		t.Fatal("reused the old review", review, err)
+	}
 }
 
 // Only the member's own mailbox is in scope. The grant persists exactly
