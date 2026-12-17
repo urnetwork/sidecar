@@ -13,6 +13,8 @@
 //	         the write to it, which reopens no sent domain
 //	push     a push of several paths away from the holder is one queued change, read back path by path, a path read at
 //	         the holder's version while its change waits a conflict at once, and delivered whole
+//	list     away from the holder the outbox's store lists from the cache, a queued change over it, but o/ as
+//	         ListOutbox lists it and the sent copy's listings answer the holder's absence
 //
 // Every wait of the test clock answers at once, so nothing sleeps.
 
@@ -23,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -218,5 +221,58 @@ func TestMailOutboxStoreQueuesAPushAwayFromTheHolder(t *testing.T) {
 	}
 	if content, version, err := store.readAtHolder(ctx, index, 1024); err != nil || string(content) != "index 1, 2, 3" || version&mailQueuedVersionBit != 0 {
 		t.Fatalf("a read at the holder after delivery: %q at %x, %v", content, version, err)
+	}
+}
+
+// The list row and the holder row's listAtHolder (mail_store.go): away from the holder the outbox's store lists from
+// the cache (QD-1886), the queue's change over it, but o/ as ListOutbox lists it, and the sent copy's listings
+// (mailStoreListedAtHolder), answer the holder's absence, so no take-over and no copy is planned from the cache.
+func TestMailOutboxListsAtTheHolderWhileTheCacheLists(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	ctx := context.Background()
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	signer := newTestMailOutboxSigner(testMailId(0xd2))
+	effectKey := testMailOutboxEffectKey()
+	outbox, mailbox := newTestMailHolderOutbox(t, writer, signer, effectKey)
+	if queued, err := outbox.Queue(ctx, testMailOutboxQueueArgs(effectKey, testMailOutboxMessage(newMailOutboxSendId()))); err != nil || !queued.Created {
+		t.Fatalf("a queue with the holder there %+v: %v", queued, err)
+	}
+	outboxPath, _ := MailOutboxPath(effectKey)
+	shard := strings.Split(outboxPath, "/")[1]
+	if listed, err := mailbox.ListOutbox(ctx); err != nil || len(listed) != 1 || !bytes.Equal(listed[0], effectKey) {
+		t.Fatalf("o/ at the holder %x: %v", listed, err)
+	}
+	store := mailOutboxStore(newMailEvsStore(writer.repo, nil, nil))
+	if names, err := store.List(ctx, mailOutboxFamily); err != nil || !slices.Equal(names, []string{shard}) {
+		t.Fatalf("o/'s shards online %v: %v", names, err)
+	}
+
+	writer.holder.goAway()
+	if names, err := store.List(ctx, mailOutboxFamily); err != nil || !slices.Equal(names, []string{shard}) {
+		t.Fatalf("o/'s shards from the cache %v: %v", names, err)
+	}
+	if _, err := mailbox.ListOutbox(ctx); !SmtpMailboxHolderAway(err) {
+		t.Fatalf("o/ listed away from the holder: %v", err)
+	}
+	copyStore := &mailStoreListedAtHolder{mailStore: store}
+	if _, err := copyStore.List(ctx, mailOutboxFamily); !SmtpMailboxHolderAway(err) {
+		t.Fatalf("the copy's listing away from the holder: %v", err)
+	}
+	// a change queued under o/ lies over the cache's listing, and the holder's listing still answers its absence
+	other := testMailOutboxEffectKey()
+	for bytes.Equal(other, effectKey) || MailShard(mailBinaryName(other)) == shard {
+		other = testMailOutboxEffectKey()
+	}
+	otherPath, _ := MailOutboxPath(other)
+	writer.server.know(otherPath)
+	if _, err := store.Write(ctx, []*mailStoreWrite{{Path: otherPath, Content: []byte("queued"), CreateOnce: true}}); err != nil {
+		t.Fatal(err)
+	}
+	otherShard := strings.Split(otherPath, "/")[1]
+	if names, err := store.List(ctx, mailOutboxFamily); err != nil || !slices.Contains(names, shard) || !slices.Contains(names, otherShard) {
+		t.Fatalf("o/'s shards with a change queued %v: %v", names, err)
+	}
+	if _, err := mailStoreHolderOf(store).listAtHolder(ctx, mailOutboxFamily); !SmtpMailboxHolderAway(err) {
+		t.Fatalf("o/ at the holder with a change queued: %v", err)
 	}
 }
