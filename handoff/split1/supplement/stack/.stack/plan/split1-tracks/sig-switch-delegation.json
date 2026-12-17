@@ -1,0 +1,13 @@
+{
+  "track": "sig-switch-delegation",
+  "repos": "sidecar",
+  "after": "sig-links, sig-keys-store (step 2 of the nine; about 1 days)",
+  "lane": "any",
+  "tasks": [],
+  "files": [
+    "sidecar/config_delegation.go",
+    "sidecar/identity_admission.go",
+    "sidecar/testdata/authkey"
+  ],
+  "body": "Owner decision 821: every signature becomes two signatures, Ed25519 and ML-DSA-65, and both must pass. Read first: .stack/plan/SIGNATURES-821.md, sections 0 to 3 and your track's section; DESIGN.md as merged by design-merge-821 (714c3939), the sections your track names; BRIEF.md. Rules: keep every signed limit a settings field (QD-702); no Signed statement is checked in two forms at any landing; new code signs and checks only through protocol/bridge's signing functions, never raw crypto/ed25519 (the allow list in check/ names the few exceptions); tests use barriers and fake clocks, never sleeps; direct go test only. Nothing has shipped, so nothing migrates: make test networks again. Where the design and a plan differ, the design wins; name it in your report. No push, no outward action; no production hosts; no secrets. Delegation keys (§7.9): the auth key bundle's 32-byte seed makes a double SigningKey; the Delegation statement carries the 1,984-byte pubkey and its row holds the hash; `key_id` is the hash. The bundle keeps its size. Tests: leaked-bundle and expiry paths as before, plus a half-dropped delegation refused."
+}

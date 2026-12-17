@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Merges the latest sidecar branch into each of a track's worktrees. Merge, never rebase.
+# A conflict stops at that repo with the merge left open for the caller to resolve and
+# commit; run track-sync again afterwards for any repo still behind.
+#
+# usage: track-sync <track>
+set -uo pipefail
+ROOT=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P) || exit 2
+[ $# -eq 1 ] || { echo "usage: track-sync <track>" >&2; exit 64; }
+track=$1
+dir=$ROOT/.tracks/$track
+[ -d "$dir" ] || { echo "no such track: $track" >&2; exit 65; }
+status=0
+for path in "$dir"/*; do
+  [ -L "$path" ] && continue
+  [ -e "$path/.git" ] || continue
+  repo=$(basename "$path")
+  if [ -n "$(git -C "$path" status --porcelain)" ]; then
+    echo "$repo: uncommitted changes; commit them first" >&2
+    status=3
+    continue
+  fi
+  if git -C "$path" merge-base --is-ancestor sidecar HEAD; then
+    echo "$repo: up to date"
+    continue
+  fi
+  if git -C "$path" merge -m "Merge sidecar into the $track track" sidecar >/dev/null 2>&1; then
+    echo "$repo: merged sidecar ($(git -C "$path" log -1 --format=%h))"
+  else
+    echo "$repo: CONFLICT, resolve in $path then commit:" >&2
+    git -C "$path" diff --name-only --diff-filter=U >&2
+    status=4
+  fi
+done
+exit $status
