@@ -205,6 +205,8 @@ type ProgramListShare struct {
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
 type ProgramListSources struct {
+	// Validate an entry combination against the same host and policy as its picker. Nil disables program edits.
+	ValidatePick func(context.Context, *InferModelsChange) error
 	// The member's newest verified definitions, from their own vault alone (ProgramStore.List).
 	Definitions func(ctx context.Context) ([]*ProgramVersion, error)
 	// Every card of the member's agents repo with its status, retired ones too.
@@ -323,6 +325,8 @@ type ProgramPageRun struct {
 
 // A program's page (T14). It carries no agent's instructions.
 type ProgramPage struct {
+	// The saved choice, only when this member can edit the program on its host.
+	Pick        *ProgramPick       `json:"pick,omitempty"`
 	Program     *ProgramListRow    `json:"program"`
 	Description string             `json:"description"`
 	Entry       string             `json:"entry"`
@@ -790,6 +794,9 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
 	}
+	if self.sources.ValidatePick != nil && self.sources.Put != nil && !self.tagged() {
+		page.Pick = programPickOf(version)
+	}
 	page.Edges = append(page.Edges, program.Edges...)
 	page.Inputs = append(page.Inputs, program.Inputs...)
 	for _, share := range read.shares {
@@ -1020,15 +1027,16 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 		return nil, ErrProgramVaultUnavailable
 	}
 	sources := &ProgramListSources{
-		Definitions: store.List,
-		Agents:      self.programListAgents,
-		LocalAgents: self.programLocalAgents,
-		Spend:       self.programListSpend(),
-		Put:         store.Put,
-		Tagged:      func() bool { return listenersSidecarTagged(self) },
-		SidecarId:   identity.SidecarId,
-		Now:         self.settings.ClockOrReal().Now,
-		SupportLog:  self.settings.SupportLog,
+		Definitions:  store.List,
+		ValidatePick: self.validateModelPicks,
+		Agents:       self.programListAgents,
+		LocalAgents:  self.programLocalAgents,
+		Spend:        self.programListSpend(),
+		Put:          store.Put,
+		Tagged:       func() bool { return listenersSidecarTagged(self) },
+		SidecarId:    identity.SidecarId,
+		Now:          self.settings.ClockOrReal().Now,
+		SupportLog:   self.settings.SupportLog,
 	}
 	return NewProgramList(sources, self.settings.Program)
 }
