@@ -48,6 +48,9 @@ func humanServiceBody(body string, values *humanValues) ([]byte, []HumanInputFie
 // The service allowlist was checked by judge and again by the egress.
 // A value has no alternate host, port, scheme, redirect or retry.
 func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, target *url.URL, arguments *serviceCallArguments) ([]byte, *humanValues, error) {
+	if arguments == nil || arguments.human && arguments.env == nil {
+		return nil, nil, ErrHumanInputUnavailable
+	}
 	env := arguments.env
 	if env == nil {
 		return nil, nil, nil

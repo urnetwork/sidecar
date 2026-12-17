@@ -28,10 +28,6 @@ import (
 
 // What a host adjusts and hands to NewSidecar, which refuses what validate refuses.
 type SidecarSettings struct {
-	// A host offering verified, isolated execution. There is no local fallback.
-	HumanEnclave HumanEnclaveHost `json:"-"`
-	// The host's private input broker, scoped to this person and device. Nil refuses every stand-in.
-	HumanInput *HumanInput `json:"-"`
 	// The instance name (§5.9): [a-z0-9][a-z0-9-]{0,31}, which names a directory, so anything else is
 	// refused. Default "default". A host reads UR_INSTANCE or --instance and sets it here.
 	Instance string

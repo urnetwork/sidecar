@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // Human-only input (§37.14 to §37.20). The private host is a fixture,
 // separate from the agent. All material in these tests is synthetic.
 package sidecar

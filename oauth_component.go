@@ -305,7 +305,7 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 		settings = DefaultOauthSettings()
 	}
 	component, err := NewServiceComponent(&ServiceComponentArgs{
-		HumanInput: sidecar.settings.HumanInput,
+		HumanInput: sidecar.humanInputProvider(),
 		Settings:   settings,
 		Store:      sidecar.ConnectionStore,
 		Client:     sidecar.ConnectionClient,

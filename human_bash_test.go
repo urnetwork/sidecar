@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // A synthetic enclave channel. It reads descriptor streams without
 // launching a command or opening a local or remote shell.
 package sidecar
