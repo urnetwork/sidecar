@@ -16,6 +16,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -106,7 +107,7 @@ type EnclaveOrchestratorArgs struct {
 	Redis     sidecar.Redis
 	Provider  ComputeProvider
 	FirstHold EnclaveFirstHold
-	// A launch that requires a month refuses to run without this ledger.
+	// Optional override for the month ledger. By default it shares the broker’s granted Env.
 	MonthReserve EnclaveMonthReserve
 	Clock        sidecar.Clock
 	Settings     *EnclaveOrchestratorSettings
@@ -154,11 +155,19 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
+	monthly := args.MonthReserve
+	if monthly == nil {
+		ledger, err := NewEnclaveMonthReserveAccounting(args.Env, model.DefaultComputeLedgerSettings())
+		if err != nil {
+			return nil, err
+		}
+		monthly = ledger
+	}
 	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		redis: args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, monthly: args.MonthReserve, clock: clock, settings: settings,
+		firstHold: args.FirstHold, monthly: monthly, clock: clock, settings: settings,
 	}, nil
 }
 

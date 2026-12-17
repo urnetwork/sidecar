@@ -128,3 +128,26 @@ func TestEnclaveMonthCannotBeSkippedWhenTheLedgerIsMissing(t *testing.T) {
 		t.Fatalf("missing month ledger, provider calls %d, holds %d, error %v", provider.createCount, holds.holds, err)
 	}
 }
+
+// A standard broker has only the granted environment. Its default launches and later cleanup use the real
+// ledger even before the caller has supplied a custom reserve adapter.
+func TestEnclaveMonthLedgerUsesTheBrokersEnvironment(t *testing.T) {
+	fixture, _, provider, holds, clock, _ := newTestEnclaveLifecycle(t)
+	env := &testEnclaveWindowEnv{}
+	args := &EnclaveOrchestratorArgs{
+		Env: env, Redis: fixture.redis, Provider: provider, FirstHold: holds, Clock: clock,
+	}
+	orchestrator, err := NewEnclaveOrchestrator(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounting, ok := orchestrator.monthly.(*EnclaveMonthReserveAccounting)
+	if !ok || accounting.env != env || accounting.settings == nil || accounting.settings.MonthReserveTime <= 0 {
+		t.Fatal("missing broker month accounting")
+	}
+	args.MonthReserve = &testEnclaveMonthReserve{}
+	overridden, err := NewEnclaveOrchestrator(args)
+	if err != nil || overridden.monthly != args.MonthReserve {
+		t.Fatalf("caller’s month accounting was not retained: %v", err)
+	}
+}
