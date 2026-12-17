@@ -11140,6 +11140,9 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                id another repo's marker holds (D-KEYS-27)
   POST /gkm/groups/<id>/ladder                 admin: a re-formed group's old Signed GenRotates, at most 64 a
                                                call, before its epoch/1 (10.8)
+  POST /gkm/repos/<id>/migrate?key=<key>      admin: a whole move's gkm object byte for byte, one object a
+                                               call, its body the object's bytes as stored, create-once while
+                                               the repo is arriving (11.13.1's copy row; QD-1547)
   GET  /gkm/groups/<id>/epochs?after=          epoch objects, in order, with their sizes, to gkm's bound, a
                                                client asking again after its last until none comes
   POST /gkm/groups/<id>/epochs/<n>             200, 409 (with the winner), 403, 429
@@ -13642,12 +13645,14 @@ drops      a drop's job pauses while repo/ shows deleted, resumes at a restore a
 ```text
 place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): places the repo arriving, with the
           kind and owner the source's repo/ gives, its id kept, in a merge only once the driver has filed its
-          RepoCreate in the destination's log (§7.9's merge row)
+          RepoCreate in the destination's log (§7.9's merge row); a moved tombstone, a repo moving back up within
+          a grace, turns back to arriving by If-Match, and the whole history copies (QD-1559)
 take      POST /evs/v1/repos/<id>/migrate (admin, destination) EvsMigrateRequest: one push, part, seal, slot or
           EvsMoved a call, as /reseed takes EvsReseedRequest (11.13's re-seed row), only while repo/ is arriving
           under that migration; 11.13.1's copy row gives the order and the mode
-list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's object
-          keys, each with its size and SHA-256, which 11.13.1's verify row compares
+list      GET /evs/v1/repos/<id>/objects?after=<key> (admin, source): a page of up to 1,000 of the repo's objects
+          by logical key in the mirror layout's names (stmt, rec, seg, slot, pmap, reseed), each with its size and
+          its SHA-256 as served, so stores of either kind compare (QD-1558), which 11.13.1's verify row compares
 cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving | moved | active}: the cut-over,
           the completion once the destination answers the repo active, or an abort back to active from moving
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
@@ -13656,7 +13661,7 @@ store     on a local store only, for an Owner's consented device: GET /evs/v1/st
           GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
 ```
 
-A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there. A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
+A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there, readable and writable at its source, the device routing that repo to the old store's holder, its own island or the old holder while it lives (QD-1572). A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
 
 ```text
 files      every file from both: each source path's newest version written into the destination's ref, and a path
@@ -14336,7 +14341,9 @@ backend   a ServiceHost.Blobs (§4) of files on one disk that meets 11.13's stor
           that lock, unconditionally or only while its LastModified is the one named; its LastModified, object
           metadata (11.7's entry states, a slot's origin) and SHA-256 sit in a header the backend strips; a write
           syncs its file and directory before it answers, so it lands whole or not at all across a crash or power
-          cut, and one whose sync fails, or that the disk refuses (ENOSPC), commits nothing; a LIST is a directory
+          cut, and one whose sync fails, or that the disk refuses (ENOSPC), commits nothing, while a directory sync
+          that fails after its rename poisons the store, every call failing until it is reopened (QD-1574); a LIST
+          is a directory
           walk, whole or failing; one process holds the store, by a lock file a second process meets and refuses
           to start on, and every key's lock, so §19.6's deadline and settle rules hold by construction; §22.8's
           barrier sites sit at each write, sync and rename
@@ -14349,8 +14356,15 @@ layout    <state>/store/<network_id>/<key>, the device's current store where it 
           §10.6's gkm/ objects, with what the first cluster holds for the network: place/, naming the store's one
           cluster; §7.9's proj/<network_id>/ and projrows/<network_id>/, the log (roles, below); and the per-sidecar
           gkm/kp/, gkm/rk/, gkm/welcome/ and gkm/dkey/; 11.8's keys row, no key a path prefix of another, makes every
-          key a file path; beside them a format file (store format 1, which freezes with evs's format 1 at M2,
-          D-PHASE-7) and migrate/, a running migration's record (§5.9); there is no rev/, since no token exists
+          key a file path, spelled one way on every system: in each path part, a byte outside `a-z 0-9 . _ -`
+          becomes `%` and two hex digits, as does a dot that starts or ends a part, and the first letter of a
+          Windows device name; only a name spelled this way is an object, the walk skipping any other, and real
+          keys keep their own spelling but for the colon, which becomes `%3a`, so a store opens on any system
+          (QD-1728); beside them, at the top level, a format file (store format 1, which freezes with evs's
+          format 1 at M2, D-PHASE-7), migrate/, a running migration's record (§5.9), `lock`, the lock file below,
+          `.tmp/`, a write's temporary files, and `sequence`, the push sequence 11.10 keeps, none colliding with an
+          object, since every object key holds a `/` and starts with a family (QD-1574); there is no rev/, since no
+          token exists
           (access, below), and no hold/, since §21.9's holds reach no local store, URnetwork holding none of its
           bytes; a second store of the network that a device holds while a migration runs, its own island while
           the network store arrives or a source not yet freed, sits beside it at <state>/store/<network_id>-<g8>/,
@@ -14365,9 +14379,14 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           reconciler duties (retention, hints, staged-wrap GC; §10.14); P0 work goes first and P2 runs behind the
           store's requests, with no write budget, fair share, cluster or erasure coding, which guard drives that
           networks share (owner decision 140), a holder's disk being its own, so evs_drops_per_day,
-          evs_drop_previews_per_day and store_weight bind no local store; GC and the purge delete nothing while the
-          holder's clock is unsure, as §19.6's clock row has it for taskworker, the OS's time synchronization
-          judging it; an app's jobs run only while the app is in use
+          evs_drop_previews_per_day and store_weight bind no local store; the holder reads its clock in two views
+          (QD-1550): the request path's is always sure, one process writing every fence and arrival, so their
+          order holds, while GC, the purge and evacuation delete nothing while the deletion view is unsure, as
+          §19.6's clock row has it for taskworker, which reads the OS where it can be read: on Linux, STA_UNSYNC
+          and TIME_ERROR are unsure, adjtimex's maxerror reported but not bounded, and otherwise, and on every
+          other system, the step check, CLOCK_REALTIME against CLOCK_BOOTTIME, deleting nothing after a step
+          (QD-1715) for one of two pauses, each a setting: 1 h after a jump of at most 10 minutes, longer than any
+          attempt in flight, and 26 h after a larger one (QD-1726); an app's jobs run only while the app is in use
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
@@ -14563,9 +14582,11 @@ moves     an island into the network store; a local store into the hosted one af
           an upgraded network's hosted store, a downgrade and an import into a new holder; a merge carries repos into
           a destination with a log of its own (§7.9's merge row), asking each clash in turn (11.12's Migration)
 driver    the wizard runs on an Owner's consented, not read_only device (§8.5) and drives the source holder's daemon,
-          which does the moving: a local source's holder pushes, and for the hosted source the destination's holder
-          pulls; the driver holds admin on every repo it moves, in both stores, as re-seeding asks (11.8's
-          Authorization), and names any repo it cannot move with a device that can
+          which does the moving, by a store route the mover's Sidecar answers to an admitted Owner's device, the
+          engine exposing the driver's signed steps, which the driver performs against the destination itself
+          (QD-1557): a local source's holder pushes, and for the hosted source the destination's holder pulls; the
+          mover moves only repos it holds admin on, in both stores, as re-seeding asks (11.8's Authorization), and
+          names the rest with a device that can (QD-1557), the driver being the mover at M2
 inventory each repo, its size, its destination and the time it should take at the path's measured rate, a vault's
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, with
@@ -14576,6 +14597,9 @@ inventory each repo, its size, its destination and the time it should take at th
 copy      per repo, the source's committed history in version order through the destination's migration mode, which
           is 11.13's re-seed mode taken for a repo placed arriving under the migration's id (11.12's Migration), with
           the quota gate kept: its group's GroupForm, ladder and RecoveryWraps first, through gkm's re-seed routes,
+          a whole move carrying the store's gkm objects byte for byte by POST /gkm/repos/<id>/migrate, one object
+          a call, create-once while the repo is arriving, the per-sidecar kp, rk and welcome objects re-published
+          by each device's upkeep (QD-1547),
           then its ERASEs, then statements, payloads, parts, segments and pack contents as reseed records, slots
           last; every byte moves once, as stored, so a keep-both or unclashed move reads no plaintext; a whole move
           hands the log over first, the source's holder sequencing until the destination holds every entry, then
@@ -14658,7 +14682,9 @@ downgrade at a downgrade to Community, chosen or by a lapsed payment, the hosted
           unbroken, before any other write (§7.9's downgrade row); until a destination is named, devices queue their
           writes (11.11); a lapse's grace still accepts mail deposits into the hosted mail repos until they move, mail
           only, up to the storage limit the network had while paying, past which mail waits on senders' retries as at
-          any full mailbox (owner decision 816's answers 14 and 22; §20.7's D-QUOTA-19), so a lapsed card loses no
+          any full mailbox (owner decision 816's answers 14 and 22; §20.7's D-QUOTA-19), segment uploads into mail
+          repos passing within the lapse's room, since an upload names only a push id, a non-deposit push refused
+          at step 5c and GC taking the orphaned segments (QD-1548), so a lapsed card loses no
           mail and paying restores everything with the mail already there, while a chosen downgrade's accepts none
           (§15.4's D-MAIL-20); warnings go to the owner's, or a lapsed Team's Owners' and Billing admins', sign-in
           addresses and to Owners' devices 7 days and 1 day before a chosen downgrade's end, and 30, 7 and 1 days
@@ -14669,7 +14695,9 @@ restore   paying or upgrading at any point in either grace restores everything: 
           stopping at its tip, through the adopt route (POST /network/config/adopt), api verifying the entries past
           its own tip and appending from tip+1, and gates enforcing again (§7.9's upgrade and downgrade rows,
           D-TEAM-36; §20.7; owner decision 816's answer 20), and the repos already moved down show the bar as local
-          content outside the current store, moving back up through the wizard by 11.12's same-id rule; §20 owns the
+          content outside the current store, moving back up through the wizard by 11.12's same-id rule, the place
+          route turning a hosted repo's moved tombstone back to arriving by If-Match and the whole history copying
+          (QD-1559); §20 owns the
           grace's details (owner decision 816)
 delete    at the grace's end taskworker deletes every hosted object of the network that is left, each repo by 11.12's
           shred phases with no restore window, at P0 as any shred, §19.4 starting one network at a time on each
@@ -14679,7 +14707,7 @@ delete    at the grace's end taskworker deletes every hosted object of the netwo
           freed when its destination verified it, so only unmoved content waits for the day
 ```
 
-**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), per repo its id, kind and each ref's (version, C_v), per object its key, size and SHA-256}, which the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>` checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then offers the export in the wizard as a migration source: a whole move into a new holder, which continues its log, or a merge into a store with a log of its own. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
+**Export and import** (D-EVS-79). `ur storage export <dir>`, or the storage screen's export, writes a store to a folder or disk: its objects as they are, content and names sealed by their writers, at their keys under `<dir>/ur-store-<network_id>-<export_id>/`, then a manifest, an `EvsStoreManifest` {format 1, network_id, the Genesis's SHA-256, export id, time, the log's tip (n, A_n), the repo list, per repo its id, kind and each ref's (version, C_v), and the SHA-256 and count of a separately written object list, one line per object, its key, size and SHA-256, sorted by key, which the importer streams and hashes (QD-1553)}, which the exporting device signs (§6 Signed, purpose `store-export`) and whose format 1 freezes with evs's format 1 at M2 (D-PHASE-7). It reads every ref's head at its start and copies the history up to them, so the export is one consistent snapshot, and it resumes after a kill from the objects already written; a device whose store another holds exports by reading the store through its holder, by the store routes (11.20). It adds no seal of its own: whoever holds it sees what 11.5 says a hosted server sees, and opens nothing without a device holding the keys or the member's recovery code, whose RecoveryWraps travel in it, so with every device lost a new one recovers the keys by that code (§10.8) and then imports. URnetwork makes no automatic backups of its own, a phone's OS backup aside (the backup row); scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups). `ur storage import <dir>` checks the manifest's signature and every object's SHA-256, refusing before any write an export with a missing object, a mismatched hash or another network's id, then offers the export in the wizard as a migration source: a whole move into a new holder, which continues its log, or a merge into a store with a log of its own. An import never changes the export it reads. An export keeps the keys an erasure after it destroyed, so at its import every device re-applies each ERASE it holds that the export predates (11.12's residual row), and the storage screen says that an export is a copy outside erasure's reach.
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: an export, or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
 
@@ -32600,6 +32628,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `GET /socket/keys` | Public | Ticket verification keys | §9.15 |
 | `POST /gkm/key-packages`, `/gkm/key-packages/claim`, `/gkm/reader-key`; `GET /gkm/reader-key/<sidecar_id>` | Client (gkm token: uploads under any of the sidecar's own, claims under rw; §10.6's scopes) | Upload and claim member devices' KeyPackages; register a ReaderKey, valid 7 days, at most once per 24 h after the first, and read any sidecar's, a public record ([owner decision 114](#od-114)) | §10.14 |
 | `POST /gkm/groups`; `GET /gkm/groups/<id>`; `POST /gkm/repos/<id>/forms` | Client (gkm token) | Create groups; GroupForm create and re-form, the only gkm write a repo re-seeded as deleted takes (§11.12) | §10.14 |
+| `POST /gkm/repos/<id>/migrate?key=<key>` | Client (gkm token, `admin`; on a local store its holder's service) | A whole move's gkm object byte for byte, one object a call, its body the object's bytes as stored, create-once while the repo is arriving; the per-sidecar kp, rk and welcome objects are re-published by each device's upkeep (QD-1547) | §11.13.1 |
 | `GET /gkm/groups/<id>/epochs?after=`; `POST /gkm/groups/<id>/epochs/<n>` | Client (gkm token) | Epoch objects in order, with their sizes; submit a commit (200, 409 with the winner, 403, 429) | §10.14 |
 | `POST /gkm/groups/<id>/gen/<g>` | Client (gkm token) | Claim generation g with its GenRotate: 201, or 412 with the winner | §10.14 |
 | `POST /gkm/groups/<id>/wraps/<g>/<c8>`; `/welcome/<n>`, `/group-info`, `/ack` | Client (gkm token) | Staged or late ReaderWraps and DelegationWraps (201, 412 with the winner, 403, 409 for a stale kind, generation or key, 429); Welcomes, sealed GroupInfo, acks (Redis soft state) | §10.14 |
