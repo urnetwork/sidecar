@@ -25,6 +25,8 @@ import (
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
 type InferModelsFilter struct {
+	// Optional totals for the task being placed. No prompt or history text.
+	Task *InferTaskEstimate `json:"task,omitempty"`
 	// Local models alone.
 	Local bool `json:"local,omitempty"`
 	// Models in a TEE, and local ones: the person's tee_only as a filter.
@@ -47,6 +49,8 @@ type InferModelsLocal struct {
 
 // One model, as the person's lists show it.
 type InferModelsEntry struct {
+	// The projected price in nano-USD per solved task when a caller supplied totals.
+	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
 	Name  string   `json:"name"`
 	Names []string `json:"names"`
@@ -57,14 +61,16 @@ type InferModelsEntry struct {
 	Label    ComputeLabel     `json:"label"`
 	Efforts  []InferEffort    `json:"efforts"`
 	// The effort an alias runs at where the request names none.
-	DefaultEffort    InferEffort     `json:"default_effort"`
-	ContextWindow    int64           `json:"context_window"`
-	MaxOutput        int64           `json:"max_output"`
-	Tools            bool            `json:"tools"`
-	HarnessMode      HarnessMode     `json:"harness_mode,omitempty"`
-	StructuredOutput bool            `json:"structured_output"`
-	Modalities       []InferModality `json:"modalities"`
-	License          string          `json:"license,omitempty"`
+	DefaultEffort InferEffort `json:"default_effort"`
+	ContextWindow int64       `json:"context_window"`
+	MaxOutput     int64       `json:"max_output"`
+	Tools         bool        `json:"tools"`
+	HarnessMode   HarnessMode `json:"harness_mode,omitempty"`
+	// Token counts from the signed Harness bench, per task type and strength (§50.5).
+	BenchCache       []InferBenchCache `json:"bench_cache,omitempty"`
+	StructuredOutput bool              `json:"structured_output"`
+	Modalities       []InferModality   `json:"modalities"`
+	License          string            `json:"license,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
@@ -93,7 +99,9 @@ type InferModelsSearchEntry struct {
 
 // The person's list of models and, where offered, search endpoints.
 type InferModelsListing struct {
-	Entries []*InferModelsEntry `json:"entries"`
+	// The least expensive eligible TEE at the estimated cache hit rate.
+	TaskPlacement string              `json:"task_placement,omitempty"`
+	Entries       []*InferModelsEntry `json:"entries"`
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
 	Recommended string `json:"recommended,omitempty"`
 	// Why the list holds no local model, or no remote one, where it says.
@@ -144,6 +152,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		LocalUnavailable:  filtered.LocalUnavailable(),
 		RemoteUnavailable: filtered.RemoteUnavailable(),
 	}
+	placement, _ := filtered.PlaceForTask(filter.Task)
 	for _, entry := range filtered.Entries() {
 		if entry.Kind == InferCatalogKindSearch {
 			continue
@@ -177,6 +186,9 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			}
 		} else if entry.remote() && policy != nil {
 			listed.Signed = entry.matchesPolicyModel()
+			if listed.Signed {
+				listed.BenchCache = slices.Clone(entry.BenchCache)
+			}
 		}
 		if entry.Kind == InferCatalogKindLocal && entry.Local != nil {
 			local := &InferModelsLocal{
@@ -194,6 +206,12 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 				}
 			}
 			listed.Local = local
+		}
+		if price, ok := listed.ProjectedSolvedTaskNanoUsd(filter.Task); ok {
+			listed.SolvedTaskNanoUsd = &price
+		}
+		if placement != nil && listed.Signed && listed.Unavailable == "" && listed.Name == placement.Name(placement.DefaultEffort) {
+			listing.TaskPlacement = listed.Name
 		}
 		listing.Entries = append(listing.Entries, listed)
 	}
