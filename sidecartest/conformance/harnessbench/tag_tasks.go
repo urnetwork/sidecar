@@ -124,6 +124,7 @@ type TagBench struct {
 	LimitNanoUsd int64
 	SpentNanoUsd int64
 	Runs         map[RunId]bool
+	measured     map[picker.Cell]bool
 }
 
 // NewTagBench starts only from already published commitments. Nothing here signs a file.
@@ -132,7 +133,7 @@ func NewTagBench(bench string, published []picker.Commitment) (*TagBench, error)
 	if err := results.Validate(); err != nil {
 		return nil, err
 	}
-	return &TagBench{Results: results, LimitNanoUsd: 5_000_000_000_000, Runs: map[RunId]bool{}}, nil
+	return &TagBench{Results: results, LimitNanoUsd: 5_000_000_000_000, Runs: map[RunId]bool{}, measured: map[picker.Cell]bool{}}, nil
 }
 
 // Measure rechecks each digest before and after a run. Partial cells never enter Results.
@@ -141,10 +142,15 @@ func (self *TagBench) Measure(ctx context.Context, cell picker.Measurement, fixt
 	if cell.Bench != self.Results.Bench || len(cell.Trials) > 0 || run == nil || cell.Task.Label() == "" {
 		return errors.New("invalid tag request")
 	}
-	for _, previous := range self.Results.Cells {
-		if previous.Task == cell.Task && previous.Combination == cell.Combination {
-			return errors.New("cell already measured")
-		}
+	key := picker.Cell{Task: cell.Task, Combination: cell.Combination}
+	if self.measured == nil || self.measured[key] {
+		return errors.New("cell already measured or bench was not initialized")
+	}
+	index := slices.IndexFunc(self.Results.Cells, func(previous picker.Measurement) bool {
+		return previous.Task == cell.Task && previous.Combination == cell.Combination
+	})
+	if index >= 0 && self.Results.Cells[index].Date > cell.Date {
+		return errors.New("cannot replace a cell with older measurements")
 	}
 	tasks := map[string]TagFixture{}
 	for _, task := range fixtures {
@@ -197,10 +203,16 @@ func (self *TagBench) Measure(ctx context.Context, cell picker.Measurement, fixt
 		}
 	}
 	candidate := self.Results
-	candidate.Cells = append(slices.Clone(candidate.Cells), cell)
+	candidate.Cells = slices.Clone(candidate.Cells)
+	if index < 0 {
+		candidate.Cells = append(candidate.Cells, cell)
+	} else {
+		candidate.Cells[index] = cell
+	}
 	if err := candidate.Validate(); err != nil {
 		return err
 	}
 	self.Results = candidate
+	self.measured[key] = true
 	return nil
 }
