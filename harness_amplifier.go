@@ -38,6 +38,8 @@ type harnessRepeatedCall struct {
 
 // The state of one prompt, retained across foreground pauses.
 type harnessAmplifier struct {
+	rotation      harnessRotation
+	parallel      []HarnessAttempt
 	effort        InferEffort
 	policy        InferAmplifiers
 	start         *harnessTurnPoint
@@ -52,6 +54,8 @@ type harnessAmplifier struct {
 	files         map[string]bool
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
+	pages         map[string]string
+	pageBytes     int
 	results       map[[sha256.Size]byte]bool
 	stalled       int
 }

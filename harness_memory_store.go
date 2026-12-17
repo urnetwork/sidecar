@@ -58,6 +58,7 @@ var errHarnessMemoryInvalid = errors.New("invalid or stale harness memory")
 
 // Vault and redactor are resolved for a single operation.
 type harnessMemoryStore struct {
+	write    func(context.Context, *harnessMemoryStore, MemberHarnessConfigChange) (*MemberHarnessConfigRead, error)
 	store    *MemberHarnessConfig
 	place    *memberHarnessConfigPlace
 	redactor *Redactor
@@ -83,7 +84,7 @@ func (self *Sidecar) memoryStore() (*harnessMemoryStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &harnessMemoryStore{store: store, place: place, redactor: spool.Redactor()}, nil
+	return &harnessMemoryStore{write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
 }
 
 // Read a snapshot. The file's vault and version come only from verified storage.
@@ -117,7 +118,7 @@ func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) 
 	if err != nil {
 		return nil, err
 	}
-	read, err := storage.store.readFileAt(ctx, storage.place, harnessMemoryPath)
+	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +139,7 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 
 // One typed transaction. The closure runs again on a competing device's write.
 func (self *harnessMemoryStore) update(ctx context.Context, change func(*HarnessMemory) error) (*HarnessMemory, error) {
-	read, err := self.store.updateFileAt(ctx, self.place, harnessMemoryPath, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	read, err := self.write(ctx, self, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		memory, err := harnessReadMemory(read)
 		if err != nil {
 			return nil, err
@@ -152,7 +153,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 			return nil, err
 		}
 		return []*MemberHarnessConfigEdit{{Path: []string{"memory"}, Value: encoded}}, nil
-	}, nil)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -211,13 +212,13 @@ func (self *harnessMemoryStore) edit(ctx context.Context, edit *HarnessMemoryEdi
 	})
 }
 
-// A checked run can append only to the vault it read. Disabling memory on
+// Redacts entries in place for the receipt. A checked run can append only to the vault it read. Disabling memory on
 // another device or changing networks while a prompt runs cancels admission.
 func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []HarnessMemoryEntry, settings *HarnessSettings) error {
 	if vault == (Id{}) || self.place.vaultId != vault || len(entries) == 0 || settings.MemoryRecordCount <= 0 {
 		return errHarnessMemoryInvalid
 	}
-	notes := slices.Clone(entries)
+	notes := entries
 	for i := range notes {
 		if err := self.redact(&notes[i]); err != nil {
 			return err

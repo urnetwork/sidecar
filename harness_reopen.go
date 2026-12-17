@@ -38,6 +38,8 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
+	PlanFirst      bool           `json:"plan_first,omitempty"`
+	SingleAttempt  bool           `json:"single_attempt,omitempty"`
 	AgentId        Id             `json:"agent_id"`
 	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
 	StatusCardId   Id             `json:"status_card_id,omitzero"`
@@ -259,10 +261,13 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
+	if agent.spec.attemptDir != "" {
+		return
+	}
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil}
@@ -518,7 +523,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
+	spec := &HarnessAgentSpec{Name: open.Name, PlanFirst: open.PlanFirst, SingleAttempt: open.SingleAttempt, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {

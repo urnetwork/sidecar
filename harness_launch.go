@@ -101,6 +101,9 @@ var (
 
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
+	// Internal only, set by the parent after creating an enclave copy.
+	attemptDir  string
+	attemptTest string
 	// A closed answer schema from the parent. Empty requests ordinary text.
 	AnswerSchema json.RawMessage
 	// Registered at start (§20.5).
@@ -373,7 +376,7 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	childSpec := &HarnessAgentSpec{attemptDir: spec.attemptDir, Test: spec.attemptTest, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		reader: reader, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,

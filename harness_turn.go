@@ -129,7 +129,14 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.settle(newMessages, self.turns(ctx, &newMessages, nil))
+	if !plan && len(input.images) == 0 {
+		if err := self.parallelAttempts(ctx, input.text, &newMessages); err != nil {
+			self.settle(newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+			return
+		}
+	}
+	end := self.turns(ctx, &newMessages, nil)
+	self.settle(newMessages, end)
 }
 
 // Takes up a run paused at an item boundary when the app left the foreground.
@@ -200,6 +207,9 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 		outcome.status = "none"
 	}
 	ended.SetField("check", outcome.status)
+	if len(self.amplifier.parallel) > 0 {
+		ended.SetField("attempts", self.amplifier.parallel)
+	}
 	if end.stopReason == HarnessStopEnded && len(self.memory.saved) > 0 {
 		ended.SetField("remembered", self.memory.saved)
 	}
@@ -336,6 +346,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
+				if err := self.rotateIfDue(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)

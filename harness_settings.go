@@ -22,6 +22,12 @@ import (
 
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
+	// Compactions between session handoffs. Non-positive disables this trigger.
+	RotationCompactionCount int
+	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
+	RubricEvidenceByteCount int
+	// Maximum criteria a single jury can evaluate. Non-positive omits the judge.
+	RubricCriterionCount int
 	// Maximum bytes of repository instructions. Non-positive disables loading.
 	RepositoryGuidanceByteCount int64
 	// Number of the most relevant earlier tasks. Non-positive omits them.
@@ -297,6 +303,9 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
+		RotationCompactionCount:     2,
+		RubricEvidenceByteCount:     16384,
+		RubricCriterionCount:        8,
 		RepositoryGuidanceByteCount: 8192,
 		MemoryRecallCount:           3,
 		MemoryRecordCount:           128,

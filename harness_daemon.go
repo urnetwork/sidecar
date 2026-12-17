@@ -84,8 +84,9 @@ var (
 
 // harness.agent's params.
 type HarnessAgentParams struct {
-	PlanFirst bool   `json:"plan_first,omitempty"`
-	Network   string `json:"network,omitempty"`
+	SingleAttempt bool   `json:"single_attempt,omitempty"`
+	PlanFirst     bool   `json:"plan_first,omitempty"`
+	Network       string `json:"network,omitempty"`
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
@@ -465,7 +466,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -503,7 +504,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
 				if err != nil {
 					return nil, err
 				}

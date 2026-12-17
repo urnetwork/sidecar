@@ -250,12 +250,11 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	for i := range notes {
-		if err := store.redact(&notes[i]); err != nil {
-			return
-		}
-	}
 	if err := store.append(ctx, self.memory.vault, notes, settings); err == nil {
-		self.memory.saved = notes
+		for _, note := range notes {
+			if note.Kind == harnessMemoryPreference {
+				self.memory.saved = append(self.memory.saved, note)
+			}
+		}
 	}
 }

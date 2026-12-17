@@ -136,6 +136,8 @@ func (self *harnessAgent) recordOutcomes(message *HarnessPiMessage, results []*H
 			continue
 		}
 		switch call.Name {
+		case "web_fetch":
+			self.keepPage(call.Arguments, results[index].Text())
 		case "bash":
 			var in harnessBashArgs
 			if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
@@ -244,8 +246,16 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 		return false, self.aborted()
 	}
 	if guard.checks.status != "failed" {
-		if self.spec.Mentor != "" {
-			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings.\n" + HarnessUntrustedText("check", guard.checks.detail) + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing?"
+		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
+			guard.checks = self.judge(ctx, message.Text(), evidence)
+			if ctx.Err() != nil {
+				return false, self.aborted()
+			}
+			if guard.checks.status != "failed" {
+				return false, nil
+			}
+		} else if self.spec.Mentor != "" {
+			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings.\n" + HarnessUntrustedText("check", guard.checks.detail) + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + "\n" + HarnessUntrustedText("answer", message.Text())
 			if advice, err := self.mentorAdvice(ctx, question, true); err == nil {
 				if err := self.steerAmplifier(ctx, nil, advice, messages); err != nil {
 					return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
@@ -255,7 +265,9 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, message *HarnessPiMe
 				}
 			}
 		}
-		return false, nil
+		if guard.checks.status != "failed" {
+			return false, nil
+		}
 	}
 	self.memory.repaired = true
 	text := "Check failed. Repair the result before delivering it.\n" + HarnessUntrustedText("check evidence", guard.checks.detail)

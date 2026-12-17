@@ -109,6 +109,7 @@ var (
 type HarnessCall struct {
 	// A plan-first turn may execute only reads.
 	planFirst     bool
+	enclaveDir    string
 	guidance      *harnessRepositoryGuidance
 	guidanceBytes int64
 	run           *HarnessRun

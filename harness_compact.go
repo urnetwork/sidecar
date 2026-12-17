@@ -221,6 +221,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 			return err
 		}
 	}
+	self.amplifier.rotation.compactions++
 	tokensAfter := self.contextTokens()
 	self.emit(NewHarnessCompactionEndEvent(reason, &HarnessCompactionResult{Summary: summary, FirstKeptEntryId: firstKept,
 		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter}, false, false, ""))
@@ -271,17 +272,21 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 // branch of its own, and the call renders with the system in force, the tools and the params the agent's next call
 // would take.
 func (self *harnessAgent) summarize(ctx context.Context, instruction string, selection *InferCatalogResolution) (string, error) {
-	return self.advisoryCall(ctx, instruction, selection, false)
+	return self.advisoryCall(ctx, instruction, selection, harnessAdvisorySummary)
 }
 
 // A detached, journaled call on the run budget. A mentor gets no tool
 // declarations and a conversation of its own under the run's root.
-func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, selection *InferCatalogResolution, mentor bool) (string, error) {
+func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode) (string, error) {
+	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
 	leaf, systemNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
+	if mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
+		leaf = systemNodeId
+	}
 	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(),
 		harnessCompactionCustomType, instruction, false)
 	marks, err := self.run.Marks()
@@ -315,13 +320,17 @@ func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, 
 	self.bindRequest(rendered)
 	activity := "compacting context"
 	usageKind := harnessCompactionUsageKind
-	if mentor {
+	if mode != harnessAdvisorySummary {
 		rendered.Tools = nil
 		rendered.allowedTools = nil
 		rendered.ToolChoice = "none"
 		rendered.affinity.Conversation = model
 		activity = "consulting the mentor"
 		usageKind = "mentor"
+		if !mentor {
+			usageKind = "judge"
+			activity = "checking the result"
+		}
 	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
@@ -357,6 +366,8 @@ func (self *harnessAgent) advisoryCall(ctx context.Context, instruction string, 
 			self.stateLock.Lock()
 			self.mentor.chargeNanoUsd += usage.ChargeNanoUsd
 			self.stateLock.Unlock()
+		}
+		if mode != harnessAdvisorySummary {
 			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, nil)
 		}
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),

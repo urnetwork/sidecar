@@ -40,6 +40,10 @@ import (
 type HarnessAgentSpec struct {
 	// Restricts a prompt to reads until the person accepts the plan.
 	PlanFirst bool
+	// Keep a single workspace when the bench suggests concurrent attempts.
+	SingleAttempt bool
+	// Set only by a native launch, never taken from an agent or user command.
+	attemptDir string
 	// Registered at start (§20.5); empty takes the harness config's default.
 	Name string
 	// A canonical name (§6.3), or an alias.
@@ -193,6 +197,7 @@ type harnessAgent struct {
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
+	enclaveDir      string
 	// Authenticated person messages, protected by stateLock.
 	memory         harnessMemoryPrompt
 	planning       harnessPlanning
@@ -400,6 +405,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
 		reader:       start.reader,
+		enclaveDir:   spec.attemptDir,
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,

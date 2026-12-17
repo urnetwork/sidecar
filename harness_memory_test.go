@@ -59,7 +59,11 @@ func TestHarnessMemoryVaultVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor}
+	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+		},
+	}
 	text, start, end := expandRedactTestText(t, "use «ghp_{alnum:36}»", 3)
 	note := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: text, Why: "as requested", How: "repeat"}
 	settings := DefaultHarnessSettings()

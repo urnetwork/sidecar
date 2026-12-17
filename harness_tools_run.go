@@ -140,6 +140,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	})
 	strong := !self.weakHarness()
 	call.planFirst = self.planning.required
+	call.enclaveDir = self.enclaveDir
 	call.guidance = &self.guidance
 	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
